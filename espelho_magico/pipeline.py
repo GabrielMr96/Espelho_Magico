@@ -1297,9 +1297,9 @@ _STOPWORDS_TOPICO = _STOPWORDS_RESUMO | {
     "studios", "rumor", "rumores", "insider", "scoop", "projeto", "projetos",
     "evento", "universo", "desenvolvendo", "desenvolvimento", "produção", "producao",
     "animada", "animado", "animação", "animacao", "confirmado", "confirmada",
-    "suposto", "supostamente", "plataforma", "plataformas", "janeiro", "fevereiro",
-    "março", "marco", "abril", "junho", "julho", "agosto", "setembro", "outubro",
-    "novembro", "dezembro",
+    "suposto", "supostamente", "plataforma", "plataformas", "papel", "papéis",
+    "papeis", "janeiro", "fevereiro", "março", "marco", "abril", "junho", "julho",
+    "agosto", "setembro", "outubro", "novembro", "dezembro",
 }
 
 _SECOES_GIRO = (
@@ -1326,6 +1326,16 @@ def _palavras_topico(texto):
         for w in re.findall(r"[a-záéíóúâêôãõçA-ZÁÉÍÓÚÂÊÔÃÕÇ]{5,}", texto or "")
         if w.lower() not in _STOPWORDS_TOPICO
     }
+
+
+def _pares_proprios_adjacentes(titulo):
+    """Retorna pares adjacentes de palavras capitalizadas (>= 5 letras) no título (ex.: nome + sobrenome de ator)."""
+    palavras = re.findall(r"[A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç]+", titulo or "")
+    pares = set()
+    for a, b in zip(palavras, palavras[1:]):
+        if len(a) >= 5 and len(b) >= 5 and a[0].isupper() and b[0].isupper():
+            pares.add(frozenset((a.lower(), b.lower())))
+    return pares
 
 
 def _eh_secao_giro(titulo):
@@ -1432,6 +1442,7 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto):
             continue
 
         t_nov = _palavras_topico(tit)
+        pares_nov = _pares_proprios_adjacentes(tit)
         miolo_nov, rabo_nov = _separar_rabo(s["linhas"][1:])
         corpo_nov_txt = "\n".join(miolo_nov).strip()
         c_nov = _palavras_topico(corpo_nov_txt)
@@ -1442,15 +1453,20 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto):
             for k, meta in enumerate(meta_norm):
                 if meta is None:
                     continue
-                t_ant, c_ant = meta
+                t_ant, c_ant, pares_ant = meta
                 comum_tit = t_ant & t_nov
                 if not comum_tit:
                     continue
                 comum_total = (t_ant | c_ant) & (t_nov | c_nov)
                 comum_corpo = c_ant & c_nov
                 ratio_corpo = len(comum_corpo) / max(1, min(len(c_ant), len(c_nov)))
-                if (len(comum_tit) >= 2 and len(comum_total) >= 5) or (
-                    len(comum_tit) >= 1 and len(comum_corpo) >= 6 and ratio_corpo >= 0.45
+                so_nome_pessoa = (
+                    len(comum_tit) == 2
+                    and frozenset(comum_tit) in (pares_ant & pares_nov)
+                )
+                match_forte_corpo = len(comum_corpo) >= 6 and ratio_corpo >= 0.45
+                if (not so_nome_pessoa and len(comum_tit) >= 2 and len(comum_total) >= 5) or (
+                    len(comum_tit) >= 1 and match_forte_corpo
                 ):
                     score = (len(comum_corpo), len(comum_total), k)
                     if melhor_score is None or score > melhor_score:
@@ -1459,7 +1475,7 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto):
 
         if idx_alvo is None:
             consolidadas.append(s)
-            meta_norm.append((t_nov, c_nov))
+            meta_norm.append((t_nov, c_nov, pares_nov))
             continue
 
         alvo = consolidadas[idx_alvo]

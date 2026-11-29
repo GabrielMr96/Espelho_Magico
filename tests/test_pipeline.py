@@ -1153,6 +1153,23 @@ def test_consolidacao_nao_propaga_transitivo_nem_funde_por_plataforma_e_limpa_fo
     assert "FIFA sofre ataque hacker" in consolidado
 
 
+def test_consolidacao_nao_funde_franquias_distintas_por_nome_de_ator():
+    from espelho_magico.pipeline import consolidar_secoes_mesmo_assunto_detalhado
+
+    md = (
+        "# 28 de novembro de 2026\n\n"
+        "## 007: Chefe da Amazon exalta reinvenção da franquia com Robert Pattinson\n\n"
+        "O executivo da Amazon MGM celebrou a escolha de Robert Pattinson para viver o novo James Bond dirigido por Denis Villeneuve em 2028.\n\n"
+        "## Robert Pattinson surge em novas imagens do set de Batman: Parte II\n\n"
+        "Robert Pattinson foi fotografado no set de Gotham City gravando cenas de Bruce Wayne para a sequência dirigida por Matt Reeves com estreia prevista para 2028.\n"
+    )
+    consolidado, info = consolidar_secoes_mesmo_assunto_detalhado(md)
+    assert info["secoes_concatenadas"] == []
+    assert "## 007: Chefe da Amazon exalta reinvenção da franquia com Robert Pattinson" in consolidado
+    assert "## Robert Pattinson surge em novas imagens do set de Batman: Parte II" in consolidado
+
+
+
 
 
 
