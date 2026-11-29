@@ -17,13 +17,27 @@ if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
 
 console = Console()
 logger = logging.getLogger("espelho_magico")
+# Filho de 'espelho_magico': sempre gravado em espelho_magico.log e capturável em testes,
+# mas só exibido no terminal (RichHandler) quando --verbose (-v) estiver ativo.
+log_detalhe = logging.getLogger("espelho_magico.detalhe")
 # Relatórios detalhados (ex.: dupla verificação) vão só para o arquivo de log, sem poluir a tela
 log_arquivo = logging.getLogger("espelho_magico_relatorio")
 log_arquivo.setLevel(logging.INFO)
 
-__all__ = ["console", "logger", "log_arquivo", "escape", "configurar_logging", "contexto_grupo"]
+__all__ = [
+    "console",
+    "logger",
+    "log_detalhe",
+    "log_arquivo",
+    "escape",
+    "configurar_logging",
+    "definir_verbose",
+    "eh_verbose",
+    "contexto_grupo",
+]
 
 _contexto = threading.local()
+_verbose = False
 
 
 @contextmanager
@@ -51,6 +65,15 @@ class _FiltroContexto(logging.Filter):
         return True
 
 
+class _FiltroTelaVerbose(logging.Filter):
+    """Oculta mensagens de `espelho_magico.detalhe` na tela enquanto `--verbose` estiver desligado."""
+
+    def filter(self, record):
+        if record.name == "espelho_magico.detalhe":
+            return _verbose
+        return True
+
+
 class _FormatterSemMarkup(logging.Formatter):
     """Remove as tags de cor do Rich antes de gravar no arquivo."""
 
@@ -65,8 +88,19 @@ class _FormatterSemMarkup(logging.Formatter):
 _configurado = False
 
 
-def configurar_logging():
+def definir_verbose(ativo):
+    """Ativa ou desativa a exibição dos logs detalhados no terminal em tempo de execução."""
+    global _verbose
+    _verbose = bool(ativo)
+
+
+def eh_verbose():
+    return _verbose
+
+
+def configurar_logging(verbose=False):
     global _configurado
+    definir_verbose(verbose)
     if _configurado:
         return
     _configurado = True
@@ -79,6 +113,8 @@ def configurar_logging():
     arquivo.setFormatter(_FormatterSemMarkup("%(asctime)s - %(levelname)s - %(threadName)s - %(message)s"))
     root.addHandler(arquivo)
 
+    filtro_ctx = _FiltroContexto()
+
     tela = RichHandler(
         console=console,
         markup=True,
@@ -88,9 +124,14 @@ def configurar_logging():
         rich_tracebacks=True,
     )
     tela.setLevel(logging.INFO)
+    tela.addFilter(_FiltroTelaVerbose())
+
     logger.setLevel(logging.INFO)
     logger.addHandler(tela)
-    logger.addFilter(_FiltroContexto())
+    logger.addFilter(filtro_ctx)
+
+    log_detalhe.setLevel(logging.INFO)
+    log_detalhe.addFilter(filtro_ctx)
 
     for ruidoso in ("pdfminer", "httpx", "googleapiclient.discovery_cache", "urllib3"):
         logging.getLogger(ruidoso).setLevel(logging.ERROR)

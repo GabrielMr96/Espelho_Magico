@@ -1,0 +1,1189 @@
+"""Agrupamento de e-mails, numeração de edições, controle de fontes e verificação web/RSS paralela."""
+import concurrent.futures
+import datetime
+import email.utils
+import json
+import re
+import threading
+import time
+import urllib.parse
+from pathlib import Path
+
+import requests
+from bs4 import BeautifulSoup
+
+from . import config
+from .consolidacao import _STOPWORDS_RESUMO, extrair_data_de_texto
+from .deduplicacao import (
+    carregar_historico_noticias,
+    extrair_noticias_email,
+    normalizar_chave_url,
+)
+from .log import escape, log_detalhe, logger
+from .rss_client import coletar_feed_rss, janela_horaria_liberada
+
+_ALIASES_PREFIXO = {
+    "money drops": "moneydrops",
+    "tech drops": "techdrops",
+    "ai drops": "aidrops",
+}
+_FUSO_BRT = datetime.timezone(datetime.timedelta(hours=-3))
+
+_SLUG_URL_PARA_PREFIXO = {
+    "/newsletter/the-news": "the news",
+    "/newsletter/sports": "tns sports",
+    "/newsletter/money": "tns money",
+    "/newsletter/health": "tns health",
+    "/newsletter/business": "tns business",
+    "/newsletter/better-work": "tns better work",
+    "/newsletter/betterwork": "tns better work",
+}
+
+_RE_NIGHT = re.compile(r"(?<![a-z])night(?![a-z])", re.I)
+_LOCK_CONTROLE_FONTES = threading.Lock()
+
+
+def agrupar_emails(emails, mapeamento):
+    """Agrupa por prefixo conhecido (no remetente ou no início do assunto); os demais ficam um por grupo."""
+    grupos = {}
+    for email_item in emails:
+        fonte_explicita = (email_item.get("fonte_chave") or "").lower()
+        if fonte_explicita and fonte_explicita in mapeamento:
+            grupos.setdefault(fonte_explicita, []).append(email_item)
+            continue
+        assunto = email_item["assunto"].lower()
+        remetente = email_item.get("remetente", "").lower()
+        chave = next((p for p in mapeamento if p in remetente or assunto.startswith(p)), None)
+        if chave is None:
+            for alias, destino in _ALIASES_PREFIXO.items():
+                if destino in mapeamento and (alias in remetente or assunto.startswith(alias)):
+                    chave = destino
+                    break
+        grupos.setdefault(chave or assunto, []).append(email_item)
+    return grupos
+
+
+def glob_escape(texto):
+    return re.sub(r"([\[\]\*\?])", r"[\1]", texto)
+
+
+def maior_edicao_existente(pasta, titulo_base):
+    maior = 0
+    for arq in Path(pasta).glob(f"{glob_escape(titulo_base)} #*.md"):
+        m = re.search(r"#(\d+)\.md$", arq.name)
+        if m:
+            maior = max(maior, int(m.group(1)))
+    return maior
+
+
+def nome_fallback(assunto, agora=None):
+    agora = agora or datetime.datetime.now()
+    base = re.sub(r'[\\/*?:"<>|]', "", assunto)[:50].strip() or "newsletter"
+    return base, f"{base}_{agora:%Y%m%d_%H%M%S}.md"
+
+
+def ultima_data_extraida_local(pasta, titulo_base):
+    """Lê os últimos arquivos `.md` de `titulo_base` em `pasta` e devolve a maior `datetime.date` do cabeçalho `# Data`."""
+    arquivos = []
+    for arq in Path(pasta).glob(f"{glob_escape(titulo_base)} #*.md"):
+        m = re.search(r"#(\d+)\.md$", arq.name)
+        if m:
+            arquivos.append((int(m.group(1)), arq))
+    if not arquivos:
+        return None
+    arquivos.sort(key=lambda par: par[0], reverse=True)
+    datas = []
+    for _, arq in arquivos[:3]:
+        try:
+            primeiras = "\n".join(arq.read_text(encoding="utf-8", errors="ignore").splitlines()[:5])
+            dt = extrair_data_de_texto(primeiras)
+            if dt:
+                datas.append(dt)
+        except Exception:
+            continue
+    return max(datas) if datas else None
+
+
+def _data_para_rfc2822(data_date):
+    dt = datetime.datetime(data_date.year, data_date.month, data_date.day, 9, 0, tzinfo=datetime.timezone.utc)
+    return email.utils.format_datetime(dt)
+
+
+def _inferir_data_de_url(url, html="", data_forcada=None):
+    """Extrai data DD-MM-AAAA, AAAA-MM-DD ou por extenso da URL/HTML e devolve em formato RFC 2822."""
+    if isinstance(data_forcada, datetime.date):
+        return _data_para_rfc2822(data_forcada)
+    for fonte in (url, html[:6000]):
+        dt = extrair_data_de_texto(fonte)
+        if dt:
+            return _data_para_rfc2822(dt)
+    return email.utils.format_datetime(datetime.datetime.now(datetime.timezone.utc))
+
+
+def _eh_edicao_night(email_item):
+    """Identifica se um item de 'the news' corresponde à edição noturna (NIGHT)."""
+    if not email_item:
+        return False
+    ass = (email_item.get("assunto") or "").lower()
+    rem = (email_item.get("remetente") or "").lower()
+    url = (email_item.get("url") or "").lower()
+    return (
+        bool(_RE_NIGHT.search(ass))
+        or bool(_RE_NIGHT.search(rem))
+        or "🌖" in ass
+        or "/p/night" in url
+    )
+
+
+def _chave_cronologica_email(e):
+    """Ordena e-mails do grupo em ordem cronológica crescente (noite anterior antes da manhã de hoje)."""
+    try:
+        dt = email.utils.parsedate_to_datetime(e.get("data", ""))
+        dt = dt if dt.tzinfo else dt.replace(tzinfo=datetime.timezone.utc)
+        dt_brt = dt.astimezone(_FUSO_BRT)
+    except Exception:
+        dt = datetime.datetime.max.replace(tzinfo=datetime.timezone.utc)
+        dt_brt = dt
+    eh_night = 1 if _eh_edicao_night(e) else 0
+    return (dt_brt.date(), eh_night, dt)
+
+
+def _inferir_prefixo_de_url(url, html, filtros_grupo, mapeamento):
+    """Identifica o prefixo de `mapeamento` a partir de `--grupo`, do caminho da URL ou do HTML."""
+    for filtro in filtros_grupo or []:
+        f_low = filtro.lower().strip()
+        if f_low in mapeamento:
+            return f_low
+        for k, v in mapeamento.items():
+            if f_low == k.lower() or f_low == v.lower() or f_low in k.lower() or f_low in v.lower():
+                return k
+
+    url_low = url.lower()
+    for slug, prefixo in _SLUG_URL_PARA_PREFIXO.items():
+        if slug in url_low and prefixo in mapeamento:
+            return prefixo
+
+    html_low = html[:8000].lower()
+    if "thenewscc.beehiiv.com" in url_low and "the news" in mapeamento:
+        return "the news"
+    if "the news sports" in html_low and "tns sports" in mapeamento:
+        return "tns sports"
+    if "aidrops" in url_low and "aidrops" in mapeamento:
+        return "aidrops"
+    if ("moneydrops" in url_low or "money-drops" in url_low) and "moneydrops" in mapeamento:
+        return "moneydrops"
+    if ("techdrops" in url_low or "tech-drops" in url_low) and "techdrops" in mapeamento:
+        return "techdrops"
+    if "thejobs.com.br" in url_low and "tns better work" in mapeamento:
+        return "tns better work"
+    if "readthepeak.com" in url_low and "peak" in mapeamento:
+        return "peak"
+    for k in sorted(mapeamento, key=len, reverse=True):
+        if k.lower() in url_low or k.lower() in html_low:
+            return k
+    if "thenews.com.br" in url_low and "the news" in mapeamento:
+        return "the news"
+    return None
+
+
+def _montar_item_de_html(url, html, filtros_grupo=None, mapeamento=None, data_forcada=None):
+    mapeamento = mapeamento or config.MAPEAMENTO_PREFIXOS
+    soup = BeautifulSoup(html, "html.parser")
+    h1 = soup.find("h1")
+    titulo_pagina = (
+        (h1.get_text(" ", strip=True) if h1 else "")
+        or (soup.title.get_text(" ", strip=True) if soup.title else "")
+        or url
+    )
+    prefixo = _inferir_prefixo_de_url(url, html, filtros_grupo, mapeamento)
+    assunto = f"{prefixo}: {titulo_pagina}" if prefixo else titulo_pagina
+    data_rfc = _inferir_data_de_url(url, soup.get_text(" ", strip=True)[:3000], data_forcada=data_forcada)
+    return {
+        "id": None,
+        "assunto": assunto,
+        "remetente": prefixo or url,
+        "data": data_rfc,
+        "conteudo_html": html,
+        "eh_html": True,
+        "url": url,
+        "fonte_chave": prefixo or "",
+    }
+
+
+def _get_sem_cache(get, url, timeout=20):
+    """Executa GET tentando contornar cache de CDN quando usando `requests.get` real."""
+    headers = {
+        "User-Agent": "Mozilla/5.0",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+    }
+    alvo = url
+    if get is requests.get:
+        sep = "&" if "?" in url else "?"
+        alvo = f"{url}{sep}_cb={int(time.time())}"
+    return get(alvo, headers=headers, timeout=timeout)
+
+
+def buscar_email_de_url(url, filtros_grupo=None, mapeamento=None, get=requests.get, data_forcada=None):
+    """Baixa uma edição online via URL e monta um dicionário compatível com `buscar_emails`."""
+    log_detalhe.info(f"[cyan]➜ Baixando edição a partir da URL: {escape(url)}[/cyan]")
+    resposta = _get_sem_cache(get, url, timeout=30)
+    resposta.raise_for_status()
+    return _montar_item_de_html(url, resposta.text, filtros_grupo, mapeamento, data_forcada=data_forcada)
+
+
+def carregar_controle_fontes(caminho=None):
+    """Lê `controle_fontes.json` com a última data e URLs já extraídas por fonte."""
+    arq = Path(caminho) if caminho else config.CONTROLE_FONTES_PATH
+    if not arq.exists():
+        return {}
+    try:
+        dados = json.loads(arq.read_text(encoding="utf-8"))
+        return dados if isinstance(dados, dict) else {}
+    except Exception:
+        return {}
+
+
+def salvar_controle_fontes(dados, caminho=None):
+    arq = Path(caminho) if caminho else config.CONTROLE_FONTES_PATH
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    arq.write_text(json.dumps(dados, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _extrair_data_item(email_item):
+    """Extrai a data calendário (BRT) de um item de e-mail ou página web."""
+    if not email_item:
+        return None
+    bruto = email_item.get("data", "")
+    if bruto:
+        try:
+            dt = email.utils.parsedate_to_datetime(bruto)
+            dt = dt if dt.tzinfo else dt.replace(tzinfo=datetime.timezone.utc)
+            return dt.astimezone(_FUSO_BRT).date()
+        except Exception:
+            pass
+    return extrair_data_de_texto(email_item.get("assunto", ""))
+
+
+def _extrair_data_html_beehiiv(html_post, url_post=""):
+    """Extrai a data de publicação (BRT) de um post Beehiiv priorizando `article:published_time` / `<time>`."""
+    soup_post = BeautifulSoup(html_post, "html.parser")
+    meta_pub = soup_post.find("meta", {"property": "article:published_time"})
+    tag_time = soup_post.find("time")
+    raw_iso = (
+        (meta_pub.get("content") if meta_pub else "")
+        or (tag_time.get("datetime") if tag_time else "")
+        or ""
+    ).strip()
+    if raw_iso:
+        try:
+            dt_iso = datetime.datetime.fromisoformat(raw_iso.replace("Z", "+00:00"))
+            dt_iso = dt_iso if dt_iso.tzinfo else dt_iso.replace(tzinfo=datetime.timezone.utc)
+            return dt_iso.astimezone(_FUSO_BRT).date()
+        except Exception:
+            dt_fallback = extrair_data_de_texto(raw_iso)
+            if dt_fallback:
+                return dt_fallback
+    texto_topo = soup_post.get_text(" ", strip=True)[:1500]
+    return extrair_data_de_texto(texto_topo) or extrair_data_de_texto(url_post)
+
+
+def registrar_fontes_processadas(emails_ok, chave_padrao="", caminho=None):
+    """Atualiza `controle_fontes.json` com a última data e URLs extraídas de cada fonte processada."""
+    if not emails_ok:
+        return
+    with _LOCK_CONTROLE_FONTES:
+        dados = carregar_controle_fontes(caminho)
+        alterou = False
+        for item in emails_ok:
+            chave = (item.get("fonte_chave") or chave_padrao or "").lower().strip()
+            if not chave:
+                continue
+            reg = dados.setdefault(chave, {"ultima_data": "", "urls": []})
+            dt = _extrair_data_item(item)
+            iso = dt.isoformat() if dt else ""
+            if iso and (not reg.get("ultima_data") or iso > reg["ultima_data"]):
+                reg["ultima_data"] = iso
+                alterou = True
+            url = (item.get("url") or "").strip()
+            if url:
+                urls = list(reg.get("urls") or [])
+                if url not in urls:
+                    urls.append(url)
+                    reg["urls"] = urls[-25:]
+                    alterou = True
+                if iso:
+                    urls_datas = dict(reg.get("urls_datas") or {})
+                    urls_datas[url] = iso
+                    # Mantém sincronizado com o corte das últimas 25 URLs
+                    reg["urls_datas"] = {u: urls_datas[u] for u in reg["urls"] if u in urls_datas}
+                    alterou = True
+        if alterou:
+            salvar_controle_fontes(dados, caminho)
+
+
+def sincronizar_controle_fontes_com_local(
+    pasta_resultados,
+    caminho_controle_fontes=None,
+    mapeamento=None,
+):
+    """Auto-sincroniza `controle_fontes.json` quando o usuário apaga o `.md` mais recente localmente.
+
+    Só retrocede `ultima_data` quando existe ao menos um `.md` anterior em `pasta_resultados`
+    com data estritamente menor que `ultima_data` registrada no JSON (preserva ambientes vazios/testes).
+    Retorna lista de ajustes `[(chave, titulo_base, data_antiga, data_nova)]`.
+    """
+    mapeamento = mapeamento or config.MAPEAMENTO_PREFIXOS
+    ajustes = []
+    with _LOCK_CONTROLE_FONTES:
+        dados = carregar_controle_fontes(caminho_controle_fontes)
+        if not dados:
+            return ajustes
+        cache_local = {}
+        alterou = False
+        for chave, reg in dados.items():
+            if not isinstance(reg, dict):
+                continue
+            ultima_str = (reg.get("ultima_data") or "").strip()
+            if not ultima_str:
+                continue
+            try:
+                ultima_ctrl = datetime.date.fromisoformat(ultima_str)
+            except ValueError:
+                continue
+            titulo_base = mapeamento.get(chave, chave)
+            if titulo_base not in cache_local:
+                cache_local[titulo_base] = ultima_data_extraida_local(pasta_resultados, titulo_base)
+            ultima_local = cache_local[titulo_base]
+            if ultima_local is None or ultima_ctrl <= ultima_local:
+                continue
+
+            # Arquivo local mais recente foi removido -> retrocede o controle para a data local real
+            reg["ultima_data"] = ultima_local.isoformat()
+            urls = list(reg.get("urls") or [])
+            urls_datas = dict(reg.get("urls_datas") or {})
+            if urls:
+                removidas_alguma = False
+                mantidas = []
+                for u in urls:
+                    dt_u = None
+                    if u in urls_datas:
+                        try:
+                            dt_u = datetime.date.fromisoformat(urls_datas[u])
+                        except ValueError:
+                            dt_u = None
+                    if dt_u is None:
+                        dt_u = extrair_data_de_texto(u)
+                    if dt_u is not None and dt_u > ultima_local:
+                        removidas_alguma = True
+                        urls_datas.pop(u, None)
+                        continue
+                    mantidas.append(u)
+                # Legado (URLs Beehiiv sem data no slug nem em urls_datas): remove a última URL adicionada
+                if not removidas_alguma and mantidas:
+                    u_pop = mantidas.pop()
+                    urls_datas.pop(u_pop, None)
+                reg["urls"] = mantidas
+                if "urls_datas" in reg:
+                    reg["urls_datas"] = {u: urls_datas[u] for u in mantidas if u in urls_datas}
+
+            ajustes.append((chave, titulo_base, ultima_ctrl, ultima_local))
+            alterou = True
+            logger.info(
+                f"[cyan]🔄 [Sync] '{escape(titulo_base)}' ({escape(chave)}): controle ajustado "
+                f"{ultima_ctrl:%d/%m} → {ultima_local:%d/%m} (arquivo local removido)[/cyan]"
+            )
+
+        if alterou:
+            salvar_controle_fontes(dados, caminho_controle_fontes)
+    return ajustes
+
+
+def desfazer_controle_fonte(
+    filtro,
+    pasta_resultados=None,
+    caminho_controle_fontes=None,
+    mapeamento=None,
+):
+    """Reverte o último registro de `controle_fontes.json` para as fontes que casam com `filtro`.
+
+    Retorna lista de dicionários descrevendo cada fonte revertida.
+    """
+    pasta_resultados = pasta_resultados or config.RESULTADOS_DIR
+    mapeamento = mapeamento or config.MAPEAMENTO_PREFIXOS
+    f_low = (filtro or "").strip().lower()
+    if not f_low:
+        return []
+
+    chaves_alvo = []
+    for chave, titulo in mapeamento.items():
+        termos = [chave.lower(), titulo.lower()]
+        for alias, dest in _ALIASES_PREFIXO.items():
+            if dest == chave.lower():
+                termos.append(alias)
+        if any(f_low in t for t in termos):
+            chaves_alvo.append(chave.lower())
+
+    revertidas = []
+    with _LOCK_CONTROLE_FONTES:
+        dados = carregar_controle_fontes(caminho_controle_fontes)
+        for chave in chaves_alvo:
+            reg = dados.get(chave)
+            if not isinstance(reg, dict):
+                continue
+            titulo_base = mapeamento.get(chave, chave)
+            ultima_str = (reg.get("ultima_data") or "").strip()
+            ultima_ctrl = None
+            if ultima_str:
+                try:
+                    ultima_ctrl = datetime.date.fromisoformat(ultima_str)
+                except ValueError:
+                    ultima_ctrl = None
+
+            ultima_local = ultima_data_extraida_local(pasta_resultados, titulo_base)
+            if ultima_local and ultima_ctrl and ultima_local < ultima_ctrl:
+                nova_data = ultima_local.isoformat()
+            elif ultima_ctrl:
+                nova_data = (ultima_ctrl - datetime.timedelta(days=1)).isoformat()
+            else:
+                nova_data = ""
+
+            urls = list(reg.get("urls") or [])
+            urls_datas = dict(reg.get("urls_datas") or {})
+            urls_removidas = []
+            if urls:
+                if ultima_str and any(urls_datas.get(u) == ultima_str for u in urls):
+                    mantidas = []
+                    for u in urls:
+                        if urls_datas.get(u) == ultima_str:
+                            urls_removidas.append(u)
+                            urls_datas.pop(u, None)
+                        else:
+                            mantidas.append(u)
+                    urls = mantidas
+                else:
+                    u_pop = urls.pop()
+                    urls_removidas.append(u_pop)
+                    urls_datas.pop(u_pop, None)
+
+            reg["ultima_data"] = nova_data
+            reg["urls"] = urls
+            if "urls_datas" in reg:
+                reg["urls_datas"] = {u: urls_datas[u] for u in urls if u in urls_datas}
+
+            revertidas.append({
+                "chave": chave,
+                "titulo": titulo_base,
+                "data_anterior": ultima_str or "—",
+                "data_nova": nova_data or "—",
+                "urls_removidas": urls_removidas,
+            })
+
+        if revertidas:
+            salvar_controle_fontes(dados, caminho_controle_fontes)
+    return revertidas
+
+
+def montar_contexto_edicao_anterior(pasta, titulo_base, data_referencia, janela_dias=2):
+    """Resume os títulos e inícios das matérias da última edição recente de `titulo_base` (evita repetição na sexta)."""
+    if not pasta or not titulo_base or not data_referencia:
+        return ""
+    arquivos = []
+    for arq in Path(pasta).glob(f"{glob_escape(titulo_base)} #*.md"):
+        m = re.search(r"#(\d+)\.md$", arq.name)
+        if m:
+            arquivos.append((int(m.group(1)), arq))
+    arquivos.sort(key=lambda par: par[0], reverse=True)
+
+    ignorar_titulos = (
+        "enquete do dia", "daily poll", "voz dos ouvintes",
+        "listener feedback", "hoje eu aprendi", "pensei no chuveiro",
+    )
+    blocos_edicoes = []
+    for _, arq in arquivos[:5]:
+        try:
+            conteudo = arq.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        primeiras = "\n".join(conteudo.splitlines()[:5])
+        dt_arq = extrair_data_de_texto(primeiras)
+        if not dt_arq:
+            continue
+        delta = (data_referencia - dt_arq).days
+        if delta <= 0 or delta > janela_dias:
+            continue
+        itens = []
+        secoes = re.split(r"(?m)^##\s+", conteudo)[1:]
+        for sec in secoes:
+            linhas = [l.strip() for l in sec.splitlines() if l.strip()]
+            if not linhas:
+                continue
+            titulo_sec = linhas[0].strip()
+            if any(titulo_sec.lower().startswith(ig) for ig in ignorar_titulos):
+                continue
+            corpo_sec = " ".join(l for l in linhas[1:] if not l.startswith("#"))[:220]
+            itens.append(f"- {titulo_sec}: {corpo_sec}" if corpo_sec else f"- {titulo_sec}")
+        if itens:
+            blocos_edicoes.append(
+                f"Edição anterior: {arq.stem} ({dt_arq:%d/%m/%Y})\n" + "\n".join(itens[:12])
+            )
+            break
+    return "\n\n".join(blocos_edicoes)
+
+
+def _verificar_fonte_thenews(chave, titulo_base, arquivo_url, ultima_data, get=requests.get, datas_necessarias=None):
+    """Verifica na página de arquivo do the news (`thenews.com.br/newsletter/<marca>`) se há edição mais recente."""
+    datas_necessarias = set(datas_necessarias or ())
+    slug_marca = arquivo_url.rstrip("/").split("/")[-1]
+    prefixo_href = f"/newsletter/{slug_marca}/"
+    resp = _get_sem_cache(get, arquivo_url, timeout=20)
+    resp.raise_for_status()
+    soup = BeautifulSoup(resp.text, "html.parser")
+
+    candidatos = []
+    vistos = set()
+    for a in soup.find_all("a", href=True):
+        href = a["href"].strip()
+        if not href.startswith(prefixo_href) or "?" in href or href in vistos:
+            continue
+        vistos.add(href)
+        texto_card = a.get_text(" ", strip=True)
+        dt = extrair_data_de_texto(texto_card) or extrair_data_de_texto(href)
+        if not dt:
+            continue
+        eh_necessaria = dt in datas_necessarias
+        if not eh_necessaria:
+            if ultima_data and dt <= ultima_data:
+                continue
+            if not ultima_data and (datetime.date.today() - dt).days > 2:
+                continue
+        url_edicao = urllib.parse.urljoin(arquivo_url, href)
+        candidatos.append((dt, url_edicao, None))
+        if len(candidatos) >= 3:
+            break
+
+    hoje = datetime.date.today()
+    datas_encontradas = {dt for dt, _, _ in candidatos}
+    probes = sorted(set((hoje - datetime.timedelta(days=1), hoje)) | datas_necessarias)
+    for dt_probe in probes:
+        if dt_probe in datas_encontradas:
+            continue
+        if dt_probe not in datas_necessarias and ultima_data and dt_probe <= ultima_data:
+            continue
+        url_direta = f"{arquivo_url.rstrip('/')}/{dt_probe:%d-%m-%Y}"
+        try:
+            resp_d = _get_sem_cache(get, url_direta, timeout=15)
+            if getattr(resp_d, "status_code", None) != 200:
+                continue
+            soup_d = BeautifulSoup(resp_d.text, "html.parser")
+            if not soup_d.find("h1"):
+                continue
+            dt_pag = extrair_data_de_texto(soup_d.get_text(" ", strip=True)[:3000])
+            if dt_pag == dt_probe:
+                candidatos.append((dt_probe, url_direta, resp_d.text))
+        except Exception:
+            continue
+
+    candidatos.sort(key=lambda trio: trio[0])
+    itens = []
+    for dt, url_edicao, html_direto in candidatos:
+        logger.info(
+            f"[bold cyan]🌐 [Web] Edição de {dt:%d/%m/%Y} encontrada no site para '{escape(titulo_base)}' "
+            f"(última local: {ultima_data.strftime('%d/%m/%Y') if ultima_data else 'nenhuma'}). Baixando...[/bold cyan]"
+        )
+        if html_direto is not None:
+            itens.append(_montar_item_de_html(url_edicao, html_direto, filtros_grupo=[chave], data_forcada=dt))
+        else:
+            itens.append(buscar_email_de_url(url_edicao, filtros_grupo=[chave], get=get, data_forcada=dt))
+    return itens
+
+
+def _texto_edicoes_da_data(pasta, titulo_base, data_alvo):
+    """Lê o texto em minúsculas dos últimos `.md` de `titulo_base` referentes a `data_alvo`."""
+    if not pasta:
+        return ""
+    arquivos = []
+    for arq in Path(pasta).glob(f"{glob_escape(titulo_base)} #*.md"):
+        m = re.search(r"#(\d+)\.md$", arq.name)
+        if m:
+            arquivos.append((int(m.group(1)), arq))
+    arquivos.sort(key=lambda par: par[0], reverse=True)
+    textos = []
+    for _, arq in arquivos[:4]:
+        try:
+            conteudo = arq.read_text(encoding="utf-8", errors="ignore")
+            primeiras = "\n".join(conteudo.splitlines()[:5])
+            if extrair_data_de_texto(primeiras) == data_alvo:
+                textos.append(conteudo.lower())
+        except Exception:
+            continue
+    if textos:
+        return "\n".join(textos)
+    if arquivos:
+        try:
+            return arquivos[0][1].read_text(encoding="utf-8", errors="ignore").lower()
+        except Exception:
+            return ""
+    return ""
+
+
+def _palavras_relevantes(texto):
+    """Extrai palavras únicas >= 5 letras (fora das stopwords) em minúsculas."""
+    brutos = re.findall(r"[a-záéíóúâêôãõçA-ZÁÉÍÓÚÂÊÔÃÕÇ]{5,}", texto or "")
+    unicos = []
+    for termo in brutos:
+        low = termo.lower()
+        if low not in _STOPWORDS_RESUMO and low not in unicos:
+            unicos.append(low)
+    return unicos
+
+
+def _post_ja_extraido_localmente(html_post, texto_local):
+    """Confere por parágrafos editoriais do corpo (ou chamada 'Para hoje…' em HTMLs curtos) se o post já está no `.md`."""
+    if not texto_local:
+        return False
+    texto_low = texto_local.lower()
+    soup = BeautifulSoup(html_post, "html.parser")
+
+    paragrafos_corpo = []
+    for p in soup.find_all("p"):
+        txt = p.get_text(" ", strip=True)
+        if len(txt) < 70:
+            continue
+        if re.search(r"^(?:Para hoje|the news\b|Tempo de leitura|Veja mais|👉|🔋)", txt, re.I):
+            continue
+        paragrafos_corpo.append(txt)
+
+    if len(paragrafos_corpo) >= 3:
+        blocos_locais = [b for b in re.split(r"\n{2,}", texto_low) if len(b.strip()) >= 40]
+        avaliados = 0
+        encontrados = 0
+        for p_txt in paragrafos_corpo[:10]:
+            palavras = _palavras_relevantes(p_txt)
+            if len(palavras) < 4:
+                continue
+            avaliados += 1
+            if any(sum(1 for w in palavras if w in bloco) / len(palavras) >= 0.65 for bloco in blocos_locais):
+                encontrados += 1
+        if avaliados:
+            return encontrados >= 2 and (encontrados / avaliados) >= 0.35
+
+    para_hoje = next(
+        (p.get_text(" ", strip=True) for p in soup.find_all(["p", "div"]) if "Para hoje" in p.get_text() and len(p.get_text()) < 500),
+        "",
+    )
+    if para_hoje:
+        miolo = re.sub(r"^.*?Para hoje[….:\s]+", "", para_hoje)
+        miolo = re.sub(r"(?:Segunda|Terça|Quarta|Quinta|Sexta|Sábado|Domingo)[^;.]*$", "", miolo, flags=re.I)
+        unicos = _palavras_relevantes(miolo)
+    else:
+        cabecalhos = [h.get_text(" ", strip=True) for h in soup.find_all(["h1", "h3", "h5"]) if len(h.get_text(strip=True)) > 15]
+        unicos = _palavras_relevantes(" ".join(cabecalhos[:5]))
+
+    if not unicos:
+        return False
+    hits = sum(1 for termo in unicos if termo in texto_low)
+    return (hits / len(unicos)) >= 0.6
+
+
+def _agrupar_cards_beehiiv(soup, arquivo_url):
+    """Agrupa links `/p/` por URL canônica juntando os textos de âncoras duplicadas (imagem + título)."""
+    cards = {}
+    for a in soup.find_all("a", href=True):
+        href = a["href"].strip()
+        if "/p/" not in href or "?" in href:
+            continue
+        url_post = urllib.parse.urljoin(arquivo_url, href)
+        texto = a.get_text(" ", strip=True)
+        prev = cards.get(url_post, "")
+        if texto and texto not in prev:
+            cards[url_post] = f"{prev} {texto}".strip() if prev else texto
+        elif url_post not in cards:
+            cards[url_post] = ""
+    return list(cards.items())
+
+
+def _verificar_fonte_beehiiv(
+    chave,
+    titulo_base,
+    arquivo_url,
+    ultima_data,
+    get=requests.get,
+    pasta_resultados=None,
+    emails_atuais_grupo=None,
+    urls_processadas=None,
+    datas_necessarias=None,
+    permitir_mesma_data_nao_extraida=False,
+):
+    """Verifica arquivo Beehiiv (`thenewscc.beehiiv.com/archive`, `aidrops/moneydrops/techdrops.com.br/archive`, `thejobs.com.br/archive`)."""
+    urls_processadas = set(urls_processadas or ())
+    datas_necessarias = set(datas_necessarias or ())
+    min_necessaria = min(datas_necessarias) if datas_necessarias else None
+    resp = _get_sem_cache(get, arquivo_url, timeout=20)
+    resp.raise_for_status()
+    soup = BeautifulSoup(resp.text, "html.parser")
+    cards = _agrupar_cards_beehiiv(soup, arquivo_url)
+    if not cards:
+        return []
+
+    tem_night_gmail = any(_eh_edicao_night(e) for e in (emails_atuais_grupo or []))
+    tem_manha_gmail = any(not _eh_edicao_night(e) for e in (emails_atuais_grupo or []))
+
+    itens = []
+    for idx, (url_post, texto_card) in enumerate(cards[:4]):
+        if url_post in urls_processadas:
+            continue
+        eh_night = "/p/night" in url_post.lower() or "night #" in texto_card.lower()
+        if emails_atuais_grupo and ((eh_night and tem_night_gmail) or (not eh_night and tem_manha_gmail)):
+            continue
+
+        dt_card = extrair_data_de_texto(texto_card) or extrair_data_de_texto(url_post)
+        if dt_card is not None:
+            eh_necessaria = dt_card in datas_necessarias
+            if not eh_necessaria:
+                if ultima_data:
+                    if dt_card < ultima_data:
+                        continue
+                    if dt_card == ultima_data:
+                        if not (eh_night or permitir_mesma_data_nao_extraida):
+                            continue
+                        resp_post = get(url_post, headers={"User-Agent": "Mozilla/5.0"}, timeout=25)
+                        resp_post.raise_for_status()
+                        texto_local = _texto_edicoes_da_data(pasta_resultados, titulo_base, dt_card) if pasta_resultados else ""
+                        if _post_ja_extraido_localmente(resp_post.text, texto_local):
+                            continue
+                        rotulo_ed = "Edição noturna" if eh_night else f"Edição de '{chave}'"
+                        logger.info(
+                            f"[bold cyan]🌐 [Web] {rotulo_ed} de {dt_card:%d/%m/%Y} encontrada no site para '{escape(titulo_base)}' "
+                            f"(ausente no último arquivo local). Baixando...[/bold cyan]"
+                        )
+                        itens.append(_montar_item_de_html(url_post, resp_post.text, filtros_grupo=[chave], data_forcada=dt_card))
+                        continue
+                elif (datetime.date.today() - dt_card).days > 2:
+                    continue
+
+            logger.info(
+                f"[bold cyan]🌐 [Web] Edição de {dt_card:%d/%m/%Y} encontrada no site para '{escape(titulo_base)}' "
+                f"(fonte: {escape(chave)} · última local: {ultima_data.strftime('%d/%m/%Y') if ultima_data else 'nenhuma'}). Baixando...[/bold cyan]"
+            )
+            itens.append(buscar_email_de_url(url_post, filtros_grupo=[chave], get=get, data_forcada=dt_card))
+            continue
+
+        if idx < 3:
+            resp_post = get(url_post, headers={"User-Agent": "Mozilla/5.0"}, timeout=25)
+            resp_post.raise_for_status()
+            dt_post = _extrair_data_html_beehiiv(resp_post.text, url_post)
+            if not dt_post:
+                continue
+            eh_necessaria = dt_post in datas_necessarias
+            if eh_necessaria:
+                texto_local = _texto_edicoes_da_data(pasta_resultados, titulo_base, dt_post) if pasta_resultados else ""
+                if _post_ja_extraido_localmente(resp_post.text, texto_local):
+                    continue
+            elif ultima_data:
+                if dt_post < ultima_data:
+                    if not min_necessaria or dt_post < min_necessaria:
+                        break
+                    continue
+                if dt_post == ultima_data:
+                    if not permitir_mesma_data_nao_extraida:
+                        continue
+                    texto_local = _texto_edicoes_da_data(pasta_resultados, titulo_base, dt_post) if pasta_resultados else ""
+                    if _post_ja_extraido_localmente(resp_post.text, texto_local):
+                        continue
+            elif (datetime.date.today() - dt_post).days > 2:
+                break
+            logger.info(
+                f"[bold cyan]🌐 [Web] Edição de {dt_post:%d/%m/%Y} encontrada no site para '{escape(titulo_base)}' "
+                f"(fonte: {escape(chave)} · última local: {ultima_data.strftime('%d/%m/%Y') if ultima_data else 'nenhuma'}). Baixando...[/bold cyan]"
+            )
+            itens.append(_montar_item_de_html(url_post, resp_post.text, filtros_grupo=[chave], data_forcada=dt_post))
+    return itens
+
+
+def _verificar_fonte_thepeak(chave, titulo_base, arquivo_url, ultima_data, get=requests.get):
+    """Verifica `readthepeak.com/newsletters/morning-brief` e reúne os artigos públicos da edição se faltar."""
+    resp = _get_sem_cache(get, arquivo_url, timeout=20)
+    resp.raise_for_status()
+    soup = BeautifulSoup(resp.text, "html.parser")
+
+    link = next(
+        (a for a in soup.find_all("a", href=True) if "/newsletters/morning-brief/" in a["href"] and a.get_text(strip=True)),
+        None,
+    )
+    if not link:
+        return []
+    url_edicao = urllib.parse.urljoin(arquivo_url, link["href"].strip())
+    resp_ed = get(url_edicao, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+    resp_ed.raise_for_status()
+    soup_ed = BeautifulSoup(resp_ed.text, "html.parser")
+    tag_time = soup_ed.find("time")
+    texto_data = (tag_time.get("datetime") or tag_time.get_text(" ", strip=True)) if tag_time else soup_ed.get_text(" ", strip=True)[:1500]
+    dt_ed = extrair_data_de_texto(texto_data)
+    if not dt_ed:
+        return []
+    if ultima_data and dt_ed <= ultima_data:
+        return []
+    if not ultima_data and (datetime.date.today() - dt_ed).days > 2:
+        return []
+
+    logger.info(
+        f"[bold cyan]🌐 [Web] Edição de {dt_ed:%d/%m/%Y} encontrada no site para '{escape(titulo_base)}' "
+        f"(última local: {ultima_data.strftime('%d/%m/%Y') if ultima_data else 'nenhuma'}). Baixando...[/bold cyan]"
+    )
+    url_sitemap = f"https://readthepeak.com/sitemaps/articles-{dt_ed:%Y-%m}.xml"
+    artigos_html = []
+    try:
+        resp_sm = get(url_sitemap, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+        if resp_sm.status_code == 200:
+            ontem_iso = (dt_ed - datetime.timedelta(days=1)).isoformat()
+            hoje_iso = dt_ed.isoformat()
+            for bloco in re.findall(r"<url>.*?</url>", resp_sm.text, flags=re.S):
+                m_loc = re.search(r"<loc>(https://readthepeak\.com/articles/[^<]+)</loc>", bloco)
+                m_mod = re.search(r"<lastmod>([^<]+)</lastmod>", bloco)
+                if not (m_loc and m_mod):
+                    continue
+                mod = m_mod.group(1)
+                if mod.startswith(hoje_iso) or (mod.startswith(ontem_iso) and mod[11:13] >= "14"):
+                    r_art = get(m_loc.group(1), headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+                    if r_art.status_code == 200:
+                        s_art = BeautifulSoup(r_art.text, "html.parser")
+                        art_tag = s_art.find("article") or s_art.find("main")
+                        if art_tag:
+                            artigos_html.append(str(art_tag))
+    except Exception as e:
+        logger.warning(f"[yellow]⚠ Falha ao consultar sitemap do The Peak: {escape(str(e))}[/yellow]")
+
+    if artigos_html:
+        h1_txt = soup_ed.h1.get_text(" ", strip=True) if soup_ed.h1 else "Morning Brief"
+        html_combinado = f"<html><body><h1>{h1_txt}</h1>\n" + "\n<hr/>\n".join(artigos_html) + "</body></html>"
+        return [_montar_item_de_html(url_edicao, html_combinado, filtros_grupo=[chave], data_forcada=dt_ed)]
+    return [_montar_item_de_html(url_edicao, resp_ed.text, filtros_grupo=[chave], data_forcada=dt_ed)]
+
+
+def _datas_par_necessarias(chave, itens_coletados, mapeamento, pares_fontes):
+    """Calcula datas esperadas de `chave` necessárias para parear com itens já coletados da fonte parceira."""
+    necessarias = set()
+    if not pares_fontes or not itens_coletados:
+        return necessarias
+    grupos_tmp = agrupar_emails(itens_coletados, mapeamento)
+    chave_low = chave.lower()
+    for par in pares_fontes:
+        for regra in par.get("regras_pareamento", []):
+            if (regra.get("aguarda") or "").lower() != chave_low:
+                continue
+            origem = (regra.get("fonte") or "").lower()
+            dias = set(regra.get("dias") or ())
+            delta = int(regra.get("delta_dias", 0))
+            for item in grupos_tmp.get(origem, []):
+                dt = _extrair_data_item(item)
+                if dt and dt.weekday() in dias:
+                    necessarias.add(dt + datetime.timedelta(days=delta))
+    return necessarias
+
+
+def buscar_edicoes_faltantes_na_web(
+    emails_atuais,
+    pasta_resultados=None,
+    filtros_grupo=None,
+    fontes_web=None,
+    mapeamento=None,
+    get=requests.get,
+    caminho_controle_fontes=None,
+    pares_fontes=None,
+    caminho_controle_noticias=None,
+    forcar_pares=False,
+    agora=None,
+    so_rss=False,
+    standby_rss=None,
+    max_workers_web=6,
+):
+    """Dupla verificação paralela: para cada fonte externa sem e-mail não lido hoje (e feeds RSS nativos),
+    checa nos sites/feeds oficiais se há edições ou notícias mais recentes que o controle local.
+    """
+    pasta_resultados = pasta_resultados or config.RESULTADOS_DIR
+    fontes_web = fontes_web if fontes_web is not None else config.FONTES_WEB
+    mapeamento = mapeamento or config.MAPEAMENTO_PREFIXOS
+    pares_fontes = pares_fontes if pares_fontes is not None else config.PARES_FONTES
+    if not fontes_web:
+        return []
+
+    if caminho_controle_fontes is None:
+        if Path(pasta_resultados).resolve() == Path(config.RESULTADOS_DIR).resolve():
+            caminho_controle_fontes = config.CONTROLE_FONTES_PATH
+        else:
+            caminho_controle_fontes = Path(pasta_resultados) / "controle_fontes.json"
+    if caminho_controle_noticias is None:
+        if Path(pasta_resultados).resolve() == Path(config.RESULTADOS_DIR).resolve():
+            caminho_controle_noticias = config.CONTROLE_NOTICIAS_PATH
+        else:
+            caminho_controle_noticias = Path(pasta_resultados) / "controle_noticias.json"
+
+    sincronizar_controle_fontes_com_local(
+        pasta_resultados,
+        caminho_controle_fontes=caminho_controle_fontes,
+        mapeamento=mapeamento,
+    )
+    controle_fontes = carregar_controle_fontes(caminho_controle_fontes)
+
+    agora_brt = agora or datetime.datetime.now(_FUSO_BRT)
+    if agora_brt.tzinfo is not None:
+        agora_brt = agora_brt.astimezone(_FUSO_BRT)
+    else:
+        agora_brt = agora_brt.replace(tzinfo=_FUSO_BRT)
+
+    fontes_pareadas = {
+        f.lower() for par in (pares_fontes or []) for f in (par.get("fontes") or [])
+    }
+    parceiros_por_fonte = {}
+    for par in (pares_fontes or []):
+        fs = [f.lower() for f in (par.get("fontes") or [])]
+        for f in fs:
+            parceiros_por_fonte[f] = fs
+
+    grupos_map = agrupar_emails(emails_atuais, mapeamento)
+    grupos_presentes = set(grupos_map.keys())
+    titulos_presentes = {mapeamento.get(c, c) for c in grupos_presentes}
+    alvo_desc = "feeds RSS oficiais" if so_rss else "sites e feeds oficiais"
+    logger.info(f"[cyan]🔎 [Web] Verificando nos {alvo_desc} se há edições ou notícias novas...[/cyan]")
+
+    rss_aguardando_hora = []
+    rss_ja_extraidos_hoje = []
+    tarefas = []
+
+    for ordem_idx, (chave, cfg_web) in enumerate(fontes_web.items()):
+        titulo_base = mapeamento.get(chave, chave)
+        chave_low = chave.lower()
+        tipo = (cfg_web.get("tipo") or "").lower()
+        if so_rss and tipo != "rss":
+            continue
+
+        forcado_filtro = False
+        if filtros_grupo:
+            termos_match = [chave_low, titulo_base.lower()] + parceiros_por_fonte.get(chave_low, [])
+            for alias, dest in _ALIASES_PREFIXO.items():
+                if dest in termos_match:
+                    termos_match.append(alias)
+            if not any(f.lower() in termo for f in filtros_grupo for termo in termos_match):
+                continue
+            forcado_filtro = True
+
+        emails_grupo = grupos_map.get(chave, [])
+        eh_pareada = chave_low in fontes_pareadas
+        esperado_dia = 2 if chave == "the news" else 1
+        if tipo != "rss":
+            if len(emails_grupo) >= esperado_dia:
+                continue
+            if not eh_pareada and esperado_dia == 1 and titulo_base in titulos_presentes:
+                continue
+
+        reg_fonte = controle_fontes.get(chave_low) or {}
+        ultima_data_str = reg_fonte.get("ultima_data") or ""
+        ultima_data = None
+        if ultima_data_str:
+            try:
+                ultima_data = datetime.date.fromisoformat(ultima_data_str)
+            except ValueError:
+                ultima_data = None
+        if ultima_data is None:
+            ultima_data = ultima_data_extraida_local(pasta_resultados, titulo_base)
+
+        if tipo == "rss":
+            forcar_rss = so_rss or forcar_pares or forcado_filtro
+            hora_min = cfg_web.get("hora_minima") or ""
+            if not forcar_rss and hora_min and not janela_horaria_liberada(hora_min, agora_brt):
+                rss_aguardando_hora.append((chave, titulo_base, hora_min))
+                continue
+            max_por_dia = int(cfg_web.get("max_por_dia", 0) or 0)
+            if not forcar_rss and max_por_dia >= 1 and ultima_data == agora_brt.date():
+                rss_ja_extraidos_hoje.append((chave, titulo_base))
+                continue
+
+            tarefas.append({
+                "ordem": ordem_idx,
+                "chave": chave,
+                "chave_low": chave_low,
+                "titulo_base": titulo_base,
+                "cfg_web": cfg_web,
+                "tipo": "rss",
+                "emails_grupo": emails_grupo,
+                "ultima_data": ultima_data,
+                "eh_pareada": eh_pareada,
+                "esperado_dia": esperado_dia,
+            })
+            continue
+
+        arquivo_url = cfg_web.get("arquivo_url") or ""
+        if not arquivo_url:
+            continue
+
+        tarefas.append({
+            "ordem": ordem_idx,
+            "chave": chave,
+            "chave_low": chave_low,
+            "titulo_base": titulo_base,
+            "cfg_web": cfg_web,
+            "tipo": tipo,
+            "arquivo_url": arquivo_url,
+            "emails_grupo": emails_grupo,
+            "ultima_data": ultima_data,
+            "eh_pareada": eh_pareada,
+            "esperado_dia": esperado_dia,
+            "urls_processadas": set(reg_fonte.get("urls") or ()),
+            "datas_necessarias": _datas_par_necessarias(chave_low, list(emails_atuais), mapeamento, pares_fontes),
+            "permitir_mesma_data": eh_pareada and not reg_fonte,
+        })
+
+    def _executar_tarefa(t, datas_extra=None):
+        tipo = t["tipo"]
+        chave = t["chave"]
+        chave_low = t["chave_low"]
+        titulo_base = t["titulo_base"]
+        ultima_data = t["ultima_data"]
+        if tipo == "rss":
+            chaves_vistas, _, _ = carregar_historico_noticias(
+                chave_low,
+                titulo_base,
+                gmail_service=None,
+                caminho_controle=caminho_controle_noticias,
+                pasta_resultados=pasta_resultados,
+                ultima_data=ultima_data,
+            )
+            for e_ant in t["emails_grupo"]:
+                for it in extrair_noticias_email(e_ant):
+                    chaves_vistas.add(it["chave"])
+                    cu = normalizar_chave_url(it.get("url", ""))
+                    if cu:
+                        chaves_vistas.add(cu)
+            try:
+                novos = coletar_feed_rss(
+                    chave,
+                    titulo_base,
+                    t["cfg_web"],
+                    chaves_vistas=chaves_vistas,
+                    ultima_data=ultima_data,
+                    get=get,
+                    agora=agora_brt,
+                )
+                for n in novos:
+                    n.setdefault("origem", "rss")
+                return novos
+            except Exception as e:
+                logger.warning(f"[yellow]  ⚠ [RSS] Não foi possível verificar '{escape(titulo_base)}': {escape(str(e))}[/yellow]")
+                return []
+
+        datas_nec = set(t["datas_necessarias"]) | set(datas_extra or ())
+        arquivo_url = t["arquivo_url"]
+        try:
+            if tipo == "thenews":
+                return _verificar_fonte_thenews(
+                    chave, titulo_base, arquivo_url, ultima_data, get=get, datas_necessarias=datas_nec
+                )
+            if tipo == "beehiiv":
+                return _verificar_fonte_beehiiv(
+                    chave,
+                    titulo_base,
+                    arquivo_url,
+                    ultima_data,
+                    get=get,
+                    pasta_resultados=pasta_resultados,
+                    emails_atuais_grupo=t["emails_grupo"],
+                    urls_processadas=t["urls_processadas"],
+                    datas_necessarias=datas_nec,
+                    permitir_mesma_data_nao_extraida=t["permitir_mesma_data"],
+                )
+            if tipo == "thepeak":
+                return _verificar_fonte_thepeak(chave, titulo_base, arquivo_url, ultima_data, get=get)
+        except Exception as e:
+            logger.warning(
+                f"[yellow]  ⚠ [Web] Não foi possível verificar '{escape(titulo_base)}' ({escape(arquivo_url)}): {escape(str(e))}[/yellow]"
+            )
+        return []
+
+    resultados_por_ordem = {}
+    if len(tarefas) <= 1 or max_workers_web <= 1:
+        for t in tarefas:
+            resultados_por_ordem[t["ordem"]] = _executar_tarefa(t)
+    else:
+        workers = min(max_workers_web, len(tarefas))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="web") as ex:
+            futuros = {ex.submit(_executar_tarefa, t): t for t in tarefas}
+            for fut in concurrent.futures.as_completed(futuros):
+                t = futuros[fut]
+                try:
+                    resultados_por_ordem[t["ordem"]] = fut.result()
+                except Exception as e:
+                    logger.warning(f"[yellow]  ⚠ [Web] Falha inesperada em '{escape(t['titulo_base'])}': {escape(str(e))}[/yellow]")
+                    resultados_por_ordem[t["ordem"]] = []
+
+    # 2ª onda (pares): se uma fonte pareada trouxe item novo na 1ª onda, verifica se desbloqueou data necessária no parceiro
+    coletados_onda1 = [item for idx in sorted(resultados_por_ordem) for item in resultados_por_ordem[idx]]
+    if coletados_onda1 and pares_fontes:
+        for t in tarefas:
+            if t["tipo"] == "rss" or not t["eh_pareada"]:
+                continue
+            novas_datas = _datas_par_necessarias(
+                t["chave_low"], list(emails_atuais) + coletados_onda1, mapeamento, pares_fontes
+            ) - set(t["datas_necessarias"])
+            if not novas_datas:
+                continue
+            ja_baixados = resultados_por_ordem.get(t["ordem"], [])
+            urls_ja = {x.get("url") for x in ja_baixados if x.get("url")}
+            extras = [x for x in _executar_tarefa(t, datas_extra=novas_datas) if not x.get("url") or x.get("url") not in urls_ja]
+            if extras:
+                resultados_por_ordem[t["ordem"]] = ja_baixados + extras
+
+    recuperados = []
+    titulos_recuperados_nao_pareados = set(titulos_presentes)
+    for t in tarefas:
+        novos = resultados_por_ordem.get(t["ordem"], [])
+        if not novos:
+            continue
+        if (
+            t["tipo"] != "rss"
+            and not t["eh_pareada"]
+            and t["esperado_dia"] == 1
+            and t["titulo_base"] in titulos_recuperados_nao_pareados
+        ):
+            continue
+        recuperados.extend(novos)
+        if t["tipo"] != "rss" and not t["eh_pareada"] and len(t["emails_grupo"]) + len(novos) >= t["esperado_dia"]:
+            titulos_recuperados_nao_pareados.add(t["titulo_base"])
+
+    for chave, titulo_base, hora_min in rss_aguardando_hora:
+        if standby_rss is not None:
+            standby_rss.append({
+                "chave": chave,
+                "titulo": titulo_base,
+                "motivo": "hora",
+                "hora_minima": hora_min,
+                "data": agora_brt.date(),
+            })
+    for chave, titulo_base in rss_ja_extraidos_hoje:
+        if standby_rss is not None:
+            standby_rss.append({
+                "chave": chave,
+                "titulo": titulo_base,
+                "motivo": "diario",
+                "hora_minima": "",
+                "data": agora_brt.date(),
+            })
+
+    destino_rss_log = log_detalhe if standby_rss is not None else logger
+    if rss_aguardando_hora:
+        nomes_h = ", ".join(t for _, t, _ in rss_aguardando_hora)
+        hora_ref = rss_aguardando_hora[0][2]
+        destino_rss_log.info(
+            f"[yellow]  ⏸ [RSS] Aguardando janela das {escape(hora_ref)}: {escape(nomes_h)} "
+            f"(use --so-rss, --grupo ou --forcar-pares para antecipar)[/yellow]"
+        )
+    if rss_ja_extraidos_hoje:
+        nomes_j = ", ".join(t for _, t in rss_ja_extraidos_hoje)
+        destino_rss_log.info(
+            f"[dim]  ⏸ [RSS] Já extraído(s) hoje ({agora_brt:%d/%m}): {escape(nomes_j)} "
+            f"— novas notícias acumulando para amanhã (use --so-rss, --grupo ou --forcar-pares para forçar)[/dim]"
+        )
+
+    if not recuperados:
+        logger.info("[dim]  ✔ [Web] Todas as fontes externas estão em dia com os arquivos locais.[/dim]")
+    return recuperados

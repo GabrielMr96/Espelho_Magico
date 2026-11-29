@@ -4,23 +4,23 @@ Automação que lê newsletters do Gmail (marcador `Espelho_Magico`), arranca o 
 
 ## 🔄 Fluxo de Processamento
 
-1. **Busca Resiliente no Gmail + Dupla Verificação Web + Feeds RSS Nativos**:
+1. **Busca Resiliente no Gmail + Dupla Verificação Web Paralela + Feeds RSS Nativos**:
    - Busca e-mails **não lidos** no marcador configurado (`Espelho_Magico`), com pacing e backoff automático para respeitar limites do Google Cloud (Rate Limit 403).
-   - Para as newsletters externas configuradas em `fontes_web` (`the news`, `tns money`, `MoneyDrops`, `tns health`, `tns sports`, `tns business`, `TechDrops`, `tns better work`, `aidrops` e `peak`), se algum e-mail não chegar no Gmail, verifica automaticamente nos arquivos públicos dos sites oficiais se saiu edição nova (com controle individual por fonte em `controle_fontes.json`).
-   - Para **Hackeando o Problema** (Tecnoblog Segurança), **Pipoca Vencida** (O Vício Filmes + Séries + Streaming) e **Controle Quebrado** (O Vício Games), lê os feeds RSS diretamente com **paginação automática** (`?paged=N`), deduplicação dupla (URL canônica + título/data-hora em `controle_noticias.json`), janela horária configurável (`hora_minima: "16:50"`) e trava de 1 edição/dia (bypass via `--grupo` ou `--forcar-pares`).
+   - Verifica em paralelo (`ThreadPoolExecutor`) nos arquivos públicos dos sites oficiais (`the news`, `tns money`, `MoneyDrops`, `tns health`, `tns sports`, `tns business`, `TechDrops`, `tns better work`, `aidrops` e `peak`) se alguma edição não chegou no Gmail, com **auto-sincronização** de `controle_fontes.json` caso o último `.md` local tenha sido apagado manualmente.
+   - Para **Hackeando o Problema** (Tecnoblog Segurança), **Pipoca Vencida** (O Vício Filmes + Séries + Streaming) e **Controle Quebrado** (O Vício Games), lê os feeds RSS diretamente com **paginação automática** (`?paged=N`), deduplicação dupla (URL canônica + título/data-hora em `controle_noticias.json`), janela horária configurável (`hora_minima: "16:50"`) e trava de 1 edição/dia (bypass via `--so-rss`, `--grupo` ou `--forcar-pares`).
    - Também permite extração avulsa diretamente via `--url <link>`.
-2. **Agrupamento Inteligente + Pares com Stand By**: Agrupa mensagens por newsletter (mapeamento em `config.json`), calcula a numeração sequencial da próxima edição e concatena automaticamente pares configurados (`tns money` + `MoneyDrops` em ter/qui no *Fechamento de Caixa*; `TechDrops` seg/qua + `tns business` ter/qui no *Ata de Reunião*, com *stand by* automático até o par chegar, `tns better work` independente e filtro anti-repetição na edição de sexta do `TechDrops`). No *Boletim Fora de Ordem*, se apenas a edição noturna (`the news NIGHT`) estiver presente sem a manhã seguinte, pergunta se deseja extrair sozinha ou aguardar em *stand by* para o dia seguinte.
+2. **Agrupamento Inteligente + Pares com Stand By Unificado**: Agrupa mensagens por newsletter (mapeamento em `config.json`), calcula a numeração sequencial da próxima edição e concatena automaticamente pares configurados (`tns money` + `MoneyDrops` em ter/qui no *Fechamento de Caixa*; `TechDrops` seg/qua + `tns business` ter/qui no *Ata de Reunião*, com *stand by* automático até o par chegar, `tns better work` independente e filtro anti-repetição na edição de sexta do `TechDrops`). No *Boletim Fora de Ordem*, se apenas a edição noturna (`the news NIGHT`) estiver presente sem a manhã seguinte, pergunta se deseja extrair sozinha ou aguardar em *stand by*.
 3. **Pré-limpeza HTML → Markdown**: Converte tabelas de layout para blocos enxutos, preserva linhas de tabelas de dados (cotações/mercados), remove menus/rodapés web (`<nav>`, `<footer>`, `<aside>`), blocos de "Leia mais sobre..." e créditos fotográficos puros (`Manoella Mello | Globo`, `Fortune | Getty Images`), economizando até 90% dos tokens antes do envio à IA.
-4. **Extração Literal com IA (Fatiamento Inteligente + Segunda Passagem Seletiva)**:
-   - Extrai o conteúdo sem resumir ou parafrasear usando o Gemini (`gemini-4-hydrogen` como prioridade no tier gratuito, com rotação de chaves, pausa curta de retentativa no tier principal `PAUSA_ANTES_DOWNGRADE` antes de cair para modelos `lite`/`gemma` em picos de `503`, e fallback para provedor alternativo `ALT_*` ou Perplexity com busca web desativada).
-   - Entradas extensas (como unificações de múltiplos e-mails) são fatiadas preventivamente priorizando fronteiras de artigos datados de feed e categorias de newsletter (`MAX_CHARS_POR_CHAMADA`), com auto-divisão binária reativa em caso de `504` (timeout) ou `413` (limite de TPM).
-   - Quando alguma parte precisa cair para modelo `lite`/`gemma`, a segunda passagem seletiva (`DUPLA_PASSAGEM_REVISAO`) reextrai apenas essa parte com o tier principal assim que a API estabiliza.
+4. **Extração Literal com IA (Circuit Breaker, Cache de Partes e Segunda Passagem Seletiva)**:
+   - Extrai o conteúdo sem resumir ou parafrasear usando o Gemini (`gemini-4-hydrogen` como prioridade no tier gratuito), com rotação de chaves, **Circuit Breaker / Cooldown** automático (evita insistir em chave com `429` por 60s ou modelo instável em `503`/`504` por 90s), pausa curta de retentativa no tier principal (`PAUSA_ANTES_DOWNGRADE`) antes de baixar para modelos `lite`/`gemma`, e fallback para provedor alternativo `ALT_*` ou Perplexity com busca web desativada.
+   - Entradas extensas são fatiadas preventivamente priorizando fronteiras de artigos datados de feed e categorias de newsletter (`MAX_CHARS_POR_CHAMADA`), com **checkpointing local** em `.cache_partes/` (se uma parte falhar no meio, a próxima execução retoma exatamente de onde parou) e auto-divisão binária reativa em caso de `504` ou `413`.
+   - Chamadas auxiliares leves (geração de enquete e auditoria estrutural) usam timeout curto (`GEMINI_TIMEOUT_AUX=35s`) para falhar/trocar rápido sem travar o grupo.
 5. **Placares Esportivos**: No *Gol Contra*, injeta automaticamente os placares do dia anterior via API pública da ESPN logo abaixo do cabeçalho `# Data`, filtrando por ligas de elite e clubes de destaque.
 6. **Dupla Verificação e Formatação para NotebookLM (Áudio/Podcast)**:
-   - Valida as regras pós-extração com relatório visual por programa: cabeçalho `# Programa #Edição — Data`, contagem de notícias, integridade dos números/pautas da fonte (com recuperação incremental em documentos longos e confirmação automática `[APENAS_RUIDO_DESCARTADO]` para descartes comerciais legítimos), conversão de tabelas cruas para tópicos narrativos de áudio, remoção de links/imagens crus e cupons/anúncios, auditoria estrutural compacta em JSON pós-fatiamento, consistência de idioma e adaptação de *leitores* → *ouvintes*;
-   - Reordena o bloco final para sempre terminar em `## Voz dos Ouvintes` (quando houver) e `## Enquete do Dia` / `## Daily Poll` (criada automaticamente pela IA quando a fonte não tiver enquete);
-   - Remove cercas ```` ```markdown ```` externas, pontuações terminais (`?`, `!`, `.`, `:`) dos títulos `##` e deduplica seções repetidas por escopo.
-7. **Publicação**: Salva em `resultados_markdown/`, envia/atualiza no Google Drive e marca os e-mails como lidos no Gmail.
+   - Valida 11 regras pós-extração com exibição compacta no terminal quando tudo passa (`✔`/`🔧`) e tabela detalhada automaticamente em avisos/falhas ou com `--verbose` (relatório completo sempre salvo em `espelho_magico.log`);
+   - Reordena o bloco final para sempre terminar em `## Voz dos Ouvintes` (quando houver) e `## Enquete do Dia` / `## Daily Poll`;
+   - Consolida pautas do mesmo assunto em subseções `###` sem perder números, indicando no resumo final `N (+M sub)`, sugestão de duração para o NotebookLM (`Mais curto` / `Padrão`), modelo vencedor e link clicável para o Google Drive.
+7. **Publicação**: Salva em `resultados_markdown/`, envia/atualiza no Google Drive, marca os e-mails como lidos no Gmail e emite aviso sonoro discreto ao concluir (desativável com `--sem-som`).
 
 ## 🚀 Como rodar
 
@@ -37,8 +37,11 @@ Automação que lê newsletters do Gmail (marcador `Espelho_Magico`), arranca o 
 
 3. **Execução**
    ```powershell
-   python orquestrador.py                       # modo normal (Gmail + verificação automática nos sites oficiais)
-   python orquestrador.py --dry-run             # simulação: salva em _dry_run sem alterar Gmail/Drive
+   python orquestrador.py                       # modo normal (dashboard limpo + Gmail + sites & RSS em paralelo)
+   python orquestrador.py --status              # painel instantâneo do estado local de todos os 10 programas
+   python orquestrador.py --so-rss              # roda apenas os 3 programas via RSS (ignora trava das 16:50)
+   python orquestrador.py --desfazer "Boletim"  # reverte último registro de controle_fontes.json para reextrair
+   python orquestrador.py --dry-run -v          # simulação com logs detalhados de modelos/tentativas no terminal
    python orquestrador.py --grupo "the news"    # filtra apenas um grupo específico
    python orquestrador.py --unificar sim        # mescla 2+ e-mails do mesmo grupo sem perguntar
    python orquestrador.py --url "https://..."   # extrai diretamente a partir do link de uma edição online
@@ -46,6 +49,7 @@ Automação que lê newsletters do Gmail (marcador `Espelho_Magico`), arranca o 
    python orquestrador.py --forcar-pares        # ignora o stand by dos pares e extrai o que já chegou
    python orquestrador.py --ia alt              # usa o provedor alternativo configurado no .env nesta execução
    python orquestrador.py --sem-interacao       # para execução automatizada (Agendador de Tarefas)
+   python orquestrador.py --sem-som             # silencia o aviso sonoro ao concluir
    python orquestrador.py --help                # opções disponíveis
    ```
 
@@ -53,28 +57,31 @@ Automação que lê newsletters do Gmail (marcador `Espelho_Magico`), arranca o 
 
 | Onde | O quê |
 | --- | --- |
-| `config.json` | Mapeamento de prefixos → títulos, arquivos públicos para dupla verificação (`fontes_web`), diretrizes específicas por fonte (`dicas_por_prefixo`), idioma (`prefixos_ingles`), deduplicação por título + data/hora (`prefixos_deduplicar_noticias`), ordem de modelos Gemini e filtros de ligas/clubes |
-| `.env` | Chaves de API (`GEMINI_API_KEY`, `ALT_*`, `PERPLEXITY_API_KEY`), `IA_PADRAO`, retentativas (`MAX_RODADAS`, `BACKOFF_*`, `PAUSA_ANTES_DOWNGRADE`), segunda passagem (`DUPLA_PASSAGEM_REVISAO`), tamanho máximo por chamada (`MAX_CHARS_POR_CHAMADA`), verificação web (`VERIFICAR_FONTES_WEB`), workers paralelos (`MAX_WORKERS`), IDs de pasta do Drive, label do Gmail |
+| `config.json` | Mapeamento de prefixos → títulos, arquivos públicos e feeds RSS (`fontes_web`), diretrizes específicas por fonte (`dicas_por_prefixo`), idioma (`prefixos_ingles`), deduplicação por título + data/hora (`prefixos_deduplicar_noticias`), ordem de modelos Gemini e filtros de ligas/clubes |
+| `.env` | Chaves de API (`GEMINI_API_KEY`, `ALT_*`, `PERPLEXITY_API_KEY`), `IA_PADRAO`, timeouts (`GEMINI_TIMEOUT`, `GEMINI_TIMEOUT_AUX`), circuit breaker (`COOLDOWN_429_SEG`, `COOLDOWN_503_SEG`), retentativas (`MAX_RODADAS`, `BACKOFF_*`, `PAUSA_ANTES_DOWNGRADE`), segunda passagem (`DUPLA_PASSAGEM_REVISAO`), tamanho máximo por chamada (`MAX_CHARS_POR_CHAMADA`), verificação web (`VERIFICAR_FONTES_WEB`), workers paralelos (`MAX_WORKERS`), som (`NOTIFICAR_SOM`), IDs de pasta do Drive, label do Gmail |
 | `espelho_magico/prompts/` | Diretrizes de extração literal, tratamento de imagens/tabelas/quizzes para áudio e modo unificação |
 | `prompts_notebooklm/` | Prompts universais prontos para copiar e colar no Google NotebookLM (Áudio PT/EN, Vídeo Curto vertical, Legenda de Reels e Título/Descrição Spotify PT/EN) |
 
 ## 📁 Estrutura
 
 ```
-orquestrador.py            # ponto de entrada da CLI
-config.json                # mapeamentos e configurações de modelos/ligas
+orquestrador.py            # ponto de entrada da CLI (--status, --so-rss, --desfazer, -v...)
+config.json                # mapeamentos e configurações de modelos/ligas/feeds
 espelho_magico/
 ├── config.py              # caminhos absolutos e variáveis de ambiente
-├── log.py                 # formatação de console (Rich) e rotação de logs
+├── log.py                 # console limpo (Rich), modo --verbose e log rotativo completo
 ├── gmail_client.py        # autenticação OAuth, busca resiliente e parsing MIME
-├── drive_client.py        # upload e atualização sem duplicatas no Drive
+├── drive_client.py        # upload e atualização sem duplicatas no Drive (retorna file ID)
 ├── html_cleaner.py        # pré-limpeza HTML → Markdown e filtro de créditos
-├── llm.py                 # rotação de chaves e fallback Gemini / Perplexity
+├── llm.py                 # rotação de chaves, circuit breaker, timeout curto e fallbacks
 ├── futebol.py             # placares ESPN com validação e controle de datas
 ├── deduplicacao.py        # remoção de notícias repetidas (URL + título/data-hora)
 ├── rss_client.py          # coletor RSS nativo com paginação e janela horária
-├── pipeline.py            # agrupamento, extração, painel visual e publicação
-├── validacao.py           # dupla verificação das regras e adaptação para podcast
+├── consolidacao.py        # datas, sanitização Markdown, deduplicação e consolidação ###
+├── web_sources.py         # agrupamento, controle_fontes, auto-sync, --desfazer e web/RSS paralelo
+├── ui.py                  # painéis Rich, resumo com NotebookLM/Drive, --status e alerta sonoro
+├── pipeline.py            # orquestração, cache de partes (.cache_partes) e publicação
+├── validacao.py           # dupla verificação das 11 regras e adaptação para podcast
 └── prompts/               # templates de prompts para o Gemini
 prompts_notebooklm/        # prompts otimizados para NotebookLM (áudio, vídeo curto, Reels e Spotify)
 tests/                     # suíte completa de testes unitários (pytest)

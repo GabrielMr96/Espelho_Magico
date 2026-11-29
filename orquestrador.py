@@ -2,16 +2,24 @@
 
 Exemplos:
     python orquestrador.py
-    python orquestrador.py --dry-run
+    python orquestrador.py --status
+    python orquestrador.py --so-rss
+    python orquestrador.py --desfazer "Boletim"
+    python orquestrador.py --dry-run -v
     python orquestrador.py --grupo "tns sports" --unificar sim
     python orquestrador.py --sem-interacao   # para o Agendador de Tarefas
-    python orquestrador.py --dry-run --ia alt --grupo games   # testa o provedor alternativo
 """
 import argparse
 import sys
 
 from espelho_magico.log import configurar_logging
-from espelho_magico.pipeline import Opcoes, executar, interativo_disponivel
+from espelho_magico.pipeline import (
+    Opcoes,
+    executar,
+    executar_desfazer,
+    executar_status,
+    interativo_disponivel,
+)
 
 
 def parse_args(argv=None):
@@ -36,12 +44,26 @@ def parse_args(argv=None):
                         help="Desativa a verificação automática nos sites oficiais quando um e-mail não chega.")
     parser.add_argument("--forcar-pares", action="store_true",
                         help="Ignora o modo stand by dos pares de newsletters e extrai imediatamente o que já chegou.")
+    parser.add_argument("--status", action="store_true",
+                        help="Exibe painel instantâneo do estado local de todos os programas (sem chamar APIs).")
+    parser.add_argument("--so-rss", action="store_true",
+                        help="Coleta e extrai apenas os programas via RSS (ignora janela das 16:50 e trava diária).")
+    parser.add_argument("--desfazer", action="append", default=[], metavar="PROGRAMA",
+                        help="Reverte a última data/URL registrada em controle_fontes.json para o programa informado.")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="Exibe no terminal todos os logs detalhados de tentativas/modelos e tabelas completas de verificação.")
+    parser.add_argument("--sem-som", action="store_true",
+                        help="Desativa o aviso sonoro discreto ao finalizar a execução.")
     return parser.parse_args(argv)
 
 
 def main(argv=None):
     args = parse_args(argv)
-    configurar_logging()
+    configurar_logging(verbose=args.verbose)
+    if args.status:
+        return executar_status()
+    if args.desfazer:
+        return executar_desfazer(args.desfazer)
     opcoes = Opcoes(
         dry_run=args.dry_run,
         unificar=args.unificar,
@@ -52,6 +74,9 @@ def main(argv=None):
         urls=args.url,
         verificar_web=not args.sem_web,
         forcar_pares=args.forcar_pares,
+        verbose=args.verbose,
+        so_rss=args.so_rss,
+        sem_som=args.sem_som,
     )
     return executar(opcoes)
 

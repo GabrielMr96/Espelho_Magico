@@ -38,6 +38,7 @@ CREDENTIALS_PATH = SECRETS_DIR / "credentials.json"
 LOG_PATH = BASE_DIR / "espelho_magico.log"
 RESULTADOS_DIR = BASE_DIR / "resultados_markdown"
 DRY_RUN_DIR = RESULTADOS_DIR / "_dry_run"
+CACHE_PARTES_DIR = BASE_DIR / ".cache_partes"
 CONTROLE_GOL_PATH = BASE_DIR / "controle_gol.json"
 CONTROLE_NOTICIAS_PATH = BASE_DIR / "controle_noticias.json"
 CONTROLE_FONTES_PATH = BASE_DIR / "controle_fontes.json"
@@ -97,6 +98,11 @@ FALLBACK_ALT = _env_bool("FALLBACK_ALT", False)
 
 # Timeout por requisição ao Gemini (s). Evita ficar minutos pendurado esperando um 503/504.
 GEMINI_TIMEOUT = _env_int("GEMINI_TIMEOUT", 90)
+# Timeout reduzido para chamadas leves auxiliares (ex.: geração de enquete, auditoria estrutural).
+GEMINI_TIMEOUT_AUX = _env_int("GEMINI_TIMEOUT_AUX", 35)
+# Circuit breaker: cooldown (s) ao receber 429 (por chave+modelo) ou 503/504 consecutivo (por modelo).
+COOLDOWN_429_SEG = _env_int("COOLDOWN_429_SEG", 60)
+COOLDOWN_503_SEG = _env_int("COOLDOWN_503_SEG", 90)
 
 # Política de retentativas (pior caso fica na casa de minutos, não horas).
 # As rodadas param no que vier primeiro: MAX_RODADAS ou IA_TEMPO_MAX segundos por extração.
@@ -116,3 +122,4 @@ HTML_PRECLEAN = _env_bool("HTML_PRECLEAN", True)
 MAX_CHARS_POR_CHAMADA = _env_int("MAX_CHARS_POR_CHAMADA", 7500)
 PAUSA_ENTRE_GRUPOS = _env_int("PAUSA_ENTRE_GRUPOS", 15)
 MAX_WORKERS = _env_int("MAX_WORKERS", 0) or max(1, min(len(GEMINI_API_KEYS), 3))
+NOTIFICAR_SOM = _env_bool("NOTIFICAR_SOM", True)

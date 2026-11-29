@@ -1,4 +1,4 @@
-"""Extração via IA: Gemini (rotação de chaves + fallback de modelos), provedor alternativo e Perplexity."""
+"""Extração via IA: Gemini (rotação de chaves, circuit breaker e fallback), provedor alternativo e Perplexity."""
 import json
 import random
 import re
@@ -12,7 +12,7 @@ from google.genai import types
 from google.genai.errors import APIError
 
 from . import config
-from .log import escape, logger
+from .log import escape, log_detalhe, logger
 
 
 class FalhaExtracao(Exception):
@@ -90,7 +90,6 @@ def dividir_em_duas_partes(conteudo):
     if len(corpo) < 400:
         return [conteudo]
 
-    # 1) Se houver múltiplas edições unificadas, prefere separar na fronteira entre edições
     partes_ed = [p.strip() for p in re.split(r"(?=\n*--- INÍCIO DA EDIÇÃO \d+ ---)", corpo) if p.strip()]
     if len(partes_ed) >= 2:
         meio = len(corpo) / 2
@@ -102,7 +101,6 @@ def dividir_em_duas_partes(conteudo):
         c2 = "\n\n".join(partes_ed[melhor_k:])
         return [_empacotar_conteudo(meta, c1, com_tag_doc), _empacotar_conteudo(meta, c2, com_tag_doc)]
 
-    # 2) Prioriza fronteira de artigos datados de feeds (## Título + DD/MM/AAAA às HH:MM) para nunca cortar no meio de uma matéria
     meio = len(corpo) // 2
     corte = None
     ini_feed, fim_feed = int(len(corpo) * 0.15), int(len(corpo) * 0.85)
@@ -110,7 +108,6 @@ def dividir_em_duas_partes(conteudo):
     if pos_feed:
         corte = min(pos_feed, key=lambda p: abs(p - meio))
 
-    # 3) Em newsletters estruturadas por categoria (##### / ######) ou H1 (#), corta antes da próxima grande matéria
     ini_janela = int(len(corpo) * 0.2)
     fim_janela = int(len(corpo) * 0.8)
     if corte is None:
@@ -120,7 +117,6 @@ def dividir_em_duas_partes(conteudo):
                 corte = min(posicoes, key=lambda p: abs(p - meio))
                 break
 
-    # 4) Caso contrário, divide no marcador estrutural mais próximo do meio (## -> ### -> \n\n -> \n)
     if corte is None:
         for sep in ("\n## ", "\n### ", "\n\n", "\n"):
             posicoes = [m.start() for m in re.finditer(re.escape(sep), corpo) if ini_janela <= m.start() <= fim_janela]
@@ -134,7 +130,6 @@ def dividir_em_duas_partes(conteudo):
     if not c1 or not c2:
         return [conteudo]
 
-    # Se o metadado estava embutido dentro do bloco da edição (modo unificado), preserva-o na segunda metade
     if not meta and "<metadados>" not in c2:
         m_meta_int = re.search(r"(<metadados>.*?</metadados>)", c1, flags=re.S)
         if m_meta_int:
@@ -233,25 +228,55 @@ def unir_partes_extraidas(partes):
 
 
 class GerenciadorGemini:
-    def __init__(self, api_keys, modelos, max_output_tokens=None, sleep=time.sleep, client_factory=None,
-                 timeout=None, clock=time.monotonic, pausa_antes_downgrade=None):
+    def __init__(
+        self,
+        api_keys,
+        modelos,
+        max_output_tokens=None,
+        sleep=time.sleep,
+        client_factory=None,
+        timeout=None,
+        clock=time.monotonic,
+        pausa_antes_downgrade=None,
+        cooldown_429=None,
+        cooldown_503=None,
+    ):
         if not api_keys:
             raise ValueError("Nenhuma GEMINI_API_KEY configurada.")
         self.timeout = timeout
+        self._api_keys = list(api_keys)
+        self._usa_client_padrao = client_factory is None
         if client_factory is None:
-            # Timeout no cliente: sem ele, um 503 pode levar minutos para voltar (já vimos ~5 min).
             http_options = types.HttpOptions(timeout=int(timeout * 1000)) if timeout else None
             client_factory = lambda k: genai.Client(api_key=k, http_options=http_options)  # noqa: E731
-        self.clientes = [client_factory(k) for k in api_keys]
+        self.clientes = [client_factory(k) for k in self._api_keys]
+        self._clientes_por_timeout = {}
         self.modelos = list(modelos)
         self.max_output_tokens = max_output_tokens
         self._sleep = sleep
         self._clock = clock
         self.pausa_antes_downgrade = pausa_antes_downgrade
+        self.cooldown_429 = config.COOLDOWN_429_SEG if cooldown_429 is None else cooldown_429
+        self.cooldown_503 = config.COOLDOWN_503_SEG if cooldown_503 is None else cooldown_503
         self._indice = 0
         self._lock = threading.Lock()
         self._modelos_404 = set()
+        self._cooldown_chave_modelo = {}  # (indice_chave, modelo) -> timestamp monotonic
+        self._cooldown_modelo = {}        # modelo -> timestamp monotonic
+        self._falhas_instabilidade = {}   # modelo -> contagem consecutiva de 503/504/timeout
         self._tls = threading.local()
+
+    def definir_callback_evento(self, callback):
+        """Define um callback thread-local `(evento, **dados)` para telemetria ao vivo no terminal."""
+        self._tls.callback_evento = callback
+
+    def _notificar(self, evento, **dados):
+        cb = getattr(self._tls, "callback_evento", None)
+        if cb:
+            try:
+                cb(evento, **dados)
+            except Exception:
+                pass
 
     def resetar_modelos_usados(self):
         self._tls.modelos_usados = []
@@ -265,6 +290,88 @@ class GerenciadorGemini:
             usados = []
             self._tls.modelos_usados = usados
         usados.append(modelo)
+
+    def _obter_clientes(self, timeout_override=None):
+        """Retorna clientes com timeout específico (reutiliza `self.clientes` quando fábrica é injetada)."""
+        if not timeout_override or timeout_override == self.timeout or not self._usa_client_padrao:
+            return self.clientes
+        with self._lock:
+            pool = self._clientes_por_timeout.get(timeout_override)
+            if pool is None:
+                http_options = types.HttpOptions(timeout=int(timeout_override * 1000))
+                pool = [genai.Client(api_key=k, http_options=http_options) for k in self._api_keys]
+                self._clientes_por_timeout[timeout_override] = pool
+            return pool
+
+    # -- circuit breaker / cooldown (thread-safe) --
+    def _chave_em_cooldown(self, indice, modelo, agora=None):
+        if self.cooldown_429 <= 0:
+            return False
+        agora = self._clock() if agora is None else agora
+        with self._lock:
+            exp = self._cooldown_chave_modelo.get((indice, modelo), 0.0)
+            if exp > agora:
+                return True
+            if exp:
+                self._cooldown_chave_modelo.pop((indice, modelo), None)
+            return False
+
+    def _registrar_cooldown_chave(self, indice, modelo):
+        if self.cooldown_429 <= 0:
+            return
+        with self._lock:
+            self._cooldown_chave_modelo[(indice, modelo)] = self._clock() + self.cooldown_429
+
+    def _modelo_em_cooldown(self, modelo, agora=None):
+        if self.cooldown_503 <= 0:
+            return False
+        agora = self._clock() if agora is None else agora
+        with self._lock:
+            exp = self._cooldown_modelo.get(modelo, 0.0)
+            if exp > agora:
+                return True
+            if exp:
+                self._cooldown_modelo.pop(modelo, None)
+                self._falhas_instabilidade[modelo] = 0
+            return False
+
+    def _registrar_sucesso_modelo(self, modelo):
+        with self._lock:
+            self._falhas_instabilidade[modelo] = 0
+            self._cooldown_modelo.pop(modelo, None)
+
+    def _registrar_instabilidade_modelo(self, modelo):
+        if self.cooldown_503 <= 0:
+            return
+        with self._lock:
+            n = self._falhas_instabilidade.get(modelo, 0) + 1
+            self._falhas_instabilidade[modelo] = n
+            if n >= 2:
+                self._cooldown_modelo[modelo] = self._clock() + self.cooldown_503
+                log_detalhe.info(
+                    f"[dim]  ⚡ Circuit breaker: {modelo} em cooldown por {self.cooldown_503}s após {n} falhas consecutivas.[/dim]"
+                )
+
+    def _limpar_cooldowns_modelos(self, lista_modelos):
+        """Válvula de segurança: se todos os modelos estiverem em cooldown numa nova rodada, libera para retentar."""
+        with self._lock:
+            for m in lista_modelos:
+                self._cooldown_modelo.pop(m, None)
+                self._falhas_instabilidade[m] = 0
+                for idx in range(len(self.clientes)):
+                    self._cooldown_chave_modelo.pop((idx, m), None)
+
+    def _todos_em_cooldown(self, lista_modelos):
+        agora = self._clock()
+        candidatos = [m for m in lista_modelos if m not in self._modelos_404]
+        if not candidatos:
+            return False
+        for m in candidatos:
+            if self._modelo_em_cooldown(m, agora):
+                continue
+            if any(not self._chave_em_cooldown(i, m, agora) for i in range(len(self.clientes))):
+                return False
+        return True
 
     # -- rotação de chaves (thread-safe) --
     def _proxima_chave(self):
@@ -296,19 +403,31 @@ class GerenciadorGemini:
         texto = (getattr(erro, "message", None) or str(erro) or "").strip().replace("\n", " ")
         return texto if len(texto) <= limite else texto[: limite - 1] + "…"
 
-    def gerar(self, conteudo, prompt, modelo):
-        """Uma tentativa com o modelo dado, passando por todas as chaves em caso de 429."""
+    def gerar(self, conteudo, prompt, modelo, timeout_override=None):
+        """Uma tentativa com o modelo dado, passando pelas chaves livres em caso de 429."""
         if modelo in self._modelos_404:
             raise ModeloIndisponivel(modelo)
+        if self._modelo_em_cooldown(modelo):
+            raise ErroTransitorio(f"{modelo} em cooldown temporário (circuit breaker).", "503")
 
         cfg = {"system_instruction": prompt, "temperature": 0.2}
         if self.max_output_tokens:
             cfg["max_output_tokens"] = self.max_output_tokens
 
-        indice = self._proxima_chave()
-        for tentativa in range(len(self.clientes)):
-            cliente = self.clientes[indice]
-            logger.info(f"[cyan]➜ Processando com {modelo} (Chave {indice + 1}/{len(self.clientes)})...[/cyan]")
+        clientes = self._obter_clientes(timeout_override)
+        n_chaves = len(clientes)
+        inicio_idx = self._proxima_chave()
+        chaves_ordenadas = [(inicio_idx + off) % n_chaves for off in range(n_chaves)]
+        chaves_disponiveis = [idx for idx in chaves_ordenadas if not self._chave_em_cooldown(idx, modelo)]
+        if not chaves_disponiveis:
+            log_detalhe.info(f"[dim]  ⚡ Circuit breaker: todas as chaves em cooldown 429 para {modelo}. Pulando...[/dim]")
+            raise ErroTransitorio(f"Cota esgotada em todas as chaves para {modelo} (cooldown ativo).", "429")
+
+        timeout_efetivo = timeout_override or self.timeout
+        for pos, indice in enumerate(chaves_disponiveis):
+            cliente = clientes[indice]
+            self._notificar("tentando", modelo=modelo, chave=indice + 1, total_chaves=n_chaves)
+            log_detalhe.info(f"[cyan]➜ Processando com {modelo} (Chave {indice + 1}/{n_chaves})...[/cyan]")
             try:
                 resposta = cliente.models.generate_content(
                     model=modelo, contents=[conteudo], config=types.GenerateContentConfig(**cfg)
@@ -319,44 +438,60 @@ class GerenciadorGemini:
                     self._modelos_404.add(modelo)
                     raise ModeloIndisponivel(f"Modelo {modelo} não encontrado ou descontinuado (404).")
                 if codigo == 429:
-                    if tentativa < len(self.clientes) - 1:
-                        logger.warning(f"[yellow]  ⚠ Cota esgotada na Chave {indice + 1} ({modelo}). Alternando chave...[/yellow]")
-                        indice = self._proxima_chave()
+                    self._registrar_cooldown_chave(indice, modelo)
+                    self._notificar("retry", modelo=modelo, motivo="429")
+                    if pos < len(chaves_disponiveis) - 1:
+                        log_detalhe.warning(
+                            f"[yellow]  ⚠ Cota esgotada na Chave {indice + 1} ({modelo}). Alternando chave...[/yellow]"
+                        )
                         continue
                     raise ErroTransitorio(f"Cota esgotada em todas as chaves para {modelo}.", "429")
                 if codigo == 504:
+                    self._notificar("retry", modelo=modelo, motivo="504")
                     raise ErroTransitorio(
                         f"Serviço indisponível (504) no {modelo}: {self._detalhe(e)}", "504"
                     )
                 if codigo in (500, 502, 503):
+                    self._notificar("retry", modelo=modelo, motivo="503")
                     raise ErroTransitorio(
                         f"Serviço indisponível ({codigo}) no {modelo}: {self._detalhe(e)}", "503"
                     )
                 raise
             except (httpx.TimeoutException, TimeoutError):
-                raise ErroTransitorio(f"Sem resposta do {modelo} em {self.timeout or '?'}s (timeout).", "timeout")
+                self._notificar("retry", modelo=modelo, motivo="timeout")
+                raise ErroTransitorio(f"Sem resposta do {modelo} em {timeout_efetivo or '?'}s (timeout).", "timeout")
             except (httpx.HTTPError, requests.RequestException, ConnectionError) as e:
+                self._notificar("retry", modelo=modelo, motivo="rede")
                 raise ErroTransitorio(f"Falha de rede com {modelo}: {e}", "rede")
 
             texto = resposta.text
             if not texto or not texto.strip():
+                self._notificar("retry", modelo=modelo, motivo="vazio")
                 raise ErroTransitorio(f"Resposta vazia/bloqueada do {modelo}.", "vazio")
             finish = None
             if resposta.candidates:
                 finish = resposta.candidates[0].finish_reason
             if finish == types.FinishReason.MAX_TOKENS:
                 raise RespostaTruncada(texto)
+            self._registrar_sucesso_modelo(modelo)
             self._registrar_modelo_usado(modelo)
+            self._notificar("ok", modelo=modelo)
             return texto
         raise ErroTransitorio(f"Cota esgotada em todas as chaves para {modelo}.", "429")
 
-    def extrair(self, conteudo, prompt, max_rodadas=None, backoff_base=None, backoff_max=None, tempo_max=None,
-                apenas_tier_principal=False, pausa_antes_downgrade=None):
-        """Percorre os modelos em ordem; se todos falharem por erro transitório, espera e repete.
-
-        Antes de rebaixar dos modelos principais para modelos leves (lite/gemma) por pico de 503/timeout,
-        faz uma pausa curta e tenta novamente o tier principal para evitar perda de qualidade.
-        """
+    def extrair(
+        self,
+        conteudo,
+        prompt,
+        max_rodadas=None,
+        backoff_base=None,
+        backoff_max=None,
+        tempo_max=None,
+        apenas_tier_principal=False,
+        pausa_antes_downgrade=None,
+        timeout_override=None,
+    ):
+        """Percorre os modelos em ordem; se todos falharem por erro transitório, espera e repete."""
         max_rodadas = max_rodadas or config.MAX_RODADAS
         backoff_base = backoff_base if backoff_base is not None else config.BACKOFF_BASE
         backoff_max = backoff_max if backoff_max is not None else config.BACKOFF_MAX
@@ -387,13 +522,17 @@ class GerenciadorGemini:
             for modelo in lista_modelos:
                 if modelo in self._modelos_404:
                     continue
+                if self._modelo_em_cooldown(modelo):
+                    motivos_locais.add("503")
+                    continue
                 try:
-                    return True, self.gerar(conteudo, prompt, modelo), motivos_locais
+                    return True, self.gerar(conteudo, prompt, modelo, timeout_override=timeout_override), motivos_locais
                 except RespostaTruncada as e:
                     if len(conteudo) >= MIN_CHARS_PARA_DIVIDIR:
                         metades = dividir_em_duas_partes(conteudo)
                         if len(metades) == 2:
-                            logger.warning(
+                            self._notificar("split", modelo=modelo, chars=len(conteudo))
+                            log_detalhe.warning(
                                 f"[yellow]  ⚠ {modelo} atingiu MAX_TOKENS em entrada longa ({len(conteudo):,} chars). "
                                 f"Dividindo em 2 partes para manter o modelo principal...[/yellow]"
                             )
@@ -401,24 +540,29 @@ class GerenciadorGemini:
                                 metades[0], prompt, max_rodadas, backoff_base, backoff_max, tempo_max,
                                 apenas_tier_principal=apenas_tier_principal,
                                 pausa_antes_downgrade=pausa_antes_downgrade,
+                                timeout_override=timeout_override,
                             )
                             r2 = self.extrair(
                                 metades[1], prompt, max_rodadas, backoff_base, backoff_max, tempo_max,
                                 apenas_tier_principal=apenas_tier_principal,
                                 pausa_antes_downgrade=pausa_antes_downgrade,
+                                timeout_override=timeout_override,
                             )
                             return True, unir_partes_extraidas([r1, r2]), motivos_locais
-                    logger.warning(f"[yellow]  ⚠ {modelo} atingiu o limite de tokens (resposta incompleta). Tentando outro modelo...[/yellow]")
+                    log_detalhe.warning(
+                        f"[yellow]  ⚠ {modelo} atingiu o limite de tokens (resposta incompleta). Tentando outro modelo...[/yellow]"
+                    )
                     if melhor_truncado is None or len(e.texto) > len(melhor_truncado):
                         melhor_truncado = e.texto
                     motivos_locais.add("truncado")
                 except ModeloIndisponivel as e:
-                    logger.warning(f"[yellow]  ⚠ {escape(str(e))} Ignorando este modelo nesta execução.[/yellow]")
+                    log_detalhe.warning(f"[yellow]  ⚠ {escape(str(e))} Ignorando este modelo nesta execução.[/yellow]")
                 except ErroTransitorio as e:
                     if e.motivo in ("504", "timeout") and len(conteudo) >= MIN_CHARS_PARA_DIVIDIR:
                         metades = dividir_em_duas_partes(conteudo)
                         if len(metades) == 2:
-                            logger.warning(
+                            self._notificar("split", modelo=modelo, chars=len(conteudo))
+                            log_detalhe.warning(
                                 f"[yellow]  ⚠ {escape(str(e))} Dividindo entrada ({len(conteudo):,} chars) "
                                 f"em 2 partes menores para processar sem downgradar o modelo...[/yellow]"
                             )
@@ -426,31 +570,39 @@ class GerenciadorGemini:
                                 metades[0], prompt, max_rodadas, backoff_base, backoff_max, tempo_max,
                                 apenas_tier_principal=apenas_tier_principal,
                                 pausa_antes_downgrade=pausa_antes_downgrade,
+                                timeout_override=timeout_override,
                             )
                             r2 = self.extrair(
                                 metades[1], prompt, max_rodadas, backoff_base, backoff_max, tempo_max,
                                 apenas_tier_principal=apenas_tier_principal,
                                 pausa_antes_downgrade=pausa_antes_downgrade,
+                                timeout_override=timeout_override,
                             )
                             return True, unir_partes_extraidas([r1, r2]), motivos_locais
+                    if e.motivo in ("503", "504", "timeout"):
+                        self._registrar_instabilidade_modelo(modelo)
                     motivos_locais.add(e.motivo)
-                    logger.warning(f"[yellow]  ⚠ {escape(str(e))} Tentando próximo modelo...[/yellow]")
+                    log_detalhe.warning(f"[yellow]  ⚠ {escape(str(e))} Tentando próximo modelo...[/yellow]")
                 except Exception as e:
                     motivos_locais.add("outro")
-                    logger.warning(f"[yellow]  ⚠ Erro inesperado com {modelo}: {escape(str(e))}. Tentando próximo modelo...[/yellow]")
+                    log_detalhe.warning(f"[yellow]  ⚠ Erro inesperado com {modelo}: {escape(str(e))}. Tentando próximo modelo...[/yellow]")
             return False, None, motivos_locais
 
         for rodada in range(max_rodadas):
             rodadas_feitas = rodada + 1
+            if self._todos_em_cooldown(modelos_ativos):
+                self._limpar_cooldowns_modelos(modelos_ativos)
+
             if tier_principal and tier_fallback:
                 ok, res, mot_t1 = _tentar_lista(tier_principal)
                 if ok:
                     return res
                 motivos.update(mot_t1)
 
-                # Se os modelos principais falharam por instabilidade transitória (503/timeout/rede/vazio),
-                # espera brevemente e tenta o tier principal mais uma vez antes de cair para lite/gemma.
-                tem_t1_disponivel = any(m not in self._modelos_404 for m in tier_principal)
+                tem_t1_disponivel = any(
+                    m not in self._modelos_404 and not self._modelo_em_cooldown(m)
+                    for m in tier_principal
+                )
                 instabilidade_t1 = bool(mot_t1 & {"503", "504", "timeout", "rede", "vazio"})
                 if tem_t1_disponivel and instabilidade_t1 and pausa_antes_downgrade and pausa_antes_downgrade > 0:
                     espera_t1 = float(pausa_antes_downgrade)
@@ -460,7 +612,8 @@ class GerenciadorGemini:
                         if restante <= espera_t1:
                             pode_esperar = False
                     if pode_esperar:
-                        logger.warning(
+                        self._notificar("aguardando", segundos=espera_t1, motivo="tier1")
+                        log_detalhe.warning(
                             f"[yellow]  ⏳ Modelos principais instáveis ({', '.join(sorted(mot_t1))}). "
                             f"Aguardando {espera_t1:.0f}s para nova tentativa antes de baixar para modelos lite...[/yellow]"
                         )
@@ -490,15 +643,17 @@ class GerenciadorGemini:
                 if tempo_max:
                     restante = tempo_max - (self._clock() - inicio)
                     if restante < 10:
-                        break  # orçamento de tempo esgotado
+                        break
                     espera = min(espera, restante)
                 decorrido = self._clock() - inicio
+                self._notificar("aguardando", segundos=espera, rodada=rodada + 2, max_rodadas=max_rodadas)
                 logger.warning(
                     f"[bold yellow]⏳ Todos os modelos falharam (motivos: {', '.join(sorted(motivos))}). "
                     f"Aguardando {espera:.0f}s antes da rodada {rodada + 2}/{max_rodadas} "
                     f"({decorrido / 60:.1f} de {tempo_max / 60:.0f} min)...[/bold yellow]"
                 )
                 self._sleep(espera)
+                self._limpar_cooldowns_modelos(modelos_ativos)
 
         raise FalhaExtracao(
             f"Falha em todos os modelos após {rodadas_feitas} rodada(s) em {(self._clock() - inicio) / 60:.1f} min. "
@@ -509,7 +664,7 @@ class GerenciadorGemini:
 def extrair_com_perplexity(conteudo, prompt):
     if not config.PERPLEXITY_API_KEY:
         raise RuntimeError("PERPLEXITY_API_KEY ausente.")
-    logger.info("[cyan]➜ Extraindo texto via Perplexity...[/cyan]")
+    log_detalhe.info("[cyan]➜ Extraindo texto via Perplexity...[/cyan]")
     resposta = None
     try:
         resposta = requests.post(
@@ -560,7 +715,7 @@ class ProvedorAlternativo:
         self.tentativas = tentativas
         self._sleep = sleep
         self._post = post or requests.post
-        self._sem_temperatura = False  # alguns modelos de raciocínio só aceitam o padrão
+        self._sem_temperatura = False
 
     @classmethod
     def do_config(cls):
@@ -582,7 +737,6 @@ class ProvedorAlternativo:
             cabecalhos = {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"}
             url = f"{self.base_url}/v1/messages"
         else:
-            # A API oficial da OpenAI usa max_completion_tokens; as compatíveis ainda usam max_tokens
             campo = "max_completion_tokens" if "api.openai.com" in self.base_url else "max_tokens"
             corpo = {
                 "model": self.modelo, campo: self.max_tokens,
@@ -635,7 +789,7 @@ class ProvedorAlternativo:
         eh_tpm = False
         for tentativa in range(self.tentativas):
             url, corpo, cabecalhos = self._requisicao(conteudo, prompt)
-            logger.info(f"[cyan]➜ Processando com {self.nome} (tentativa {tentativa + 1}/{self.tentativas})...[/cyan]")
+            log_detalhe.info(f"[cyan]➜ Processando com {self.nome} (tentativa {tentativa + 1}/{self.tentativas})...[/cyan]")
             try:
                 resposta = self._post(url, json=corpo, headers=cabecalhos, timeout=self.timeout)
             except (requests.RequestException, ConnectionError, TimeoutError) as e:
@@ -660,7 +814,7 @@ class ProvedorAlternativo:
                 if eh_erro_tamanho and len(conteudo) >= 1500:
                     metades = dividir_em_duas_partes(conteudo)
                     if len(metades) == 2:
-                        logger.warning(
+                        log_detalhe.warning(
                             f"[yellow]  ⚠ {self.nome}: {resposta.status_code} acima do limite de TPM — "
                             f"dividindo entrada ({len(conteudo):,} chars) em 2 partes menores...[/yellow]"
                         )
@@ -677,7 +831,7 @@ class ProvedorAlternativo:
                 espera = min(10 * (2 ** tentativa), 90) + random.uniform(0, 3)
                 if eh_tpm:
                     espera = max(espera, 35)
-                logger.warning(
+                log_detalhe.warning(
                     f"[yellow]  ⚠ {self.nome}: {escape(ultimo_erro)} — nova tentativa em {espera:.0f}s...[/yellow]"
                 )
                 self._sleep(espera)
@@ -698,6 +852,10 @@ class Extrator:
         )
         self._gemini_esgotado = False
 
+    def definir_callback_evento(self, callback):
+        if hasattr(self.gemini, "definir_callback_evento"):
+            self.gemini.definir_callback_evento(callback)
+
     def resetar_modelos_usados(self):
         if hasattr(self.gemini, "resetar_modelos_usados"):
             self.gemini.resetar_modelos_usados()
@@ -707,7 +865,7 @@ class Extrator:
             return self.gemini.obter_modelos_usados()
         return []
 
-    def extrair(self, conteudo, prompt, apenas_tier_principal=False):
+    def extrair(self, conteudo, prompt, apenas_tier_principal=False, timeout_override=None):
         if self.ia_padrao == "alt" or (self._gemini_esgotado and self.alternativo):
             try:
                 return self.alternativo.gerar(conteudo, prompt)
@@ -723,15 +881,21 @@ class Extrator:
                     raise FalhaExtracao(str(e))
                 logger.warning(f"[yellow]⚠ Erro no Perplexity: {escape(str(e))}. Usando Gemini como fallback...[/yellow]")
         try:
+            kwargs = {}
             if apenas_tier_principal:
-                return self.gemini.extrair(
-                    conteudo, prompt, max_rodadas=2, tempo_max=120, apenas_tier_principal=True,
-                )
+                kwargs.update(max_rodadas=2, tempo_max=120, apenas_tier_principal=True)
+            if timeout_override is not None:
+                kwargs["timeout_override"] = timeout_override
+            if kwargs:
+                try:
+                    return self.gemini.extrair(conteudo, prompt, **kwargs)
+                except TypeError:
+                    kwargs.pop("timeout_override", None)
+                    return self.gemini.extrair(conteudo, prompt, **kwargs) if kwargs else self.gemini.extrair(conteudo, prompt)
             return self.gemini.extrair(conteudo, prompt)
         except FalhaExtracao as falha:
             if apenas_tier_principal:
                 raise
-            # Gemini fora do ar (503 em todos os modelos): sai do Google em vez de desistir
             if self.alternativo and config.FALLBACK_ALT and self.ia_padrao != "alt":
                 logger.warning(f"[yellow]⚠ {escape(str(falha))} Tentando {self.alternativo.nome}...[/yellow]")
                 try:
