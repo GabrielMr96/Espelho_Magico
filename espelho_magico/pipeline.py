@@ -614,11 +614,13 @@ class Pipeline:
             return f"{bloco_meta}\n\n{corpo_final}"
         return corpo_final
 
-    def _extrair_tier_principal(self, conteudo, prompt, timeout_override=None):
+    def _extrair_tier_principal(self, conteudo, prompt, timeout_override=None, permitir_auto_divisao=True):
         """Chama o extrator restringindo aos modelos principais quando suportado."""
         kwargs = {"apenas_tier_principal": True}
         if timeout_override is not None:
             kwargs["timeout_override"] = timeout_override
+        if not permitir_auto_divisao:
+            kwargs["permitir_auto_divisao"] = False
         try:
             return self.extrator.extrair(conteudo, prompt, **kwargs)
         except TypeError:
@@ -628,14 +630,19 @@ class Pipeline:
                 return self.extrator.extrair(conteudo, prompt)
 
     def _extrair_auxiliar(self, conteudo, prompt, apenas_tier_principal=False):
-        """Chamada leve auxiliar (enquete / revisão estrutural) com timeout reduzido (`GEMINI_TIMEOUT_AUX`)."""
+        """Chamada leve auxiliar (enquete / revisão estrutural) com timeout curto e sem auto-split (preserva JSON)."""
         timeout_aux = config.GEMINI_TIMEOUT_AUX
         if apenas_tier_principal:
-            return self._extrair_tier_principal(conteudo, prompt, timeout_override=timeout_aux)
+            return self._extrair_tier_principal(
+                conteudo, prompt, timeout_override=timeout_aux, permitir_auto_divisao=False
+            )
         try:
-            return self.extrator.extrair(conteudo, prompt, timeout_override=timeout_aux)
+            return self.extrator.extrair(conteudo, prompt, timeout_override=timeout_aux, permitir_auto_divisao=False)
         except TypeError:
-            return self.extrator.extrair(conteudo, prompt)
+            try:
+                return self.extrator.extrair(conteudo, prompt, timeout_override=timeout_aux)
+            except TypeError:
+                return self.extrator.extrair(conteudo, prompt)
 
     def _revisar_parte_rebaixada(self, parte, prompt_base, rotulo, modelos_anteriores, cfg=None):
         """Reextrai uma parte que caiu em modelo leve (lite/gemma) tentando o tier principal."""

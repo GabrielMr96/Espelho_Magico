@@ -84,6 +84,11 @@ _RE_TWITTER_LIXO = re.compile(r"(?:https?://t\.co/\S+|pic\.twitter\.com/\S+)")
 _RE_TITULO_PONTUADO = re.compile(r"^(#{1,6}\s+.*?)[.?!:]\s*$")
 _RE_CERCA_EXTERNA = re.compile(r"^\s*```(?:markdown|md)?\s*\n(.*?)\n\s*```\s*$", re.S | re.I)
 _RE_MOEDA_DUPLICADA = re.compile(r"(?<!\w)(US\$|R\$|€|£)\s+\1(?=\s|\d|$)")
+_RE_MOEDA_USD_CURTA = re.compile(r"(?<!\w)U\$(?=\s|\d)")
+_RE_MARCA_PLUS = re.compile(
+    r"\b(Disney|Apple\s+TV|Paramount|Discovery|ESPN|GamesRadar|Star|Globoplay)\+(?!\w)",
+    re.I,
+)
 _RE_NAO_PEGADINHA_RISOS = re.compile(r"^\s*\*?N[aã]o\s+[eé]\s+pegadinha,?\s*risos\.?\*?[ \t]*", re.I | re.M)
 _RE_RISOS_CACOETE = re.compile(r"(?:\s*\(\s*risos\.?\s*\)|(?:,\s*|\.\s+)risos\.?(?=\s|[\)*_.,;!?]|$))", re.I)
 _RE_SUBTITULO_ESTAGI = re.compile(r"^(#{2,4}\s+)Estagi(?:\b[,!?:]?\s+.*)$", re.I | re.M)
@@ -129,6 +134,11 @@ _STOPWORDS_TOPICO = _STOPWORDS_RESUMO | {
     "suposto", "supostamente", "plataforma", "plataformas", "papel", "papéis",
     "papeis", "janeiro", "fevereiro", "março", "marco", "abril", "junho", "julho",
     "agosto", "setembro", "outubro", "novembro", "dezembro",
+    "bilheteria", "bilheterias", "global", "mundial", "supera", "ultrapassa",
+    "arrecadação", "arrecadacao", "arrecadou", "faturamento", "orçamento", "orcamento",
+    "cartaz", "estreias", "fracassa", "fracasso", "sucesso", "mediana", "comercial",
+    "marketing", "prejuízo", "prejuizo", "lucro", "feriado", "graças", "gracas",
+    "semana", "semanas",
 }
 
 _SECOES_GIRO = (
@@ -610,7 +620,9 @@ def sanitizar_markdown_final(texto, consolidar=True):
 
     texto = _RE_APROFUNDE.sub("", texto)
     texto = _RE_TWITTER_LIXO.sub("", texto)
+    texto = _RE_MOEDA_USD_CURTA.sub("US$", texto)
     texto = _RE_MOEDA_DUPLICADA.sub(r"\1", texto)
+    texto = _RE_MARCA_PLUS.sub(r"\1 Plus", texto)
     texto = _RE_NAO_PEGADINHA_RISOS.sub("", texto)
     texto = _RE_RISOS_CACOETE.sub(lambda m: "" if m.group(0).lstrip().startswith("(") else ".", texto)
     texto = _RE_SUBTITULO_ESTAGI.sub(r"\1Entenda o contexto", texto)

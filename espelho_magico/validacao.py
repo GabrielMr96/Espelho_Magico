@@ -89,6 +89,17 @@ _RE_SECAO_RUIDO = re.compile(
     re.I,
 )
 _RE_SECAO_CLICKBAIT = re.compile(r"^(?:Extras?|Quick\s+Takes?)$", re.I)
+_RE_SECAO_GIRO_TEASER = re.compile(
+    r"^(?:Extras?|Quick\s+Takes?|Quick\s+Picks?|Giro\s+de\s+Not[íi]cias?|Um\s+Giro\s+pelas\s+Not[íi]cias?|"
+    r"Giro\s+R[áa]pido|Destaques\s+R[áa]pidos.*|Manchetes\s+do\s+Dia|Tour\s+de\s+Manchetes|Need\s+to\s+Know|Radar.*)$",
+    re.I,
+)
+_RE_BULLET_TEASER_SEM_FATO = re.compile(
+    r"^\s*[-*•]\s+(?:\*\*[^*\n]{2,60}:\*\*\s*)?"
+    r"(?:[^\n]{8,160}\?\s*(?:[\"”'’]\s*)?(?:Entenda|Saiba|Veja|Confira|Descubra|Conhe[cç]a)\b[^\n]{0,140}|"
+    r"(?:Entenda|Saiba|Veja|Confira|Descubra)\s+(?:como|por\s+que|quais\s+s[aã]o|o\s+que|quando|as\s+novas|os\s+novos|tudo\s+sobre)\b[^\n]{0,140})\s*$",
+    re.I,
+)
 _RE_CLICKBAIT_CHAMADA = (
     r"^\s*(?:[-*•>]\s*)?\*{0,2}(?:"
     r"PARA\s+(?:VER|CLICAR|LER|OUVIR|ASSISTIR|SABER|REFLETIR|ENTENDER)|"
@@ -1140,12 +1151,14 @@ def _remover_ruido_detalhado(md):
 
     novas = []
     em_clickbait = False
+    em_giro_teaser = False
     for linha in linhas_filtradas:
         m_cab = _RE_CABECALHO_SEC.match(linha)
         if m_cab:
             nivel_c = len(m_cab.group(1))
             tit_c = re.sub(r"[*_`]+", "", m_cab.group(2)).strip()
             em_clickbait = nivel_c in (2, 3) and bool(_RE_SECAO_CLICKBAIT.match(tit_c))
+            em_giro_teaser = nivel_c in (2, 3) and bool(_RE_SECAO_GIRO_TEASER.match(tit_c))
         m_pp = _RE_TITULO_PEAK_PICKS.match(linha)
         if m_pp:
             removidos += 1
@@ -1156,7 +1169,12 @@ def _remover_ruido_detalhado(md):
             removidos += 1
             amostras.append(linha.strip()[:60])
             linha = m_pat.group(1).rstrip(" :-–—")
-        if _RE_RUIDO_LINHA.match(linha) or (em_clickbait and _RE_CLICKBAIT_LINHA_CI.match(linha)) or _RE_CLICKBAIT_LINHA.match(linha):
+        if (
+            _RE_RUIDO_LINHA.match(linha)
+            or (em_clickbait and _RE_CLICKBAIT_LINHA_CI.match(linha))
+            or _RE_CLICKBAIT_LINHA.match(linha)
+            or (em_giro_teaser and _RE_BULLET_TEASER_SEM_FATO.match(linha))
+        ):
             removidos += 1
             amostras.append(linha.strip()[:60])
             continue
@@ -1674,8 +1692,9 @@ PROMPT_AUDITORIA_ESTRUTURAL = {
         "'Como Ativar o Portal Temporal' logo após o guia do portal, 'Motivos pelos quais ligações continuam...' logo após bloqueio de chamadas, "
         "ou notas soltas que claramente continuam um 'Tour de Manchetes' acima). NUNCA junte duas notícias distintas.\n"
         "2. `remover_secoes_comerciais`: liste o número da seção SOMENTE quando ela for 100% propaganda, cupom, oferta de Black Friday "
-        "ou publieditorial puro sem fato jornalístico (ex.: 'Cupom NordVPN', 'O que a NordVPN protege' vindo de oferta de assinatura). "
-        "NUNCA remova notícias reais de tecnologia, negócios ou estudos patrocinados com dados reais.\n"
+        "ou publieditorial puro sem fato jornalístico específico (ex.: 'Cupom NordVPN', 'O que a NordVPN protege', ou texto promocional "
+        "genérico sobre benefícios de previdência privada/produto financeiro mesmo sem o nome da marca). "
+        "NUNCA remova notícias reais de tecnologia, negócios ou estudos patrocinados com dados/pesquisa concretos.\n"
         "3. `promover_subtitulos`: liste `{\"secao\": N, \"subtitulo\": \"...\"}` SOMENTE quando um subtítulo `###` "
         "dentro da seção N for na verdade uma notícia completamente diferente e independente que ficou aninhada por engano.\n"
         "Se tudo estiver correto, retorne listas vazias: "

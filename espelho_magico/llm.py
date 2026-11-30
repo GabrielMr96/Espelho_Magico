@@ -490,6 +490,7 @@ class GerenciadorGemini:
         apenas_tier_principal=False,
         pausa_antes_downgrade=None,
         timeout_override=None,
+        permitir_auto_divisao=True,
     ):
         """Percorre os modelos em ordem; se todos falharem por erro transitório, espera e repete."""
         max_rodadas = max_rodadas or config.MAX_RODADAS
@@ -528,7 +529,7 @@ class GerenciadorGemini:
                 try:
                     return True, self.gerar(conteudo, prompt, modelo, timeout_override=timeout_override), motivos_locais
                 except RespostaTruncada as e:
-                    if len(conteudo) >= MIN_CHARS_PARA_DIVIDIR:
+                    if permitir_auto_divisao and len(conteudo) >= MIN_CHARS_PARA_DIVIDIR:
                         metades = dividir_em_duas_partes(conteudo)
                         if len(metades) == 2:
                             self._notificar("split", modelo=modelo, chars=len(conteudo))
@@ -541,12 +542,14 @@ class GerenciadorGemini:
                                 apenas_tier_principal=apenas_tier_principal,
                                 pausa_antes_downgrade=pausa_antes_downgrade,
                                 timeout_override=timeout_override,
+                                permitir_auto_divisao=permitir_auto_divisao,
                             )
                             r2 = self.extrair(
                                 metades[1], prompt, max_rodadas, backoff_base, backoff_max, tempo_max,
                                 apenas_tier_principal=apenas_tier_principal,
                                 pausa_antes_downgrade=pausa_antes_downgrade,
                                 timeout_override=timeout_override,
+                                permitir_auto_divisao=permitir_auto_divisao,
                             )
                             return True, unir_partes_extraidas([r1, r2]), motivos_locais
                     log_detalhe.warning(
@@ -558,7 +561,7 @@ class GerenciadorGemini:
                 except ModeloIndisponivel as e:
                     log_detalhe.warning(f"[yellow]  ⚠ {escape(str(e))} Ignorando este modelo nesta execução.[/yellow]")
                 except ErroTransitorio as e:
-                    if e.motivo in ("504", "timeout") and len(conteudo) >= MIN_CHARS_PARA_DIVIDIR:
+                    if permitir_auto_divisao and e.motivo in ("504", "timeout") and len(conteudo) >= MIN_CHARS_PARA_DIVIDIR:
                         metades = dividir_em_duas_partes(conteudo)
                         if len(metades) == 2:
                             self._notificar("split", modelo=modelo, chars=len(conteudo))
@@ -571,12 +574,14 @@ class GerenciadorGemini:
                                 apenas_tier_principal=apenas_tier_principal,
                                 pausa_antes_downgrade=pausa_antes_downgrade,
                                 timeout_override=timeout_override,
+                                permitir_auto_divisao=permitir_auto_divisao,
                             )
                             r2 = self.extrair(
                                 metades[1], prompt, max_rodadas, backoff_base, backoff_max, tempo_max,
                                 apenas_tier_principal=apenas_tier_principal,
                                 pausa_antes_downgrade=pausa_antes_downgrade,
                                 timeout_override=timeout_override,
+                                permitir_auto_divisao=permitir_auto_divisao,
                             )
                             return True, unir_partes_extraidas([r1, r2]), motivos_locais
                     if e.motivo in ("503", "504", "timeout"):
@@ -865,7 +870,7 @@ class Extrator:
             return self.gemini.obter_modelos_usados()
         return []
 
-    def extrair(self, conteudo, prompt, apenas_tier_principal=False, timeout_override=None):
+    def extrair(self, conteudo, prompt, apenas_tier_principal=False, timeout_override=None, permitir_auto_divisao=True):
         if self.ia_padrao == "alt" or (self._gemini_esgotado and self.alternativo):
             try:
                 return self.alternativo.gerar(conteudo, prompt)
@@ -886,10 +891,13 @@ class Extrator:
                 kwargs.update(max_rodadas=2, tempo_max=120, apenas_tier_principal=True)
             if timeout_override is not None:
                 kwargs["timeout_override"] = timeout_override
+            if not permitir_auto_divisao:
+                kwargs["permitir_auto_divisao"] = False
             if kwargs:
                 try:
                     return self.gemini.extrair(conteudo, prompt, **kwargs)
                 except TypeError:
+                    kwargs.pop("permitir_auto_divisao", None)
                     kwargs.pop("timeout_override", None)
                     return self.gemini.extrair(conteudo, prompt, **kwargs) if kwargs else self.gemini.extrair(conteudo, prompt)
             return self.gemini.extrair(conteudo, prompt)

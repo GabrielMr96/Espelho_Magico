@@ -593,3 +593,82 @@ def test_cli_novas_flags():
     assert args.desfazer == ["Boletim"]
     assert args.verbose is True
     assert args.sem_som is True
+
+
+# --- Correções pós-auditoria (30/11) -----------------------------------------
+
+def test_auxiliar_bloqueia_auto_split_em_504_preservando_json():
+    """Chamada com permitir_auto_divisao=False deve pular para o próximo modelo em 504 em vez de fatiar o JSON."""
+    chamadas = []
+
+    def acao(_chave, modelo):
+        chamadas.append(modelo)
+        if modelo == "gemini-3-flash-preview":
+            raise _api_error(504, "DEADLINE_EXCEEDED")
+        return '{"anexar_ao_anterior": [], "remover_secoes_comerciais": [], "promover_subtitulos": []}'
+
+    cliente = _ClienteFake("k1", acao)
+    g = GerenciadorGemini(
+        api_keys=["k1"],
+        modelos=["gemini-3-flash-preview", "gemini-3.5-flash"],
+        sleep=lambda _: None,
+        client_factory=lambda _: cliente,
+        pausa_antes_downgrade=0,
+    )
+    payload_longo = ("## Seção de exemplo\n\n" + ("Texto editorial grande. " * 25) + "\n\n") * 10
+    assert len(payload_longo) > 4500
+
+    res = g.extrair(payload_longo, "JSON", permitir_auto_divisao=False)
+    assert res.startswith("{")
+    assert chamadas == ["gemini-3-flash-preview", "gemini-3.5-flash"]
+
+
+def test_consolidacao_nao_funde_filmes_distintos_por_bilheteria_e_normaliza_tts():
+    from espelho_magico.consolidacao import (
+        consolidar_secoes_mesmo_assunto_detalhado,
+        sanitizar_markdown_final,
+    )
+
+    md = (
+        "# 29 de novembro de 2026\n\n"
+        "## Jogos Vorazes: Amanhecer na Colheita supera US$ 400 milhões na bilheteria global\n\n"
+        "Jogos Vorazes somou U$ 431,7 milhões na bilheteria global com orçamento de U$ 150 milhões e "
+        "faturamento forte no feriado de Ação de Graças em cartaz nos cinemas.\n\n"
+        "## Ebenezer e os Fantasmas do Natal, com Johnny Depp, supera US$ 100 milhões na bilheteria global\n\n"
+        "Ebenezer estrelado por Johnny Depp ultrapassou U$ 100 milhões na bilheteria global com orçamento "
+        "de U$ 38 milhões sem marketing e boa margem de lucro na Paramount+.\n\n"
+        "## Cara-de-Barro supera bilheteria global de Supergirl\n\n"
+        "Cara-de-Barro alcançou U$ 130 milhões na bilheteria global com orçamento de U$ 40 milhões, "
+        "disponível em breve no Disney+ segundo o GamesRadar+.\n"
+    )
+    sanitizado = sanitizar_markdown_final(md, consolidar=False)
+    assert "Disney Plus" in sanitizado and "Disney+" not in sanitizado
+    assert "GamesRadar Plus" in sanitizado and "GamesRadar+" not in sanitizado
+    assert "Paramount Plus" in sanitizado and "Paramount+" not in sanitizado
+    assert "US$ 431,7" in sanitizado and "U$ 431,7" not in sanitizado
+
+    consolidado, info = consolidar_secoes_mesmo_assunto_detalhado(sanitizado)
+    assert info["secoes_concatenadas"] == []
+    assert "## Jogos Vorazes:" in consolidado
+    assert "## Ebenezer e os Fantasmas do Natal" in consolidado
+    assert "## Cara-de-Barro supera bilheteria global de Supergirl" in consolidado
+
+
+def test_validacao_remove_bullets_teaser_sem_fato_no_giro():
+    from espelho_magico.validacao import remover_ruido_residual
+
+    md = (
+        "# 30 de novembro de 2026\n\n"
+        "## Giro de Notícias\n\n"
+        "- **Surto de Mpox:** A Mpox dispara e novembro tem mais casos do que todos os outros meses juntos.\n"
+        "- **Câncer de Próstata:** “Eu preciso fazer o toque retal?” Entenda as novas diretrizes brasileiras de rastreamento de câncer de próstata.\n"
+        "- **Saúde Anal:** Hemorroidas ou câncer anal? Saiba quais são as diferenças entre as duas condições e quando procurar um médico.\n"
+        "- **Ministério da Saúde:** Alexandre Padilha será mantido no cargo.\n"
+    )
+    limpo, removidos = remover_ruido_residual(md)
+    assert removidos == 2
+    assert "Surto de Mpox" in limpo
+    assert "Alexandre Padilha" in limpo
+    assert "toque retal" not in limpo
+    assert "Hemorroidas ou câncer anal" not in limpo
+

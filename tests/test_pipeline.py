@@ -1143,7 +1143,7 @@ def test_consolidacao_nao_propaga_transitivo_nem_funde_por_plataforma_e_limpa_fo
 
     consolidado, info = consolidar_secoes_mesmo_assunto_detalhado(sanitizado)
     # Star Wars NÃO pode ser engolida sob Marvel por causa de 'Disney+' / 'Daniel RPK'
-    assert "## Star Wars: Filme-evento de Dave Filoni vai virar série para o Disney+, diz rumor" in consolidado
+    assert "## Star Wars: Filme-evento de Dave Filoni vai virar série para o Disney Plus, diz rumor" in consolidado
     # 007 NÃO pode ser engolida sob Vingadores transitivamente via Denis Villeneuve
     assert "## Denis Villeneuve promete honrar as tradições de 007" in consolidado
     # Duna vs Vingadores continua concatenada sob Vingadores
