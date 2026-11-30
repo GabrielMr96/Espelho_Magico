@@ -78,6 +78,8 @@ GEMINI_API_KEYS = _env_lista("GEMINI_API_KEY")
 # GEMINI_MODELS no .env (separado por vírgula) sobrescreve a lista do config.json
 GEMINI_MODELS = list(dict.fromkeys(_env_lista("GEMINI_MODELS") or _CONFIG["gemini_models"]))
 GEMINI_MAX_OUTPUT_TOKENS = _env_int("GEMINI_MAX_OUTPUT_TOKENS", 0) or None
+# Nível de raciocínio interno (LOW reduz drasticamente latência e 504 em cópia literal; "" usa o padrão do modelo).
+GEMINI_THINKING_LEVEL = os.environ.get("GEMINI_THINKING_LEVEL", "LOW").strip().upper()
 # gemini (padrão) | alt (provedor alternativo abaixo, com Gemini de fallback) | perplexity
 IA_PADRAO = os.environ.get("IA_PADRAO", "gemini").lower()
 PERPLEXITY_API_KEY = os.environ.get("PERPLEXITY_API_KEY")

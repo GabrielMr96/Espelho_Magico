@@ -240,6 +240,7 @@ class GerenciadorGemini:
         pausa_antes_downgrade=None,
         cooldown_429=None,
         cooldown_503=None,
+        thinking_level=None,
     ):
         if not api_keys:
             raise ValueError("Nenhuma GEMINI_API_KEY configurada.")
@@ -258,9 +259,13 @@ class GerenciadorGemini:
         self.pausa_antes_downgrade = pausa_antes_downgrade
         self.cooldown_429 = config.COOLDOWN_429_SEG if cooldown_429 is None else cooldown_429
         self.cooldown_503 = config.COOLDOWN_503_SEG if cooldown_503 is None else cooldown_503
+        self.thinking_level = (
+            config.GEMINI_THINKING_LEVEL if thinking_level is None else (thinking_level or "").strip().upper()
+        )
         self._indice = 0
         self._lock = threading.Lock()
         self._modelos_404 = set()
+        self._modelos_sem_thinking = set()
         self._cooldown_chave_modelo = {}  # (indice_chave, modelo) -> timestamp monotonic
         self._cooldown_modelo = {}        # modelo -> timestamp monotonic
         self._falhas_instabilidade = {}   # modelo -> contagem consecutiva de 503/504/timeout
@@ -413,6 +418,13 @@ class GerenciadorGemini:
         cfg = {"system_instruction": prompt, "temperature": 0.2}
         if self.max_output_tokens:
             cfg["max_output_tokens"] = self.max_output_tokens
+        usa_thinking = (
+            bool(self.thinking_level)
+            and modelo not in self._modelos_sem_thinking
+            and not modelo.lower().startswith("gemma")
+        )
+        if usa_thinking:
+            cfg["thinking_config"] = types.ThinkingConfig(thinking_level=self.thinking_level)
 
         clientes = self._obter_clientes(timeout_override)
         n_chaves = len(clientes)
@@ -434,6 +446,12 @@ class GerenciadorGemini:
                 )
             except APIError as e:
                 codigo = self._codigo(e)
+                if codigo == 400 and usa_thinking and "thinking" in (getattr(e, "message", "") or str(e)).lower():
+                    self._modelos_sem_thinking.add(modelo)
+                    cfg.pop("thinking_config", None)
+                    usa_thinking = False
+                    log_detalhe.info(f"[dim]  ℹ {modelo} não suporta thinking_level={self.thinking_level}; retentando sem thinking_config...[/dim]")
+                    return self.gerar(conteudo, prompt, modelo, timeout_override=timeout_override)
                 if codigo == 404:
                     self._modelos_404.add(modelo)
                     raise ModeloIndisponivel(f"Modelo {modelo} não encontrado ou descontinuado (404).")

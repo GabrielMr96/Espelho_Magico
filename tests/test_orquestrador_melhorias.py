@@ -672,3 +672,38 @@ def test_validacao_remove_bullets_teaser_sem_fato_no_giro():
     assert "toque retal" not in limpo
     assert "Hemorroidas ou câncer anal" not in limpo
 
+
+def test_gemini_aplica_thinking_level_low_e_fallback_automatico_em_400():
+    configs_recebidas = []
+
+    class ClienteThinking:
+        def __init__(self):
+            self.models = self
+
+        def generate_content(self, model, contents, config):
+            tcfg = getattr(config, "thinking_config", None)
+            configs_recebidas.append((model, tcfg))
+            if model == "gemini-legado" and tcfg is not None:
+                raise _api_error(400, "Thinking level LOW is not supported for this model.")
+            return _resposta_fake("ok")
+
+    g = GerenciadorGemini(
+        api_keys=["k1"],
+        modelos=["gemini-3-flash-preview", "gemini-legado", "gemma-4-31b-it"],
+        sleep=lambda _: None,
+        client_factory=lambda _: ClienteThinking(),
+        thinking_level="LOW",
+    )
+    assert g.gerar("a", "p", "gemini-3-flash-preview") == "ok"
+    assert configs_recebidas[-1][1] is not None
+
+    # Modelo Gemma não envia thinking_config
+    assert g.gerar("a", "p", "gemma-4-31b-it") == "ok"
+    assert configs_recebidas[-1][1] is None
+
+    # Modelo que rejeita thinking com 400 faz fallback automático e memoriza
+    assert g.gerar("a", "p", "gemini-legado") == "ok"
+    assert "gemini-legado" in g._modelos_sem_thinking
+    assert configs_recebidas[-1][1] is None
+
+
