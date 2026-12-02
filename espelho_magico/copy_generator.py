@@ -17,6 +17,14 @@ _MAX_CONTEXTO_COPY = 18000
 _RE_BLOCO_PROMPT = re.compile(r"```+text\s*\n(.*?)\n```+", re.S | re.I)
 _RE_CERCA_SAIDA = re.compile(r"^\s*```+(?:text|markdown|md)?\s*\n(.*?)\n\s*```+\s*$", re.S | re.I)
 _RE_CITACAO_NLM = re.compile(r"\s*\[\d+(?:\s*,\s*\d+)*\]")
+_RE_HANDLE_CENTRAL_TYPO = re.compile(r"@central[a-z0-9._-]*\.pod\b", re.I)
+_RE_CJK_HANGUL = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]+")
+_RE_CABECALHO_REELS_SOLTO = re.compile(
+    r"^(?:Boletim\s+Fora\s+de\s+Ordem|Fechamento\s+de\s+Caixa|Gol\s+Contra|Pipoca\s+Vencida|"
+    r"Controle\s+Quebrado|Hackeando\s+o\s+Problema|Alucina[cç][aã]o\s+Sint[eé]tica|"
+    r"Ata\s+de\s+Reuni[aã]o|Diagn[oó]stico\s+Sincero)\s+(?:Ep\.?|Edi[cç][aã]o|#)\s*\d+\s*\n+",
+    re.I,
+)
 
 
 def carregar_prompt_copy(nome_arquivo, pasta_prompts=None):
@@ -30,8 +38,8 @@ def carregar_prompt_copy(nome_arquivo, pasta_prompts=None):
     return m.group(1).strip() if m else bruto.strip()
 
 
-def limpar_saida_copy(texto):
-    """Remove cercas de código externas, marcações Markdown proibidas e citações [1]."""
+def limpar_saida_copy(texto, tipo="spotify"):
+    """Remove cercas de código externas, marcações Markdown proibidas, citações [1], typos de @ e chars CJK/Hangul."""
     if not texto:
         return ""
     limpo = texto.strip()
@@ -43,6 +51,13 @@ def limpar_saida_copy(texto):
         limpo = re.sub(r"\n```+\s*$", "", limpo)
     limpo = _RE_CITACAO_NLM.sub("", limpo)
     limpo = limpo.replace("**", "")
+    # Normaliza qualquer typo do handle oficial (ex.: @centralcodaos.pod -> @centraldocaos.pod)
+    limpo = _RE_HANDLE_CENTRAL_TYPO.sub("@centraldocaos.pod", limpo)
+    # Remove eventuais caracteres CJK/Hangul alucinados no lugar de emoji (ex.: '칩' em vez de 💻)
+    limpo = _RE_CJK_HANGUL.sub("", limpo)
+    limpo = "\n".join(re.sub(r"[ \t]{2,}", " ", l).rstrip() for l in limpo.splitlines())
+    if tipo == "reels":
+        limpo = _RE_CABECALHO_REELS_SOLTO.sub("", limpo, count=1).lstrip()
     limpo = re.sub(r"\n{3,}", "\n\n", limpo)
     return limpo.strip()
 
@@ -68,7 +83,7 @@ def gerar_copy_spotify(md_texto, idioma="pt", gerar=None, pasta_prompts=None):
         return ""
     ctx = _resumir_contexto_copy(md_texto)
     bruto = gerar(ctx, prompt)
-    return limpar_saida_copy(bruto)
+    return limpar_saida_copy(bruto, tipo="reels")
 
 
 def gerar_legenda_reels(md_texto, idioma="pt", gerar=None, pasta_prompts=None):
@@ -80,7 +95,7 @@ def gerar_legenda_reels(md_texto, idioma="pt", gerar=None, pasta_prompts=None):
         return ""
     ctx = _resumir_contexto_copy(md_texto)
     bruto = gerar(ctx, prompt)
-    return limpar_saida_copy(bruto)
+    return limpar_saida_copy(bruto, tipo="reels")
 
 
 def formatar_documento_copy(nome_edicao, copy_spotify, legenda_reels="", idioma="pt"):

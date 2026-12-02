@@ -27,6 +27,7 @@ from .consolidacao import (
     formatar_data_com_dia_semana,
     formatar_data_email,
     inserir_apos_h1,
+    normalizar_tts,
     remover_secoes_vazias,
     sanitizar_markdown_final,
 )
@@ -1106,6 +1107,8 @@ class Pipeline:
             if info_cat["blocos_condensados"]:
                 partes_cat.append(f"{info_cat['blocos_condensados']} bloco(s) de catálogo condensado(s) (-{info_cat['itens_omitidos']} itens)")
             log_detalhe.info(f"[cyan]🎬 Curadoria de catálogo mensal: {', '.join(partes_cat)}[/cyan]")
+        # Reaplica normalização TTS após dupla verificação/reparo de integridade (cobre tickers/moedas restaurados)
+        final = normalizar_tts(final, idioma=idioma)
         final = aplicar_cabecalho_edicao(final, cfg.nome_final, idioma=idioma)
 
         tabela_verif = renderizar_verificacao_se_preciso(relatorio, nome, verbose=self.opcoes.verbose)

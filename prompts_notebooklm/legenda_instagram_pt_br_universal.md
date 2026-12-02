@@ -27,7 +27,7 @@ REGRAS:
 5. VARIEDADE: Varie a pergunta e o CTA a cada post (ex.: "o esculacho", "o surto", "a autópsia", "a treta" — não repita sempre "o massacre completo").
 6. HASHTAGS: Exatamente 4 na última linha, minúsculas e sem espaços: 3 termos fortes de busca do tema + #podcastbrasil (sem nome do podcast).
 
-FORMATAÇÃO: SÓ o texto final — zero introduções, títulos, colchetes [ ], negrito **, aspas externas ou citações do NotebookLM ([1], (1)). Pule 1 linha entre blocos:
+FORMATAÇÃO: SÓ o texto final começando DIRETO pelo gancho na linha 1 — PROIBIDO colocar título do programa/episódio acima do gancho (ex.: "Gol Contra Ep. 213"), introduções, colchetes [ ], negrito **, aspas externas ou citações do NotebookLM ([1], (1)). Escreva exatamente `@centraldocaos.pod` (sem erros de grafia). Pule 1 linha entre blocos:
 
 <Gancho de até 110 caracteres com o absurdo concreto + 1 ou 2 emojis temáticos>
 

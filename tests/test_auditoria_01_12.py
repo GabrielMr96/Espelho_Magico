@@ -118,9 +118,9 @@ def test_voz_dos_ouvintes_calcula_imparcial_multilinha_e_explicita_tags():
     assert "90%" in out
     assert "não informado" not in out.lower()
     assert "1.924" in out
-    assert "**Ouvinte que achou o programa enviesado à esquerda reclamou:**" in out
-    assert "**Ouvinte que achou o programa enviesado à direita reclamou:**" in out
-    assert "**Ouvinte que votou Imparcial comentou:**" in out
+    assert "**Crítica anti-esquerda (ouvinte reclamou que o programa puxou sardinha para a esquerda):**" in out
+    assert "**Crítica anti-direita (ouvinte reclamou que o programa puxou sardinha para a direita):**" in out
+    assert "**Elogio de ouvinte que votou Imparcial:**" in out
     assert "(Esquerda)" not in out and "(Direita)" not in out and "(Imparcial)" not in out
 
 

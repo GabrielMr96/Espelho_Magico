@@ -136,7 +136,64 @@ _TICKERS_B3 = {
     "EGIE3": "Engie",
     "CMIG4": "Cemig",
     "CPLE6": "Copel",
+    "CPLE3": "Copel",
     "SANB11": "Santander",
+    "BRAV3": "Brava Energia",
+    "VIVA3": "Vivara",
+    "CEAB3": "C&A",
+    "AZZA3": "Azzas 2154",
+    "ARZZ3": "Azzas 2154",
+    "SOMA3": "Azzas 2154",
+    "ITSA4": "Itaúsa",
+    "BBDC3": "Bradesco",
+    "ELET6": "Eletrobras",
+    "VIVT3": "Vivo",
+    "TIMS3": "TIM",
+    "KLBN11": "Klabin",
+    "JBSS3": "JBS",
+    "BRFS3": "BRF",
+    "MRFG3": "Marfrig",
+    "BEEF3": "Minerva",
+    "SLCE3": "SLC Agrícola",
+    "RAIL3": "Rumo",
+    "CCRO3": "CCR",
+    "VBBR3": "Vibra Energia",
+    "UGPA3": "Ultrapar",
+    "CSAN3": "Cosan",
+    "RAIZ4": "Raízen",
+    "ASAI3": "Assaí",
+    "CRFB3": "Carrefour Brasil",
+    "PCAR3": "Pão de Açúcar",
+    "PETZ3": "Petz",
+    "LWSA3": "Locaweb",
+    "TOTS3": "Totvs",
+    "POSI3": "Positivo",
+    "INTB3": "Intelbras",
+    "PSSA3": "Porto Seguro",
+    "BBSE3": "BB Seguridade",
+    "CXSE3": "Caixa Seguridade",
+    "IRBR3": "IRB Brasil",
+    "FLRY3": "Fleury",
+    "HYPE3": "Hypera",
+    "ENEV3": "Eneva",
+    "CPFE3": "CPFL Energia",
+    "TAEE11": "Taesa",
+    "ISAE4": "ISA Energia Brasil",
+    "ALOS3": "Allos",
+    "MULT3": "Multiplan",
+    "IGTI11": "Iguatemi",
+    "MRVE3": "MRV",
+    "CYRE3": "Cyrela",
+    "EZTC3": "EZTEC",
+    "USIM5": "Usiminas",
+    "GOAU4": "Metalúrgica Gerdau",
+    "BRAP4": "Bradespar",
+    "CMIN3": "CSN Mineração",
+    "SMTO3": "São Martinho",
+    "DXCO3": "Dexco",
+    "ALPA4": "Alpargatas",
+    "GRND3": "Grendene",
+    "VULC3": "Vulcabras",
 }
 _RE_TICKER_B3_SOLTO = re.compile(r"\b(" + "|".join(_TICKERS_B3) + r")\b")
 _TITULOS_EN_PARA_PT = (
@@ -163,9 +220,30 @@ _RE_TITULO_CATALOGO_MENSAL = re.compile(
     re.I,
 )
 _RE_EVENTO_PESSOA = re.compile(
-    r"\b(?:morre|morte|morreu|falece|faleceu|falecimento|homenagen?s?|homenageia|tributo|tributos|luto)\b",
+    r"\b(?:morre|morte|morreu|falece|faleceu|falecimento|homenagen?s?|homenageia|tributo|tributos|luto|"
+    r"dep[õo]e|depoimento|sabatina|congresso|espionagem|julgamento|pris[aã]o|condena[cç][aã]o|"
+    r"ren[uú]ncia|demiss[aã]o|demitido|indiciado)\b",
     re.I,
 )
+_RE_SUB_ROUNDUP_BULLETS = re.compile(
+    r"\b(?:movimenta[cç][õo]es|destaques|notas|giro|curtas|resumo|outros\s+destaques|bastidores)\b",
+    re.I,
+)
+_RE_EN_ASSET_LINHA = re.compile(
+    r"^\s*[-*•]\s+\*{0,2}(?:Gold|Silver|Oil|Crude(?:\s+Oil)?|WTI|Brent|BTC/USD|Bitcoin|ETH/USD|Ethereum)\*{0,2}\s*:",
+    re.I,
+)
+_RE_EN_ASSET_PRECO_SEM_DOLAR = re.compile(
+    r"((?::\*{0,2}\s+)|(?:\b(?:to|at)\s+))(?!(?:US)?\$)(\d[\d,]*(?:\.\d+)?)(?!\s*%)",
+    re.I,
+)
+_RE_THE_PEAK_DATA_LEAK = re.compile(
+    r"\baccording\s+to\s+data\s+shared\s+with\s+\*{0,2}The\s+Peak\*{0,2}",
+    re.I,
+)
+_RE_THE_PEAK_SHARED_LEAK = re.compile(r"\bshared\s+with\s+\*{0,2}The\s+Peak\*{0,2}", re.I)
+_RE_THE_PEAK_TOLD_LEAK = re.compile(r"\btold\s+\*{0,2}The\s+Peak\*{0,2}", re.I)
+_RE_EN_OUR_TAKE = re.compile(r"^(\s*[-*•]?\s*)\*\*Our\s+take:\*\*", re.I | re.M)
 _RE_ABERTURA_DROPS_TIT = re.compile(r"^(?:hoje\s+eu\s+aprendi|pensei\s+no\s+chuveiro)\b", re.I)
 _RE_EM_ALTA_BAIXA = re.compile(r"^(#{2,3})\s+(Em\s+(?:alta|baixa))\s*$", re.I | re.M)
 _RE_FECHAMENTO_MERCADO = re.compile(r"^#{2,3}\s+(?:Fechamento\s+de\s+Mercado|Panorama\s+de\s+Mercado)\b", re.I | re.M)
@@ -468,14 +546,24 @@ def _absorver_bullets_redundantes(secoes):
     absorvidos = []
     nova_lista = []
     for i, s in enumerate(secoes):
-        if not s["titulo"] or not _eh_secao_giro(s["titulo"]):
+        eh_giro_h2 = bool(s["titulo"]) and _eh_secao_giro(s["titulo"])
+        tem_sub_roundup = bool(s["titulo"]) and any(
+            l.startswith("### ") and _RE_SUB_ROUNDUP_BULLETS.search(l[4:])
+            for l in s["linhas"][1:]
+        )
+        if not s["titulo"] or (not eh_giro_h2 and not tem_sub_roundup):
             nova_lista.append(s)
             continue
 
         novas_linhas = [s["linhas"][0]]
         bullets_restantes = 0
+        em_sub_roundup = eh_giro_h2
         for linha in s["linhas"][1:]:
-            if not re.match(r"^\s*[-*•]\s+", linha):
+            if not eh_giro_h2 and linha.startswith("### "):
+                em_sub_roundup = bool(_RE_SUB_ROUNDUP_BULLETS.search(linha[4:]))
+                novas_linhas.append(linha)
+                continue
+            if not em_sub_roundup or not re.match(r"^\s*[-*•]\s+", linha):
                 novas_linhas.append(linha)
                 continue
             b_limpo = re.sub(r"^\s*[-*•]\s*(?:\*\*→\*\*\s*|→\s*)?", "", linha).strip()
@@ -496,8 +584,12 @@ def _absorver_bullets_redundantes(secoes):
                     hits = [w for w in pal_b if w in txt_j_low]
                     prop = len(hits) / len(pal_b)
                     tem_proprio = bool(re.search(r"(?<!^)\b[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]{3,}", b_limpo))
-                    if (len(hits) >= 3 and prop >= 0.60) or (
-                        len(hits) >= 2 and len(pal_b) == 3 and prop >= 0.66 and tem_proprio
+                    pares_b = _pares_proprios_adjacentes(b_limpo)
+                    par_match = any(all(tok in txt_j_low for tok in par) for par in pares_b)
+                    if (
+                        (len(hits) >= 3 and prop >= 0.60)
+                        or (len(hits) >= 2 and len(pal_b) == 3 and prop >= 0.66 and tem_proprio)
+                        or (par_match and len(hits) >= 4 and prop >= 0.45)
                     ):
                         eh_redundante = True
                         break
@@ -1073,9 +1165,24 @@ def condensar_catalogos_mensais_detalhado(texto, max_itens_por_plataforma=5):
 
 
 def normalizar_tts(texto, idioma="pt"):
-    """Normaliza tickers, siglas opacas e termos problemáticos para locução limpa no NotebookLM."""
-    if not texto or idioma == "en":
+    """Normaliza tickers, siglas opacas, moedas em mercados EN e vazamentos de marca para locução limpa."""
+    if not texto:
         return texto
+    if idioma == "en":
+        # Prefixa '$' em commodities/cripto cotados sem moeda (compacto ou narrativo: 'to 3,632.0', 'trading at 60,214.19')
+        novas_en = []
+        for linha in texto.splitlines():
+            if _RE_EN_ASSET_LINHA.match(linha):
+                linha = _RE_EN_ASSET_PRECO_SEM_DOLAR.sub(r"\1$\2", linha)
+            novas_en.append(linha)
+        texto = "\n".join(novas_en)
+        # Remove vazamento residual da newsletter fonte 'The Peak' e 1ª pessoa editorial ('Our take:')
+        texto = _RE_THE_PEAK_DATA_LEAK.sub("according to newly shared data", texto)
+        texto = _RE_THE_PEAK_SHARED_LEAK.sub("newly shared", texto)
+        texto = _RE_THE_PEAK_TOLD_LEAK.sub("said", texto)
+        texto = _RE_EN_OUR_TAKE.sub(r"\1**Analysis:**", texto)
+        return texto
+
     # Remove tickers B3 entre parênteses logo após o nome da empresa: 'Magazine Luiza (MGLU3)' -> 'Magazine Luiza'
     texto = _RE_TICKER_B3_PAREN.sub("", texto)
     # Substitui tickers B3 soltos pelo nome falável da companhia
@@ -1210,7 +1317,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = "\n".join(linhas_processadas)
     if idioma != "en":
         limpo = traduzir_titulos_secao_pt(limpo)
-        limpo = normalizar_tts(limpo, idioma=idioma)
+    limpo = normalizar_tts(limpo, idioma=idioma)
     limpo = remover_stubs_orfaos(limpo)
     limpo = colapsar_dupla_introducao(limpo)
     limpo = realocar_em_alta_em_baixa(limpo)

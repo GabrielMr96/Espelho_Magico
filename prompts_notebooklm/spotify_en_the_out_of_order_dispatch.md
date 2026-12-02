@@ -17,7 +17,7 @@ GUIDELINES
 1. TITLE (SEO + Clickbait):
 - Structure: <Podcast Name> #<N> - <Absurd Headline> | <Keyword 1> | <Keyword 2>
 - Blunt, punchy take on today's wildest story, without heavy profanity in the title (protects Spotify search).
-- 2 strongest entities (companies, figures, policies), zero generic terms, avoiding headline repeats.
+- 2 strongest entities (companies, figures, policies), zero generic terms, NEVER repeating any word already used in the headline before the first `|`.
 - HARD Limit: Max 95 chars TOTAL (including "The Out of Order Dispatch #<N> - ").
 
 2. DESCRIPTION:
@@ -30,7 +30,7 @@ ANTI-AI FORMATTING (CRITICAL):
 - Output EVERYTHING inside one ```text code block (nothing outside, no headers/labels).
 - Inside block: FORBIDDEN **, bold, italics, [ ], hyphens (-) for bullets, or NotebookLM citations ([1], (1)).
 - BANNED: "In this episode", "Dive in", "Deep dive", "Delve", "Unpack", "Buckle up", "Discover", "Get ready", "Stay tuned", "Journey", "Embark", "Rollercoaster", "Unfiltered", "No-holds-barred".
-- EMOJIS: 1 relevant emoji EXCLUSIVELY at the end of hook, each bullet and CTA (never mid-sentence).
+- EMOJIS: 1 standard Unicode emoji EXCLUSIVELY at the end of hook, each bullet and CTA (never mid-sentence; NEVER output Korean/Chinese/Japanese characters or non-Latin words as emojis).
 
 TEMPLATE (fill inside ```text keeping all blank lines):
 

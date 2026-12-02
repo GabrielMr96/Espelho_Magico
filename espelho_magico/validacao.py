@@ -111,7 +111,11 @@ _RE_BULLET_TEASER_SEM_FATO = re.compile(
     r"(?:The\s+)?(?:\d+\s+)?(?:best|top|worst)\s+[^\n]{3,90}\b"
     r"(?:of\s+the\s+year|according\s+to|that\s+won['’]t|for\s+frequent|to\s+(?:buy|gift|read|watch|try|visit))\b[^\n]{0,120}|"
     r"(?:\*{0,2}(?:Read|Watch|Listen|Shop):\*{0,2}\s+)"
-    r"(?:An?\s+(?:analysis|guide|look|essay|review|breakdown)|How\s+to|Why\s+|Hundreds\s+of)\b[^\n]{0,160})\s*$",
+    r"(?:An?\s+(?:analysis|guide|look|essay|review|breakdown)|How\s+to|Why\s+|Hundreds\s+of)\b[^\n]{0,160}|"
+    r"(?:A|O)\s+maior\s+palavra\s+da\s+l[íi]ngua\b[^\n:\"]{0,100}\.|"
+    r"(?:Dois|Duas|Tr[eê]s|Quatro|Cinco|Seis|Sete|Oito|Nove|Dez|\d+)\s+"
+    r"(?:animais|coisas|motivos|fatos|curiosidades|lugares|segredos|h[aá]bitos|sinais|erros|filmes|s[eé]ries)\s+"
+    r"(?:considerad[oa]s?|que\s+s[aã]o\s+alvo|que\s+voc[eê]|para\s+(?:ver|conhecer|assistir|saber))\b[^\n:]{0,140})\s*$",
     re.I,
 )
 _RE_CLICKBAIT_CHAMADA = (
@@ -527,10 +531,15 @@ def _adaptar_ouvintes(linhas, idioma):
         re.I,
     )
     _prefixos_tag_voz = {
-        "esquerda": "**Ouvinte que achou o programa enviesado à esquerda reclamou:**",
-        "direita": "**Ouvinte que achou o programa enviesado à direita reclamou:**",
-        "imparcial": "**Ouvinte que votou Imparcial comentou:**",
+        "esquerda": "**Crítica anti-esquerda (ouvinte reclamou que o programa puxou sardinha para a esquerda):**",
+        "direita": "**Crítica anti-direita (ouvinte reclamou que o programa puxou sardinha para a direita):**",
+        "imparcial": "**Elogio de ouvinte que votou Imparcial:**",
     }
+    _re_prefixo_legado_voz = re.compile(
+        r"\*{0,2}(?:Ouvinte\s+que\s+achou\s+o\s+programa\s+enviesado\s+[àa]\s+(esquerda|direita)\s+reclamou|"
+        r"Ouvinte\s+que\s+votou\s+(Imparcial)\s+comentou)\s*:\*{0,2}",
+        re.I,
+    )
 
     # Passo 0 (PT): calcula Imparcial quando Esquerda e Direita vêm em bullets separados (multilinha)
     linhas_proc = list(linhas)
@@ -593,13 +602,26 @@ def _adaptar_ouvintes(linhas, idioma):
                         exemplos.append(ex)
                     linha = sem_vazio[: m_res.start()] + f"Imparcial: {imp_pct}% | " + sem_vazio[m_res.start() :]
                     trocas += 1
+        # Atualiza prefixo legado ('Ouvinte que achou o programa enviesado...') para versão à prova de inversão
+        if idioma != "en" and _re_prefixo_legado_voz.search(linha):
+            def _sub_legado(m):
+                chave = (m.group(1) or m.group(2) or "").lower()
+                return _prefixos_tag_voz.get(chave, m.group(0))
+
+            nova_l = _re_prefixo_legado_voz.sub(_sub_legado, linha, count=1)
+            if nova_l != linha:
+                linha = nova_l
+                ex = "prefixo de opinião reforçado contra inversão"
+                if ex not in exemplos:
+                    exemplos.append(ex)
+                trocas += 1
         # Troca tags curtas (Esquerda)/(Direita)/(Imparcial) por prefixo narrativo inequívoco ANTES da citação
-        # (evita que o NotebookLM leia '(Esquerda)' como 'comentário da esquerda' e inverta 180° o sentido!)
+        # (evita que o NotebookLM leia '(Esquerda)' ou 'Ouvinte... esquerda' como 'ouvinte esquerdista' e inverta 180°!)
         if (
             idioma != "en"
             and _re_tag_comentario.search(linha)
-            and "enviesado à" not in linha.lower()
-            and "votou imparcial comentou" not in linha.lower()
+            and "crítica anti-" not in linha.lower()
+            and "elogio de ouvinte que votou imparcial" not in linha.lower()
             and not _re_linha_esq.match(linha)
             and not _re_linha_dir.match(linha)
             and ('"' in linha or "“" in linha or re.match(r"^\s*[-*•]\s+", linha))
@@ -1270,7 +1292,7 @@ def _remover_ruido_detalhado(md):
             linha = m_pat.group(1).rstrip(" :-–—")
         if (
             _RE_RUIDO_LINHA.match(linha)
-            or (em_clickbait and _RE_CLICKBAIT_LINHA_CI.match(linha))
+            or ((em_clickbait or em_giro_teaser) and _RE_CLICKBAIT_LINHA_CI.match(linha))
             or _RE_CLICKBAIT_LINHA.match(linha)
             or (em_giro_teaser and _RE_BULLET_TEASER_SEM_FATO.match(linha))
         ):
@@ -1523,6 +1545,60 @@ def _trechos_para_integridade(entrada_limpa, faltantes, limite=7500, pautas_omit
     return "\n\n".join(escolhidos)
 
 
+def _tokens_simples_merge(texto):
+    limpo = re.sub(r"[*_`\"'“”‘’]", "", (texto or "").lower())
+    return {w for w in re.findall(r"[a-záéíóúâêôãõç0-9]{4,}", limpo)}
+
+
+def _mesclar_blocos_sem_duplicar_paragrafo(linhas_secao, blocos_novos):
+    """Mescla blocos restaurados numa seção existente sem duplicar parágrafos quase idênticos nem perder números."""
+    cabecalho = linhas_secao[0]
+    corpo_atual = "\n".join(_sem_rabo(linhas_secao[1:])).strip()
+    existentes = [p.strip() for p in re.split(r"\n{2,}", corpo_atual) if p.strip()]
+
+    for b in blocos_novos:
+        b_limpo = b.strip()
+        if not b_limpo:
+            continue
+        eh_prosa_b = not b_limpo.startswith("#") and not re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", b_limpo)
+        toks_b = _tokens_simples_merge(b_limpo)
+        nums_b = set(_numeros(b_limpo))
+        idx_parecido = None
+        if eh_prosa_b and len(toks_b) >= 8:
+            for k, p_old in enumerate(existentes):
+                eh_prosa_old = not p_old.startswith("#") and not re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", p_old)
+                if not eh_prosa_old:
+                    continue
+                toks_old = _tokens_simples_merge(p_old)
+                if len(toks_old) < 8:
+                    continue
+                inter = len(toks_b & toks_old)
+                if inter / min(len(toks_b), len(toks_old)) >= 0.50:
+                    idx_parecido = k
+                    break
+        if idx_parecido is None:
+            existentes.append(b_limpo)
+            continue
+
+        p_old = existentes[idx_parecido]
+        nums_old = set(_numeros(p_old))
+        extras_nums = nums_b - nums_old
+        if not extras_nums:
+            continue
+        if nums_old <= nums_b:
+            existentes[idx_parecido] = b_limpo
+        else:
+            # Extrai somente as frases de `b` que trazem os números faltantes, sem repetir o parágrafo inteiro
+            frases = [f.strip() for f in re.split(r"(?<=[.!?])\s+", b_limpo) if f.strip()]
+            frases_novas = [f for f in frases if set(_numeros(f)) & extras_nums]
+            if frases_novas:
+                existentes[idx_parecido] = f"{p_old.rstrip()} {' '.join(frases_novas)}"
+            else:
+                existentes.append(b_limpo)
+
+    return [cabecalho, ""] + "\n\n".join(existentes).split("\n")
+
+
 def _mesclar_secoes_recuperadas(md, recuperado, full_doc):
     """Mescla seções restauradas pela IA no documento sem duplicar notícias nem apagar o bloco final."""
     pre_orig, secs_orig = dividir_secoes(md)
@@ -1547,7 +1623,7 @@ def _mesclar_secoes_recuperadas(md, recuperado, full_doc):
             txt_old = "\n".join(corpos[idx]["linhas"])
             nums_rec = _numeros(txt_rec)
             nums_old = _numeros(txt_old)
-            if len(nums_rec) >= len(nums_old) and len(txt_rec) >= len(txt_old) * 0.85:
+            if set(nums_old) <= set(nums_rec) and len(txt_rec) >= len(txt_old) * 0.85:
                 corpos[idx] = s_rec
             elif set(nums_rec) - set(nums_old):
                 # Em documentos longos (>8,5 KB), a IA costuma devolver apenas o trecho/parágrafo omitido da seção.
@@ -1558,7 +1634,7 @@ def _mesclar_secoes_recuperadas(md, recuperado, full_doc):
                     if b.strip() and " ".join(b.lower().split()) not in corpo_old_norm
                 ]
                 if blocos_novos:
-                    corpos[idx]["linhas"] = _sem_rabo(corpos[idx]["linhas"]) + [""] + "\n\n".join(blocos_novos).split("\n")
+                    corpos[idx]["linhas"] = _mesclar_blocos_sem_duplicar_paragrafo(corpos[idx]["linhas"], blocos_novos)
         else:
             indice_corpos[chave] = len(corpos)
             corpos.append(s_rec)
@@ -1870,6 +1946,44 @@ def _extrair_json_auditoria(resposta):
         return None
 
 
+_RE_TITULO_CONTINUACAO = re.compile(
+    r"^(?:no\s+brasil|como\s+|motivos?\s+|por\s+que\s+|o\s+que\s+|entenda\b|na\s+pr[aá]tica|"
+    r"veja\b|confira\b|em\s+n[uú]meros|o\s+outro\s+lado|repercuss[aã]o|contexto|cen[aá]rio|"
+    r"impacto|pr[oó]ximos\s+passos|a\s+l[oó]gica|detalhes|bastidores|mais\s+detalhes|"
+    r"outros\s+destaques|e\s+agora|quanto\s+custa|onde\s+|quem\s+|quando\s+|"
+    r"how\s+to\b|why\s+|what\s+|in\s+practice|the\s+bottom\s+line|our\s+take|context\b|"
+    r"key\s+takeaways|more\s+details|what\s+happens\s+next)",
+    re.I,
+)
+_RE_CONTAINER_PAI = re.compile(
+    r"^(?:fechamento\s+de\s+mercado|markets|big\s+picture|panorama\s+geral|agenda\b)",
+    re.I,
+)
+_ANCORAS_GENERICAS_ANEXACAO = {
+    "brasi", "mundo", "global", "estad", "unido", "eua", "usa", "gover", "empre", "pesqu",
+    "estudo", "dados", "relat", "segund", "novos", "novas", "maior", "menor", "melho",
+    "2024", "2025", "2026", "2027", "2028", "2030",
+}
+
+
+def _anexacao_faz_sentido(sec_prev, sec_cur):
+    """Guarda determinística contra alucinação em `anexar_ao_anterior` (ex.: Jensen Huang sob Strava)."""
+    tit_cur = (sec_cur.get("titulo") or "").strip()
+    tit_prev = (sec_prev.get("titulo") or "").strip()
+    if _RE_TITULO_CONTINUACAO.match(tit_cur):
+        return True
+    if _RE_SECAO_GIRO_TEASER.match(tit_prev) or _RE_CONTAINER_PAI.match(tit_prev):
+        return True
+
+    txt_prev = "\n".join(sec_prev.get("linhas") or [])
+    txt_cur = "\n".join(sec_cur.get("linhas") or [])
+    stems_prev, ents_prev = _ancoras_pauta(txt_prev)
+    stems_cur, ents_cur = _ancoras_pauta(txt_cur)
+    stems_comuns = (stems_prev & stems_cur) - _ANCORAS_GENERICAS_ANEXACAO
+    ents_comuns = {e for e in (ents_prev & ents_cur) if e not in _ANCORAS_GENERICAS_ANEXACAO and not e.isdigit()}
+    return len(ents_comuns) >= 1 or len(stems_comuns) >= 3
+
+
 def auditar_estrutura_com_ia_detalhado(md, idioma="pt", revisar=None):
     """Versão detalhada de `auditar_estrutura_com_ia`: retorna `(md_ajustado, acoes, titulos_promovidos)`."""
     if not revisar or not md or not md.strip():
@@ -1979,6 +2093,8 @@ def auditar_estrutura_com_ia_detalhado(md, idioma="pt", revisar=None):
             continue
         sec_cur = novas_secoes[pos_cur]
         sec_prev = novas_secoes[pos_prev]
+        if not _anexacao_faz_sentido(sec_prev, sec_cur):
+            continue
         corpo_cur = _sem_rabo(sec_cur["linhas"][1:])
         sec_prev["linhas"] = _sem_rabo(sec_prev["linhas"]) + ["", f"### {sec_cur['titulo']}", ""] + corpo_cur
         acoes.append(f"'{sec_cur['titulo'][:40]}' anexada como '###' em '{sec_prev['titulo'][:35]}'")
