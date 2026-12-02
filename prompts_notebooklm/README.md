@@ -33,10 +33,7 @@ Graças a isso, **você não precisa editar o nome do programa nem a edição no
 | [`legenda_instagram_pt_br_universal.md`](./legenda_instagram_pt_br_universal.md) | **Legenda para Instagram Reels** (PT) | Usado automaticamente pelo orquestrador em `copys_prontas/` (ou no chat do NotebookLM) |
 | [`MANUAL_EDITORIAL.md`](./MANUAL_EDITORIAL.md) | **Manual Editorial & Checklist QA 60s** | Régua de voltagem, limites do *Sem Filtro*, regra dos 12 KB e revisão rápida pré-Spotify |
 
-## Regra de Ouro dos 12 KB (Duração no NotebookLM)
+## Modo de Duração no NotebookLM
 
-| Tamanho do `.md` | Indicador do Orquestrador | Modo no NotebookLM |
-| :--- | :--- | :--- |
-| **`< 12 KB`** | `⚡ Mais curto` | **OBRIGATÓRIO: Mais curto / Shorter (~10 min)** |
-| **`12 KB – 30 KB`** | `Padrão` | **Padrão / Default (~14–15 min)** |
-| **`> 30 KB`** | `⚠ Padrão (mega)` | **Padrão** (rode `python orquestrador.py --auditar` antes) |
+- **Modo Oficial Recomendado: `Padrão / Default`** para todos os programas (evita pular notícias inteiras como ocorre no modo *Mais curto*; com a *Regra Anti-Palestra* dos clusters, pautas enxutas já se autorregulam em 8–10 min sem enrolação).
+- Em **mega-edições (`> 30 KB`)**, rode `python orquestrador.py --auditar` antes de subir.
