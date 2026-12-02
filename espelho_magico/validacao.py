@@ -1962,6 +1962,8 @@ _RE_CONTAINER_PAI = re.compile(
 _ANCORAS_GENERICAS_ANEXACAO = {
     "brasi", "mundo", "global", "estad", "unido", "eua", "usa", "gover", "empre", "pesqu",
     "estudo", "dados", "relat", "segund", "novos", "novas", "maior", "menor", "melho",
+    "telon", "cinem", "filme", "serie", "estre", "tempo", "tempor", "lanca", "netfl",
+    "disne", "prime", "strea", "elenc", "diret", "perso", "trail", "prota", "histo",
     "2024", "2025", "2026", "2027", "2028", "2030",
 }
 
@@ -2053,21 +2055,24 @@ def auditar_estrutura_com_ia_detalhado(md, idioma="pt", revisar=None):
                 expandidas.append(s)
                 continue
             alvos_norm = {_norm_titulo(a): a for a in alvos}
-            partes_split = []
-            atual = {"titulo": s["titulo"], "linhas": [], "_orig_idx": s["_orig_idx"]}
+            pai = {"titulo": s["titulo"], "linhas": [], "_orig_idx": s["_orig_idx"]}
+            promovidas = []
+            alvo_atual = pai
             for linha in s["linhas"]:
                 m_h3 = re.match(r"^###\s+(.+?)\s*$", linha)
-                if m_h3 and _norm_titulo(m_h3.group(1)) in alvos_norm:
-                    if atual["linhas"]:
-                        partes_split.append(atual)
-                    novo_tit = m_h3.group(1).strip()
-                    atual = {"titulo": novo_tit, "linhas": [f"## {novo_tit}"], "_orig_idx": None}
-                    acoes.append(f"subtítulo '{novo_tit[:45]}' promovido para '##'")
-                    titulos_promovidos.append(novo_tit)
-                else:
-                    atual["linhas"].append(linha)
-            if atual["linhas"]:
-                partes_split.append(atual)
+                if m_h3:
+                    if _norm_titulo(m_h3.group(1)) in alvos_norm:
+                        novo_tit = m_h3.group(1).strip()
+                        nova = {"titulo": novo_tit, "linhas": [f"## {novo_tit}"], "_orig_idx": None}
+                        promovidas.append(nova)
+                        alvo_atual = nova
+                        acoes.append(f"subtítulo '{novo_tit[:45]}' promovido para '##'")
+                        titulos_promovidos.append(novo_tit)
+                        continue
+                    # Outro ### não promovido pertence à seção pai original (não é roubado pela promovida!)
+                    alvo_atual = pai
+                alvo_atual["linhas"].append(linha)
+            partes_split = [pai] + promovidas
             # Descarta a seção pai se ficou completamente vazia após promover todos os seus ### (ex.: ## Big Picture)
             for p_sec in partes_split:
                 tem_corpo = any(

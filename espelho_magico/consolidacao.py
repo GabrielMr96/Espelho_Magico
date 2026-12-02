@@ -86,7 +86,7 @@ _RE_CERCA_EXTERNA = re.compile(r"^\s*```(?:markdown|md)?\s*\n(.*?)\n\s*```\s*$",
 _RE_MOEDA_DUPLICADA = re.compile(r"(?<!\w)(US\$|R\$|€|£)\s+\1(?=\s|\d|$)")
 _RE_MOEDA_USD_CURTA = re.compile(r"(?<!\w)U\$(?=\s|\d)")
 _RE_MARCA_PLUS = re.compile(
-    r"\b(Disney|Apple\s+TV|Paramount|Discovery|ESPN|GamesRadar|Star|Globoplay|MGM|AMC|ViX|SBT)\+(?!\w)",
+    r"\b(Disney|Apple\s+TV|Paramount|Discovery|ESPN|GamesRadar|Star|Globoplay|MGM|AMC|ViX|SBT|Zul)\+(?!\w)",
     re.I,
 )
 _RE_DEITICO_LINK_ORFAO = re.compile(r",\s*como\s+est[ae]s?\s*,", re.I)
@@ -214,11 +214,15 @@ _PLATAFORMAS_CATALOGO = (
     "globoplay", "mgm plus", "mgm+", "star plus", "star+",
 )
 _RE_TITULO_CATALOGO_MENSAL = re.compile(
-    rf"(?:principais\s+lan[cç]amentos|tudo\s+o\s+que\s+chega|estreias|novidades)\b[^\n]*"
-    rf"(?:streaming|netflix|prime\s+video|disney|hbo\s+max|apple\s+tv|paramount|globoplay)"
-    rf"[^\n]*\b(?:{_MESES_CATALOGO})\b",
+    rf"(?:(?:principais\s+)?lan[cç]amentos|tudo\s+o\s+que\s+chega|estreias|novidades)\b[^\n]*"
+    rf"(?:(?:nos\s+cinemas|streaming|animes|netflix|prime\s+video|disney|hbo\s+max|apple\s+tv|paramount|globoplay)"
+    rf"[^\n]*\b(?:{_MESES_CATALOGO})\b|"
+    rf"\b(?:{_MESES_CATALOGO})\b[^\n]*"
+    rf"(?:nos\s+cinemas|streaming|animes|netflix|prime\s+video|disney|hbo\s+max|apple\s+tv|paramount|globoplay))",
     re.I,
 )
+_RE_NOTA_TECNOBLOG = re.compile(r"\b(?:em\s+nota\s+)?ao\s+\*{0,2}Tecnoblog\*{0,2}\b", re.I)
+_RE_REPORTAGEM_CONTATO = re.compile(r"\bA\s+reportagem\s+entrou\s+em\s+contato,\s+mas\s+", re.I)
 _RE_EVENTO_PESSOA = re.compile(
     r"\b(?:morre|morte|morreu|falece|faleceu|falecimento|homenagen?s?|homenageia|tributo|tributos|luto|"
     r"dep[õo]e|depoimento|sabatina|congresso|espionagem|julgamento|pris[aã]o|condena[cç][aã]o|"
@@ -315,7 +319,9 @@ _PREFIXOS_ESPECIAIS_NAO_FUNDIR = (
     "resultados", "fechamento de mercado", "markets", "agenda", "voz dos",
     "listener", "enquete", "daily poll", "aspas do dia", "quote of the day",
     "curiosidade", "game do", "trivia", "drop the pin", "around the web",
-    "confira a lista", "panorama",
+    "confira a lista", "panorama", "lançamentos", "lancamentos",
+    "principais lançamentos", "principais lancamentos", "estreias de", "estreias do",
+    "tudo o que chega",
 )
 
 
@@ -1131,6 +1137,43 @@ def condensar_catalogos_mensais_detalhado(texto, max_itens_por_plataforma=5):
             continue
 
         linhas_sec = s["linhas"]
+        # 2a) Catálogo mensal estruturado em múltiplos subtítulos ### por obra (ex.: Lançamentos nos cinemas com 15 ###)
+        intro_h3 = []
+        blocos_h3 = []
+        bloco_h3_atual = None
+        for linha_s in linhas_sec:
+            if linha_s.startswith("### "):
+                bloco_h3_atual = {"titulo": linha_s[4:].strip(), "linhas": [linha_s]}
+                blocos_h3.append(bloco_h3_atual)
+            elif bloco_h3_atual is None:
+                intro_h3.append(linha_s)
+            else:
+                bloco_h3_atual["linhas"].append(linha_s)
+
+        eh_lista_h3_por_obra = (
+            len(blocos_h3) > max_itens_por_plataforma + 2
+            and all(
+                sum(1 for l in bh["linhas"][1:] if re.match(r"^\s*[-*•]\s+", l)) < 2
+                for bh in blocos_h3
+            )
+        )
+        if eh_lista_h3_por_obra:
+            mantidos_h3 = blocos_h3[:max_itens_por_plataforma]
+            cortados_h3 = blocos_h3[max_itens_por_plataforma:]
+            titulos_extra = ", ".join(bh["titulo"] for bh in cortados_h3)
+            saida_sec = list(intro_h3)
+            for bh in mantidos_h3:
+                saida_sec.extend([""] + bh["linhas"])
+            saida_sec.append("")
+            saida_sec.append(
+                f"- *Além de outros {len(cortados_h3)} lançamentos previstos no mês: {titulos_extra}.*"
+            )
+            info["blocos_condensados"] += 1
+            info["itens_omitidos"] += len(cortados_h3)
+            novas_secoes.append({"titulo": s["titulo"], "linhas": saida_sec})
+            continue
+
+        # 2b) Catálogo mensal estruturado em listas longas de bullets por plataforma
         saida_sec = []
         i = 0
         while i < len(linhas_sec):
@@ -1182,6 +1225,16 @@ def normalizar_tts(texto, idioma="pt"):
         texto = _RE_THE_PEAK_TOLD_LEAK.sub("said", texto)
         texto = _RE_EN_OUR_TAKE.sub(r"\1**Analysis:**", texto)
         return texto
+
+    # Limpa vazamentos de portal fonte PT e normaliza grafia/TTS de marcas tech recorrentes
+    texto = _RE_NOTA_TECNOBLOG.sub(
+        lambda m: "em nota à imprensa" if m.group(0).lower().startswith("em nota") else "à imprensa",
+        texto,
+    )
+    texto = _RE_REPORTAGEM_CONTATO.sub("Questionada, ", texto)
+    texto = re.sub(r"\bEset\b", "ESET", texto)
+    texto = re.sub(r"\bXBOX\b", "Xbox", texto)
+    texto = re.sub(r"\bon\s+demmand\b", "on demand", texto, flags=re.I)
 
     # Remove tickers B3 entre parênteses logo após o nome da empresa: 'Magazine Luiza (MGLU3)' -> 'Magazine Luiza'
     texto = _RE_TICKER_B3_PAREN.sub("", texto)

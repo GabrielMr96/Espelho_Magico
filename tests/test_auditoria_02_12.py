@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from espelho_magico.consolidacao import (
+    condensar_catalogos_mensais_detalhado,
     consolidar_secoes_mesmo_assunto_detalhado,
     normalizar_tts,
     sanitizar_markdown_final,
@@ -205,18 +206,126 @@ def test_prompts_notebooklm_travam_regras_da_auditoria_02_12():
         txt = carregar_prompt_copy(arq, pasta_prompts=pasta)
         assert len(txt) <= 5000, f"{arq} excedeu 5000 chars: {len(txt)}"
         assert "ZERO palavrão na enquete" in txt
+        assert "JAMAIS PULEM OS VOTOS!" in txt
         assert "DUAS ÚLTIMAS PALAVRAS" in txt
         assert "CALA A BOCA" in txt
         assert "condicional" in txt
         assert "silêncio" in txt and "segundos" in txt
 
+    txt_c2 = carregar_prompt_copy("cluster_entretenimento_esporte.md", pasta_prompts=pasta)
+    assert "fluxo de caixa" not in txt_c2.lower()
+    assert "planilha" not in txt_c2.lower()
+    assert "Game Pass" in txt_c2
+
     txt_en = carregar_prompt_copy("podcast_en_the_out_of_order_dispatch.md", pasta_prompts=pasta)
     assert len(txt_en) <= 5000
     assert 'rhyming with English "cows" or "house"' in txt_en
     assert "HOST 1 — FEMALE VOICE" in txt_en and "HOST 2 — MALE VOICE" in txt_en
+    assert "NEVER skip voting!" in txt_en
     assert "mechanically" in txt_en
 
     txt_vid = carregar_prompt_copy("video_curto_pt_br_universal.md", pasta_prompts=pasta)
     assert len(txt_vid) <= 5000
     assert "100% da tela 9:16 de cima a baixo" in txt_vid
     assert '"Spotify"' in txt_vid
+
+
+def test_promover_subtitulo_nao_rouba_irmaos_h3_da_secao_pai():
+    md = (
+        "# 2 de dezembro de 2026\n\n"
+        "## Vingadores 5: Anthony Russo exalta atuação de Robert Downey Jr.\n\n"
+        "Anthony Russo elogiou Victor Von Doom.\n\n"
+        "### Irmãos Russo explicam duração de Vingadores 5\n\n"
+        "O filme terá 2 horas e 30 minutos.\n\n"
+        "### Robert Pattinson foi aconselhado por ex-agente a desistir\n\n"
+        "Michael Whitehall disse para Pattinson arrumar emprego de verdade.\n\n"
+        "### Pedro Pascal comenta rixa entre Reed e Doom\n\n"
+        "Pedro Pascal elogiou o conflito científico entre os personagens.\n\n"
+        "### Anthony Mackie desembarca no Brasil para a CCXP26\n\n"
+        "O intérprete do Capitão América chegou a São Paulo.\n\n"
+        "## Enquete do Dia\n\nQual é melhor?\n\n- A\n- B\n- C\n- D\n"
+    )
+    ajustado, acoes, promovidos = auditar_estrutura_com_ia_detalhado(
+        md,
+        idioma="pt",
+        revisar=lambda _i, _p: (
+            '{"anexar_ao_anterior": [], "remover_secoes_comerciais": [], '
+            '"promover_subtitulos": [{"secao": 1, "subtitulo": "Robert Pattinson foi aconselhado por ex-agente a desistir"}]}'
+        ),
+    )
+    assert len(promovidos) == 1
+    assert "## Robert Pattinson foi aconselhado por ex-agente a desistir" in ajustado
+    # Os subtítulos ### de Vingadores continuam sob ## Vingadores 5 (ANTES de ## Robert Pattinson!)
+    idx_ving = ajustado.index("## Vingadores 5:")
+    idx_pedro = ajustado.index("### Pedro Pascal comenta rixa")
+    idx_mackie = ajustado.index("### Anthony Mackie desembarca")
+    idx_patt = ajustado.index("## Robert Pattinson foi aconselhado")
+    assert idx_ving < idx_pedro < idx_mackie < idx_patt
+
+
+def test_anexar_ao_anterior_bloqueia_filmes_distintos_com_palavras_de_cinema():
+    md = (
+        "# 2 de dezembro de 2026\n\n"
+        "## A Última Praia\n\n"
+        "Comédia nos cinemas sobre um pastor da Sardenha que enfrenta um resort de luxo nas telonas.\n\n"
+        "## O Amor Não Tira Férias\n\n"
+        "Clássico de Natal com Kate Winslet e Cameron Diaz volta às telonas dos cinemas em celebração de 20 anos.\n\n"
+        "## Duna Parte 3\n\n"
+        "O filme de Denis Villeneuve com Timothée Chalamet encerra a trilogia nos cinemas e telonas.\n\n"
+        "## Enquete do Dia\n\nQual assistir?\n\n- A\n- B\n- C\n- D\n"
+    )
+    ajustado, acoes, _ = auditar_estrutura_com_ia_detalhado(
+        md,
+        idioma="pt",
+        revisar=lambda _i, _p: '{"anexar_ao_anterior": [2, 3], "remover_secoes_comerciais": [], "promover_subtitulos": []}',
+    )
+    assert acoes == []
+    assert "## O Amor Não Tira Férias" in ajustado
+    assert "## Duna Parte 3" in ajustado
+
+
+def test_condensar_catalogo_mensal_cinema_h3_e_nao_engolir_materia_de_filme():
+    filmes_h3 = "\n\n".join(
+        f"### Filme Exemplo {i}\n\nSinopse completa do longa número {i} chegando aos cinemas."
+        for i in range(1, 13)
+    )
+    md = (
+        "# 2 de dezembro de 2026\n\n"
+        f"## Lançamentos de dezembro de 2026 nos cinemas\n\nConfira a lista do mês:\n\n{filmes_h3}\n\n"
+        "### Duna Parte 3\n\nPaul Atreides enfrenta conspirações em Arrakis.\n\n"
+        "## Duna: Parte 3 destaca confronto tenso entre Zendaya e Robert Pattinson\n\n"
+        "Novo clipe mostra Scytale confrontando Chani em Arrakis antes da estreia do longa de Denis Villeneuve.\n"
+    )
+    # 1) Consolidação NÃO engole a matéria independente de Duna dentro da lista de Lançamentos!
+    consol, info_c = consolidar_secoes_mesmo_assunto_detalhado(md)
+    assert info_c["secoes_concatenadas"] == []
+    assert "## Duna: Parte 3 destaca confronto tenso" in consol
+
+    # 2) Curadoria de catálogo mensal condensa a lista longa de ### de cinema mantendo top 5 + linha resumo
+    cond, info_cat = condensar_catalogos_mensais_detalhado(consol, max_itens_por_plataforma=5)
+    assert info_cat["blocos_condensados"] == 1
+    assert info_cat["itens_omitidos"] == 8
+    assert "### Filme Exemplo 5" in cond
+    assert "### Filme Exemplo 6" not in cond
+    assert "Além de outros 8 lançamentos previstos no mês" in cond
+    assert "Filme Exemplo 6" in cond
+    assert "## Duna: Parte 3 destaca confronto tenso" in cond
+
+
+def test_normalizar_tts_pt_limpa_tecnoblog_reportagem_eset_xbox_zul_plus():
+    md = (
+        "# 2 de dezembro de 2026\n\n"
+        "## Estapar e Xbox\n\n"
+        "A reportagem entrou em contato, mas a empresa não informou a base. "
+        "Já em nota ao **Tecnoblog**, explicou o caso do Zul+.\n\n"
+        "A Eset analisou a ameaça enquanto a XBOX lança filmes on demmand.\n"
+    )
+    out = sanitizar_markdown_final(md, consolidar=False, idioma="pt")
+    assert "Tecnoblog" not in out
+    assert "em nota à imprensa" in out
+    assert "Questionada, a empresa" in out
+    assert "Zul Plus" in out
+    assert "ESET analisou" in out and "Eset" not in out
+    assert "Xbox lança" in out and "XBOX" not in out
+    assert "on demand" in out and "on demmand" not in out
+
