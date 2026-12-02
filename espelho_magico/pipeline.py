@@ -21,6 +21,7 @@ from .consolidacao import (
     condensar_catalogos_mensais_detalhado,
     consolidar_secoes_mesmo_assunto,
     consolidar_secoes_mesmo_assunto_detalhado,
+    converter_dialogos_roteiro_em_prosa,
     deduplicar_secoes,
     eh_extracao_vazia_ou_invalida,
     extrair_data_de_texto,
@@ -67,7 +68,13 @@ from .ui import (
     tabela_resumo as _tabela_resumo,
     tocar_sinal_conclusao,
 )
-from .validacao import aplicar_dupla_verificacao, auditar_markdown_qa, contar_noticias, renderizar_relatorio
+from .validacao import (
+    aplicar_dupla_verificacao,
+    auditar_markdown_qa,
+    compactar_mega_edicao_detalhado,
+    contar_noticias,
+    renderizar_relatorio,
+)
 from .web_sources import (
     _ALIASES_PREFIXO,
     _FUSO_BRT,
@@ -1088,7 +1095,8 @@ class Pipeline:
             revisar_estrutura=revisar_estrutura,
             contexto_edicao_anterior=cfg.contexto_edicao_anterior,
         )
-        # Pós-revisão: unifica seções ## duplicadas criadas pela revisão, poda ## vazios e consolida sem re-aninhar promovidos
+        # Pós-revisão: converte diálogos de roteiro, unifica seções ## duplicadas, poda ## vazios e consolida
+        final = converter_dialogos_roteiro_em_prosa(final, idioma=idioma)
         final = deduplicar_secoes(final, consolidar=False)
         final = remover_secoes_vazias(final)
         final, info_consol2 = consolidar_secoes_mesmo_assunto_detalhado(
@@ -1107,6 +1115,25 @@ class Pipeline:
             if info_cat["blocos_condensados"]:
                 partes_cat.append(f"{info_cat['blocos_condensados']} bloco(s) de catálogo condensado(s) (-{info_cat['itens_omitidos']} itens)")
             log_detalhe.info(f"[cyan]🎬 Curadoria de catálogo mensal: {', '.join(partes_cat)}[/cyan]")
+        if (
+            config.COMPACTAR_MEGA_EDICAO
+            and self.extrator
+            and len(final.encode("utf-8")) > config.COMPACTAR_MEGA_EDICAO_BYTES
+        ):
+            final, info_comp = compactar_mega_edicao_detalhado(
+                final,
+                idioma=idioma,
+                compactar=gerar_enquete,
+                limite_bytes=config.COMPACTAR_MEGA_EDICAO_BYTES,
+                min_chars_secao=config.COMPACTAR_SECAO_MIN_CHARS,
+            )
+            if info_comp["acionada"]:
+                kb_a = info_comp["bytes_antes"] / 1024
+                kb_d = info_comp["bytes_depois"] / 1024
+                log_detalhe.info(
+                    f"[cyan]✂️ Compactação factual (mega-edição): {len(info_comp['secoes_compactadas'])} seção(ões) "
+                    f"enxugada(s) ({kb_a:.1f} KB → {kb_d:.1f} KB, 100% das pautas e números preservados)[/cyan]"
+                )
         # Reaplica normalização TTS após dupla verificação/reparo de integridade (cobre tickers/moedas restaurados)
         final = normalizar_tts(final, idioma=idioma)
         final = aplicar_cabecalho_edicao(final, cfg.nome_final, idioma=idioma)

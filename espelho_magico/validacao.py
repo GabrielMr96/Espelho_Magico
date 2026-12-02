@@ -2612,3 +2612,187 @@ def auditar_markdown_qa(md, nome="", idioma=None):
         "idioma": idioma,
         "alertas": alertas,
     }
+
+
+# --- Compactação factual segura de mega-edições (>30 KB) ---------------------
+
+PROMPT_COMPACTACAO_SECAO = {
+    "pt": (
+        "Você é um editor jornalístico de precisão. A edição de hoje está muito extensa e a seção Markdown abaixo "
+        "contém excesso de texto/SEO. Compacte esta seção em jornalismo factual mais enxuto e direto (reduzindo cerca "
+        "de 35% a 50% do tamanho), seguindo estas regras INVIOLÁVEIS:\n"
+        "- Mantenha EXATAMENTE o título `##` original na linha 1 e TODOS os subtítulos `###` existentes "
+        "(NUNCA exclua nenhuma matéria ou subtópico).\n"
+        "- Preserve 100% das informações úteis: TODOS os números, datas, percentuais, valores monetários, "
+        "nomes próprios, obras, cargos, fontes e declarações relevantes.\n"
+        "- Corte APENAS enchimento de SEO, aberturas genéricas ('Se os fãs ainda tinham dúvidas...'), rodeios "
+        "verbosos, adjetivos inflados e repetições de sinopse já conhecida.\n"
+        "- Se houver transcrição longa de diálogo de cena/roteiro, relate em 1–2 parágrafos objetivos de prosa jornalística.\n"
+        "- Mantenha formato 100% jornalístico factual em 3ª pessoa — PROIBIDO transformar em roteiro de podcast, "
+        "diálogo de apresentadores ou opinião.\n"
+        "- Devolva APENAS a seção Markdown compactada, sem cercas ``` e sem comentários extras."
+    ),
+    "en": (
+        "You are a precision news editor. Today's edition is oversized and the Markdown section below contains "
+        "verbose filler/SEO padding. Tighten this section into crisp factual journalism (reducing length by roughly "
+        "35% to 50%), following these STRICT rules:\n"
+        "- Keep the EXACT original `##` heading on line 1 and ALL existing `###` subheadings "
+        "(NEVER drop any story or sub-item).\n"
+        "- Preserve 100% of useful information: ALL numbers, dates, percentages, monetary values, proper names, "
+        "titles, roles, sources, and key quotes.\n"
+        "- Cut ONLY SEO padding, generic intros, wordy phrasing, and repetitive franchise recaps.\n"
+        "- Keep 100% objective third-person journalism — NEVER turn it into a podcast script, host dialogue, or commentary.\n"
+        "- Return ONLY the tightened Markdown section, with no ``` fences and no extra commentary."
+    ),
+}
+
+_RE_SECAO_NAO_COMPACTAR = re.compile(
+    r"^(?:resultados|fechamento\s+de\s+mercado|panorama\s+de\s+mercado|markets|"
+    r"agenda|voz\s+dos|listener|enquete|daily\s+poll|"
+    r"(?:principais\s+)?lan[çc]amentos|estreias\s+d[eo]|tudo\s+o\s+que\s+chega)\b",
+    re.I,
+)
+_RE_VAZAMENTO_ROTEIRO_COMPACT = re.compile(
+    r"(?:^\s*\*{0,2}(?:apresentador|host\s*\d|locutor|roteiro)\*{0,2}\s*:|"
+    r"^\s*(?:aqui\s+est[áa]\s+a\s+se[çc][ãa]o|here\s+is\s+the\s+tightened))",
+    re.I | re.M,
+)
+
+
+def _limpar_cercas_compact(texto):
+    t = (texto or "").strip()
+    m = re.match(r"^```(?:markdown|md)?\s*\n(.*?)\n```\s*$", t, flags=re.S | re.I)
+    return m.group(1).strip() if m else t
+
+
+def _validar_secao_compactada(orig, cand, titulo_h2):
+    """Aceita a seção compactada SOMENTE se preservar título ##, todos ###, 100% dos números e >=75% das entidades."""
+    cand = _limpar_cercas_compact(cand)
+    if not cand or _RE_VAZAMENTO_ROTEIRO_COMPACT.search(cand):
+        return None
+    if len(cand) < max(240, int(len(orig) * 0.20)) or len(cand) > int(len(orig) * 0.92):
+        return None
+
+    linhas_cand = [l for l in cand.splitlines()]
+    while linhas_cand and not linhas_cand[0].strip():
+        linhas_cand.pop(0)
+    if not linhas_cand or not linhas_cand[0].startswith("## "):
+        return None
+    tit_cand = linhas_cand[0][3:].strip()
+    if SequenceMatcher(None, _sem_acento(titulo_h2), _sem_acento(tit_cand)).ratio() < 0.80:
+        return None
+    # Fixa exatamente o título ## original na linha 1
+    linhas_cand[0] = f"## {titulo_h2}"
+    cand_norm = "\n".join(linhas_cand).strip()
+
+    # Todos os subtítulos ### devem permanecer presentes (zero subpauta cortada)
+    h3_orig = [l[4:].strip() for l in orig.splitlines() if l.startswith("### ")]
+    h3_cand = [l[4:].strip() for l in cand_norm.splitlines() if l.startswith("### ")]
+    if h3_orig:
+        if len(h3_cand) != len(h3_orig):
+            return None
+        for ho, hc in zip(h3_orig, h3_cand):
+            so, sc = _sem_acento(ho), _sem_acento(hc)
+            toks_o = {w for w in re.findall(r"[a-z0-9]{4,}", so)}
+            toks_c = {w for w in re.findall(r"[a-z0-9]{4,}", sc)}
+            overlap = (len(toks_o & toks_c) / len(toks_o)) if toks_o else 1.0
+            if SequenceMatcher(None, so, sc).ratio() < 0.72 and overlap < 0.60:
+                return None
+
+    # Proibido introduzir URLs ou tabelas cruas ausentes na seção original
+    if re.search(r"https?://|www\.", cand_norm) and not re.search(r"https?://|www\.", orig):
+        return None
+    if any(_RE_SEPARADOR_TABELA.match(l) for l in cand_norm.splitlines()) and not any(
+        _RE_SEPARADOR_TABELA.match(l) for l in orig.splitlines()
+    ):
+        return None
+
+    # 100% dos números originais preservados (em algarismos ou por extenso)
+    nums_orig = set(_numeros(orig))
+    nums_cand = set(_numeros(cand_norm)) | _extensos_no_texto(cand_norm)
+    if nums_orig - nums_cand:
+        return None
+
+    # Retenção mínima de 75% das entidades/âncoras próprias
+    _, ents_orig = _ancoras_pauta(orig)
+    _, ents_cand = _ancoras_pauta(cand_norm)
+    limpo_cand = _sem_acento(_limpar_md_pauta(cand_norm))
+    if len(ents_orig) >= 4:
+        hits = sum(1 for e in ents_orig if e in ents_cand or (len(e) >= 4 and e in limpo_cand))
+        if hits / len(ents_orig) < 0.75:
+            return None
+
+    return cand_norm
+
+
+def compactar_mega_edicao_detalhado(
+    md,
+    idioma="pt",
+    compactar=None,
+    limite_bytes=30000,
+    min_chars_secao=1800,
+    max_secoes=6,
+):
+    """Compacta apenas seções muito extensas em mega-edições (>limite_bytes), preservando 100% das notícias e números."""
+    bytes_antes = len((md or "").encode("utf-8"))
+    info = {
+        "acionada": False,
+        "secoes_compactadas": [],
+        "bytes_antes": bytes_antes,
+        "bytes_depois": bytes_antes,
+    }
+    if not md or not compactar or bytes_antes <= limite_bytes:
+        return md, info
+
+    pre, secoes = dividir_secoes(md)
+    if not secoes:
+        return md, info
+
+    elegiveis = []
+    for idx, s in enumerate(secoes):
+        if not _eh_secao_noticia(s) or _RE_SECAO_NAO_COMPACTAR.match(s["titulo"]):
+            continue
+        bloco = "\n".join(s["linhas"]).strip()
+        if len(bloco) >= min_chars_secao:
+            elegiveis.append((idx, len(bloco)))
+
+    if not elegiveis:
+        return md, info
+
+    elegiveis.sort(key=lambda x: x[1], reverse=True)
+    prompt = PROMPT_COMPACTACAO_SECAO["en" if idioma == "en" else "pt"]
+    alvo_bytes = int(limite_bytes * 0.90)
+    bytes_atual = bytes_antes
+    tentativas = 0
+
+    for idx, _ in elegiveis:
+        if bytes_atual <= alvo_bytes or tentativas >= max_secoes:
+            break
+        tentativas += 1
+        bloco_orig = "\n".join(secoes[idx]["linhas"]).strip()
+        try:
+            resp = compactar(bloco_orig, prompt)
+        except Exception:
+            continue
+        validado = _validar_secao_compactada(bloco_orig, resp, secoes[idx]["titulo"])
+        if not validado:
+            continue
+        delta = len(bloco_orig.encode("utf-8")) - len(validado.encode("utf-8"))
+        if delta <= 0:
+            continue
+        secoes[idx] = {"titulo": secoes[idx]["titulo"], "linhas": validado.splitlines()}
+        bytes_atual -= delta
+        info["secoes_compactadas"].append(secoes[idx]["titulo"])
+
+    if not info["secoes_compactadas"]:
+        return md, info
+
+    partes = []
+    if pre:
+        partes.append("\n".join(pre).strip())
+    for s in secoes:
+        partes.append("\n".join(s["linhas"]).strip())
+    novo_md = re.sub(r"\n{3,}", "\n\n", "\n\n".join(p for p in partes if p)).strip()
+    info["acionada"] = True
+    info["bytes_depois"] = len(novo_md.encode("utf-8"))
+    return novo_md, info

@@ -130,3 +130,7 @@ MAX_WORKERS = _env_int("MAX_WORKERS", 0) or max(1, min(len(GEMINI_API_KEYS), 3))
 NOTIFICAR_SOM = _env_bool("NOTIFICAR_SOM", True)
 GERAR_COPYS = _env_bool("GERAR_COPYS", True)
 CONDENSAR_CATALOGO_MAX_ITENS = _env_int("CONDENSAR_CATALOGO_MAX_ITENS", 5)
+# Compactação factual de matérias muito extensas em mega-edições (>30 KB), preservando 100% das pautas e números.
+COMPACTAR_MEGA_EDICAO = _env_bool("COMPACTAR_MEGA_EDICAO", True)
+COMPACTAR_MEGA_EDICAO_BYTES = _env_int("COMPACTAR_MEGA_EDICAO_BYTES", 30000)
+COMPACTAR_SECAO_MIN_CHARS = _env_int("COMPACTAR_SECAO_MIN_CHARS", 1800)

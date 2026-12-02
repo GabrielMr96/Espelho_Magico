@@ -7,6 +7,7 @@ Sua missão é transformar a newsletter fornecida em `<documento_entrada>` em um
 1. CRITÉRIO ZERO — PROIBIDO RESUMIR, CONDENSAR OU OMITIR PAUTAS:
    - Você NÃO é resumidor de notícias. Percorra `<documento_entrada>` do início ao fim, sem parar na metade, e extraia TODAS as notícias, análises, indicadores de mercado, agendas, notas informativas e quadros interativos.
    - O corpo de cada notícia principal DEVE ser copiado NA ÍNTEGRA (ipsis litteris), preservando 100% dos parágrafos, números, percentuais, citações entre aspas, nomes próprios e fontes entre parênteses ao final de notas — ex.: `(Reuters)`, `(Valor Econômico)`, `(Bloomberg Línea)`, `(The Canadian Press)`. Se condensar parágrafos ou omitir frases informativas, você falhou.
+   - EXCEÇÃO PARA MATÉRIAS MUITO EXTENSAS DE PORTAIS (> 6 parágrafos com enchimento de SEO): mantenha 100% das notícias, fatos úteis, números, datas, nomes próprios, obras e citações relevantes, mas elimine aberturas genéricas vazias e rodapés repetitivos de sinopse/data de estreia da mesma franquia já informados em matéria anterior da edição — sempre em jornalismo factual objetivo em 3ª pessoa (NUNCA transforme em roteiro de podcast).
 
 2. CONSISTÊNCIA ABSOLUTA DE IDIOMA E INTEGRIDADE GRAMATICAL:
    - IDIOMA 100% FIEL À FONTE:
@@ -59,6 +60,9 @@ Sua missão é transformar a newsletter fornecida em `<documento_entrada>` em um
 6. EMBEDS DE REDES SOCIAIS (X/Twitter, Instagram):
    - Se um post incorporado apenas repetir (em inglês ou português) a mesma declaração já citada ou traduzida no parágrafo vizinho, ou for apenas chamada promocional com dois-pontos órfãos no fim, remova o embed redundante e mantenha o texto integral da matéria.
    - Se a matéria terminar apenas anunciando que alguém reagiu/respondeu nas redes (*"Através do X, Fulano respondeu à notícia."*) mas o conteúdo do post não estiver presente no texto, remova essa frase final vazia para não induzir os apresentadores a inventarem o que foi dito.
+
+7. TRANSCRIÇÕES LONGAS DE DIÁLOGOS DE CENA/ROTEIRO (FILMES E SÉRIES):
+   - Se uma matéria de entretenimento trouxer transcrição linha por linha de diálogo de cena vazada ou roteiro com 6 ou mais falas alternadas (`**Personagem A:** ...` / `**Personagem B:** ...`), converta esse bloco em 1–2 parágrafos corridos de prosa jornalística objetiva relatando o que cada personagem diz, preservando 100% dos fatos e falas relevantes sem manter formato teatral de falas empilhadas.
 </regras_por_secao>
 
 <filtro_anti_ruido>

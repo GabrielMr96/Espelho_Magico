@@ -262,6 +262,52 @@ _RE_RODAPE_SEO_CURTO = re.compile(
     r"tem lançamento marcado para|chega aos cinemas em|estreia nos cinemas em)\b",
     re.I,
 )
+_RE_RODAPE_SINOPSE_SEO = re.compile(
+    r"(?:está disponível para|disponível para ps5|encerrou um hiato de|"
+    r"tem lançamento marcado para|"
+    r"lançamento(?:\s+de\s+[^\n.]{3,55})?\s+(?:nos cinemas(?:\s+brasileiros)?\s+)?está\s+(?:agendado|marcado)\s+para|"
+    r"(?:chega|chegará|estreia)\s+aos\s+cinemas(?:\s+do\s+brasil)?\s+em|"
+    r"rota\s+de\s+colisão\s+com\s+outros|"
+    r"colapso\s+generalizado\s+(?:no|do)\s+multiverso|"
+    r"incursões\s+no\s+centro\s+do\s+próximo|"
+    r"retorna(?:ndo)?\s+ao\s+(?:mcu|universo\s+cinematográfico)|"
+    r"voltando\s+ao\s+mcu\s+para\s+dar\s+vida|"
+    r"conta\s+com\s+direção\s+dos?\s+|"
+    r"moldar\s+(?:todo\s+o|o)\s+universo\s+à\s+sua|"
+    r"acelerar\s+o\s+fim\s+de\s+todas\s+as\s+realidades)",
+    re.I,
+)
+_STOPWORDS_ENTIDADE_SEO = {
+    "com", "para", "pelo", "pela", "sem", "sob", "caso", "apenas", "desde", "além", "alem",
+    "antes", "depois", "segundo", "durante", "enquanto", "embora", "apesar", "agora",
+    "hoje", "ontem", "nesta", "nesse", "entre", "este", "esta", "esse", "essa", "isso",
+    "outros", "outras", "todos", "todas", "mesmo", "mesma", "sete", "dois", "duas",
+    "três", "tres", "quatro", "cinco", "seis", "oito", "nove", "vencedor", "próximo",
+    "proximo", "próxima", "proxima", "início", "inicio", "longa", "brasil", "brasileiros",
+    "brasileiras", "cinemas", "saga", "direção", "direcao", "lançamento", "lancamento",
+    "estreia", "destinos", "ofensiva", "equipe", "homônima", "homonima", "megaevento",
+    "heróis", "herois", "vilão", "vilao", "vilania", "papel", "poderoso", "icônico",
+    "iconico", "temível", "temivel", "quadrinhos", "própria", "propria", "vontade", "ameaça",
+    "ameaca", "realizado", "aquecendo", "ambientada", "trata", "conta", "será", "sera",
+    "cinematográfico", "cinematografico", "universo", "studios", "marvel",
+}
+_ROTULOS_NAO_PERSONAGEM = {
+    "resposta", "answer", "fonte", "source", "nota", "note", "resumo", "summary",
+    "contexto", "context", "análise", "analise", "analysis", "observação", "observacao",
+    "onde", "quando", "horário", "horario", "local", "preço", "preco", "valor",
+    "duração", "duracao", "direção", "direcao", "elenco", "classificação", "classificacao",
+    "gênero", "genero", "plataforma", "estreia", "sinopse", "aviso", "atenção", "atencao",
+    "dica", "status", "data", "título", "titulo", "tema", "destaque", "destaques",
+    "our take", "why it matters", "the bottom line", "bottom line", "big picture",
+    "em alta", "em baixa", "ibovespa", "dólar", "dolar", "euro", "ouro", "petróleo",
+    "crítica", "critica", "elogio", "ouvinte", "leitor", "pergunta", "opção", "opcao",
+}
+_RE_FALA_ROTEIRO = re.compile(
+    r"^(?:\*\*([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç0-9.\- ]{0,24}):\*\*|"
+    r"\*\*([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç0-9.\- ]{0,24})\*\*:|"
+    r"([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç0-9.\-]{1,18}"
+    r"(?:\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç0-9.\-]{1,14})?):)\s+(.+?)\s*$"
+)
 
 _STOPWORDS_RESUMO = {
     "sobre", "contra", "entre", "depois", "antes", "ainda", "mesmo", "todos", "todas",
@@ -403,6 +449,24 @@ def _eh_rodape_seo_curto(norm_txt):
     return 28 <= len(norm_txt) < 160 and bool(_RE_RODAPE_SEO_CURTO.search(norm_txt))
 
 
+def _eh_rodape_sinopse_seo(norm_txt):
+    return 28 <= len(norm_txt) <= 380 and bool(_RE_RODAPE_SINOPSE_SEO.search(norm_txt))
+
+
+def _entidades_paragrafo(texto):
+    """Extrai entidades capitalizadas/siglas relevantes de um parágrafo para comparar rodapés SEO de franquia."""
+    limpo = re.sub(r"[*_`\"'“”‘’]", "", texto or "")
+    ents = set()
+    for m in re.finditer(r"\b([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç0-9-]{2,})\b", limpo):
+        tok = m.group(1)
+        low = tok.lower()
+        if low in _STOPWORDS_TOPICO or low in _STOPWORDS_ENTIDADE_SEO:
+            continue
+        if len(tok) >= 4 or tok.isupper():
+            ents.add(low)
+    return ents
+
+
 def _paragrafo_ja_visto(nb, tb, vistos):
     eh_seo = _eh_rodape_seo_curto(nb)
     len_nb = len(nb)
@@ -427,8 +491,25 @@ def _paragrafo_ja_visto(nb, tb, vistos):
     return False
 
 
+def _rodape_sinopse_seo_repetido(bloco, nb, vistos_seo_ents, vistos_ents, sub_ents, vistos_nums):
+    """Detecta rodapés SEO repetidos da mesma franquia (sinopse/data de estreia) sem perder fatos novos."""
+    if not vistos_seo_ents or not _eh_rodape_sinopse_seo(nb):
+        return False
+    nums_b = set(_numeros(bloco))
+    if nums_b and (nums_b - vistos_nums):
+        return False
+    ents_b = _entidades_paragrafo(bloco)
+    if len(ents_b) < 2:
+        return False
+    if not any(len(ents_b & v_ents) >= 2 for v_ents in vistos_seo_ents):
+        return False
+    conhecidas = vistos_ents | sub_ents
+    cobertas = len(ents_b & conhecidas)
+    return cobertas / len(ents_b) >= 0.80
+
+
 def _remover_paragrafos_redundantes(texto):
-    """Remove parágrafos de ficha técnica/sinopse repetidos entre seções `##` distintas e descarta
+    """Remove parágrafos de ficha técnica/sinopse SEO repetidos entre seções `##`/`###` distintas e descarta
     seções `##` subsequentes cujo corpo (>65% dos parágrafos, min 3) já foi coberto em seção anterior.
     """
     secoes = [{"titulo": None, "linhas": []}]
@@ -439,7 +520,24 @@ def _remover_paragrafos_redundantes(texto):
             secoes[-1]["linhas"].append(linha)
 
     vistos = []
+    vistos_seo_ents = []
+    vistos_ents = set()
+    vistos_nums = set()
     mantidas = []
+
+    def _registrar_bloco_visto(b):
+        nb_b = _norm_paragrafo(b)
+        if len(nb_b) >= 55 or _eh_rodape_seo_curto(nb_b) or _eh_rodape_sinopse_seo(nb_b):
+            vistos.append((nb_b, _tokens_paragrafo(nb_b)))
+        ents_b = _entidades_paragrafo(b)
+        if ents_b:
+            vistos_ents.update(ents_b)
+            if _eh_rodape_sinopse_seo(nb_b):
+                vistos_seo_ents.append(ents_b)
+        nums_b = _numeros(b)
+        if nums_b:
+            vistos_nums.update(nums_b)
+
     for s in secoes:
         tit = (s["titulo"] or "").lower()
         if (
@@ -457,20 +555,42 @@ def _remover_paragrafos_redundantes(texto):
         corpo_txt = "\n".join(miolo).strip()
         blocos = [b.strip() for b in re.split(r"\n{2,}", corpo_txt) if b.strip()]
         novos_blocos = []
+        pendentes_sub = []
+        sub_ents = set()
+        prosa_na_sub = 0
         prosa_total = 0
         prosa_dup = 0
         for b in blocos:
+            if b.startswith("### "):
+                for pb in pendentes_sub:
+                    _registrar_bloco_visto(pb)
+                pendentes_sub = []
+                sub_ents = _entidades_paragrafo(b)
+                prosa_na_sub = 0
+                novos_blocos.append(b)
+                continue
             eh_prosa = not b.startswith("#") and not re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", b) and b != "---"
             nb = _norm_paragrafo(b)
             tb = _tokens_paragrafo(nb)
-            rastreavel = len(nb) >= 55 or _eh_rodape_seo_curto(nb)
+            rastreavel = len(nb) >= 55 or _eh_rodape_seo_curto(nb) or _eh_rodape_sinopse_seo(nb)
             if eh_prosa and rastreavel:
                 if len(nb) >= 55:
                     prosa_total += 1
-                if _paragrafo_ja_visto(nb, tb, vistos):
+                eh_dup = _paragrafo_ja_visto(nb, tb, vistos) or (
+                    prosa_na_sub >= 1
+                    and _rodape_sinopse_seo_repetido(b, nb, vistos_seo_ents, vistos_ents, sub_ents, vistos_nums)
+                )
+                if eh_dup:
                     if len(nb) >= 55:
                         prosa_dup += 1
                     continue
+                prosa_na_sub += 1
+                sub_ents.update(_entidades_paragrafo(b))
+                pendentes_sub.append(b)
+            elif eh_prosa:
+                prosa_na_sub += 1
+                sub_ents.update(_entidades_paragrafo(b))
+                pendentes_sub.append(b)
             novos_blocos.append(b)
 
         if prosa_total >= 3 and prosa_dup / prosa_total >= 0.65:
@@ -479,11 +599,10 @@ def _remover_paragrafos_redundantes(texto):
             continue
         if not novos_blocos and blocos:
             novos_blocos = [blocos[0]]
+            pendentes_sub = [blocos[0]]
 
-        for b in novos_blocos:
-            nb = _norm_paragrafo(b)
-            if len(nb) >= 55 or _eh_rodape_seo_curto(nb):
-                vistos.append((nb, _tokens_paragrafo(nb)))
+        for pb in pendentes_sub:
+            _registrar_bloco_visto(pb)
 
         partes_sec = [s["linhas"][0]]
         if novos_blocos:
@@ -493,6 +612,132 @@ def _remover_paragrafos_redundantes(texto):
         mantidas.append("\n\n".join(p for p in partes_sec if p))
 
     return re.sub(r"\n{3,}", "\n\n", "\n\n".join(p for p in mantidas if p)).strip()
+
+
+def _extrair_fala_roteiro(linha):
+    """Identifica linha no formato de fala de roteiro (`**Personagem:** fala` ou `Personagem: fala`)."""
+    s = (linha or "").strip()
+    if not s or s[0] in "-*•#>" or re.match(r"^\d+[.)]\s+", s):
+        if not s.startswith("**"):
+            return None
+    m = _RE_FALA_ROTEIRO.match(s)
+    if not m:
+        return None
+    personagem = (m.group(1) or m.group(2) or m.group(3) or "").strip()
+    fala = (m.group(4) or "").strip()
+    if not personagem or not fala or personagem.lower() in _ROTULOS_NAO_PERSONAGEM:
+        return None
+    if len(personagem.split()) > 3:
+        return None
+    return personagem, fala
+
+
+def _formatar_bloco_dialogo_em_prosa(itens, idioma="pt", apos_dois_pontos=False):
+    """Converte sequência de falas/rubricas de cena em 1–2 parágrafos objetivos de prosa jornalística."""
+    verbos = ("diz", "responde", "rebate", "acrescenta") if idioma != "en" else ("says", "replies", "adds")
+    verbo_perg = "pergunta" if idioma != "en" else "asks"
+    # Mescla falas consecutivas do mesmo personagem
+    compactados = []
+    for tipo, a, b in itens:
+        if tipo == "fala" and compactados and compactados[-1][0] == "fala" and compactados[-1][1].lower() == a.lower():
+            ant = compactados[-1][2].rstrip()
+            if ant and ant[-1] not in ".!?…":
+                ant += "."
+            compactados[-1] = ("fala", compactados[-1][1], f"{ant} {b.strip()}")
+        else:
+            compactados.append((tipo, a, b))
+
+    paragrafos = []
+    buf = []
+    idx_turno = 0
+    inicio_apos_acao = False
+    for tipo, a, b in compactados:
+        if tipo == "acao":
+            if buf:
+                paragrafos.append(" ".join(buf))
+                buf = []
+            acao = a.strip()
+            if acao and acao[-1] not in ".!?…":
+                acao += "."
+            buf.append(acao)
+            inicio_apos_acao = True
+            continue
+        fala = b.strip()
+        if fala and fala[-1] not in ".!?…":
+            fala += "."
+        if fala.endswith("?"):
+            verbo = verbo_perg
+        elif idx_turno == 0 or inicio_apos_acao:
+            verbo = verbos[0]
+        else:
+            verbo = verbos[1 + ((idx_turno - 1) % (len(verbos) - 1))]
+        prefixo = ""
+        if idx_turno == 0 and not buf and not apos_dois_pontos:
+            prefixo = "No diálogo da cena, " if idioma != "en" else "In the scene's dialogue, "
+        buf.append(f'{prefixo}**{a}** {verbo}: "{fala}"')
+        idx_turno += 1
+        inicio_apos_acao = False
+    if buf:
+        paragrafos.append(" ".join(buf))
+    return "\n\n".join(paragrafos)
+
+
+def converter_dialogos_roteiro_em_prosa(texto, idioma="pt", min_falas=6):
+    """Converte transcrições longas de diálogos teatrais/roteiro (>=6 falas, >=2 personagens) em prosa jornalística."""
+    if not texto or not texto.strip():
+        return texto
+    linhas = texto.splitlines()
+    saida = []
+    i = 0
+    n = len(linhas)
+    while i < n:
+        fala_ini = _extrair_fala_roteiro(linhas[i])
+        if not fala_ini:
+            saida.append(linhas[i])
+            i += 1
+            continue
+
+        # Coleta bloco contíguo de falas (permitindo linhas em branco e rubricas curtas no meio se houver mais falas depois)
+        itens = [("fala", fala_ini[0], fala_ini[1])]
+        j = i + 1
+        ultimo_valido = i
+        while j < n:
+            lj = linhas[j].strip()
+            if not lj:
+                j += 1
+                continue
+            fala_j = _extrair_fala_roteiro(linhas[j])
+            if fala_j:
+                itens.append(("fala", fala_j[0], fala_j[1]))
+                ultimo_valido = j
+                j += 1
+                continue
+            # Rubrica curta de cena entre falas (não-cabeçalho, não-bullet, <=220 chars) seguida de outra fala
+            eh_estrutural = lj[0] in "#-*•>" or lj == "---" or bool(re.match(r"^\d+[.)]\s+", lj))
+            if not eh_estrutural and len(lj) <= 220:
+                k = j + 1
+                while k < n and not linhas[k].strip():
+                    k += 1
+                if k < n and _extrair_fala_roteiro(linhas[k]):
+                    itens.append(("acao", lj, ""))
+                    j += 1
+                    continue
+            break
+
+        n_falas = sum(1 for t, _, _ in itens if t == "fala")
+        personagens = {p.lower() for t, p, _ in itens if t == "fala"}
+        if n_falas >= min_falas and len(personagens) >= 2:
+            ant_nao_vazia = next((l.strip() for l in reversed(saida) if l.strip()), "")
+            apos_dois_pontos = ant_nao_vazia.endswith(":")
+            prosa = _formatar_bloco_dialogo_em_prosa(itens, idioma=idioma, apos_dois_pontos=apos_dois_pontos)
+            saida.append(prosa)
+            i = ultimo_valido + 1
+            continue
+
+        saida.extend(linhas[i : ultimo_valido + 1])
+        i = ultimo_valido + 1
+
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(saida)).strip()
 
 
 def _palavras_topico(texto):
@@ -1235,6 +1480,9 @@ def normalizar_tts(texto, idioma="pt"):
     texto = re.sub(r"\bEset\b", "ESET", texto)
     texto = re.sub(r"\bXBOX\b", "Xbox", texto)
     texto = re.sub(r"\bon\s+demmand\b", "on demand", texto, flags=re.I)
+    texto = re.sub(r"\bDCU\s*\(\s*Universo\s+DC\s*\)", "Universo DC", texto, flags=re.I)
+    texto = re.sub(r"\bUniverso\s+DC\s*\(\s*DCU\s*\)", "Universo DC", texto, flags=re.I)
+    texto = re.sub(r"\bDCU\b", "Universo DC", texto)
 
     # Remove tickers B3 entre parênteses logo após o nome da empresa: 'Magazine Luiza (MGLU3)' -> 'Magazine Luiza'
     texto = _RE_TICKER_B3_PAREN.sub("", texto)
@@ -1371,6 +1619,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     if idioma != "en":
         limpo = traduzir_titulos_secao_pt(limpo)
     limpo = normalizar_tts(limpo, idioma=idioma)
+    limpo = converter_dialogos_roteiro_em_prosa(limpo, idioma=idioma)
     limpo = remover_stubs_orfaos(limpo)
     limpo = colapsar_dupla_introducao(limpo)
     limpo = realocar_em_alta_em_baixa(limpo)

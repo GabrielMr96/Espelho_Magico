@@ -1,9 +1,12 @@
 """Testes de regressão da auditoria de 02/12/2026 (MDs, Copys e Prompts NotebookLM)."""
+import json
 from pathlib import Path
 
 from espelho_magico.consolidacao import (
+    _remover_paragrafos_redundantes,
     condensar_catalogos_mensais_detalhado,
     consolidar_secoes_mesmo_assunto_detalhado,
+    converter_dialogos_roteiro_em_prosa,
     normalizar_tts,
     sanitizar_markdown_final,
 )
@@ -11,6 +14,8 @@ from espelho_magico.copy_generator import carregar_prompt_copy, limpar_saida_cop
 from espelho_magico.validacao import (
     _mesclar_secoes_recuperadas,
     auditar_estrutura_com_ia_detalhado,
+    compactar_mega_edicao_detalhado,
+    contar_noticias,
     remover_ruido_residual,
     reorganizar_bloco_final,
 )
@@ -210,6 +215,7 @@ def test_prompts_notebooklm_travam_regras_da_auditoria_02_12():
         assert "DUAS ÚLTIMAS PALAVRAS" in txt
         assert "CALA A BOCA" in txt
         assert "condicional" in txt
+        assert '"Totalmente."' in txt
         assert "silêncio" in txt and "segundos" in txt
 
     txt_c2 = carregar_prompt_copy("cluster_entretenimento_esporte.md", pasta_prompts=pasta)
@@ -328,4 +334,153 @@ def test_normalizar_tts_pt_limpa_tecnoblog_reportagem_eset_xbox_zul_plus():
     assert "ESET analisou" in out and "Eset" not in out
     assert "Xbox lança" in out and "XBOX" not in out
     assert "on demand" in out and "on demmand" not in out
+
+
+def test_converter_dialogos_roteiro_em_prosa_compacta_sem_perder_fatos():
+    md = (
+        "# 2 de dezembro de 2026\n\n"
+        "## Vaza cena pós-crédito de Homem-Aranha 4\n\n"
+        "O diálogo é o seguinte:\n\n"
+        "**Wong:** Ei!\n\n"
+        "**Wong:** O que é isso?\n\n"
+        "**Strange:** O multiverso está entrando em colapso!\n\n"
+        "**Wong:** O que você fez?\n\n"
+        "**Strange:** Não! Eu estava fugindo.\n\n"
+        "**Strange:** Ele está eliminando Banner, a Capitã Marvel e eu.\n\n"
+        "Nesse momento, um brilho verde vira um portal.\n\n"
+        "**Wong:** Strange!\n\n"
+        "**Strange:** Nenhum lugar é seguro!\n\n"
+        "## Quiz do Dia\n\n"
+        "Qual é o planeta?\n\n"
+        "**Resposta:** Marte.\n"
+    )
+    out = converter_dialogos_roteiro_em_prosa(md, idioma="pt")
+    assert "**Wong:**" not in out
+    assert "**Strange:**" not in out
+    assert '**Wong** pergunta: "Ei! O que é isso?"' in out
+    assert "Banner, a Capitã Marvel e eu." in out
+    assert 'Nesse momento, um brilho verde vira um portal. **Wong** diz: "Strange!"' in out
+    assert "Nenhum lugar é seguro!" in out
+    assert "**Resposta:** Marte." in out
+
+
+def test_remover_rodapes_seo_repetidos_de_franquia_preserva_primeira_mencao_e_fatos_novos():
+    md = (
+        "# 2 de dezembro de 2026\n\n"
+        "## Vingadores 5: Anthony Russo exalta Robert Downey Jr.\n\n"
+        "Anthony Russo elogiou Victor Von Doom na revista SFX.\n\n"
+        "**Vingadores: Doutor Destino** estreia nos cinemas do Brasil em 17 de dezembro.\n\n"
+        "### Sinopse oficial\n\n"
+        "Com a Terra-616 em rota de colisão com outros dois universos e as Incursões desencadeando um colapso "
+        "generalizado no Multiverso, os Vingadores, Quarteto Fantástico, Wakandanos, Thunderbolts e os X-Men "
+        "tentam evitar uma catástrofe.\n\n"
+        "Eles enfrentam Victor Von Doom (Robert Downey Jr.), um mago latveriano que quer moldar todo o universo à sua própria imagem.\n\n"
+        "### Letitia Wright fala sobre Shuri\n\n"
+        "Letitia Wright destacou o peso emocional de proteger o sobrinho T'Challa em Wakanda.\n\n"
+        "**Vingadores: Doutor Destino** coloca as Incursões no centro do próximo grande desafio dos heróis, "
+        "descobrindo que a Terra-616 está em rota de colisão com outros dois universos e que o Multiverso está em colapso.\n\n"
+        "## Robert Downey Jr. ganha estrela na Calçada da Fama\n\n"
+        "A cerimônia acontece em Hollywood no dia 15 de dezembro.\n\n"
+        "**Vingadores: Doutor Destino** chega aos cinemas em 17 de dezembro, tendo a saga **Tempo Esgotado**, "
+        "de **Jonathan Hickmann**, como base.\n\n"
+        "Sete anos depois de deixar o papel, **Robert Downey Jr.** está voltando ao MCU para dar vida ao temível **Victor Von Doom**.\n\n"
+        "## Robert Pattinson fala sobre Duna: Parte 3\n\n"
+        "O ator interpreta Scytale sob direção de Denis Villeneuve.\n\n"
+        "**Duna: Parte 3** estreia nos cinemas do Brasil em 17 de dezembro.\n"
+    )
+    out = _remover_paragrafos_redundantes(md)
+    # 1ª menção preservada
+    assert "**Vingadores: Doutor Destino** estreia nos cinemas do Brasil em 17 de dezembro." in out
+    # Rodapés SEO repetidos removidos
+    assert "coloca as Incursões no centro do próximo grande desafio" not in out
+    assert "está voltando ao MCU para dar vida ao temível" not in out
+    # Parágrafo com informação nova (Tempo Esgotado / Jonathan Hickmann) 100% preservado!
+    assert "Tempo Esgotado" in out and "Jonathan Hickmann" in out
+    # Outro filme (Duna: Parte 3) 100% preservado!
+    assert "**Duna: Parte 3** estreia nos cinemas do Brasil em 17 de dezembro." in out
+
+
+def test_normalizar_tts_expande_dcu_para_universo_dc():
+    md = (
+        "# 2 de dezembro de 2026\n\n"
+        "## James Gunn planeja o novo DCU\n\n"
+        "O DCU (Universo DC) e o Universo DC (DCU) vão estrear nos cinemas, enquanto a DC lança HQs.\n"
+    )
+    out = normalizar_tts(md, idioma="pt")
+    assert "DCU" not in out
+    assert "novo Universo DC" in out
+    assert "O Universo DC e o Universo DC vão estrear" in out
+    assert "enquanto a DC lança HQs." in out
+
+
+def test_compactar_mega_edicao_preserva_todas_pautas_h3_e_numeros_e_rejeita_perdas():
+    filler = "Este texto detalhado apresenta contexto adicional sobre a produção cinematográfica e repercussão. " * 7
+    secao_longa = (
+        "## Grande Matéria de Cinema\n\n"
+        f"Em 17 de dezembro de 2026, o estúdio Marvel investiu US$ 250 milhões no projeto de Anthony Russo. {filler}\n\n"
+        "### Bastidores da produção\n\n"
+        f"Robert Downey Jr. e Pedro Pascal gravaram 42 dias em Londres para o lançamento previsto para 2028. {filler}"
+    )
+    md_curto = f"# 2 de dezembro de 2026\n\n{secao_longa}\n\n## Enquete do Dia\n\nQual?\n\n- A\n- B\n"
+    # 1) Abaixo do limite de mega-edição -> não aciona IA!
+    chamadas = []
+    out_curto, info_curto = compactar_mega_edicao_detalhado(
+        md_curto,
+        idioma="pt",
+        compactar=lambda txt, _p: chamadas.append(txt) or txt,
+        limite_bytes=30000,
+    )
+    assert info_curto["acionada"] is False
+    assert chamadas == []
+    assert out_curto == md_curto
+
+    # 2) Acima do limite: rejeita se perder número (2028), se apagar ### ou se virar roteiro de podcast
+    for ruim in [
+        "## Grande Matéria de Cinema\n\nEm 17 de dezembro de 2026, Marvel investiu US$ 250 milhões com Anthony Russo.\n\n### Bastidores da produção\n\nRobert Downey Jr. e Pedro Pascal gravaram 42 dias em Londres." + (" Detalhes extras." * 18),
+        "## Grande Matéria de Cinema\n\nEm 17 de dezembro de 2026, Marvel investiu US$ 250 milhões com Anthony Russo, Robert Downey Jr. e Pedro Pascal em 42 dias em Londres para 2028." + (" Detalhes extras." * 18),
+        "## Grande Matéria de Cinema\n\nApresentador: Galera, em 17 de dezembro de 2026 a Marvel gastou US$ 250 milhões com Anthony Russo!\n\n### Bastidores da produção\n\nRobert Downey Jr. e Pedro Pascal gravaram 42 dias em Londres para 2028." + (" Detalhes extras." * 18),
+    ]:
+        out_rej, info_rej = compactar_mega_edicao_detalhado(
+            md_curto,
+            idioma="pt",
+            compactar=lambda _t, _p, r=ruim: r,
+            limite_bytes=1000,
+            min_chars_secao=1000,
+        )
+        assert info_rej["acionada"] is False
+        assert out_rej == md_curto
+
+    # 3) Resposta jornalística enxuta com 100% dos números, entidades e ### -> aceita preservando contagem de notícias!
+    boa = (
+        "## Grande Matéria de Cinema\n\n"
+        "Em 17 de dezembro de 2026, a Marvel investiu US$ 250 milhões no projeto comandado por Anthony Russo, "
+        "mantendo foco na produção cinematográfica e na estratégia de estreia internacional do estúdio.\n\n"
+        "### Bastidores da produção\n\n"
+        "Robert Downey Jr. e Pedro Pascal gravaram durante 42 dias em Londres para o projeto com sequência "
+        "prevista para 2028, consolidando o cronograma oficial da produtora."
+    )
+    out_ok, info_ok = compactar_mega_edicao_detalhado(
+        md_curto,
+        idioma="pt",
+        compactar=lambda _t, _p: boa,
+        limite_bytes=1000,
+        min_chars_secao=1000,
+    )
+    assert info_ok["acionada"] is True
+    assert info_ok["secoes_compactadas"] == ["Grande Matéria de Cinema"]
+    assert info_ok["bytes_depois"] < info_ok["bytes_antes"]
+    assert contar_noticias(out_ok) == contar_noticias(md_curto)
+    assert "### Bastidores da produção" in out_ok
+    assert "2028" in out_ok and "250" in out_ok and "42" in out_ok
+
+
+def test_config_json_sincronizado_com_prefixo_anti_inversao_e_dica_entretenimento():
+    cfg = json.loads(Path("config.json").read_text(encoding="utf-8"))
+    dica_tn = cfg["dicas_por_prefixo"]["the news"]
+    assert "Crítica anti-esquerda (ouvinte reclamou que o programa puxou sardinha para a esquerda):" in dica_tn
+    assert "Crítica anti-direita (ouvinte reclamou que o programa puxou sardinha para a direita):" in dica_tn
+    assert "Elogio de ouvinte que votou Imparcial:" in dica_tn
+    dica_ent = cfg["dicas_por_prefixo"]["notícias de entretenimento"]
+    assert "Universo DC" in dica_ent
+    assert "prosa jornalística" in dica_ent
 
