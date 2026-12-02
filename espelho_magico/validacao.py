@@ -90,14 +90,28 @@ _RE_SECAO_RUIDO = re.compile(
 )
 _RE_SECAO_CLICKBAIT = re.compile(r"^(?:Extras?|Quick\s+Takes?)$", re.I)
 _RE_SECAO_GIRO_TEASER = re.compile(
-    r"^(?:Extras?|Quick\s+Takes?|Quick\s+Picks?|Giro\s+de\s+Not[íi]cias?|Um\s+Giro\s+pelas\s+Not[íi]cias?|"
+    r"^(?:Extras?|Quick\s+Takes?|Quick\s+Picks?|Tiros\s+R[áa]pidos|Drop\s+Like\s+It['’]?s\s+Hot|"
+    r"Giro\s+de\s+Not[íi]cias?|Um\s+Giro\s+pelas\s+Not[íi]cias?|"
     r"Giro\s+R[áa]pido|Destaques\s+R[áa]pidos.*|Manchetes\s+do\s+Dia|Tour\s+de\s+Manchetes|Need\s+to\s+Know|Radar.*)$",
     re.I,
 )
 _RE_BULLET_TEASER_SEM_FATO = re.compile(
     r"^\s*[-*•]\s+(?:\*\*[^*\n]{2,60}:\*\*\s*)?"
     r"(?:[^\n]{8,160}\?\s*(?:[\"”'’]\s*)?(?:Entenda|Saiba|Veja|Confira|Descubra|Conhe[cç]a)\b[^\n]{0,140}|"
-    r"(?:Entenda|Saiba|Veja|Confira|Descubra)\s+(?:como|por\s+que|quais\s+s[aã]o|o\s+que|quando|as\s+novas|os\s+novos|tudo\s+sobre)\b[^\n]{0,140})\s*$",
+    r"(?:Entenda|Saiba|Veja|Confira|Descubra|Conhe[cç]a)\s+"
+    r"(?:como|por\s+que|quais\s+s[aã]o|o\s+que|quando|as\s+novas|os\s+novos|tudo\s+sobre|"
+    r"dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|\d+)\b[^\n]{0,160}|"
+    r"(?:\d+\s+exemplos?\s+pr[aá]ticos?\b[^\n]{0,140}|"
+    r"Uma?\s+an[aá]lise\s+sobre\s+por\s+que\b[^\n]{0,160}|"
+    r"Tutorial\s+(?:mostra|demonstra|ensina)\s+como\b[^\n]{0,160}|"
+    r"Entrevista\s+(?:de|com)\s+[^\n]{3,70}\s+(?:sobre|discutindo|falando\s+sobre)\b[^\n]{0,140}|"
+    r"\d+\s+a[cç][õo]es\s+(?:sobem|caem|disparam|desabam)\s+mais\s+de\s+\d+%[^\n]{0,120}(?:enquanto\s+outras\s+\d+|veja|confira|lista)[^\n]{0,80}|"
+    r"De\s+menor\s+aprendiz\s+a\s+empres[aá]rio\b[^\n]{0,160})|"
+    r"(?:A|An|The)\s+(?:guide|list|ranking|roundup|review|analysis|deep\s+dive|breakdown)\s+(?:to|of|on|into)\b[^\n]{0,160}|"
+    r"(?:The\s+)?(?:\d+\s+)?(?:best|top|worst)\s+[^\n]{3,90}\b"
+    r"(?:of\s+the\s+year|according\s+to|that\s+won['’]t|for\s+frequent|to\s+(?:buy|gift|read|watch|try|visit))\b[^\n]{0,120}|"
+    r"(?:\*{0,2}(?:Read|Watch|Listen|Shop):\*{0,2}\s+)"
+    r"(?:An?\s+(?:analysis|guide|look|essay|review|breakdown)|How\s+to|Why\s+|Hundreds\s+of)\b[^\n]{0,160})\s*$",
     re.I,
 )
 _RE_CLICKBAIT_CHAMADA = (
@@ -256,6 +270,7 @@ class Checagem:
 @dataclass
 class RelatorioValidacao:
     checagens: list = field(default_factory=list)
+    titulos_promovidos_revisao: list = field(default_factory=list)
 
     def add(self, regra, status, detalhe="", encontrado="", corrigido=""):
         if not detalhe:
@@ -500,9 +515,58 @@ def _adaptar_ouvintes(linhas, idioma):
         r"|\*{0,2}Direita\*{0,2}\s*:?\*{0,2}\s*(\d{1,3})\s*%\s*[|·/,]\s*\*{0,2}Esquerda\*{0,2}\s*:?\*{0,2}\s*(\d{1,3})\s*%)",
         re.I,
     )
+    _re_linha_esq = re.compile(r"^\s*[-*•]?\s*\*{0,2}Esquerda\*{0,2}\s*:?\*{0,2}\s*(\d{1,3})\s*%", re.I)
+    _re_linha_dir = re.compile(r"^\s*[-*•]?\s*\*{0,2}Direita\*{0,2}\s*:?\*{0,2}\s*(\d{1,3})\s*%", re.I)
+    _re_linha_imp_num = re.compile(r"\*{0,2}Imparcial\*{0,2}\s*:?\*{0,2}\s*\d{1,3}\s*%", re.I)
+    _re_linha_imp_vazio = re.compile(
+        r"(\*{0,2}Imparcial\*{0,2}\s*:?\*{0,2}\s*)\(([^)]*(?:n[aã]o\s+informado|n/?a)[^)]*)\)",
+        re.I,
+    )
+    _re_tag_comentario = re.compile(r"\((Esquerda|Direita|Imparcial)\)", re.I)
+
+    # Passo 0 (PT): calcula Imparcial quando Esquerda e Direita vêm em bullets separados (multilinha)
+    linhas_proc = list(linhas)
+    if idioma != "en":
+        bloco_txt = "\n".join(linhas_proc)
+        if not _re_linha_imp_num.search(bloco_txt):
+            idx_esq, p_esq = None, None
+            idx_dir, p_dir = None, None
+            idx_imp_vazio = None
+            for idx_l, l in enumerate(linhas_proc):
+                me = _re_linha_esq.match(l)
+                if me and p_esq is None:
+                    idx_esq, p_esq = idx_l, int(me.group(1))
+                md_ = _re_linha_dir.match(l)
+                if md_ and p_dir is None:
+                    idx_dir, p_dir = idx_l, int(md_.group(1))
+                if _re_linha_imp_vazio.search(l) and idx_imp_vazio is None:
+                    idx_imp_vazio = idx_l
+            if p_esq is not None and p_dir is not None and 0 < p_esq + p_dir < 100:
+                imp_pct = 100 - (p_esq + p_dir)
+                if idx_imp_vazio is not None:
+                    linha_ant = linhas_proc[idx_imp_vazio]
+                    m_votos = re.search(r"total\s+de\s+votos\s*:\s*[\d.,]+", linha_ant, re.I)
+                    sufixo_v = f" ({m_votos.group(0)})" if m_votos else ""
+                    linhas_proc[idx_imp_vazio] = _re_linha_imp_vazio.sub(
+                        rf"\g<1>{imp_pct}%{sufixo_v}",
+                        linha_ant,
+                        count=1,
+                    )
+                    ex = f"'Imparcial: (não informado)' → 'Imparcial: {imp_pct}%'"
+                    if ex not in exemplos:
+                        exemplos.append(ex)
+                    trocas += 1
+                else:
+                    pos_ins = min(idx_esq, idx_dir)
+                    linhas_proc.insert(pos_ins, f"- **Imparcial:** {imp_pct}%")
+                    ex = f"calculado 'Imparcial: {imp_pct}%' (100 - {p_esq} - {p_dir})"
+                    if ex not in exemplos:
+                        exemplos.append(ex)
+                    trocas += 1
+
     novas = []
-    for linha in linhas:
-        if idioma != "en" and not re.search(r"imparcial\*{0,2}\s*:?\*{0,2}\s*\d", linha, re.I):
+    for linha in linhas_proc:
+        if idioma != "en" and not _re_linha_imp_num.search(linha):
             sem_vazio = re.sub(
                 r"(?:\s*[|·/,]\s*)?\*{0,2}Imparcial\*{0,2}\s*:?\*{0,2}\s*\((?:n[aã]o\s+informado|n/?a)\)"
                 r"|\*{0,2}Imparcial\*{0,2}\s*:?\*{0,2}\s*\((?:n[aã]o\s+informado|n/?a)\)\s*[|·/,]\s*",
@@ -521,6 +585,26 @@ def _adaptar_ouvintes(linhas, idioma):
                         exemplos.append(ex)
                     linha = sem_vazio[: m_res.start()] + f"Imparcial: {imp_pct}% | " + sem_vazio[m_res.start() :]
                     trocas += 1
+        # Explicita o significado das tags curtas (Esquerda)/(Direita)/(Imparcial) em comentários de ouvintes
+        if (
+            idioma != "en"
+            and _re_tag_comentario.search(linha)
+            and "votou que o programa foi:" not in linha.lower()
+            and not _re_linha_esq.match(linha)
+            and not _re_linha_dir.match(linha)
+            and ('"' in linha or "“" in linha or re.match(r"^\s*[-*•]\s+", linha))
+        ):
+            def _explicitar_tag(m):
+                rot = m.group(1).capitalize()
+                return f"(Votou que o programa foi: {rot})"
+
+            nova_l, n_tag = _re_tag_comentario.subn(_explicitar_tag, linha)
+            if n_tag:
+                linha = nova_l
+                ex = "tag de comentário explicitada ('Votou que o programa foi: ...')"
+                if ex not in exemplos:
+                    exemplos.append(ex)
+                trocas += n_tag
         for padrao, troca in pares:
             if re.search(padrao, linha):
                 for m in re.finditer(padrao, linha):
@@ -1195,16 +1279,22 @@ def _remover_ruido_detalhado(md):
         linha = novas[i]
         m_cab = _RE_CABECALHO_SEC.match(linha)
         if m_cab and len(m_cab.group(1)) in (2, 3):
+            nivel_c = len(m_cab.group(1))
             tit_c = re.sub(r"[*_`]+", "", m_cab.group(2)).strip()
-            if _RE_SECAO_CLICKBAIT.match(tit_c):
-                j = i + 1
-                while j < len(novas) and not novas[j].strip():
-                    j += 1
-                if j >= len(novas) or _RE_CABECALHO_SEC.match(novas[j]):
-                    removidos += 1
-                    amostras.append(f"seção '{tit_c[:45]}'")
-                    i = j
-                    continue
+            j = i + 1
+            while j < len(novas) and (not novas[j].strip() or novas[j].strip() == "---"):
+                j += 1
+            if j >= len(novas):
+                removidos += 1
+                amostras.append(f"seção vazia '{tit_c[:45]}'")
+                i = j
+                continue
+            m_prox = _RE_CABECALHO_SEC.match(novas[j])
+            if m_prox and len(m_prox.group(1)) <= nivel_c:
+                removidos += 1
+                amostras.append(f"seção vazia '{tit_c[:45]}'")
+                i = j
+                continue
         limpas.append(linha)
         i += 1
     return "\n".join(limpas), {"removidos": removidos, "amostras": amostras}
@@ -1690,13 +1780,15 @@ PROMPT_AUDITORIA_ESTRUTURAL = {
         "1. `anexar_ao_anterior`: liste o número da seção SOMENTE quando ela for claramente continuação/subtópico "
         "da seção imediatamente anterior (ex.: 'No Brasil, a lógica é parecida' logo após previdência global, "
         "'Como Ativar o Portal Temporal' logo após o guia do portal, 'Motivos pelos quais ligações continuam...' logo após bloqueio de chamadas, "
-        "ou notas soltas que claramente continuam um 'Tour de Manchetes' acima). NUNCA junte duas notícias distintas.\n"
+        "ou notas soltas que claramente continuam um 'Tour de Manchetes' acima). NUNCA junte duas notícias distintas "
+        "que tenham manchetes e fatos próprios (ex.: não anexe uma notícia própria de jogo/filme sob outra notícia do mesmo estúdio).\n"
         "2. `remover_secoes_comerciais`: liste o número da seção SOMENTE quando ela for 100% propaganda, cupom, oferta de Black Friday "
         "ou publieditorial puro sem fato jornalístico específico (ex.: 'Cupom NordVPN', 'O que a NordVPN protege', ou texto promocional "
         "genérico sobre benefícios de previdência privada/produto financeiro mesmo sem o nome da marca). "
         "NUNCA remova notícias reais de tecnologia, negócios ou estudos patrocinados com dados/pesquisa concretos.\n"
         "3. `promover_subtitulos`: liste `{\"secao\": N, \"subtitulo\": \"...\"}` SOMENTE quando um subtítulo `###` "
-        "dentro da seção N for na verdade uma notícia completamente diferente e independente que ficou aninhada por engano.\n"
+        "dentro da seção N for na verdade uma notícia completamente diferente e independente que ficou aninhada por engano "
+        "(NUNCA promova subtítulos `###` de seções contêiner como 'Fechamento de Mercado', 'Big Picture' ou 'Giro de Notícias').\n"
         "Se tudo estiver correto, retorne listas vazias: "
         '{"anexar_ao_anterior": [], "remover_secoes_comerciais": [], "promover_subtitulos": []}.'
     ),
@@ -1711,7 +1803,8 @@ PROMPT_AUDITORIA_ESTRUTURAL = {
         "2. `remover_secoes_comerciais`: list a section number ONLY if it is 100% pure ad, affiliate coupon, Black Friday offer, or sponsored pitch "
         "with zero independent journalism. NEVER remove real business/tech news or studies with real research data.\n"
         "3. `promover_subtitulos`: list `{\"secao\": N, \"subtitulo\": \"...\"}` ONLY if a `###` subheading inside section N "
-        "is actually a completely unrelated news story mistakenly nested there.\n"
+        "is actually a completely unrelated news story mistakenly nested there (NEVER promote `###` children of intentional "
+        "container sections like 'Big Picture', 'Markets', 'News Briefs' or 'Radar' that would leave the parent `##` empty).\n"
         "If everything looks clean, return empty lists: "
         '{"anexar_ao_anterior": [], "remover_secoes_comerciais": [], "promover_subtitulos": []}.'
     ),
@@ -1762,28 +1855,25 @@ def _extrair_json_auditoria(resposta):
         return None
 
 
-def auditar_estrutura_com_ia(md, idioma="pt", revisar=None):
-    """Segunda passagem compacta (JSON): corrige `##` partidos no fatiamento, `###` independentes e seções 100% comerciais.
-
-    Aplica cada ação de forma determinística em Python, preservando 100% do texto literal das notícias.
-    Retorna `(md_ajustado, lista_acoes_aplicadas)`.
-    """
+def auditar_estrutura_com_ia_detalhado(md, idioma="pt", revisar=None):
+    """Versão detalhada de `auditar_estrutura_com_ia`: retorna `(md_ajustado, acoes, titulos_promovidos)`."""
     if not revisar or not md or not md.strip():
-        return md, []
+        return md, [], []
 
     preambulo, secoes = dividir_secoes(md)
     auditaveis, indice_txt = _montar_indice_auditoria(secoes)
-    if len(auditaveis) < 2 or not indice_txt:
-        return md, []
+    tem_h3_auditavel = any(l.startswith("### ") for _, s in auditaveis for l in s["linhas"][1:])
+    if (len(auditaveis) < 2 and not (len(auditaveis) == 1 and tem_h3_auditavel)) or not indice_txt:
+        return md, [], []
 
     try:
         resposta = revisar(indice_txt, PROMPT_AUDITORIA_ESTRUTURAL.get(idioma, PROMPT_AUDITORIA_ESTRUTURAL["pt"]))
     except Exception:
-        return md, []
+        return md, [], []
 
     plano = _extrair_json_auditoria(resposta)
     if not plano:
-        return md, []
+        return md, [], []
 
     n_aud = len(auditaveis)
     mapa_num_para_idx = {num: idx for num, (idx, _) in enumerate(auditaveis, 1)}
@@ -1818,11 +1908,12 @@ def auditar_estrutura_com_ia(md, idioma="pt", revisar=None):
             promover_req.append((mapa_num_para_idx[sec_num], sub_tit))
 
     if not indices_remover and not anexar_nums and not promover_req:
-        return md, []
+        return md, [], []
 
     # Trabalha em cópia limpa das seções
     novas_secoes = [{"titulo": s["titulo"], "linhas": list(s["linhas"]), "_orig_idx": i} for i, s in enumerate(secoes)]
     acoes = []
+    titulos_promovidos = []
 
     # A) Promover subtítulos ### independentes (antes de anexar/remover, usando _orig_idx)
     if promover_req:
@@ -1843,11 +1934,19 @@ def auditar_estrutura_com_ia(md, idioma="pt", revisar=None):
                     novo_tit = m_h3.group(1).strip()
                     atual = {"titulo": novo_tit, "linhas": [f"## {novo_tit}"], "_orig_idx": None}
                     acoes.append(f"subtítulo '{novo_tit[:45]}' promovido para '##'")
+                    titulos_promovidos.append(novo_tit)
                 else:
                     atual["linhas"].append(linha)
             if atual["linhas"]:
                 partes_split.append(atual)
-            expandidas.extend(partes_split)
+            # Descarta a seção pai se ficou completamente vazia após promover todos os seus ### (ex.: ## Big Picture)
+            for p_sec in partes_split:
+                tem_corpo = any(
+                    l.strip() and l.strip() != "---" and not _RE_H2.match(l)
+                    for l in p_sec["linhas"]
+                )
+                if tem_corpo:
+                    expandidas.append(p_sec)
         novas_secoes = expandidas
 
     # B) Anexar seções partidas ao ## imediatamente anterior (do maior índice para o menor)
@@ -1880,11 +1979,21 @@ def auditar_estrutura_com_ia(md, idioma="pt", revisar=None):
         finais.append({"titulo": s["titulo"], "linhas": s["linhas"]})
 
     if not acoes:
-        return md, []
+        return md, [], []
 
     candidato = juntar_secoes(preambulo, finais)
     if contar_noticias(candidato) < 1:
-        return md, []
+        return md, [], []
+    return candidato, acoes, titulos_promovidos
+
+
+def auditar_estrutura_com_ia(md, idioma="pt", revisar=None):
+    """Segunda passagem compacta (JSON): corrige `##` partidos no fatiamento, `###` independentes e seções 100% comerciais.
+
+    Aplica cada ação de forma determinística em Python, preservando 100% do texto literal das notícias.
+    Retorna `(md_ajustado, lista_acoes_aplicadas)`.
+    """
+    candidato, acoes, _ = auditar_estrutura_com_ia_detalhado(md, idioma=idioma, revisar=revisar)
     return candidato, acoes
 
 
@@ -2003,7 +2112,9 @@ def aplicar_dupla_verificacao(
             acao="auditando hierarquia de seções e eventuais blocos comerciais com modelo principal...",
             etapa="🔎 2ª passagem estrutural",
         )
-        md_rev, acoes_est = auditar_estrutura_com_ia(md, idioma=idioma, revisar=revisar_estrutura)
+        md_rev, acoes_est, prom_est = auditar_estrutura_com_ia_detalhado(md, idioma=idioma, revisar=revisar_estrutura)
+        if prom_est:
+            rel.titulos_promovidos_revisao.extend(prom_est)
         if acoes_est:
             md = md_rev
             registrar(
@@ -2264,3 +2375,104 @@ def aplicar_dupla_verificacao(
              titulo_voz, titulo_enq, "Ordem"]
     rel.checagens.sort(key=lambda c: next((i for i, p in enumerate(ordem) if c.regra.startswith(p)), len(ordem)))
     return re.sub(r"\n{3,}", "\n\n", md).strip(), rel
+
+
+# --- Pré-auditoria QA (Trilha 4A — --auditar) --------------------------------
+
+_RE_TITULO_INGLES_PT = re.compile(
+    r"^##\s+(?:AI\s+LIKE\s+A\s+PRO|Drop\s+Like\s+It['’]?s\s+Hot|Quick\s+Picks?|Quick\s+Takes?|Need\s+to\s+Know|Big\s+Picture)\s*$",
+    re.I | re.M,
+)
+
+
+def auditar_markdown_qa(md, nome="", idioma=None):
+    """Executa pré-auditoria estrutural e de densidade para NotebookLM (usada em `--auditar`).
+
+    Retorna dict com `nome`, `kb`, `modo_notebooklm`, `noticias`, `idioma`, `alertas` (lista de dicts).
+    """
+    texto = (md or "").strip()
+    bytes_tam = len(texto.encode("utf-8"))
+    kb = round(bytes_tam / 1024, 1)
+    if idioma is None:
+        idioma = "en" if ("dispatch" in (nome or "").lower() or "## Daily Poll" in texto) else "pt"
+
+    _, secoes = dividir_secoes(texto)
+    noticias = sum(1 for s in secoes if _eh_secao_noticia(s))
+    alertas = []
+
+    if bytes_tam < 12 * 1024:
+        modo = "Mais curto (~10 min)"
+        alertas.append({"nivel": "info", "codigo": "modo_curto", "msg": f"{kb} KB (< 12 KB): OBRIGATÓRIO selecionar 'Mais curto' no NotebookLM"})
+    elif bytes_tam > 30 * 1024:
+        modo = "Padrão (⚠ mega-edição)"
+        alertas.append({"nivel": "aviso", "codigo": "mega_edicao", "msg": f"Mega-edição ({kb} KB > 30 KB): risco de 2ª metade acelerada no NotebookLM"})
+    else:
+        modo = "Padrão (~14–15 min)"
+
+    # 1) Seções ## duplicadas
+    vistos_h2 = {}
+    for s in secoes:
+        chave = s["titulo"].strip().lower()
+        vistos_h2[chave] = vistos_h2.get(chave, 0) + 1
+    dups = [t for t, c in vistos_h2.items() if c > 1]
+    if dups:
+        alertas.append({"nivel": "erro", "codigo": "h2_duplicado", "msg": f"Seção(ões) ## duplicada(s): {', '.join(dups)}"})
+
+    # 2) Seções ## vazias
+    vazias = [
+        s["titulo"]
+        for s in secoes
+        if not any(l.strip() and l.strip() != "---" for l in s["linhas"][1:])
+    ]
+    if vazias:
+        alertas.append({"nivel": "erro", "codigo": "h2_vazio", "msg": f"Seção(ões) ## vazia(s): {', '.join(vazias[:3])}"})
+
+    # 3) Listas longas (> 12 bullets consecutivos)
+    seq_max, seq_cur = 0, 0
+    for linha in texto.splitlines():
+        if _RE_BULLET.match(linha):
+            seq_cur += 1
+            seq_max = max(seq_max, seq_cur)
+        else:
+            seq_cur = 0
+    if seq_max > 12:
+        alertas.append({"nivel": "aviso", "codigo": "lista_longa", "msg": f"Lista extensa com {seq_max} bullets seguidos (risco de leitura robótica)"})
+
+    # 4) Teasers vazios residuais em blocos de giro
+    em_giro = False
+    teasers = []
+    for linha in texto.splitlines():
+        mc = _RE_CABECALHO_SEC.match(linha)
+        if mc:
+            tit_c = re.sub(r"[*_`]+", "", mc.group(2)).strip()
+            em_giro = len(mc.group(1)) in (2, 3) and bool(_RE_SECAO_GIRO_TEASER.match(tit_c))
+        elif em_giro and _RE_BULLET_TEASER_SEM_FATO.match(linha):
+            teasers.append(linha.strip()[:60])
+    if teasers:
+        alertas.append({"nivel": "aviso", "codigo": "teaser_vazio", "msg": f"{len(teasers)} teaser(s) sem fato em giro ({teasers[0]}...)"})
+
+    # 5) Cabeçalhos em inglês em MD português
+    if idioma != "en":
+        tits_en = [m.group(0).strip() for m in _RE_TITULO_INGLES_PT.finditer(texto)]
+        if tits_en:
+            alertas.append({"nivel": "aviso", "codigo": "titulo_en_em_pt", "msg": f"Cabeçalho(s) em inglês em MD PT: {', '.join(tits_en)}"})
+
+    # 6) Imparcial faltante em Voz dos Ouvintes
+    for s in secoes:
+        if _eh_voz(s):
+            bloco_v = "\n".join(s["linhas"])
+            if re.search(r"não\s+informado", bloco_v, re.I):
+                alertas.append({"nivel": "erro", "codigo": "imparcial_faltante", "msg": "Voz dos Ouvintes contém '(não informado)' sem cálculo de %"})
+
+    # 7) Enquete ausente no final
+    if not secoes or not _RE_ENQUETE.match(secoes[-1]["titulo"]):
+        alertas.append({"nivel": "erro", "codigo": "sem_enquete_final", "msg": "Última seção não é Enquete do Dia / Daily Poll"})
+
+    return {
+        "nome": nome,
+        "kb": kb,
+        "modo_notebooklm": modo,
+        "noticias": noticias,
+        "idioma": idioma,
+        "alertas": alertas,
+    }

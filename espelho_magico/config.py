@@ -37,12 +37,15 @@ CREDENTIALS_PATH = SECRETS_DIR / "credentials.json"
 
 LOG_PATH = BASE_DIR / "espelho_magico.log"
 RESULTADOS_DIR = BASE_DIR / "resultados_markdown"
+COPYS_DIR = BASE_DIR / "copys_prontas"
 DRY_RUN_DIR = RESULTADOS_DIR / "_dry_run"
 CACHE_PARTES_DIR = BASE_DIR / ".cache_partes"
+METRICAS_PATH = BASE_DIR / "metricas_execucao.jsonl"
 CONTROLE_GOL_PATH = BASE_DIR / "controle_gol.json"
 CONTROLE_NOTICIAS_PATH = BASE_DIR / "controle_noticias.json"
 CONTROLE_FONTES_PATH = BASE_DIR / "controle_fontes.json"
 PROMPTS_DIR = PACKAGE_DIR / "prompts"
+PROMPTS_NOTEBOOKLM_DIR = BASE_DIR / "prompts_notebooklm"
 CONFIG_JSON_PATH = BASE_DIR / "config.json"
 
 # --- config.json -------------------------------------------------------------
@@ -125,3 +128,5 @@ MAX_CHARS_POR_CHAMADA = _env_int("MAX_CHARS_POR_CHAMADA", 7500)
 PAUSA_ENTRE_GRUPOS = _env_int("PAUSA_ENTRE_GRUPOS", 15)
 MAX_WORKERS = _env_int("MAX_WORKERS", 0) or max(1, min(len(GEMINI_API_KEYS), 3))
 NOTIFICAR_SOM = _env_bool("NOTIFICAR_SOM", True)
+GERAR_COPYS = _env_bool("GERAR_COPYS", True)
+CONDENSAR_CATALOGO_MAX_ITENS = _env_int("CONDENSAR_CATALOGO_MAX_ITENS", 5)

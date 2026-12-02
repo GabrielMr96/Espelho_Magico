@@ -34,12 +34,15 @@ token.json
 
 # Output e Cache do Script (Arquivos locais e temporários)
 resultados_markdown/
+copys_prontas/
 .cache_partes/
+metricas_execucao.jsonl
 espn_page.json
 controle_gol.json
 controle_noticias.json
 controle_fontes.json
 imagens_extraidas/
+_teste_piloto/
 scratch/
 crus/
 

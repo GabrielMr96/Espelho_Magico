@@ -86,9 +86,89 @@ _RE_CERCA_EXTERNA = re.compile(r"^\s*```(?:markdown|md)?\s*\n(.*?)\n\s*```\s*$",
 _RE_MOEDA_DUPLICADA = re.compile(r"(?<!\w)(US\$|R\$|€|£)\s+\1(?=\s|\d|$)")
 _RE_MOEDA_USD_CURTA = re.compile(r"(?<!\w)U\$(?=\s|\d)")
 _RE_MARCA_PLUS = re.compile(
-    r"\b(Disney|Apple\s+TV|Paramount|Discovery|ESPN|GamesRadar|Star|Globoplay)\+(?!\w)",
+    r"\b(Disney|Apple\s+TV|Paramount|Discovery|ESPN|GamesRadar|Star|Globoplay|MGM|AMC|ViX|SBT)\+(?!\w)",
     re.I,
 )
+_RE_DEITICO_LINK_ORFAO = re.compile(r",\s*como\s+est[ae]s?\s*,", re.I)
+_RE_EMBED_X_ORFAO = re.compile(
+    r"(?:\n+[ \t]*|[ \t]+)Atrav[eé]s\s+d[eo]\s+(?:X|Twitter|Instagram),?\s+[A-ZÀ-ÿ][^\n.]{2,60}\s+"
+    r"(?:respondeu|reagiu|comentou)\s+(?:à|a)\s+not[íi]cia\.\s*(?=\n+#{2,3}\s|\Z)",
+    re.I,
+)
+_RE_TICKER_B3_PAREN = re.compile(r"[ \t]*\(\s*[A-Z]{4}(?:3|4|5|6|11|34)\s*\)")
+_TICKERS_B3 = {
+    "MGLU3": "Magazine Luiza",
+    "YDUQ3": "Yduqs",
+    "MBRF3": "Marfrig BRF",
+    "NTCO3": "Natura",
+    "NATU3": "Natura",
+    "PETR4": "Petrobras",
+    "PETR3": "Petrobras",
+    "VALE3": "Vale",
+    "ITUB4": "Itaú",
+    "BBDC4": "Bradesco",
+    "BBAS3": "Banco do Brasil",
+    "WEGE3": "WEG",
+    "ABEV3": "Ambev",
+    "AURE3": "Auren",
+    "KEPL3": "Kepler Weber",
+    "RENT3": "Localiza",
+    "LREN3": "Lojas Renner",
+    "RADL3": "Raia Drogasil",
+    "SUZB3": "Suzano",
+    "GGBR4": "Gerdau",
+    "EMBR3": "Embraer",
+    "ELET3": "Eletrobras",
+    "SBSP3": "Sabesp",
+    "BPAC11": "BTG Pactual",
+    "B3SA3": "B3",
+    "HAPV3": "Hapvida",
+    "RDOR3": "Rede D'Or",
+    "COGN3": "Cogna",
+    "BHIA3": "Casas Bahia",
+    "CVCB3": "CVC",
+    "AZUL4": "Azul",
+    "GOLL4": "Gol",
+    "AMER3": "Americanas",
+    "PRIO3": "PRIO",
+    "CSNA3": "CSN",
+    "EQTL3": "Equatorial",
+    "EGIE3": "Engie",
+    "CMIG4": "Cemig",
+    "CPLE6": "Copel",
+    "SANB11": "Santander",
+}
+_RE_TICKER_B3_SOLTO = re.compile(r"\b(" + "|".join(_TICKERS_B3) + r")\b")
+_TITULOS_EN_PARA_PT = (
+    (re.compile(r"^(#{2,3}\s+)AI\s+LIKE\s+A\s+PRO\s*$", re.I), r"\1Na Prática"),
+    (re.compile(r"^(#{2,3}\s+)Drop\s+Like\s+It['’]?s\s+Hot\s*$", re.I), r"\1Tiros Rápidos"),
+    (re.compile(r"^(#{2,3}\s+)Quick\s+Picks?\s*$", re.I), r"\1Tiros Rápidos"),
+    (re.compile(r"^(#{2,3}\s+)Quick\s+Takes?\s*$", re.I), r"\1Tiros Rápidos"),
+    (re.compile(r"^(#{2,3}\s+)Need\s+to\s+Know\s*$", re.I), r"\1Giro de Notícias"),
+    (re.compile(r"^(#{2,3}\s+)Around\s+the\s+Web\s*$", re.I), r"\1Pela Internet"),
+    (re.compile(r"^(#{2,3}\s+)Big\s+Picture\s*$", re.I), r"\1Panorama Geral"),
+)
+_MESES_CATALOGO = (
+    r"janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro"
+)
+_PLATAFORMAS_CATALOGO = (
+    "netflix", "prime video", "disney plus", "disney+", "hbo max", "max",
+    "apple tv plus", "apple tv+", "apple tv", "paramount plus", "paramount+",
+    "globoplay", "mgm plus", "mgm+", "star plus", "star+",
+)
+_RE_TITULO_CATALOGO_MENSAL = re.compile(
+    rf"(?:principais\s+lan[cç]amentos|tudo\s+o\s+que\s+chega|estreias|novidades)\b[^\n]*"
+    rf"(?:streaming|netflix|prime\s+video|disney|hbo\s+max|apple\s+tv|paramount|globoplay)"
+    rf"[^\n]*\b(?:{_MESES_CATALOGO})\b",
+    re.I,
+)
+_RE_EVENTO_PESSOA = re.compile(
+    r"\b(?:morre|morte|morreu|falece|faleceu|falecimento|homenagen?s?|homenageia|tributo|tributos|luto)\b",
+    re.I,
+)
+_RE_ABERTURA_DROPS_TIT = re.compile(r"^(?:hoje\s+eu\s+aprendi|pensei\s+no\s+chuveiro)\b", re.I)
+_RE_EM_ALTA_BAIXA = re.compile(r"^(#{2,3})\s+(Em\s+(?:alta|baixa))\s*$", re.I | re.M)
+_RE_FECHAMENTO_MERCADO = re.compile(r"^#{2,3}\s+(?:Fechamento\s+de\s+Mercado|Panorama\s+de\s+Mercado)\b", re.I | re.M)
 _RE_NAO_PEGADINHA_RISOS = re.compile(r"^\s*\*?N[aã]o\s+[eé]\s+pegadinha,?\s*risos\.?\*?[ \t]*", re.I | re.M)
 _RE_RISOS_CACOETE = re.compile(r"(?:\s*\(\s*risos\.?\s*\)|(?:,\s*|\.\s+)risos\.?(?=\s|[\)*_.,;!?]|$))", re.I)
 _RE_SUBTITULO_ESTAGI = re.compile(r"^(#{2,4}\s+)Estagi(?:\b[,!?:]?\s+.*)$", re.I | re.M)
@@ -138,7 +218,9 @@ _STOPWORDS_TOPICO = _STOPWORDS_RESUMO | {
     "arrecadação", "arrecadacao", "arrecadou", "faturamento", "orçamento", "orcamento",
     "cartaz", "estreias", "fracassa", "fracasso", "sucesso", "mediana", "comercial",
     "marketing", "prejuízo", "prejuizo", "lucro", "feriado", "graças", "gracas",
-    "semana", "semanas",
+    "semana", "semanas", "live-action", "action", "oficial", "oficiais", "teaser",
+    "cartaz", "pôster", "poster", "divulgado", "divulgada", "revelado", "revelada",
+    "adaptação", "adaptacao",
 }
 
 _SECOES_GIRO = (
@@ -146,7 +228,8 @@ _SECOES_GIRO = (
     "um giro pelas noticias", "giro pelas notícias", "giro rápido", "giro rapido",
     "tour de manchetes", "tour de headlines", "tour pelas principais notícias",
     "tour pelas principais noticias", "headlines", "radar", "radar headlines",
-    "quick takes", "quick picks", "destaques rápidos", "destaques rapidos",
+    "quick takes", "quick picks", "tiros rápidos", "tiros rapidos",
+    "destaques rápidos", "destaques rapidos", "drop like it's hot",
     "mundo afora", "brasil adentro",
 )
 
@@ -238,17 +321,24 @@ def _eh_rodape_seo_curto(norm_txt):
 
 def _paragrafo_ja_visto(nb, tb, vistos):
     eh_seo = _eh_rodape_seo_curto(nb)
+    len_nb = len(nb)
+    len_tb = len(tb)
     for v_norm, v_tok in vistos:
         if nb == v_norm:
             return True
+        len_v = len(v_norm)
         if eh_seo and _eh_rodape_seo_curto(v_norm):
-            if SequenceMatcher(None, nb, v_norm).ratio() >= 0.78:
+            if min(len_nb, len_v) * 2 / max(1, len_nb + len_v) >= 0.78:
+                if SequenceMatcher(None, nb, v_norm).ratio() >= 0.78:
+                    return True
+        if len_nb >= 90 and len_v >= 90:
+            inter = len(tb & v_tok)
+            min_tok = min(len_tb, len(v_tok))
+            if len_tb >= 10 and len(v_tok) >= 10 and inter / min_tok >= 0.75:
                 return True
-        if len(nb) >= 90 and len(v_norm) >= 90:
-            if SequenceMatcher(None, nb, v_norm).ratio() >= 0.72:
-                return True
-            if len(tb) >= 10 and len(v_tok) >= 10:
-                if len(tb & v_tok) / min(len(tb), len(v_tok)) >= 0.75:
+            # Pré-filtro O(1)/C: descarta pares sem sobreposição mínima de tamanho ou vocabulário antes do SequenceMatcher
+            if min(len_nb, len_v) * 2 / (len_nb + len_v) >= 0.72 and (min_tok == 0 or inter / min_tok >= 0.30):
+                if SequenceMatcher(None, nb, v_norm).ratio() >= 0.72:
                     return True
     return False
 
@@ -426,8 +516,47 @@ def _absorver_bullets_redundantes(secoes):
     return nova_lista, absorvidos
 
 
-def consolidar_secoes_mesmo_assunto_detalhado(texto):
+def _norm_titulo_chave(titulo):
+    return re.sub(r"[^a-z0-9áéíóúâêôãõç]+", " ", (titulo or "").lower()).strip()
+
+
+def _entidades_franquia_titulo(titulo):
+    """Captura prefixos/franquias com numeral (ex.: 'vingadores 5', 'homem-aranha', 'harry potter')."""
+    t = (titulo or "").lower()
+    achados = set()
+    for m in re.finditer(r"\b([a-záéíóúâêôãõç]{5,}\s+\d{1,2})\b", t):
+        achados.add(m.group(1))
+    m_pref = re.match(r"^\s*([^:–—\-]{4,35}):", t)
+    if m_pref:
+        pref = _norm_titulo_chave(m_pref.group(1))
+        palavras = [p for p in pref.split() if len(p) >= 4 and p not in _STOPWORDS_TOPICO]
+        if palavras:
+            achados.add(" ".join(palavras[:3]))
+    return achados
+
+
+def _eh_mesmo_evento_pessoa(tit1, tit2, comum_tit, pares_comuns):
+    """Permite fundir duas matérias sobre a mesma pessoa quando tratam do mesmo evento (ex.: morte + homenagens)."""
+    if not pares_comuns or len(comum_tit) != 2:
+        return False
+    ambos_evento = bool(_RE_EVENTO_PESSOA.search(tit1 or "")) and bool(_RE_EVENTO_PESSOA.search(tit2 or ""))
+    return ambos_evento
+
+
+def _eh_mesma_franquia_serie(tit1, tit2, comum_tit, pares_comuns):
+    """Permite fundir 2 matérias da mesma série/franquia cujo nome próprio tem 2 palavras (ex.: 'Harry Potter')."""
+    if not pares_comuns:
+        return False
+    t1, t2 = (tit1 or "").lower(), (tit2 or "").lower()
+    marcadores = ("série", "serie", "episódio", "episodio", "episódios", "episodios", "temporada", "calendário", "calendario", "hbo")
+    return any(m in t1 for m in marcadores) and any(m in t2 for m in marcadores)
+
+
+def consolidar_secoes_mesmo_assunto_detalhado(texto, titulos_protegidos=None):
     """Concatena seções `##` do mesmo assunto sob `###` e absorve bullets redundantes sem perder números.
+
+    `titulos_protegidos`: conjunto opcional de títulos (normalizados ou crus) recém-promovidos pela
+    Revisão Estrutural que NÃO devem ser re-aninhados automaticamente.
 
     Retorna `(texto_consolidado, {"secoes_concatenadas": [...], "bullets_absorvidos": [...]})`.
     """
@@ -435,6 +564,7 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto):
     if not texto or not texto.strip():
         return texto, info
 
+    protegidos = {_norm_titulo_chave(t) for t in (titulos_protegidos or []) if t}
     nums_antes = set(_numeros(texto))
     secoes, absorvidos = _absorver_bullets_redundantes(_dividir_h2(texto))
     info["bullets_absorvidos"] = absorvidos
@@ -443,13 +573,14 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto):
     meta_norm = []
     for s in secoes:
         tit = s["titulo"]
-        if _eh_secao_especial_nao_fundir(tit):
+        if _eh_secao_especial_nao_fundir(tit) or (tit and _norm_titulo_chave(tit) in protegidos):
             consolidadas.append(s)
             meta_norm.append(None)
             continue
 
         t_nov = _palavras_topico(tit)
         pares_nov = _pares_proprios_adjacentes(tit)
+        franq_nov = _entidades_franquia_titulo(tit)
         miolo_nov, rabo_nov = _separar_rabo(s["linhas"][1:])
         corpo_nov_txt = "\n".join(miolo_nov).strip()
         c_nov = _palavras_topico(corpo_nov_txt)
@@ -460,20 +591,27 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto):
             for k, meta in enumerate(meta_norm):
                 if meta is None:
                     continue
-                t_ant, c_ant, pares_ant = meta
+                t_ant, c_ant, pares_ant, franq_ant, tit_ant = meta
                 comum_tit = t_ant & t_nov
-                if not comum_tit:
+                comum_franq = franq_ant & franq_nov
+                if not comum_tit and not comum_franq:
                     continue
                 comum_total = (t_ant | c_ant) & (t_nov | c_nov)
                 comum_corpo = c_ant & c_nov
                 ratio_corpo = len(comum_corpo) / max(1, min(len(c_ant), len(c_nov)))
-                so_nome_pessoa = (
-                    len(comum_tit) == 2
-                    and frozenset(comum_tit) in (pares_ant & pares_nov)
+                pares_comuns = pares_ant & pares_nov
+                so_nome_pessoa = len(comum_tit) == 2 and frozenset(comum_tit) in pares_comuns
+                excecao_evento = so_nome_pessoa and (
+                    _eh_mesmo_evento_pessoa(tit_ant, tit, comum_tit, pares_comuns)
+                    or _eh_mesma_franquia_serie(tit_ant, tit, comum_tit, pares_comuns)
                 )
                 match_forte_corpo = len(comum_corpo) >= 6 and ratio_corpo >= 0.45
-                if (not so_nome_pessoa and len(comum_tit) >= 2 and len(comum_total) >= 5) or (
-                    len(comum_tit) >= 1 and match_forte_corpo
+                match_franquia = bool(comum_franq) and len(comum_total) >= 3
+                if (
+                    (not so_nome_pessoa and len(comum_tit) >= 2 and len(comum_total) >= 5)
+                    or (excecao_evento and len(comum_tit) >= 2 and len(comum_total) >= 2)
+                    or (len(comum_tit) >= 1 and match_forte_corpo)
+                    or match_franquia
                 ):
                     score = (len(comum_corpo), len(comum_total), k)
                     if melhor_score is None or score > melhor_score:
@@ -482,7 +620,7 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto):
 
         if idx_alvo is None:
             consolidadas.append(s)
-            meta_norm.append((t_nov, c_nov, pares_nov))
+            meta_norm.append((t_nov, c_nov, pares_nov, franq_nov, tit))
             continue
 
         alvo = consolidadas[idx_alvo]
@@ -492,11 +630,26 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto):
             for b in re.split(r"\n{2,}", "\n".join(conteudo_alvo[1:]))
             if len(_norm_paragrafo(b)) >= 55
         ]
+        bullets_alvo_norm = {
+            _norm_paragrafo(re.sub(r"^\s*[-*•]\s+", "", l))
+            for l in conteudo_alvo[1:]
+            if re.match(r"^\s*[-*•]\s+", l)
+        }
         blocos_novos = []
         for b in re.split(r"\n{2,}", corpo_nov_txt):
             b_str = b.strip()
             if not b_str:
                 continue
+            linhas_b = b_str.splitlines()
+            if all(re.match(r"^\s*[-*•]\s+", l) for l in linhas_b if l.strip()):
+                filtradas_b = [
+                    l for l in linhas_b
+                    if not l.strip()
+                    or _norm_paragrafo(re.sub(r"^\s*[-*•]\s+", "", l)) not in bullets_alvo_norm
+                ]
+                if not any(l.strip() for l in filtradas_b):
+                    continue
+                b_str = "\n".join(filtradas_b).strip()
             eh_prosa = not b_str.startswith("#") and not re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", b_str) and b_str != "---"
             nb = _norm_paragrafo(b_str)
             if eh_prosa and len(nb) >= 55 and _paragrafo_ja_visto(nb, _tokens_paragrafo(nb), vistos_alvo):
@@ -522,14 +675,46 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto):
     return reconstruido, info
 
 
-def consolidar_secoes_mesmo_assunto(texto):
+def consolidar_secoes_mesmo_assunto(texto, titulos_protegidos=None):
     """Versão simplificada de `consolidar_secoes_mesmo_assunto_detalhado`: retorna apenas o Markdown."""
-    novo, _ = consolidar_secoes_mesmo_assunto_detalhado(texto)
+    novo, _ = consolidar_secoes_mesmo_assunto_detalhado(texto, titulos_protegidos=titulos_protegidos)
     return novo
 
 
+def _mesclar_bullets_sem_duplicar(linhas_base, linhas_novas):
+    """Anexa `linhas_novas` a `linhas_base` pulando bullets já cobertos por outro bullet em `linhas_base`."""
+    bullets_base = []
+    for l in linhas_base[1:]:
+        if re.match(r"^\s*[-*•]\s+", l):
+            nb = _norm_paragrafo(re.sub(r"^\s*[-*•]\s+", "", l))
+            bullets_base.append((nb, _tokens_paragrafo(nb), set(_numeros(l))))
+
+    filtradas = []
+    for l in linhas_novas:
+        if re.match(r"^\s*[-*•]\s+", l):
+            nb = _norm_paragrafo(re.sub(r"^\s*[-*•]\s+", "", l))
+            tb = _tokens_paragrafo(nb)
+            nums_l = set(_numeros(l))
+            dup = False
+            for vb, vt, vnums in bullets_base:
+                if nb == vb:
+                    dup = True
+                    break
+                if nums_l and (nums_l - vnums):
+                    continue
+                comum = tb & vt
+                if len(comum) >= 3 and len(comum) / max(1, min(len(tb), len(vt))) >= 0.45:
+                    dup = True
+                    break
+            if dup:
+                continue
+            bullets_base.append((nb, tb, nums_l))
+        filtradas.append(l)
+    return filtradas
+
+
 def deduplicar_secoes(texto, consolidar=True):
-    """Remove seções com título repetido e parágrafos/seções redundantes sem perder conteúdo."""
+    """Remove seções com título repetido (mesclando conteúdo único e deduplicando bullets) sem perder fatos."""
     blocos = [{"nivel": 0, "titulo": None, "escopo_h2": None, "linhas": []}]
     escopo_h2 = None
     for linha in texto.split("\n"):
@@ -559,6 +744,7 @@ def deduplicar_secoes(texto, consolidar=True):
             continue
 
         miolo, rabo = _separar_rabo(bloco["linhas"][1:])
+        miolo = _mesclar_bullets_sem_duplicar(primeiro["linhas"], miolo)
         corpo_novo = _normalizar(miolo)
         if corpo_novo and corpo_novo not in _normalizar(primeiro["linhas"][1:]):
             conteudo_primeiro, rabo_primeiro = _separar_rabo(primeiro["linhas"])
@@ -570,6 +756,362 @@ def deduplicar_secoes(texto, consolidar=True):
     unificado = re.sub(r"\n{3,}", "\n\n", "\n".join(linhas)).strip()
     unificado = _remover_paragrafos_redundantes(unificado)
     return consolidar_secoes_mesmo_assunto(unificado) if consolidar else unificado
+
+
+def remover_secoes_vazias(texto):
+    """Remove cabeçalhos `##` ou `###` vazios (preservando separadores puros de data entre edições)."""
+    if not texto or not texto.strip():
+        return texto
+    linhas = texto.splitlines()
+    saida = []
+    i = 0
+    while i < len(linhas):
+        m = _HEADING.match(linhas[i])
+        if m and len(m.group(1)) in (2, 3):
+            nivel = len(m.group(1))
+            tit = m.group(2).strip()
+            eh_so_data = bool(extrair_data_de_texto(tit)) and len(tit) <= 45
+            if not eh_so_data:
+                j = i + 1
+                while j < len(linhas) and (not linhas[j].strip() or linhas[j].strip() == "---"):
+                    j += 1
+                if j >= len(linhas):
+                    i = j
+                    continue
+                m_prox = _HEADING.match(linhas[j])
+                if m_prox and len(m_prox.group(1)) <= nivel:
+                    i = j
+                    continue
+        saida.append(linhas[i])
+        i += 1
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(saida)).strip()
+
+
+def _stems_stub(texto):
+    toks = _tokens_paragrafo(_norm_paragrafo(texto)) - _STOPWORDS_TOPICO
+    return {t[:5] if len(t) >= 6 else t for t in toks}
+
+
+def remover_stubs_orfaos(texto):
+    """Remove seções `##` de 1 frase (<160 chars) que funcionam só como chamada de capa para uma matéria mais abaixo."""
+    if not texto or not texto.strip():
+        return texto
+    secoes = _dividir_h2(texto)
+    corpos_completos = []
+    for idx, s in enumerate(secoes):
+        tit = s["titulo"]
+        if not tit or _eh_secao_especial_nao_fundir(tit):
+            continue
+        miolo, _ = _separar_rabo(s["linhas"][1:])
+        corpo = "\n".join(miolo).strip()
+        if len(corpo) >= 160:
+            corpos_completos.append((idx, _palavras_topico(f"{tit} {corpo}"), _stems_stub(f"{tit} {corpo}")))
+
+    mantidas = []
+    for idx, s in enumerate(secoes):
+        tit = s["titulo"]
+        if (
+            not tit
+            or _eh_secao_especial_nao_fundir(tit)
+            or _RE_ABERTURA_DROPS_TIT.match(tit)
+        ):
+            mantidas.append(s)
+            continue
+        miolo, _ = _separar_rabo(s["linhas"][1:])
+        corpo = "\n".join(l.strip() for l in miolo if l.strip()).strip()
+        tem_sub_ou_bullet = any(l.strip().startswith("#") or re.match(r"^\s*[-*•]\s+", l) for l in miolo)
+        if corpo and len(corpo) < 160 and not tem_sub_ou_bullet and not _numeros(corpo):
+            stems_stub = _stems_stub(f"{tit} {corpo}")
+            pal_stub = _palavras_topico(f"{tit} {corpo}")
+            eh_capa = any(
+                j > idx and (len(pal_stub & pal_j) >= 2 or len(stems_stub & stems_j) >= 3)
+                for j, pal_j, stems_j in corpos_completos
+            )
+            if eh_capa:
+                continue
+        mantidas.append(s)
+    return re.sub(r"\n{3,}", "\n\n", "\n\n".join("\n".join(s["linhas"]).strip() for s in mantidas if s["linhas"])).strip()
+
+
+def colapsar_dupla_introducao(texto):
+    """Elimina subtítulos `###` redundantes logo após uma introdução curta do mesmo tema (ex.: fontes pareadas)."""
+    if not texto or not texto.strip():
+        return texto
+    secoes = _dividir_h2(texto)
+    alteradas = []
+    for s in secoes:
+        tit = s["titulo"]
+        if not tit or _eh_secao_especial_nao_fundir(tit):
+            alteradas.append(s)
+            continue
+        linhas = s["linhas"]
+        idx_h3 = next((i for i in range(1, len(linhas)) if re.match(r"^###\s+", linhas[i])), None)
+        if idx_h3 is None:
+            alteradas.append(s)
+            continue
+        intro_linhas = [l for l in linhas[1:idx_h3] if l.strip() and l.strip() != "---"]
+        if not intro_linhas or any(re.match(r"^\s*[-*•]\s+", l) for l in intro_linhas):
+            alteradas.append(s)
+            continue
+        intro_txt = " ".join(l.strip() for l in intro_linhas)
+        if len(intro_txt) > 520:
+            alteradas.append(s)
+            continue
+        sub_tit = re.sub(r"^###\s+", "", linhas[idx_h3]).strip()
+        corpo_apos = "\n".join(linhas[idx_h3 + 1:]).strip()
+        if not corpo_apos:
+            alteradas.append(s)
+            continue
+        t_h2 = _palavras_topico(tit) | {w.lower() for w in re.findall(r"\b[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{2,}\b", tit)}
+        t_h3 = _palavras_topico(sub_tit) | {w.lower() for w in re.findall(r"\b[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{2,}\b", sub_tit)}
+        sobrepos_tit = len(t_h2 & t_h3) / max(1, min(len(t_h2), len(t_h3))) if (t_h2 and t_h3) else 0.0
+        nums_intro = set(_numeros(intro_txt))
+        nums_apos = set(_numeros(corpo_apos))
+        pal_intro = _palavras_topico(intro_txt)
+        pal_apos = _palavras_topico(corpo_apos)
+        sobrepos_intro = len(pal_intro & pal_apos) / max(1, len(pal_intro)) if pal_intro else 0.0
+        if sobrepos_tit >= 0.45 and not (nums_intro - nums_apos) and sobrepos_intro >= 0.50:
+            s = {"titulo": tit, "linhas": [linhas[0], ""] + linhas[idx_h3 + 1:]}
+        alteradas.append(s)
+    return re.sub(r"\n{3,}", "\n\n", "\n\n".join("\n".join(s["linhas"]).strip() for s in alteradas if s["linhas"])).strip()
+
+
+def realocar_em_alta_em_baixa(texto):
+    """Move blocos `### Em alta` / `### Em baixa` (MoneyDrops) pendurados fora de `Fechamento de Mercado` para o lugar certo."""
+    if not texto or not texto.strip() or not _RE_FECHAMENTO_MERCADO.search(texto):
+        return texto
+    linhas = texto.splitlines()
+    blocos_movidos = []
+    limpas = []
+    em_fechamento = False
+    i = 0
+    while i < len(linhas):
+        linha = linhas[i]
+        m_h = _HEADING.match(linha)
+        if m_h:
+            nivel = len(m_h.group(1))
+            if _RE_FECHAMENTO_MERCADO.match(linha):
+                em_fechamento = True
+            elif nivel == 2 and not _RE_EM_ALTA_BAIXA.match(linha):
+                em_fechamento = False
+        m_ab = _RE_EM_ALTA_BAIXA.match(linha)
+        if m_ab and not em_fechamento:
+            nivel_ab = len(m_ab.group(1))
+            bloco = [f"### {m_ab.group(2).strip()}"]
+            j = i + 1
+            while j < len(linhas):
+                m_nx = _HEADING.match(linhas[j])
+                if m_nx and len(m_nx.group(1)) <= nivel_ab:
+                    break
+                bloco.append(linhas[j])
+                j += 1
+            miolo_b, _ = _separar_rabo(bloco)
+            if len(miolo_b) > 1:
+                blocos_movidos.append(miolo_b)
+            i = j
+            continue
+        limpas.append(linha)
+        i += 1
+
+    if not blocos_movidos:
+        return texto
+
+    # Insere os blocos ao fim da seção Fechamento de Mercado, sem repetir ativos já listados lá
+    idx_fech = next((idx for idx, l in enumerate(limpas) if _RE_FECHAMENTO_MERCADO.match(l)), None)
+    if idx_fech is None:
+        return texto
+    nivel_fech = len(_HEADING.match(limpas[idx_fech]).group(1))
+    idx_fim = idx_fech + 1
+    while idx_fim < len(limpas):
+        m_nx = _HEADING.match(limpas[idx_fim])
+        if m_nx and len(m_nx.group(1)) <= nivel_fech:
+            break
+        idx_fim += 1
+
+    texto_fech_low = "\n".join(limpas[idx_fech:idx_fim]).lower()
+    extra = []
+    for bloco in blocos_movidos:
+        cab = bloco[0]
+        itens = []
+        for l in bloco[1:]:
+            if re.match(r"^\s*[-*•]\s+", l):
+                m_rot = re.match(r"^\s*[-*•]\s+\*{0,2}([^:*\n(]{3,40})", l)
+                rot = (m_rot.group(1).strip().lower() if m_rot else "")
+                if rot and rot in texto_fech_low and not (set(_numeros(l)) - set(_numeros(texto_fech_low))):
+                    continue
+            itens.append(l)
+        if any(re.match(r"^\s*[-*•]\s+", l) for l in itens):
+            extra.extend(["", cab, ""] + [l for l in itens if l.strip()])
+
+    if not extra:
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(limpas)).strip()
+
+    saida = limpas[:idx_fim] + extra + [""] + limpas[idx_fim:]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(saida)).strip()
+
+
+_ATIVOS_PRIMARIOS_MERCADO = (
+    "ibovespa", "dólar", "dolar", "euro", "s&p 500", "nasdaq", "dow jones", "bitcoin", "ouro", "petróleo", "petroleo", "ifix"
+)
+
+
+def deduplicar_fechamento_mercado(texto):
+    """Mescla bullets repetidos do mesmo ativo primário dentro de `Fechamento de Mercado` sem perder números."""
+    if not texto or not texto.strip() or not _RE_FECHAMENTO_MERCADO.search(texto):
+        return texto
+    linhas = texto.splitlines()
+    idx_fech = next((i for i, l in enumerate(linhas) if _RE_FECHAMENTO_MERCADO.match(l)), None)
+    if idx_fech is None:
+        return texto
+    nivel_fech = len(_HEADING.match(linhas[idx_fech]).group(1))
+    idx_fim = idx_fech + 1
+    while idx_fim < len(linhas):
+        m_nx = _HEADING.match(linhas[idx_fim])
+        if m_nx and len(m_nx.group(1)) <= nivel_fech:
+            break
+        idx_fim += 1
+
+    bloco = linhas[idx_fech:idx_fim]
+    vistos_ativo = {}
+    novo_bloco = []
+    for l in bloco:
+        m_b = re.match(r"^\s*[-*•]\s+\*{0,2}([^:*\n]{2,35}):\*{0,2}\s*(.+)$", l)
+        if m_b:
+            rot_low = m_b.group(1).strip().lower()
+            ativo = next((a for a in _ATIVOS_PRIMARIOS_MERCADO if rot_low == a or rot_low.startswith(a + " ")), None)
+            if ativo:
+                pos_ant = vistos_ativo.get(ativo)
+                if pos_ant is not None:
+                    nums_ant = set(_numeros(novo_bloco[pos_ant]))
+                    nums_nov = set(_numeros(l))
+                    if not (nums_nov - nums_ant):
+                        continue
+                    # Complementa o primeiro bullet com os dados extras (ex.: mês/ano do MoneyDrops)
+                    complemento = m_b.group(2).strip().rstrip(".")
+                    base = novo_bloco[pos_ant].rstrip().rstrip(".")
+                    novo_bloco[pos_ant] = f"{base}; {complemento}."
+                    continue
+                vistos_ativo[ativo] = len(novo_bloco)
+        novo_bloco.append(l)
+
+    saida = linhas[:idx_fech] + novo_bloco + linhas[idx_fim:]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(saida)).strip()
+
+
+def _detectar_plataforma_e_mes(titulo):
+    low = (titulo or "").lower()
+    m_mes = re.search(rf"\b({_MESES_CATALOGO})\b", low)
+    mes = m_mes.group(1) if m_mes else ""
+    plats = [p for p in _PLATAFORMAS_CATALOGO if p in low]
+    return (plats[0] if len(plats) == 1 and "streaming" not in low else ""), mes
+
+
+def condensar_catalogos_mensais_detalhado(texto, max_itens_por_plataforma=5):
+    """Remove listas mensais duplicadas de 1 plataforma e condensa catálogos extensos (>7 itens por bloco) em destaques."""
+    info = {"secoes_duplicadas_removidas": [], "blocos_condensados": 0, "itens_omitidos": 0}
+    if not texto or not texto.strip():
+        return texto, info
+
+    secoes = _dividir_h2(texto)
+    # 1) Identifica catálogos gerais multi-plataforma e quais (mes, plataforma) já cobrem
+    cobertos_geral = set()
+    for s in secoes:
+        tit = s["titulo"] or ""
+        if not _RE_TITULO_CATALOGO_MENSAL.search(tit):
+            continue
+        plat_unica, mes = _detectar_plataforma_e_mes(tit)
+        if not plat_unica and mes:
+            corpo_low = "\n".join(s["linhas"]).lower()
+            for p in _PLATAFORMAS_CATALOGO:
+                if p in corpo_low:
+                    cobertos_geral.add((mes, p.replace("+", " plus")))
+
+    # 2) Filtra duplicatas de plataforma única e condensa blocos longos de bullets em catálogos mensais
+    novas_secoes = []
+    for s in secoes:
+        tit = s["titulo"] or ""
+        if not _RE_TITULO_CATALOGO_MENSAL.search(tit):
+            novas_secoes.append(s)
+            continue
+        plat_unica, mes = _detectar_plataforma_e_mes(tit)
+        if plat_unica and mes and (mes, plat_unica.replace("+", " plus")) in cobertos_geral:
+            info["secoes_duplicadas_removidas"].append(tit)
+            continue
+
+        linhas_sec = s["linhas"]
+        saida_sec = []
+        i = 0
+        while i < len(linhas_sec):
+            if re.match(r"^\s*[-*•]\s+", linhas_sec[i]):
+                j = i
+                bloco_bullets = []
+                while j < len(linhas_sec) and re.match(r"^\s*[-*•]\s+", linhas_sec[j]):
+                    bloco_bullets.append(linhas_sec[j])
+                    j += 1
+                if len(bloco_bullets) > max_itens_por_plataforma + 2:
+                    cortados = len(bloco_bullets) - max_itens_por_plataforma
+                    saida_sec.extend(bloco_bullets[:max_itens_por_plataforma])
+                    saida_sec.append(
+                        f"- *Além de outros {cortados} lançamentos previstos no catálogo deste mês.*"
+                    )
+                    info["blocos_condensados"] += 1
+                    info["itens_omitidos"] += cortados
+                else:
+                    saida_sec.extend(bloco_bullets)
+                i = j
+                continue
+            saida_sec.append(linhas_sec[i])
+            i += 1
+        novas_secoes.append({"titulo": s["titulo"], "linhas": saida_sec})
+
+    reconstruido = "\n\n".join(
+        re.sub(r"\n{3,}", "\n\n", "\n".join(s["linhas"]).strip())
+        for s in novas_secoes
+        if any(l.strip() for l in s["linhas"])
+    )
+    return re.sub(r"\n{3,}", "\n\n", reconstruido).strip(), info
+
+
+def normalizar_tts(texto, idioma="pt"):
+    """Normaliza tickers, siglas opacas e termos problemáticos para locução limpa no NotebookLM."""
+    if not texto or idioma == "en":
+        return texto
+    # Remove tickers B3 entre parênteses logo após o nome da empresa: 'Magazine Luiza (MGLU3)' -> 'Magazine Luiza'
+    texto = _RE_TICKER_B3_PAREN.sub("", texto)
+    # Substitui tickers B3 soltos pelo nome falável da companhia
+    texto = _RE_TICKER_B3_SOLTO.sub(lambda m: _TICKERS_B3.get(m.group(1), m.group(1)), texto)
+
+    # Expande siglas opacas na primeira menção (apenas se ainda não estiverem explicadas por perto)
+    expansoes = (
+        (r"\bNYFCC\b", "NYFCC (sindicato dos críticos de Nova York)", ("críticos de nova york", "film critics")),
+        (r"\bIFIX\b", "IFIX (índice de fundos imobiliários)", ("fundos imobiliários", "fundos imobiliarios")),
+    )
+    low_doc = texto.lower()
+    for padrao, subst, ja_expl in expansoes:
+        if any(term in low_doc for term in ja_expl):
+            continue
+        texto = re.sub(padrao, subst, texto, count=1)
+
+    # Expande RSI somente em contexto de IA/superinteligência (nunca confunde com RSI de análise técnica)
+    if re.search(r"\bRSI\b", texto) and not re.search(r"autoaprimoramento|recursive\s+self", texto, re.I):
+        if re.search(r"\b(?:IA|intelig[eê]ncia\s+artificial|superintelig[eê]ncia|Anthropic|OpenAI)\b", texto, re.I):
+            texto = re.sub(r"\bRSI\b", "RSI (autoaprimoramento recursivo de IA)", texto, count=1)
+
+    return texto
+
+
+def traduzir_titulos_secao_pt(texto):
+    """Traduz cabeçalhos padrão de newsletters em inglês (AiDrops/Drops) para português natural."""
+    if not texto:
+        return texto
+    novas = []
+    for linha in texto.splitlines():
+        for rx, repl in _TITULOS_EN_PARA_PT:
+            if rx.match(linha):
+                linha = rx.sub(repl, linha)
+                break
+        novas.append(linha)
+    return "\n".join(novas)
 
 
 def inserir_apos_h1(corpo, bloco_extra):
@@ -612,7 +1154,7 @@ def aplicar_cabecalho_edicao(texto, nome_final, idioma="pt"):
     return f"# {identificador}\n\n{texto_limpo}"
 
 
-def sanitizar_markdown_final(texto, consolidar=True):
+def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     """Higieniza o Markdown final antes de salvar e subir para o Drive."""
     m_cerca = _RE_CERCA_EXTERNA.match(texto)
     if m_cerca:
@@ -620,6 +1162,8 @@ def sanitizar_markdown_final(texto, consolidar=True):
 
     texto = _RE_APROFUNDE.sub("", texto)
     texto = _RE_TWITTER_LIXO.sub("", texto)
+    texto = _RE_DEITICO_LINK_ORFAO.sub("", texto)
+    texto = _RE_EMBED_X_ORFAO.sub("", texto)
     texto = _RE_MOEDA_USD_CURTA.sub("US$", texto)
     texto = _RE_MOEDA_DUPLICADA.sub(r"\1", texto)
     texto = _RE_MARCA_PLUS.sub(r"\1 Plus", texto)
@@ -662,7 +1206,15 @@ def sanitizar_markdown_final(texto, consolidar=True):
         linhas_processadas.append(linha)
 
     limpo = "\n".join(linhas_processadas)
+    if idioma != "en":
+        limpo = traduzir_titulos_secao_pt(limpo)
+        limpo = normalizar_tts(limpo, idioma=idioma)
+    limpo = remover_stubs_orfaos(limpo)
+    limpo = colapsar_dupla_introducao(limpo)
+    limpo = realocar_em_alta_em_baixa(limpo)
+    limpo = deduplicar_fechamento_mercado(limpo)
     limpo = deduplicar_secoes(limpo, consolidar=consolidar)
+    limpo = remover_secoes_vazias(limpo)
     return re.sub(r"\n{3,}", "\n\n", limpo).strip()
 
 

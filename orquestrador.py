@@ -3,6 +3,9 @@
 Exemplos:
     python orquestrador.py
     python orquestrador.py --status
+    python orquestrador.py --auditar
+    python orquestrador.py --metricas
+    python orquestrador.py --so-copy
     python orquestrador.py --so-rss
     python orquestrador.py --desfazer "Boletim"
     python orquestrador.py --dry-run -v
@@ -16,7 +19,10 @@ from espelho_magico.log import configurar_logging
 from espelho_magico.pipeline import (
     Opcoes,
     executar,
+    executar_auditar,
     executar_desfazer,
+    executar_gerar_copys,
+    executar_metricas,
     executar_status,
     interativo_disponivel,
 )
@@ -46,6 +52,14 @@ def parse_args(argv=None):
                         help="Ignora o modo stand by dos pares de newsletters e extrai imediatamente o que já chegou.")
     parser.add_argument("--status", action="store_true",
                         help="Exibe painel instantâneo do estado local de todos os programas (sem chamar APIs).")
+    parser.add_argument("--metricas", nargs="?", const=30, type=int, default=None, metavar="DIAS",
+                        help="Exibe painel de telemetria histórica das execuções (padrão: últimos 30 dias).")
+    parser.add_argument("--auditar", nargs="*", default=None, metavar="FILTRO",
+                        help="Executa pré-auditoria QA nos MDs de hoje (ou arquivos/filtros informados), sem chamar APIs.")
+    parser.add_argument("--so-copy", nargs="*", default=None, metavar="FILTRO",
+                        help="Gera copys prontas (Spotify + Reels) em copys_prontas/ para os MDs de hoje ou filtrados.")
+    parser.add_argument("--sem-copy", action="store_true",
+                        help="Desativa a geração automática de copys Spotify/Reels durante a extração.")
     parser.add_argument("--so-rss", action="store_true",
                         help="Coleta e extrai apenas os programas via RSS (ignora janela das 16:50 e trava diária).")
     parser.add_argument("--desfazer", action="append", default=[], metavar="PROGRAMA",
@@ -62,6 +76,12 @@ def main(argv=None):
     configurar_logging(verbose=args.verbose)
     if args.status:
         return executar_status()
+    if args.metricas is not None:
+        return executar_metricas(dias=args.metricas)
+    if args.auditar is not None:
+        return executar_auditar(alvos=args.auditar)
+    if args.so_copy is not None:
+        return executar_gerar_copys(alvos=args.so_copy, ia=args.ia)
     if args.desfazer:
         return executar_desfazer(args.desfazer)
     opcoes = Opcoes(
@@ -77,6 +97,7 @@ def main(argv=None):
         verbose=args.verbose,
         so_rss=args.so_rss,
         sem_som=args.sem_som,
+        sem_copy=args.sem_copy,
     )
     return executar(opcoes)
 

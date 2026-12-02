@@ -16,11 +16,11 @@ Automação que lê newsletters do Gmail (marcador `Espelho_Magico`), arranca o 
    - Entradas extensas são fatiadas preventivamente priorizando fronteiras de artigos datados de feed e categorias de newsletter (`MAX_CHARS_POR_CHAMADA`), com **checkpointing local** em `.cache_partes/` (se uma parte falhar no meio, a próxima execução retoma exatamente de onde parou) e auto-divisão binária reativa em caso de `504` ou `413`.
    - Chamadas auxiliares leves (geração de enquete e auditoria estrutural) usam timeout curto (`GEMINI_TIMEOUT_AUX=35s`) para falhar/trocar rápido sem travar o grupo.
 5. **Placares Esportivos**: No *Gol Contra*, injeta automaticamente os placares do dia anterior via API pública da ESPN logo abaixo do cabeçalho `# Data`, filtrando por ligas de elite e clubes de destaque.
-6. **Dupla Verificação e Formatação para NotebookLM (Áudio/Podcast)**:
-   - Valida 11 regras pós-extração com exibição compacta no terminal quando tudo passa (`✔`/`🔧`) e tabela detalhada automaticamente em avisos/falhas ou com `--verbose` (relatório completo sempre salvo em `espelho_magico.log`);
-   - Reordena o bloco final para sempre terminar em `## Voz dos Ouvintes` (quando houver) e `## Enquete do Dia` / `## Daily Poll`;
-   - Consolida pautas do mesmo assunto em subseções `###` sem perder números, indicando no resumo final `N (+M sub)`, sugestão de duração para o NotebookLM (`Mais curto` / `Padrão`), modelo vencedor e link clicável para o Google Drive.
-7. **Publicação**: Salva em `resultados_markdown/`, envia/atualiza no Google Drive, marca os e-mails como lidos no Gmail e emite aviso sonoro discreto ao concluir (desativável com `--sem-som`).
+6. **Dupla Verificação, Curadoria Editorial & Pré-processador TTS**:
+   - Valida 11 regras pós-extração com exibição compacta no terminal quando tudo passa (`✔`/`🔧`) e tabela detalhada automaticamente em avisos/falhas ou com `--verbose`;
+   - Normaliza marcas (`Disney Plus`, `Paramount Plus`, `MGM Plus`), traduz tickers B3 (`YDUQ3` → `Yduqs`), expande siglas opacas (`NYFCC`, `IFIX`, `RSI`), traduz cabeçalhos ingleses de newsletters PT, remove stubs órfãos, duplas introduções e teasers link-bait (PT e EN), realoca `Em alta`/`Em baixa` e deduplica `Fechamento de Mercado`;
+   - Consolida pautas e franquias do mesmo assunto respeitando promoções da Revisão Estrutural, condensa listas gigantes mensais de catálogo de streaming (eliminando listas de 65 títulos), explicita as tags de `Voz dos Ouvintes` com cálculo automático de `Imparcial` e alerta visualmente no resumo final edições `< 12 KB` (`⚡ Mais curto`) e `> 30 KB` (`⚠ Padrão (mega)`).
+7. **Publicação, Copys Automáticas & Telemetria**: Salva o `.md` em `resultados_markdown/`, gera automaticamente copys prontas (Título/Descrição Spotify + Legenda Reels) em `copys_prontas/` (individual + compilado diário `Copys_AAAA-MM-DD.md`), grava telemetria em `metricas_execucao.jsonl`, envia/atualiza no Google Drive, marca e-mails como lidos e emite aviso sonoro discreto (`--sem-som`).
 
 ## 🚀 Como rodar
 
@@ -39,8 +39,12 @@ Automação que lê newsletters do Gmail (marcador `Espelho_Magico`), arranca o 
    ```powershell
    python orquestrador.py                       # modo normal (dashboard limpo + Gmail + sites & RSS em paralelo)
    python orquestrador.py --status              # painel instantâneo do estado local de todos os 10 programas
+   python orquestrador.py --auditar             # pré-auditoria QA nos MDs de hoje (ou passe filtros/caminhos)
+   python orquestrador.py --metricas            # telemetria histórica de tempo, KB, modelos e avisos (últimos 30d)
+   python orquestrador.py --so-copy             # gera copys prontas (Spotify + Reels) em copys_prontas/ sob demanda
    python orquestrador.py --so-rss              # roda apenas os 3 programas via RSS (ignora trava das 16:50)
    python orquestrador.py --desfazer "Boletim"  # reverte último registro de controle_fontes.json para reextrair
+   python orquestrador.py --sem-copy            # pula a geração automática de copys nesta execução
    python orquestrador.py --dry-run -v          # simulação com logs detalhados de modelos/tentativas no terminal
    python orquestrador.py --grupo "the news"    # filtra apenas um grupo específico
    python orquestrador.py --unificar sim        # mescla 2+ e-mails do mesmo grupo sem perguntar
@@ -77,13 +81,15 @@ espelho_magico/
 ├── futebol.py             # placares ESPN com validação e controle de datas
 ├── deduplicacao.py        # remoção de notícias repetidas (URL + título/data-hora)
 ├── rss_client.py          # coletor RSS nativo com paginação e janela horária
-├── consolidacao.py        # datas, sanitização Markdown, deduplicação e consolidação ###
+├── consolidacao.py        # datas, sanitização, TTS, curadoria de catálogos/pares e consolidação ###
+├── copy_generator.py      # gerador automático de copys Spotify + Reels em copys_prontas/
+├── telemetry.py           # telemetria JSONL (metricas_execucao.jsonl) e painel --metricas
 ├── web_sources.py         # agrupamento, controle_fontes, auto-sync, --desfazer e web/RSS paralelo
-├── ui.py                  # painéis Rich, resumo com NotebookLM/Drive, --status e alerta sonoro
+├── ui.py                  # painéis Rich, resumo com NotebookLM/Drive/Copy, --status, --auditar e som
 ├── pipeline.py            # orquestração, cache de partes (.cache_partes) e publicação
-├── validacao.py           # dupla verificação das 11 regras e adaptação para podcast
+├── validacao.py           # dupla verificação das 11 regras, pré-auditoria QA e adaptação para podcast
 └── prompts/               # templates de prompts para o Gemini
-prompts_notebooklm/        # prompts otimizados para NotebookLM (áudio, vídeo curto, Reels e Spotify)
+prompts_notebooklm/        # prompts por cluster editorial, universal, vídeo curto, Reels, Spotify e Manual Editorial
 tests/                     # suíte completa de testes unitários (pytest)
 ```
 

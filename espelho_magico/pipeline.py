@@ -18,6 +18,7 @@ from .consolidacao import (
     MINIMO_CARACTERES_EDICAO,
     SEPARADOR,
     aplicar_cabecalho_edicao,
+    condensar_catalogos_mensais_detalhado,
     consolidar_secoes_mesmo_assunto,
     consolidar_secoes_mesmo_assunto_detalhado,
     deduplicar_secoes,
@@ -26,8 +27,10 @@ from .consolidacao import (
     formatar_data_com_dia_semana,
     formatar_data_email,
     inserir_apos_h1,
+    remover_secoes_vazias,
     sanitizar_markdown_final,
 )
+from .copy_generator import salvar_copys_edicao
 from .deduplicacao import (
     carregar_historico_noticias,
     deve_deduplicar_noticias,
@@ -46,6 +49,7 @@ from .llm import (
     verificar_completude,
 )
 from .log import console, contexto_grupo, escape, log_arquivo, log_detalhe, logger
+from .telemetry import painel_metricas, registrar_metrica
 from .ui import (
     _ICONE_STATUS,
     dica_notebooklm,
@@ -57,11 +61,12 @@ from .ui import (
     painel_status,
     renderizar_verificacao_se_preciso,
     resumo_datas_grupo as _resumo_datas_grupo,
+    tabela_auditoria_qa,
     tabela_plano as _tabela_plano,
     tabela_resumo as _tabela_resumo,
     tocar_sinal_conclusao,
 )
-from .validacao import aplicar_dupla_verificacao, contar_noticias, renderizar_relatorio
+from .validacao import aplicar_dupla_verificacao, auditar_markdown_qa, contar_noticias, renderizar_relatorio
 from .web_sources import (
     _ALIASES_PREFIXO,
     _FUSO_BRT,
@@ -123,6 +128,7 @@ class Opcoes:
     verbose: bool = False
     so_rss: bool = False
     sem_som: bool = False
+    sem_copy: bool = False
 
 
 @dataclass
@@ -160,6 +166,7 @@ class ResultadoGrupo:
     subsecoes: int = 0
     modelo: str = ""
     drive_id: str = ""
+    copy_gerada: bool = False
 
     def __str__(self):
         return self.mensagem
@@ -243,7 +250,9 @@ class Pipeline:
         self.prompt_unificacao = carregar_prompt("unificacao")
         self.pasta_saida = config.DRY_RUN_DIR if opcoes.dry_run else config.RESULTADOS_DIR
         self.pasta_historico = config.RESULTADOS_DIR
+        self.pasta_copys = config.COPYS_DIR
         self.pasta_cache_partes = config.CACHE_PARTES_DIR
+        self.caminho_metricas = config.METRICAS_PATH
         self.caminho_controle_noticias = config.CONTROLE_NOTICIAS_PATH
         self.caminho_controle_fontes = config.CONTROLE_FONTES_PATH
         self.pares_fontes = config.PARES_FONTES
@@ -988,7 +997,7 @@ class Pipeline:
                 time.time() - inicio,
             )
 
-        corpo_editorial = sanitizar_markdown_final(SEPARADOR.join(textos), consolidar=False)
+        corpo_editorial = sanitizar_markdown_final(SEPARADOR.join(textos), consolidar=False, idioma=idioma)
         if eh_extracao_vazia_ou_invalida(corpo_editorial):
             logger.warning(
                 f"[bold yellow]⚠ E-mail(s) sem conteúdo editorial válido ({len(corpo_editorial)} caracteres). "
@@ -1012,7 +1021,7 @@ class Pipeline:
             )
 
         if resultados_futebol and "## RESULTADOS RECENTES" in resultados_futebol:
-            final = sanitizar_markdown_final(inserir_apos_h1(corpo_editorial, resultados_futebol), consolidar=False)
+            final = sanitizar_markdown_final(inserir_apos_h1(corpo_editorial, resultados_futebol), consolidar=False, idioma=idioma)
         else:
             final = corpo_editorial
 
@@ -1078,8 +1087,25 @@ class Pipeline:
             revisar_estrutura=revisar_estrutura,
             contexto_edicao_anterior=cfg.contexto_edicao_anterior,
         )
-        final, info_consol2 = consolidar_secoes_mesmo_assunto_detalhado(final)
+        # Pós-revisão: unifica seções ## duplicadas criadas pela revisão, poda ## vazios e consolida sem re-aninhar promovidos
+        final = deduplicar_secoes(final, consolidar=False)
+        final = remover_secoes_vazias(final)
+        final, info_consol2 = consolidar_secoes_mesmo_assunto_detalhado(
+            final,
+            titulos_protegidos=getattr(relatorio, "titulos_promovidos_revisao", None),
+        )
         subsecoes_consol += len(info_consol2["secoes_concatenadas"])
+        final, info_cat = condensar_catalogos_mensais_detalhado(
+            final,
+            max_itens_por_plataforma=config.CONDENSAR_CATALOGO_MAX_ITENS,
+        )
+        if info_cat["secoes_duplicadas_removidas"] or info_cat["blocos_condensados"]:
+            partes_cat = []
+            if info_cat["secoes_duplicadas_removidas"]:
+                partes_cat.append(f"{len(info_cat['secoes_duplicadas_removidas'])} lista(s) mensal(is) duplicada(s) removida(s)")
+            if info_cat["blocos_condensados"]:
+                partes_cat.append(f"{info_cat['blocos_condensados']} bloco(s) de catálogo condensado(s) (-{info_cat['itens_omitidos']} itens)")
+            log_detalhe.info(f"[cyan]🎬 Curadoria de catálogo mensal: {', '.join(partes_cat)}[/cyan]")
         final = aplicar_cabecalho_edicao(final, cfg.nome_final, idioma=idioma)
 
         tabela_verif = renderizar_verificacao_se_preciso(relatorio, nome, verbose=self.opcoes.verbose)
@@ -1116,12 +1142,34 @@ class Pipeline:
             subsecoes=subsecoes_consol,
             modelo=modelo_fmt,
             drive_id="",
+            copy_gerada=False,
         )
         if self.opcoes.dry_run:
             log_detalhe.info("[dim]🧪 Dry-run: sem upload, sem marcar e-mails e sem atualizar controle do futebol[/dim]")
             self._etapa(cfg, f"[green]✔ concluído · {kb} · {relatorio.resumo} (dry-run)[/green]", ETAPAS_GRUPO)
             base["segundos"] = time.time() - inicio
             return ResultadoGrupo(nome, "dry", f"🧪 {cfg.nome_final} gerado em modo dry-run", "Gerado (dry-run, sem Drive)", **base)
+
+        # Geração automática de copys prontas (Spotify + Instagram Reels)
+        if config.GERAR_COPYS and not getattr(self.opcoes, "sem_copy", False) and self.extrator:
+            self._etapa(cfg, "📝 gerando copy Spotify/Reels", 4)
+            try:
+                res_copy = salvar_copys_edicao(
+                    nome,
+                    final,
+                    idioma=idioma,
+                    gerar=gerar_enquete,
+                    pasta_copys=self.pasta_copys,
+                    incluir_reels=(idioma != "en"),
+                )
+                if res_copy.get("arquivo_individual"):
+                    base["copy_gerada"] = True
+                    partes_c = ["Spotify"] + (["Reels"] if res_copy.get("reels") else [])
+                    log_detalhe.info(
+                        f"[magenta]📝 Copy pronta ({' + '.join(partes_c)}):[/magenta] {escape(str(res_copy['arquivo_individual']))}"
+                    )
+            except Exception as e:
+                log_detalhe.warning(f"[yellow]⚠ Não foi possível gerar copy automática: {escape(str(e))}[/yellow]")
 
         if dedup_ativo and (itens_extraidos_ok or inicializado_agora):
             registrar_noticias_extraidas(
@@ -1198,25 +1246,137 @@ class Pipeline:
                 for futuro in concurrent.futures.as_completed(futuros):
                     cfg = futuros[futuro]
                     try:
-                        resultados.append(futuro.result())
+                        res_item = futuro.result()
+                        resultados.append(res_item)
+                        if not self.opcoes.dry_run and res_item.status in ("ok", "parcial", "erro"):
+                            try:
+                                registrar_metrica(res_item, caminho=self.caminho_metricas)
+                            except Exception:
+                                pass
                     except Exception as e:
                         logger.exception(f"Erro crítico no grupo {cfg.titulo_base}")
                         self._etapa(cfg, "[red]✖ erro crítico[/red]", ETAPAS_GRUPO)
-                        resultados.append(ResultadoGrupo(
+                        res_err = ResultadoGrupo(
                             Path(cfg.nome_final).stem, "erro", f"❌ Erro crítico no grupo {cfg.titulo_base}: {e}",
                             f"Erro crítico: {e}",
-                        ))
+                        )
+                        resultados.append(res_err)
+                        if not self.opcoes.dry_run:
+                            try:
+                                registrar_metrica(res_err, caminho=self.caminho_metricas)
+                            except Exception:
+                                pass
             self._progress = None
         return resultados
 
 
-# --- Comandos auxiliares (--status, --desfazer) e ponto principal ------------
+# --- Comandos auxiliares (--status, --desfazer, --metricas, --auditar, --so-copy) ---
 
 def executar_status():
     """Exibe painel instantâneo de diagnóstico dos programas sem chamar APIs externas."""
     console.print()
     console.print(painel_status())
     return 0
+
+
+def executar_metricas(dias=30, caminho=None):
+    """Exibe tabela histórica de telemetria (`metricas_execucao.jsonl`)."""
+    console.print()
+    console.print(painel_metricas(dias=dias, caminho=caminho))
+    return 0
+
+
+def _selecionar_arquivos_md(alvos=None, pasta_resultados=None):
+    """Seleciona Markdowns específicos (caminhos ou filtros de nome) ou todos os MDs modificados na data mais recente."""
+    pasta = Path(pasta_resultados or config.RESULTADOS_DIR)
+    if not pasta.exists():
+        return []
+    todos = sorted(
+        [p for p in pasta.glob("*.md") if p.is_file()],
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    if alvos:
+        selecionados = []
+        for a in alvos:
+            cand = Path(a)
+            if cand.exists() and cand.is_file():
+                selecionados.append(cand)
+                continue
+            al = a.lower()
+            for p in todos:
+                if al in p.name.lower() and p not in selecionados:
+                    selecionados.append(p)
+        return selecionados
+
+    if not todos:
+        return []
+    # Sem filtro explícito: pega todos os arquivos da data de modificação mais recente (ex.: hoje)
+    data_ref = datetime.date.fromtimestamp(todos[0].stat().st_mtime)
+    return sorted(
+        [p for p in todos if datetime.date.fromtimestamp(p.stat().st_mtime) == data_ref],
+        key=lambda p: p.name.lower(),
+    )
+
+
+def executar_auditar(alvos=None, pasta_resultados=None):
+    """Executa pré-auditoria QA (`--auditar`) nos Markdowns de hoje ou informados."""
+    arquivos = _selecionar_arquivos_md(alvos=alvos, pasta_resultados=pasta_resultados)
+    if not arquivos:
+        console.print(Panel("[yellow]Nenhum arquivo Markdown encontrado para auditar.[/yellow]", border_style="yellow", expand=False))
+        return 1
+    relatorios = []
+    for arq in arquivos:
+        md = arq.read_text(encoding="utf-8")
+        relatorios.append(auditar_markdown_qa(md, nome=arq.stem))
+    console.print()
+    console.print(tabela_auditoria_qa(relatorios))
+    tem_erro = any(any(a["nivel"] == "erro" for a in r["alertas"]) for r in relatorios)
+    return 2 if tem_erro else 0
+
+
+def executar_gerar_copys(alvos=None, pasta_resultados=None, pasta_copys=None, ia=""):
+    """Gera copys prontas (Spotify + Reels) sob demanda (`--so-copy`) para MDs já extraídos."""
+    arquivos = _selecionar_arquivos_md(alvos=alvos, pasta_resultados=pasta_resultados)
+    if not arquivos:
+        console.print(Panel("[yellow]Nenhum arquivo Markdown encontrado para gerar copys.[/yellow]", border_style="yellow", expand=False))
+        return 1
+    try:
+        extrator = Extrator(ia_padrao=ia or None)
+    except ValueError as e:
+        logger.error(f"[bold red]Erro de configuração da IA:[/bold red] {escape(str(e))}")
+        return 1
+
+    def _gerar_aux(conteudo, prompt):
+        return extrator.extrair(
+            conteudo,
+            prompt,
+            timeout_override=config.GEMINI_TIMEOUT_AUX,
+            permitir_auto_divisao=False,
+        )
+
+    pasta_dest = Path(pasta_copys or config.COPYS_DIR)
+    ok_count = 0
+    for arq in arquivos:
+        md = arq.read_text(encoding="utf-8")
+        idioma = "en" if ("dispatch" in arq.stem.lower() or "## Daily Poll" in md) else "pt"
+        console.print(f"[cyan]📝 Gerando copy para[/cyan] [bold]{escape(arq.stem)}[/bold] ({idioma.upper()})...")
+        res = salvar_copys_edicao(
+            arq.stem,
+            md,
+            idioma=idioma,
+            gerar=_gerar_aux,
+            pasta_copys=pasta_dest,
+            incluir_reels=(idioma != "en"),
+        )
+        if res.get("arquivo_individual"):
+            ok_count += 1
+            console.print(f"   [green]✔ Salvo em {escape(str(res['arquivo_individual']))}[/green]")
+        else:
+            console.print(f"   [red]✖ Falha ao gerar copy para {escape(arq.stem)}[/red]")
+
+    console.print(f"\n[bold green]✔ {ok_count}/{len(arquivos)} copy(s) gerada(s) em {escape(str(pasta_dest))}[/bold green]")
+    return 0 if ok_count == len(arquivos) else 2
 
 
 def executar_desfazer(filtros):

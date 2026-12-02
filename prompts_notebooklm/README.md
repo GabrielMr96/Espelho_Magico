@@ -1,33 +1,42 @@
-# Prompts para Geração de Podcasts e Vídeos Curtos (Google NotebookLM)
+# Prompts para Podcasts, Vídeos Curtos & Copys (Central do Caos)
 
-Esta pasta reúne os prompts oficiais e otimizados para gerar os episódios completos (**Audio Overview**) e os cortes verticais de divulgação (**Video Overview**) da rede **Central do Caos** no **Google NotebookLM** a partir dos arquivos `.md` extraídos pelo **Espelho Mágico**.
+Esta pasta reúne os prompts oficiais, os **prompts especializados por cluster editorial** e o [`MANUAL_EDITORIAL.md`](./MANUAL_EDITORIAL.md) da rede **Central do Caos** (`@centraldocaos.pod`), integrados ao **Espelho Mágico**.
 
 ## Como funciona
 
-Todos os arquivos `.md` gerados pelo **Espelho Mágico** trazem automaticamente na **linha 1 (`#`)** o nome do programa, o número da edição e a data:
+Todos os arquivos `.md` gerados pelo **Espelho Mágico** trazem automaticamente na **linha 1 (`#`)** o nome do programa, o número da edição, o dia da semana e a data:
 
 ```markdown
-# Controle Quebrado #275 — 11 de novembro de 2026
-# The Out of Order Dispatch #67 — November 11, 2026
+# Controle Quebrado #293 — terça-feira, 1 de dezembro de 2026
+# The Out of Order Dispatch #84 — Tuesday, December 1, 2026
 ```
 
-Graças a isso, **você não precisa editar o nome do programa nem o número da edição no prompt a cada episódio**: basta copiar e colar o prompt correspondente ao formato e idioma do programa.
+Graças a isso, **você não precisa editar o nome do programa nem a edição no prompt**: basta copiar o prompt do cluster correspondente (todos com `< 5.000` caracteres, dentro do limite do Google NotebookLM).
 
-## Arquivos disponíveis
+## Prompts de Áudio (por Cluster Editorial — Recomendado)
 
-| Arquivo | Formato | Programas atendidos |
+| Arquivo | Cluster / Idioma | Programas atendidos |
 | :--- | :--- | :--- |
-| [`podcast_pt_br_universal.md`](./podcast_pt_br_universal.md) | **Áudio completo** (Audio Overview) | **Todos os programas em Português:**<br>• *Boletim Fora de Ordem*<br>• *Fechamento de Caixa*<br>• *Diagnóstico Sincero*<br>• *Gol Contra*<br>• *Ata de Reunião*<br>• *Alucinação Sintética*<br>• *Hackeando o Problema*<br>• *Pipoca Vencida*<br>• *Controle Quebrado* |
-| [`podcast_en_the_out_of_order_dispatch.md`](./podcast_en_the_out_of_order_dispatch.md) | **Áudio completo** (Audio Overview) | **Programa em Inglês:**<br>• *The Out of Order Dispatch* |
-| [`video_curto_pt_br_universal.md`](./video_curto_pt_br_universal.md) | **Vídeo curto ~1 min vertical 9:16** (Video Overview — Instagram Stories e Status do WhatsApp) | **Todos os programas em Português** (narração feminina única com chamada dinâmica para o episódio completo) |
-| [`legenda_instagram_pt_br_universal.md`](./legenda_instagram_pt_br_universal.md) | **Legenda para Instagram Reels** (Chat do NotebookLM) | **Todos os programas em Português** (copy pronta anti-shadowban, polarização adaptada ao tema e 4 hashtags) |
-| [`spotify_pt_br_universal.md`](./spotify_pt_br_universal.md) | **Título e descrição Spotify** (Chat do NotebookLM) | **Todos os programas em Português** (título SEO ≤ 95 chars + descrição pronta em bloco `text`) |
-| [`spotify_en_the_out_of_order_dispatch.md`](./spotify_en_the_out_of_order_dispatch.md) | **Spotify title & description** (NotebookLM Chat) | **Programa em Inglês:** *The Out of Order Dispatch* (Canadian English, SEO ≤ 95 chars + bloco `text`) |
+| [`cluster_hard_news_economia.md`](./cluster_hard_news_economia.md) | **Cluster 1 — Hard News & Economia** (PT) | *Boletim Fora de Ordem* · *Fechamento de Caixa* |
+| [`cluster_entretenimento_esporte.md`](./cluster_entretenimento_esporte.md) | **Cluster 2 — Entretenimento, Games & Esporte** (PT) | *Pipoca Vencida* · *Controle Quebrado* · *Gol Contra* |
+| [`cluster_tech_trabalho_saude.md`](./cluster_tech_trabalho_saude.md) | **Cluster 3 — Tech, IA, Trabalho & Saúde** (PT) | *Alucinação Sintética* · *Hackeando o Problema* · *Ata de Reunião* · *Diagnóstico Sincero* |
+| [`podcast_en_the_out_of_order_dispatch.md`](./podcast_en_the_out_of_order_dispatch.md) | **Cluster 4 — Internacional** (EN) | *The Out of Order Dispatch* |
+| [`podcast_pt_br_universal.md`](./podcast_pt_br_universal.md) | **Universal PT** *(alternativa única)* | Todos os 9 programas em Português em um único Ctrl+C |
 
-## Duração recomendada no NotebookLM
+## Vídeo Curto, Copys Automáticas & Manual
 
-| Tamanho da pauta | Configuração no NotebookLM | Resultado esperado |
+| Arquivo | Uso | Observação |
 | :--- | :--- | :--- |
-| **Curta (3–5 matérias)** — ex.: *Controle Quebrado* | **Mais curto (Shorter)** (~10 min) | Ritmo direto sem enchimento de linguiça nem loops ideológicos |
-| **Média/Longa (7–14 matérias)** — ex.: *Boletim Fora de Ordem*, *Pipoca Vencida* | **Padrão (Default)** (~14–15 min) | Cobre todas as seções na ordem sem correr e fecha o bloco final sem corte abrupto |
+| [`video_curto_pt_br_universal.md`](./video_curto_pt_br_universal.md) | **Vídeo curto 9:16 (~48–56s)** (Video Overview) | Charges full-bleed sem rostos de políticos + Arte Final no topo com terço inferior livre para legendas |
+| [`spotify_pt_br_universal.md`](./spotify_pt_br_universal.md) | **Título e descrição Spotify** (PT) | Usado automaticamente pelo orquestrador em `copys_prontas/` (ou no chat do NotebookLM) |
+| [`spotify_en_the_out_of_order_dispatch.md`](./spotify_en_the_out_of_order_dispatch.md) | **Spotify title & description** (EN) | Usado automaticamente pelo orquestrador em `copys_prontas/` (ou no chat do NotebookLM) |
+| [`legenda_instagram_pt_br_universal.md`](./legenda_instagram_pt_br_universal.md) | **Legenda para Instagram Reels** (PT) | Usado automaticamente pelo orquestrador em `copys_prontas/` (ou no chat do NotebookLM) |
+| [`MANUAL_EDITORIAL.md`](./MANUAL_EDITORIAL.md) | **Manual Editorial & Checklist QA 60s** | Régua de voltagem, limites do *Sem Filtro*, regra dos 12 KB e revisão rápida pré-Spotify |
 
+## Regra de Ouro dos 12 KB (Duração no NotebookLM)
+
+| Tamanho do `.md` | Indicador do Orquestrador | Modo no NotebookLM |
+| :--- | :--- | :--- |
+| **`< 12 KB`** | `⚡ Mais curto` | **OBRIGATÓRIO: Mais curto / Shorter (~10 min)** |
+| **`12 KB – 30 KB`** | `Padrão` | **Padrão / Default (~14–15 min)** |
+| **`> 30 KB`** | `⚠ Padrão (mega)` | **Padrão** (rode `python orquestrador.py --auditar` antes) |

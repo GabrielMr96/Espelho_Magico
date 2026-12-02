@@ -25,6 +25,7 @@ from .web_sources import (
 
 _ICONE_STATUS = {"ok": "✅", "parcial": "⚠️", "erro": "❌", "ignorado": "⏭️", "dry": "🧪"}
 _LIMITE_NOTEBOOKLM_CURTO = 12 * 1024  # < 12 KB -> Mais curto (~10 min); >= 12 KB -> Padrão (~15 min)
+_LIMITE_NOTEBOOKLM_MEGA = 30 * 1024   # > 30 KB -> Mega-edição (risco de 2ª metade acelerada)
 
 
 def formatar_kb(caracteres):
@@ -37,7 +38,9 @@ def dica_notebooklm(caracteres):
     if not caracteres:
         return "—"
     if caracteres < _LIMITE_NOTEBOOKLM_CURTO:
-        return "[cyan]Mais curto[/cyan]"
+        return "[bold yellow]⚡ Mais curto[/bold yellow]"
+    if caracteres > _LIMITE_NOTEBOOKLM_MEGA:
+        return "[bold red]⚠ Padrão (mega)[/bold red]"
     return "[green]Padrão[/green]"
 
 
@@ -273,6 +276,8 @@ def tabela_resumo(resultados, total_segundos):
         if drive_id:
             url_drive = f"https://drive.google.com/file/d/{drive_id}/view"
             resultado_txt += f" [link={url_drive}][bold cyan]Drive ↗[/bold cyan][/link]"
+        if getattr(r, "copy_gerada", False):
+            resultado_txt += " [magenta]📝 Copy[/magenta]"
 
         total_noticias += r.noticias or 0
         total_subsecoes += sub
@@ -440,6 +445,67 @@ def painel_status(
     if caches_pendentes:
         partes_cap.append(f"Cache de partes: [cyan]{caches_pendentes} pendente(s)[/cyan]")
     tabela.caption = " · ".join(partes_cap)
+    tabela.caption_justify = "left"
+    return tabela
+
+
+def tabela_auditoria_qa(relatorios_qa):
+    """Renderiza a tabela Rich de pré-auditoria QA (`--auditar`) para os Markdowns verificados."""
+    tabela = Table(
+        title="🩺 Pré-auditoria QA dos Markdowns (NotebookLM)",
+        title_justify="left",
+        title_style="bold cyan",
+        box=box.ROUNDED,
+        border_style="cyan",
+        expand=False,
+    )
+    tabela.add_column("Edição", style="bold")
+    tabela.add_column("KB", justify="right", no_wrap=True)
+    tabela.add_column("Notícias", justify="center")
+    tabela.add_column("NotebookLM", justify="center")
+    tabela.add_column("Diagnóstico QA")
+
+    total_erros, total_avisos = 0, 0
+    for qa in relatorios_qa:
+        alertas = qa.get("alertas") or []
+        erros = [a for a in alertas if a["nivel"] == "erro"]
+        avisos = [a for a in alertas if a["nivel"] == "aviso"]
+        infos = [a for a in alertas if a["nivel"] == "info"]
+        total_erros += len(erros)
+        total_avisos += len(avisos)
+
+        linhas_diag = []
+        for a in erros:
+            linhas_diag.append(f"[bold red]✖ {escape(a['msg'])}[/bold red]")
+        for a in avisos:
+            linhas_diag.append(f"[yellow]⚠ {escape(a['msg'])}[/yellow]")
+        for a in infos:
+            linhas_diag.append(f"[cyan]ℹ {escape(a['msg'])}[/cyan]")
+        if not linhas_diag:
+            linhas_diag.append("[green]✔ Limpo e pronto para o NotebookLM[/green]")
+
+        kb_val = qa.get("kb", 0.0)
+        kb_txt = f"{kb_val:.1f} KB".replace(".", ",")
+        modo_raw = qa.get("modo_notebooklm") or "—"
+        if "Mais curto" in modo_raw:
+            modo_fmt = f"[bold yellow]⚡ {escape(modo_raw)}[/bold yellow]"
+        elif "mega" in modo_raw:
+            modo_fmt = f"[bold red]{escape(modo_raw)}[/bold red]"
+        else:
+            modo_fmt = f"[green]{escape(modo_raw)}[/green]"
+
+        tabela.add_row(
+            escape(qa.get("nome") or "—"),
+            kb_txt,
+            str(qa.get("noticias", 0)),
+            modo_fmt,
+            "\n".join(linhas_diag),
+        )
+
+    tabela.caption = (
+        f"{len(relatorios_qa)} arquivo(s) auditado(s) · "
+        f"Erros: {total_erros} · Avisos: {total_avisos}"
+    )
     tabela.caption_justify = "left"
     return tabela
 
