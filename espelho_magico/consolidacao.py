@@ -1092,10 +1092,12 @@ def normalizar_tts(texto, idioma="pt"):
             continue
         texto = re.sub(padrao, subst, texto, count=1)
 
-    # Expande RSI somente em contexto de IA/superinteligência (nunca confunde com RSI de análise técnica)
-    if re.search(r"\bRSI\b", texto) and not re.search(r"autoaprimoramento|recursive\s+self", texto, re.I):
-        if re.search(r"\b(?:IA|intelig[eê]ncia\s+artificial|superintelig[eê]ncia|Anthropic|OpenAI)\b", texto, re.I):
+    # Expande siglas de IA somente em contexto de IA/superinteligência (evita falsos positivos em finanças)
+    if re.search(r"\b(?:IA|intelig[eê]ncia\s+artificial|superintelig[eê]ncia|Anthropic|OpenAI|agentes)\b", texto, re.I):
+        if re.search(r"\bRSI\b", texto) and not re.search(r"autoaprimoramento|recursive\s+self", texto, re.I):
             texto = re.sub(r"\bRSI\b", "RSI (autoaprimoramento recursivo de IA)", texto, count=1)
+        if re.search(r"\bHPMA\b", texto) and not re.search(r"altamente\s+persistentes|highly\s+persistent", texto, re.I):
+            texto = re.sub(r"\bHPMA\b", "HPMA (sistemas multiagentes altamente persistentes)", texto, count=1)
 
     return texto
 

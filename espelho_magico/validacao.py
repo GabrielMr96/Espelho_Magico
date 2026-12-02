@@ -522,7 +522,15 @@ def _adaptar_ouvintes(linhas, idioma):
         r"(\*{0,2}Imparcial\*{0,2}\s*:?\*{0,2}\s*)\(([^)]*(?:n[aã]o\s+informado|n/?a)[^)]*)\)",
         re.I,
     )
-    _re_tag_comentario = re.compile(r"\((Esquerda|Direita|Imparcial)\)", re.I)
+    _re_tag_comentario = re.compile(
+        r"\((?:Votou\s+que\s+o\s+programa\s+foi\s*:\s*)?(Esquerda|Direita|Imparcial)\)",
+        re.I,
+    )
+    _prefixos_tag_voz = {
+        "esquerda": "**Ouvinte que achou o programa enviesado à esquerda reclamou:**",
+        "direita": "**Ouvinte que achou o programa enviesado à direita reclamou:**",
+        "imparcial": "**Ouvinte que votou Imparcial comentou:**",
+    }
 
     # Passo 0 (PT): calcula Imparcial quando Esquerda e Direita vêm em bullets separados (multilinha)
     linhas_proc = list(linhas)
@@ -585,26 +593,33 @@ def _adaptar_ouvintes(linhas, idioma):
                         exemplos.append(ex)
                     linha = sem_vazio[: m_res.start()] + f"Imparcial: {imp_pct}% | " + sem_vazio[m_res.start() :]
                     trocas += 1
-        # Explicita o significado das tags curtas (Esquerda)/(Direita)/(Imparcial) em comentários de ouvintes
+        # Troca tags curtas (Esquerda)/(Direita)/(Imparcial) por prefixo narrativo inequívoco ANTES da citação
+        # (evita que o NotebookLM leia '(Esquerda)' como 'comentário da esquerda' e inverta 180° o sentido!)
         if (
             idioma != "en"
             and _re_tag_comentario.search(linha)
-            and "votou que o programa foi:" not in linha.lower()
+            and "enviesado à" not in linha.lower()
+            and "votou imparcial comentou" not in linha.lower()
             and not _re_linha_esq.match(linha)
             and not _re_linha_dir.match(linha)
             and ('"' in linha or "“" in linha or re.match(r"^\s*[-*•]\s+", linha))
         ):
-            def _explicitar_tag(m):
-                rot = m.group(1).capitalize()
-                return f"(Votou que o programa foi: {rot})"
-
-            nova_l, n_tag = _re_tag_comentario.subn(_explicitar_tag, linha)
-            if n_tag:
-                linha = nova_l
-                ex = "tag de comentário explicitada ('Votou que o programa foi: ...')"
-                if ex not in exemplos:
-                    exemplos.append(ex)
-                trocas += n_tag
+            m_tag = _re_tag_comentario.search(linha)
+            if m_tag:
+                chave_tag = m_tag.group(1).lower()
+                pref = _prefixos_tag_voz.get(chave_tag)
+                if pref:
+                    sem_tag = _re_tag_comentario.sub("", linha).strip()
+                    sem_tag = re.sub(r"\s{2,}", " ", sem_tag).rstrip(" -–—:")
+                    m_bul = re.match(r"^([-*•]\s+)(.*)$", sem_tag)
+                    if m_bul:
+                        linha = f"{m_bul.group(1)}{pref} {m_bul.group(2).strip()}"
+                    else:
+                        linha = f"{pref} {sem_tag}"
+                    ex = f"tag '({m_tag.group(1)})' convertida em prefixo inequívoco"
+                    if ex not in exemplos:
+                        exemplos.append(ex)
+                    trocas += 1
         for padrao, troca in pares:
             if re.search(padrao, linha):
                 for m in re.finditer(padrao, linha):
@@ -2401,8 +2416,8 @@ def auditar_markdown_qa(md, nome="", idioma=None):
     alertas = []
 
     if bytes_tam < 12 * 1024:
-        modo = "Mais curto (~10 min)"
-        alertas.append({"nivel": "info", "codigo": "modo_curto", "msg": f"{kb} KB (< 12 KB): OBRIGATÓRIO selecionar 'Mais curto' no NotebookLM"})
+        modo = "Padrão (enxuto)"
+        alertas.append({"nivel": "info", "codigo": "modo_curto", "msg": f"Pauta enxuta ({kb} KB < 12 KB): usar Padrão com prompt de cluster (regra anti-palestra regula o tempo)"})
     elif bytes_tam > 30 * 1024:
         modo = "Padrão (⚠ mega-edição)"
         alertas.append({"nivel": "aviso", "codigo": "mega_edicao", "msg": f"Mega-edição ({kb} KB > 30 KB): risco de 2ª metade acelerada no NotebookLM"})

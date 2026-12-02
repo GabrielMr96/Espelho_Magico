@@ -118,9 +118,10 @@ def test_voz_dos_ouvintes_calcula_imparcial_multilinha_e_explicita_tags():
     assert "90%" in out
     assert "não informado" not in out.lower()
     assert "1.924" in out
-    assert "(Votou que o programa foi: Esquerda)" in out
-    assert "(Votou que o programa foi: Direita)" in out
-    assert "(Votou que o programa foi: Imparcial)" in out
+    assert "**Ouvinte que achou o programa enviesado à esquerda reclamou:**" in out
+    assert "**Ouvinte que achou o programa enviesado à direita reclamou:**" in out
+    assert "**Ouvinte que votou Imparcial comentou:**" in out
+    assert "(Esquerda)" not in out and "(Direita)" not in out and "(Imparcial)" not in out
 
 
 def test_filtro_anti_teaser_bilingue_pt_e_en_preserva_fatos_reais():
@@ -241,7 +242,7 @@ def test_normalizacao_tts_siglas_marcas_titulos_en_e_deiticos():
         "# 1 de dezembro de 2026\n\n"
         "## AI LIKE A PRO\n\n"
         "Em páginas de suporte do Google, como esta, há relatos de falha.\n"
-        "O estudo da Anthropic analisou RSI e riscos de IA.\n"
+        "O estudo da Anthropic analisou RSI e HPMA nos novos modelos de IA.\n"
         "O documentário venceu o NYFCC e o MGM+ comprou os direitos.\n"
         "O fundo subiu acima do IFIX em novembro.\n\n"
         "## Nota do Neymar\n\n"
@@ -258,6 +259,7 @@ def test_normalizacao_tts_siglas_marcas_titulos_en_e_deiticos():
     assert "NYFCC (sindicato dos críticos de Nova York)" in out
     assert "IFIX (índice de fundos imobiliários)" in out
     assert "RSI (autoaprimoramento recursivo de IA)" in out
+    assert "HPMA (sistemas multiagentes altamente persistentes)" in out
     assert "Através do X, Neymar respondeu" not in out
 
 
@@ -368,9 +370,13 @@ def test_telemetria_registra_jsonl_e_renderiza_painel_metricas(tmp_path):
 
 
 def test_pre_auditoria_qa_detecta_alertas_dica_notebooklm_e_cli():
-    assert "Mais curto" in dica_notebooklm(8 * 1024)
-    assert "mega" in dica_notebooklm(35 * 1024)
-    assert "Padrão" in dica_notebooklm(18 * 1024)
+    assert "enxuto" in dica_notebooklm(8 * 1024, "Hackeando o Problema #220")
+    assert "Cluster 3" in dica_notebooklm(8 * 1024, "Hackeando o Problema #220")
+    assert "Cluster 1" in dica_notebooklm(18 * 1024, "Boletim Fora de Ordem #336")
+    assert "Cluster 2" in dica_notebooklm(35 * 1024, "Pipoca Vencida #294")
+    assert "mega" in dica_notebooklm(35 * 1024, "Pipoca Vencida #294")
+    assert "EN" in dica_notebooklm(9 * 1024, "The Out of Order Dispatch #84")
+    assert "Default" in dica_notebooklm(9 * 1024, "The Out of Order Dispatch #84")
 
     md_problemas = (
         "# Boletim #999 — 1 de dezembro de 2026\n\n"

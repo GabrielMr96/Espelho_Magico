@@ -481,7 +481,7 @@ def test_upload_para_drive_retornar_id():
 
 
 def test_ui_resumo_subsecoes_notebooklm_modelo_e_drive_link():
-    assert "Mais curto" in dica_notebooklm(8 * 1024)
+    assert "enxuto" in dica_notebooklm(8 * 1024)
     assert "Padrão" in dica_notebooklm(15 * 1024)
     assert "3.6-flash" in formatar_modelo_resumo(["gemini-3.6-flash"])
     assert "⬇" in formatar_modelo_resumo(["gemini-3.5-flash-lite"])
@@ -517,7 +517,8 @@ def test_ui_resumo_subsecoes_notebooklm_modelo_e_drive_link():
     assert "12 (+4 sub)" in saida
     assert "NotebookLM" in saida
     assert "Padrão" in saida
-    assert "Mais curto" in saida
+    assert "enxuto" in saida
+    assert "Cluster 3" in saida
     assert "3.6-flash" in saida
     assert "Drive ↗" in saida
     assert "15 notícia(s) (+4 sub)" in saida

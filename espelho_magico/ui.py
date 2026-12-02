@@ -24,8 +24,26 @@ from .web_sources import (
 )
 
 _ICONE_STATUS = {"ok": "✅", "parcial": "⚠️", "erro": "❌", "ignorado": "⏭️", "dry": "🧪"}
-_LIMITE_NOTEBOOKLM_CURTO = 12 * 1024  # < 12 KB -> Mais curto (~10 min); >= 12 KB -> Padrão (~15 min)
+_LIMITE_NOTEBOOKLM_CURTO = 12 * 1024  # < 12 KB -> Padrão (enxuto); >= 12 KB -> Padrão
 _LIMITE_NOTEBOOKLM_MEGA = 30 * 1024   # > 30 KB -> Mega-edição (risco de 2ª metade acelerada)
+
+_CLUSTERS_PROGRAMA = (
+    (("boletim fora de ordem", "fechamento de caixa"), "Cluster 1"),
+    (("pipoca vencida", "controle quebrado", "gol contra"), "Cluster 2"),
+    (("alucinação sintética", "alucinacao sintetica", "hackeando o problema", "ata de reunião", "ata de reuniao", "diagnóstico sincero", "diagnostico sincero"), "Cluster 3"),
+    (("out of order dispatch", "dispatch"), "EN"),
+)
+
+
+def identificar_cluster_programa(nome):
+    """Retorna o rótulo do prompt de cluster correspondente ao programa (ex.: 'Cluster 1', 'Cluster 2', 'Cluster 3', 'EN')."""
+    low = (nome or "").strip().lower()
+    if not low:
+        return ""
+    for prefixos, rotulo in _CLUSTERS_PROGRAMA:
+        if any(p in low for p in prefixos):
+            return rotulo
+    return ""
 
 
 def formatar_kb(caracteres):
@@ -33,15 +51,18 @@ def formatar_kb(caracteres):
     return f"{caracteres / 1024:.1f} KB".replace(".", ",")
 
 
-def dica_notebooklm(caracteres):
-    """Sugestão de duração para o Google NotebookLM conforme o volume do Markdown gerado."""
+def dica_notebooklm(caracteres, nome=""):
+    """Indica o prompt de cluster e o modo Padrão/Default no NotebookLM conforme o programa e o volume."""
     if not caracteres:
         return "—"
+    cluster = identificar_cluster_programa(nome)
+    modo_base = "Default" if cluster == "EN" else "Padrão"
+    prefixo = f"[bold]{cluster}[/bold] · " if cluster else ""
     if caracteres < _LIMITE_NOTEBOOKLM_CURTO:
-        return "[bold yellow]⚡ Mais curto[/bold yellow]"
+        return f"{prefixo}[cyan]{modo_base} (enxuto)[/cyan]"
     if caracteres > _LIMITE_NOTEBOOKLM_MEGA:
-        return "[bold red]⚠ Padrão (mega)[/bold red]"
-    return "[green]Padrão[/green]"
+        return f"{prefixo}[bold red]⚠ {modo_base} (mega)[/bold red]"
+    return f"{prefixo}[green]{modo_base}[/green]"
 
 
 def encurtar_nome_modelo(modelo):
@@ -287,7 +308,7 @@ def tabela_resumo(resultados, total_segundos):
             escape(r.nome),
             noticias_txt,
             tamanho,
-            dica_notebooklm(r.caracteres),
+            dica_notebooklm(r.caracteres, r.nome),
             modelo_txt,
             verif,
             tempo,
@@ -486,13 +507,17 @@ def tabela_auditoria_qa(relatorios_qa):
 
         kb_val = qa.get("kb", 0.0)
         kb_txt = f"{kb_val:.1f} KB".replace(".", ",")
+        cluster = identificar_cluster_programa(qa.get("nome") or "")
+        pref_cl = f"[bold]{cluster}[/bold] · " if cluster else ""
         modo_raw = qa.get("modo_notebooklm") or "—"
-        if "Mais curto" in modo_raw:
-            modo_fmt = f"[bold yellow]⚡ {escape(modo_raw)}[/bold yellow]"
+        if cluster == "EN":
+            modo_raw = modo_raw.replace("Padrão", "Default")
+        if "enxuto" in modo_raw:
+            modo_fmt = f"{pref_cl}[cyan]{escape(modo_raw)}[/cyan]"
         elif "mega" in modo_raw:
-            modo_fmt = f"[bold red]{escape(modo_raw)}[/bold red]"
+            modo_fmt = f"{pref_cl}[bold red]{escape(modo_raw)}[/bold red]"
         else:
-            modo_fmt = f"[green]{escape(modo_raw)}[/green]"
+            modo_fmt = f"{pref_cl}[green]{escape(modo_raw)}[/green]"
 
         tabela.add_row(
             escape(qa.get("nome") or "—"),
