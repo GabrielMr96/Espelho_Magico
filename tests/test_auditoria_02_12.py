@@ -192,7 +192,6 @@ def test_prompts_notebooklm_travam_regras_da_auditoria_02_12():
     for arq in (
         "cluster_hard_news_economia.md",
         "cluster_entretenimento_esporte.md",
-        "cluster_tech_trabalho_saude.md",
         "podcast_pt_br_universal.md",
     ):
         txt = _ler_bloco_prompt(arq, pasta_prompts=pasta)
@@ -204,6 +203,17 @@ def test_prompts_notebooklm_travam_regras_da_auditoria_02_12():
         assert "condicional" in txt
         assert '"Totalmente."' in txt
         assert "silêncio" in txt and "segundos" in txt
+
+    # Cluster 3 (Arquitetura v2 piloto — mais enxuto, sem Elefante Rosa, com Modo Metralhadora e Detector de Bullshit)
+    txt_c3 = _ler_bloco_prompt("cluster_tech_trabalho_saude.md", pasta_prompts=pasta)
+    assert len(txt_c3) <= 4200, f"Cluster 3 v2 deveria ficar enxuto (<=4200): {len(txt_c3)}"
+    assert "do título do topo (#)" in txt_c3
+    assert "MODO METRALHADORA" in txt_c3
+    assert "Selo Detector de Bullshit" in txt_c3
+    assert "sem palavrão na enquete nem nos votos" in txt_c3
+    assert "Deixem 5 estrelas na porra do Spotify" in txt_c3
+    assert '"Fui!"' in txt_c3
+    assert "deep dive" not in txt_c3.lower()
 
     txt_c2 = _ler_bloco_prompt("cluster_entretenimento_esporte.md", pasta_prompts=pasta)
     assert "fluxo de caixa" not in txt_c2.lower()
