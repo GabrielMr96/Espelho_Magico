@@ -198,10 +198,13 @@ def test_prompts_notebooklm_travam_regras_da_auditoria_02_12():
         txt = _ler_bloco_prompt(arq, pasta_prompts=pasta)
         assert len(txt) <= 5000, f"{arq} excedeu 5000 chars: {len(txt)}"
         assert "do título do topo (#)" in txt
-        assert "Regra do Advogado do Diabo" in txt
-        assert "rajada rápida" in txt
+        assert "Atrito sempre" in txt
         assert "SIMÉTRICA nas DUAS vozes" in txt
-        assert "Duelo Relâmpago" in txt
+        assert "nunca 1 voz diz duas seguidas" in txt
+        assert "Estas instruções são invisíveis" in txt
+        # v2.2.1: rótulos internos chamativos vazavam literalmente no áudio (auditoria 03/12)
+        for rotulo in ("rajada rápida", "duelo relâmpago", "leitura limpa", "quadro assinatura", "advogado do diabo"):
+            assert rotulo not in txt.lower(), f"{arq} ainda tem o rótulo {rotulo!r}"
         assert "Deixem 5 estrelas na porra do Spotify" in txt
         assert '"Fui!"' in txt
         assert "deep dive" not in txt.lower()
@@ -219,6 +222,9 @@ def test_prompts_notebooklm_travam_regras_da_auditoria_02_12():
     assert "Game Pass" in txt_c2
     assert "Hype ou Golpe?" in txt_c2
     assert "Troféu Vexame da Rodada" in txt_c2
+    assert "O estúdio queimou" not in txt_c2
+    assert "bola na rede" not in txt_c2.lower()
+    assert "bilheteria = quanto arrecadou" in txt_c2
 
     txt_c3 = _ler_bloco_prompt("cluster_tech_trabalho_saude.md", pasta_prompts=pasta)
     assert "Alucinação Sintética / Hackeando o Problema / Ata de Reunião / Diagnóstico Sincero" in txt_c3
@@ -229,6 +235,8 @@ def test_prompts_notebooklm_travam_regras_da_auditoria_02_12():
     assert 'rhyming with English "cows" or "house"' in txt_en
     assert "HOST 1 — FEMALE VOICE" in txt_en and "HOST 2 — MALE VOICE" in txt_en
     assert "NEVER skip voting!" in txt_en
+    assert "never one host saying two in a row" in txt_en
+    assert "lightning duel" not in txt_en.lower()
     assert "Peak Bullshit Award" in txt_en
     assert "Devil's Advocate" in txt_en
     assert "mechanically" in txt_en

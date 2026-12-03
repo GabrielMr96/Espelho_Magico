@@ -11,7 +11,7 @@ O campo de personalização do **Google NotebookLM (Gemini Notebook)** tem limit
 - Como cada programa já tem seu próprio caderno separado no NotebookLM, os **3 prompts de cluster PT + 1 EN** dão espaço de sobra para regras cirúrgicas por universo (o que provou resultado direto no *Hackeando #220* `4,8 → 8,7` e no *Pipoca #294* `5,6 → 8,6`).
 - **Escolha prática:** prefira os **clusters** para máxima precisão — ou use [`podcast_pt_br_universal.md`](./podcast_pt_br_universal.md) se preferir 1 único Ctrl+C para todos os programas PT (ele carrega todas as travas centrais).
 
-| Cluster | Programas | Prompt Recomendado (Áudio · **v2.2**) | DNA, Conflito & Quadro Assinatura (~20s) |
+| Cluster | Programas | Prompt Recomendado (Áudio · **v2.2.1**) | DNA, Conflito & Quadro Assinatura (~20s) |
 | :--- | :--- | :--- | :--- |
 | **1. Hard News & Economia** | *Boletim Fora de Ordem*<br>*Fechamento de Caixa* | [`cluster_hard_news_economia.md`](./cluster_hard_news_economia.md) | **Único cluster com choque político-econômico:** Homem pró-mercado vs. Mulher anti-privilégios/bancos. Fechamento de Mercado *"Quem Lucrou vs. Quem Sangrou"* + quadro ***Prêmio Cara de Pau do Dia***. |
 | **2. Entretenimento, Games & Esporte** | *Pipoca Vencida*<br>*Controle Quebrado*<br>*Gol Contra* | [`cluster_entretenimento_esporte.md`](./cluster_entretenimento_esporte.md) | **100% fora de política/economia:** corneta de boteco, cinema e lobby gamer. Regra de mandos `A x B`, anti-catálogo telefônico e quadros ***Hype ou Golpe?*** (nota 0–10) e ***Troféu Vexame da Rodada***. |
@@ -34,17 +34,18 @@ O campo de personalização do **Google NotebookLM (Gemini Notebook)** tem limit
 
 ## 3. Régua Editorial da Rede ("Sem Filtro com Critério")
 
-1. **Arquitetura v2.2 (3 Atos + Advogado do Diabo + Boca-Suja Bilateral Simétrica):**
+1. **Arquitetura v2.2.1 (3 Atos + Atrito Obrigatório + Boca-Suja Bilateral Simétrica):**
+   - **Regra anti-vazamento (v2.2.1, 03/12):** o NotebookLM fala em voz alta qualquer rótulo chamativo do prompt ("rajada rápida", "quadro assinatura", "leitura limpa", "duelo relâmpago") e copia metáforas dos moldes para o programa errado ("estúdio" no futebol, "bola na rede" no cinema). Por isso os prompts descrevem **comportamentos** em vez de dar **nomes** às etapas, trazem uma lista explícita de palavras proibidas no ar e travam a enquete com cada voz dizendo a própria escolha.
    - **Ato 1 (Cold Open + Vinheta travada nos nomes oficiais):** 2 frases-soco + vinheta com dia da semana e data + saudação `"pirulitinhos ..."`.
-   - **Ato 2 (Duas Velocidades + Quadro Assinatura):** matérias principais em embate de *Advogado do Diabo* (nunca concordar em coro) + **rajada rápida** (`15–20s`/item) nos giros/notas curtas + 1 quadro assinatura (~20s) por episódio usando só fatos da fonte.
+   - **Ato 2 (Duas Velocidades + Momento Assinatura):** matérias principais em atrito real (nunca concordar em coro) + ritmo seco sem anunciar (`15–20s`/item) nos giros/notas curtas + 1 momento assinatura (~20s, sem chamá-lo de quadro) por episódio usando só fatos da fonte.
    - **Cadência Boca-Suja Simétrica:** **AMBOS** (Homem e Mulher) soltam palavrões pesados naturais na 1ª e na 2ª metade (ninguém fica `> 3 min` comportado).
 2. **Limites claros:**
    - **Nunca xingar ou rotular o ouvinte** (nem na saudação, nem na `Voz dos Ouvintes`, nem na enquete) e **zero termos de violência sexual** como metáfora.
    - **Zero concordância seca de 1 palavra** e **zero quebra de quarta parede** (sem mencionar roteiro, texto, pilha de fontes, gráfico ou regras no ar).
    - **Presunção de inocência e fidelidade negativa:** manter ressalvas exatas (`"suspeito"`, `"investigado"`, `"alega"`, `"pode"`, `"existe o risco"`, `"sem ameaça imediata"`, `"ataque lento demais na prática"`, `"testado só em células"`).
 3. **Calibragem para Luto & Tragédias Reais:** breve reconhecimento respeitoso antes de comentar a trajetória ou criticar autoridades.
-4. **Ato 3 — Saideira (Enquete Duelo Relâmpago + Fecho Marca Registrada):**
-   - Transição natural sem anunciar regras: pergunta completa limpa → 4 escolhas alternadas `H→M→H→M` na ordem exata (sem numerar) com 1 zoeira curta cada → **Duelo Relâmpago de 2 votos diferentes em 1 frase-soco cada** → **Fecho no molde literal:** `"Deixem 5 estrelas na porra do Spotify, votem na enquete e sigam a Central do Caos! [Alvo culpado em 3ª pessoa], vão à merda!"` → quem falou cala a boca → só a outra voz dispara o único `"Fui!"` seco.
+4. **Ato 3 — Saideira (Enquete + Fecho Marca Registrada):**
+   - Entrada direta sem anunciar nada: a Mulher faz a pergunta completa → pingue-pongue `H→M→H→M` das 4 escolhas na ordem exata, cada voz dizendo a **sua** escolha inteira (nunca uma voz diz duas seguidas; sem número, "opção" nem "primeira/segunda") → **2 votos diferentes em turnos separados, 1 frase-soco cada** → **Fecho no molde literal:** `"Deixem 5 estrelas na porra do Spotify, votem na enquete e sigam a Central do Caos! [Alvo culpado em 3ª pessoa], vão à merda!"` → quem falou cala a boca → só a outra voz dispara o único `"Fui!"` seco.
 
 ---
 
