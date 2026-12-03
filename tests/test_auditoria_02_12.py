@@ -484,3 +484,56 @@ def test_config_json_sincronizado_com_prefixo_anti_inversao_e_dica_entreteniment
     assert "Universo DC" in dica_ent
     assert "prosa jornalística" in dica_ent
 
+
+def test_deduplicar_fechamento_descarta_fechamento_diario_conflitante_preservando_contexto():
+    md = (
+        "# 3 de dezembro de 2026\n\n"
+        "## Fechamento de Mercado\n\n"
+        "- **Ibovespa:** fechou aos 172.625,31 pontos, com queda de 1,15% no dia (+7,14% no acumulado do ano).\n"
+        "- **S&P 500:** 7.401,26 (-0,04% no dia; +8,12% no ano).\n"
+        "- **NASDAQ:** 24.689,01 (-0,45% no dia; +6,23% no ano).\n"
+        "- **Magazine Luiza:** -11,13% (R$ 10,70).\n\n"
+        "## Fechamento de Mercado\n\n"
+        "- **Ibovespa:** caiu 1,15%, aos 125.480 pontos. Em apenas dois pregões, o índice já devolveu metade dos ganhos de novembro.\n"
+        "- **S&P 500:** fechou estável (0,00%).\n"
+        "- **Nasdaq:** caiu 0,45%. O movimento foi influenciado pela Nvidia após depoimento no Congresso.\n"
+        "- **Magazine Luiza:** recuou 11,13%.\n\n"
+        "## Entre erros e muitos acertos\n\n"
+        "Texto sobre Buffett.\n\n"
+        "### Em alta\n\n"
+        "- **GitLab:** subiu 12,91%, com recorde de contratos.\n\n"
+        "### Em baixa\n\n"
+        "- **Ford:** caiu 6,86% após anúncio de encerrar fábrica na Alemanha.\n"
+    )
+    out = sanitizar_markdown_final(md, consolidar=False, idioma="pt")
+    assert "172.625,31" in out
+    assert "125.480" not in out
+    assert "Em apenas dois pregões" in out
+    assert "influenciado pela Nvidia" in out
+    assert "fechou estável (0,00%)" not in out
+    assert "recuou 11,13%" not in out
+    assert out.index("### Em alta") < out.index("## Entre erros e muitos acertos")
+    assert out.index("### Em baixa") < out.index("## Entre erros e muitos acertos")
+
+
+def test_prompts_pt_nao_vazam_linha_1_e_prompt_en_trava_anti_palestra():
+    pasta = Path("prompts_notebooklm")
+    for nome in (
+        "cluster_hard_news_economia.md",
+        "cluster_entretenimento_esporte.md",
+        "cluster_tech_trabalho_saude.md",
+        "podcast_pt_br_universal.md",
+    ):
+        txt = carregar_prompt_copy(nome, pasta_prompts=pasta)
+        assert len(txt) <= 5000
+        assert "da linha 1 (#)" not in txt
+        assert "do título do topo (#)" in txt
+
+    txt_en = carregar_prompt_copy("podcast_en_the_out_of_order_dispatch.md", pasta_prompts=pasta)
+    assert len(txt_en) <= 5000
+    assert "stack of sources" in txt_en
+    assert "IN EVERY SECTION" in txt_en
+    assert "pad short briefs into 20-min essays" in txt_en
+    assert '"mechanism"' in txt_en
+
+

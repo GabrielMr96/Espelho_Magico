@@ -1298,8 +1298,15 @@ _ATIVOS_PRIMARIOS_MERCADO = (
 )
 
 
+_RE_FECHAMENTO_DIA_PURO = re.compile(
+    r"^(?:caiu|subiu|fechou|recuou|avan[çc]ou|operou|cotad[oa]|encerrou|terminou|est[áa]vel|em\s+(?:alta|queda))\b",
+    re.I,
+)
+_RE_PERIODO_ACUMULADO = re.compile(r"\b(?:m[êe]s|ano|semana|acumulad[oa]|trimestre)\b", re.I)
+
+
 def deduplicar_fechamento_mercado(texto):
-    """Mescla bullets repetidos do mesmo ativo primário dentro de `Fechamento de Mercado` sem perder números."""
+    """Mescla bullets repetidos dentro de `Fechamento de Mercado`, preservando contexto analítico sem duplicar/conflitar fechamentos."""
     if not texto or not texto.strip() or not _RE_FECHAMENTO_MERCADO.search(texto):
         return texto
     linhas = texto.splitlines()
@@ -1316,25 +1323,48 @@ def deduplicar_fechamento_mercado(texto):
 
     bloco = linhas[idx_fech:idx_fim]
     vistos_ativo = {}
+    vistos_empresa = {}
     novo_bloco = []
     for l in bloco:
         m_b = re.match(r"^\s*[-*•]\s+\*{0,2}([^:*\n]{2,35}):\*{0,2}\s*(.+)$", l)
         if m_b:
             rot_low = m_b.group(1).strip().lower()
+            corpo_b = m_b.group(2).strip()
             ativo = next((a for a in _ATIVOS_PRIMARIOS_MERCADO if rot_low == a or rot_low.startswith(a + " ")), None)
             if ativo:
                 pos_ant = vistos_ativo.get(ativo)
                 if pos_ant is not None:
                     nums_ant = set(_numeros(novo_bloco[pos_ant]))
                     nums_nov = set(_numeros(l))
+                    frases = [f.strip() for f in re.split(r"(?<=[.!?])\s+", corpo_b) if f.strip()]
+                    extras_analiticos = (
+                        [f.rstrip(".") for f in frases[1:] if f.strip()]
+                        if (frases and _RE_FECHAMENTO_DIA_PURO.match(frases[0]) and not _RE_PERIODO_ACUMULADO.search(frases[0]))
+                        else []
+                    )
                     if not (nums_nov - nums_ant):
-                        continue
-                    # Complementa o primeiro bullet com os dados extras (ex.: mês/ano do MoneyDrops)
-                    complemento = m_b.group(2).strip().rstrip(".")
+                        if not extras_analiticos:
+                            continue
+                        complemento = ". ".join(extras_analiticos)
+                    elif frases and _RE_FECHAMENTO_DIA_PURO.match(frases[0]) and not _RE_PERIODO_ACUMULADO.search(frases[0]):
+                        if not extras_analiticos:
+                            continue
+                        complemento = ". ".join(extras_analiticos)
+                    else:
+                        complemento = corpo_b.rstrip(".")
                     base = novo_bloco[pos_ant].rstrip().rstrip(".")
                     novo_bloco[pos_ant] = f"{base}; {complemento}."
                     continue
                 vistos_ativo[ativo] = len(novo_bloco)
+            else:
+                pos_emp = vistos_empresa.get(rot_low)
+                if pos_emp is not None:
+                    nums_ant = set(_numeros(novo_bloco[pos_emp]))
+                    nums_nov = set(_numeros(l))
+                    if not (nums_nov - nums_ant) and len(corpo_b) <= 60:
+                        continue
+                else:
+                    vistos_empresa[rot_low] = len(novo_bloco)
         novo_bloco.append(l)
 
     saida = linhas[:idx_fech] + novo_bloco + linhas[idx_fim:]
@@ -1622,9 +1652,9 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = converter_dialogos_roteiro_em_prosa(limpo, idioma=idioma)
     limpo = remover_stubs_orfaos(limpo)
     limpo = colapsar_dupla_introducao(limpo)
+    limpo = deduplicar_secoes(limpo, consolidar=consolidar)
     limpo = realocar_em_alta_em_baixa(limpo)
     limpo = deduplicar_fechamento_mercado(limpo)
-    limpo = deduplicar_secoes(limpo, consolidar=consolidar)
     limpo = remover_secoes_vazias(limpo)
     return re.sub(r"\n{3,}", "\n\n", limpo).strip()
 

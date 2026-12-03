@@ -22,6 +22,7 @@ from .consolidacao import (
     consolidar_secoes_mesmo_assunto,
     consolidar_secoes_mesmo_assunto_detalhado,
     converter_dialogos_roteiro_em_prosa,
+    deduplicar_fechamento_mercado,
     deduplicar_secoes,
     eh_extracao_vazia_ou_invalida,
     extrair_data_de_texto,
@@ -29,6 +30,7 @@ from .consolidacao import (
     formatar_data_email,
     inserir_apos_h1,
     normalizar_tts,
+    realocar_em_alta_em_baixa,
     remover_secoes_vazias,
     sanitizar_markdown_final,
 )
@@ -1095,9 +1097,11 @@ class Pipeline:
             revisar_estrutura=revisar_estrutura,
             contexto_edicao_anterior=cfg.contexto_edicao_anterior,
         )
-        # Pós-revisão: converte diálogos de roteiro, unifica seções ## duplicadas, poda ## vazios e consolida
+        # Pós-revisão: converte diálogos de roteiro, unifica seções ## duplicadas, realoca Em alta/Em baixa, deduplica mercado e consolida
         final = converter_dialogos_roteiro_em_prosa(final, idioma=idioma)
         final = deduplicar_secoes(final, consolidar=False)
+        final = realocar_em_alta_em_baixa(final)
+        final = deduplicar_fechamento_mercado(final)
         final = remover_secoes_vazias(final)
         final, info_consol2 = consolidar_secoes_mesmo_assunto_detalhado(
             final,
