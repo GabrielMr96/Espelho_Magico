@@ -541,8 +541,19 @@ def _adaptar_ouvintes(linhas, idioma):
         re.I,
     )
 
-    # Passo 0 (PT): calcula Imparcial quando Esquerda e Direita vêm em bullets separados (multilinha)
-    linhas_proc = list(linhas)
+    # Passo 0 (PT): remove descrições de imagem sem números (ex.: gráfico de barras sem %) para impedir alucinação de % no áudio
+    linhas_proc = []
+    _re_desc_img_voz = re.compile(r"^\s*\[(?:Descri[cç][aã]o\s+da\s+Imagem|Image\s+Description)\s*:.*\]\s*$", re.I)
+    for l in linhas:
+        if _re_desc_img_voz.match(l):
+            ex = "removida [Descrição da Imagem: ...] sem percentuais na Voz dos Ouvintes"
+            if ex not in exemplos:
+                exemplos.append(ex)
+            trocas += 1
+            continue
+        linhas_proc.append(l)
+
+    # Passo 0b (PT): calcula Imparcial quando Esquerda e Direita vêm em bullets separados (multilinha)
     if idioma != "en":
         bloco_txt = "\n".join(linhas_proc)
         if not _re_linha_imp_num.search(bloco_txt):
@@ -1963,13 +1974,34 @@ _RE_ABERTURA_CURIOSIDADE = re.compile(
     r"^(?:pensei\s+no\s+chuveiro|hoje\s+eu\s+aprendi)\b",
     re.I,
 )
+_RE_QUADRO_INDEPENDENTE = re.compile(
+    r"^(?:curiosidade\s+do\s+dia|quiz(?:\s+do\s+dia)?|game\s+do\b|drop\s+the\s+pin|aspas\s+do\s+dia|quote\s+of\s+the\s+day)\b",
+    re.I,
+)
 _ANCORAS_GENERICAS_ANEXACAO = {
     "brasi", "mundo", "global", "estad", "unido", "eua", "usa", "gover", "empre", "pesqu",
     "estudo", "dados", "relat", "segund", "novos", "novas", "maior", "menor", "melho",
     "telon", "cinem", "filme", "serie", "estre", "tempo", "tempor", "lanca", "netfl",
     "disne", "prime", "strea", "elenc", "diret", "perso", "trail", "prota", "histo",
+    "merca", "finan", "negoc", "milho", "bilho", "trilh", "grupo", "compa", "clien",
+    "servi", "valor", "recei", "custo", "preju", "lucro", "acion", "inves", "dolar",
+    "reais", "quase", "novem", "dezem", "hoje", "agora", "contr", "pesso", "milha",
+    "rotte", "tomat", "metac", "aprov", "criti",
     "2024", "2025", "2026", "2027", "2028", "2030",
 }
+
+
+def _sec_eh_lista_bullets_giro(sec):
+    """Retorna True se a seção for predominantemente lista de bullets curtos (continuação de Giro)."""
+    linhas_corpo = [l.strip() for l in (sec.get("linhas") or [])[1:] if l.strip() and l.strip() != "---"]
+    if not linhas_corpo:
+        return False
+    bullets = sum(1 for l in linhas_corpo if _RE_BULLET.match(l))
+    prosa_longa = sum(
+        1 for l in linhas_corpo
+        if not _RE_BULLET.match(l) and not l.startswith("#") and len(l) >= 90
+    )
+    return bullets >= 2 and prosa_longa == 0
 
 
 def _anexacao_faz_sentido(sec_prev, sec_cur):
@@ -1978,10 +2010,14 @@ def _anexacao_faz_sentido(sec_prev, sec_cur):
     tit_prev = (sec_prev.get("titulo") or "").strip()
     if _RE_ABERTURA_CURIOSIDADE.match(tit_prev):
         return False
+    if _RE_QUADRO_INDEPENDENTE.match(tit_prev) or _RE_QUADRO_INDEPENDENTE.match(tit_cur):
+        return False
     if _RE_TITULO_CONTINUACAO.match(tit_cur):
         return True
-    if _RE_SECAO_GIRO_TEASER.match(tit_prev) or _RE_CONTAINER_PAI.match(tit_prev):
+    if _RE_CONTAINER_PAI.match(tit_prev):
         return True
+    if _RE_SECAO_GIRO_TEASER.match(tit_prev):
+        return _sec_eh_lista_bullets_giro(sec_cur)
 
     txt_prev = "\n".join(sec_prev.get("linhas") or [])
     txt_cur = "\n".join(sec_cur.get("linhas") or [])
@@ -2599,12 +2635,26 @@ def auditar_markdown_qa(md, nome="", idioma=None):
         if tits_en:
             alertas.append({"nivel": "aviso", "codigo": "titulo_en_em_pt", "msg": f"Cabeçalho(s) em inglês em MD PT: {', '.join(tits_en)}"})
 
-    # 6) Imparcial faltante em Voz dos Ouvintes
+    # 6) Imparcial faltante ou descrição de imagem sem % em Voz dos Ouvintes
     for s in secoes:
         if _eh_voz(s):
             bloco_v = "\n".join(s["linhas"])
             if re.search(r"não\s+informado", bloco_v, re.I):
                 alertas.append({"nivel": "erro", "codigo": "imparcial_faltante", "msg": "Voz dos Ouvintes contém '(não informado)' sem cálculo de %"})
+            if re.search(r"\[(?:Descri[cç][aã]o\s+da\s+Imagem|Image\s+Description)\s*:", bloco_v, re.I):
+                alertas.append({"nivel": "aviso", "codigo": "descricao_imagem_voz", "msg": "Voz dos Ouvintes contém [Descrição da Imagem: ...] sem números (risco de alucinação de %)"})
+
+    # 6b) Citações isoladas de veículos entre parênteses no fim de linha: (The Guardian), (Exame), (NeoFeed)
+    cits_veic = [
+        m.strip()
+        for m in re.findall(
+            r"\(\s*(?:The\s+Guardian|Exame|NeoFeed|Bloomberg(?:\s+L[ií]nea)?|Reuters|InfoMoney|Valor(?:\s+Econ[ôo]mico)?|Estad[aã]o|Folha|CNN|BBC|NYT|WSJ|CNBC)\s*\)[ \t]*(?=\r?$)",
+            texto,
+            re.I | re.M,
+        )
+    ]
+    if cits_veic:
+        alertas.append({"nivel": "aviso", "codigo": "citacao_veiculo_parentese", "msg": f"Crédito(s) de veículo no fim de parágrafo: {', '.join(cits_veic[:3])}"})
 
     # 7) Enquete ausente no final
     if not secoes or not _RE_ENQUETE.match(secoes[-1]["titulo"]):

@@ -616,12 +616,92 @@ def test_prompt_video_curto_nao_censura_marcas_e_trava_fidelidade_factual():
     txt = _ler_bloco_prompt("video_curto_pt_br_universal.md")
     assert len(txt) <= 5000
     assert "Sem nomes próprios" not in txt
-    assert "Sem dar nome à apresentadora" in txt
-    assert "cite normalmente as empresas, pessoas e obras reais das notícias" in txt
+    assert "Não dê nome à apresentadora" in txt
+    assert "empresas, marcas, obras e figuras das notícias" in txt
     assert "da linha 1" not in txt
     assert "do título do topo" in txt
-    assert "JAMAIS atribua corte antigo" in txt
-    assert "condicional" in txt and "testemunha" in txt
+    assert "segundo relatos / investigado / alegou" in txt
+    # Garante ausência de palavras-gatilho que acionam safety filter no Video Overview
+    for gatilho in ("investigações criminais", "crime consumado", "violência sexual", "relógio-bomba"):
+        assert gatilho not in txt.lower()
+
+
+def test_reforcos_ata_133_e_pipoca_296_na_raiz():
+    # 1) Remove citações parentéticas de veículos no fim de parágrafo e rótulos Opção A/B/C/D em quizzes
+    md = (
+        "# 3 de dezembro de 2026\n\n"
+        "## Alerta global sobre criptografia quântica\n\n"
+        "Gigantes da tecnologia emitiram alerta urgente contra ataques quânticos. (The Guardian)\n\n"
+        "## Investimento em startups brasileiras de IA\n\n"
+        "Startups captaram US$ 449 milhões em 2026. (Exame)\n\n"
+        "## Leilão de baterias\n\n"
+        "O Brasil contratou 2,17 GW com R$ 14,9 bilhões em investimentos. (NeoFeed)\n\n"
+        "## Curiosidade do Dia\n\n"
+        "Qual frase NÃO foi dita por Warren Buffett?\n\n"
+        "- **Opção A:** Primeira frase.\n"
+        "- **Opção B:** Segunda frase.\n"
+        "- **Opção C:** Terceira frase.\n"
+        "- **Opção D:** Quarta frase.\n\n"
+        "**Resposta:** A frase da **Opção D** é a falsa.\n\n"
+        "## Voz dos Ouvintes\n\n"
+        "[Descrição da Imagem: Gráfico de barras mostrando o resultado parcial da enquete.]\n\n"
+        "- **Elogio de ouvinte que votou Imparcial:** \"Excelente equilíbrio.\"\n\n"
+        "## Enquete do Dia\n\nPergunta?\n\n- A\n- B\n- C\n- D\n"
+    )
+    qa_antes = auditar_markdown_qa(md, nome="Ata de Reunião #133", idioma="pt")
+    codigos_antes = {a["codigo"] for a in qa_antes["alertas"]}
+    assert "citacao_veiculo_parentese" in codigos_antes
+    assert "descricao_imagem_voz" in codigos_antes
+
+    limpo = sanitizar_markdown_final(md, consolidar=False, idioma="pt")
+    limpo, _ = reorganizar_bloco_final(limpo, idioma="pt")
+    assert "(The Guardian)" not in limpo
+    assert "(Exame)" not in limpo
+    assert "(NeoFeed)" not in limpo
+    assert "Opção A" not in limpo and "Opção D" not in limpo
+    assert "A quarta frase é a falsa." in limpo
+    assert "[Descrição da Imagem:" not in limpo
+    assert "Excelente equilíbrio." in limpo
+
+    # 2) Revisão estrutural bloqueia Microsoft <- Berkshire, Berkshire <- Curiosidade e Giro <- Confusão narrativa
+    md_estrut = (
+        "# 3 de dezembro de 2026\n\n"
+        "## Impacto Financeiro na Microsoft\n\n"
+        "A Microsoft pode perder até US$ 500 milhões após queda de quase 24 horas no Outlook em novembro.\n\n"
+        "## O retorno da Berkshire Hathaway\n\n"
+        "Warren Buffett transformou a Berkshire Hathaway de tecelagem falida em conglomerado global.\n\n"
+        "## Curiosidade do Dia\n\n"
+        "Warren Buffett bebia cinco latas de Coca-Cola por dia.\n\n"
+        "## Giro de Notícias\n\n"
+        "- **Amazon:** Fechou acordo de 120 lançamentos com a Blue Origin.\n"
+        "- **Dolly:** Pediu recuperação extrajudicial de R$ 88 milhões.\n\n"
+        "## Confusão ortográfica após morte de Warren Buffett\n\n"
+        "As buscas no Google pela palavra buffet dispararam logo após a morte do megainvestidor Warren Buffett, "
+        "repetindo o fenômeno que aconteceu após a morte do cantor Jimmy Buffett.\n\n"
+        "## Enquete do Dia\n\nQual é melhor?\n\n- A\n- B\n- C\n- D\n"
+    )
+    ajustado, acoes, _ = auditar_estrutura_com_ia_detalhado(
+        md_estrut,
+        idioma="pt",
+        revisar=lambda _i, _p: '{"anexar_ao_anterior": [2, 3, 5], "remover_secoes_comerciais": [], "promover_subtitulos": []}',
+    )
+    assert acoes == []
+    assert "## O retorno da Berkshire Hathaway" in ajustado
+    assert "## Curiosidade do Dia" in ajustado
+    assert "## Confusão ortográfica após morte de Warren Buffett" in ajustado
+
+    # 3) Consolidação não funde dois filmes distintos só porque ambos citam Rotten Tomatoes / aprovação da crítica
+    md_rotten = (
+        "# 3 de dezembro de 2026\n\n"
+        "## Noite Ainda Mais Infeliz amarga baixa aprovação da crítica\n\n"
+        "Sequência natalina com David Harbour recebeu 47% de aprovação da crítica no Rotten Tomatoes.\n\n"
+        "## Orgulho e Preconceito da Netflix estreia com aprovação positiva da crítica\n\n"
+        "Minissérie estrelada por Emma Corrin recebeu avaliação positiva da crítica no Rotten Tomatoes.\n"
+    )
+    cons, info_r = consolidar_secoes_mesmo_assunto_detalhado(md_rotten)
+    assert info_r["secoes_concatenadas"] == []
+    assert "## Orgulho e Preconceito da Netflix" in cons
+
 
 
 

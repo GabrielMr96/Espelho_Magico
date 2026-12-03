@@ -257,6 +257,35 @@ _RE_RISOS_CACOETE = re.compile(r"(?:\s*\(\s*risos\.?\s*\)|(?:,\s*|\.\s+)risos\.?
 _RE_SUBTITULO_ESTAGI = re.compile(r"^(#{2,4}\s+)Estagi(?:\b[,!?:]?\s+.*)$", re.I | re.M)
 _RE_CONECTOR_ORFAO_SECAO = re.compile(r"(^#{2,3}\s+[^\n]+\n+)Pelo\s+contr[aá]rio,\s+([^\s])", re.M)
 _RE_TEXTO_MOSTRA = re.compile(r"\b(O|o)\s+texto\s+mostra\s+como\b")
+_RE_CITACAO_VEICULO_FIM = re.compile(
+    r"[ \t]*\(\s*(?:"
+    r"The\s+Guardian|Exame|NeoFeed|Bloomberg(?:\s+L[ií]nea)?|Reuters|InfoMoney|"
+    r"Valor(?:\s+Econ[ôo]mico)?|Estad[aã]o|Folha(?:\s+de\s+S\.?\s*Paulo)?|G1|O\s+Globo|UOL|"
+    r"CNN(?:\s+Brasil)?|BBC|NYT|(?:The\s+)?New\s+York\s+Times|WSJ|(?:The\s+)?Wall\s+Street\s+Journal|"
+    r"Financial\s+Times|FT|CNBC|TechCrunch|The\s+Verge|The\s+Information|The\s+Canadian\s+Press|"
+    r"Axios|Wired|Forbes|TechRadar|Sherwood\s+Media|Pipeline|Brazil\s+Journal|Seu\s+Dinheiro|"
+    r"Money\s+Times|InvestNews|Metr[óo]poles|Poder360|Associated\s+Press|AP|AFP"
+    r")\s*\)[ \t]*(?=$|\r?\n)",
+    re.I,
+)
+_RE_QUIZ_OPCAO_BULLET = re.compile(
+    r"^(\s*[-*•]\s+)\*{0,2}Op[cç][aã]o\s+[A-E]\s*:?\*{0,2}[ \t]*",
+    re.I | re.M,
+)
+_MAPA_ORDINAL_OPCAO_PT = {
+    "a": "primeira",
+    "b": "segunda",
+    "c": "terceira",
+    "d": "quarta",
+    "e": "quinta",
+}
+_RE_QUIZ_RESPOSTA_FRASE = re.compile(
+    r"\bA\s+frase\s+da\s+\*{0,2}Op[cç][aã]o\s+([A-E])\*{0,2}",
+    re.I,
+)
+_RE_QUIZ_RESPOSTA_OPCAO = re.compile(
+    r"\b([Aa])\s+\*{0,2}Op[cç][aã]o\s+([A-E])\*{0,2}",
+)
 
 _RE_RODAPE_SEO_CURTO = re.compile(
     r"\b(?:está disponível para|disponível para ps5|encerrou um hiato de|"
@@ -324,6 +353,8 @@ _STOPWORDS_TOPICO = _STOPWORDS_RESUMO | {
     "nesta", "nesse", "nisso", "disso", "deste", "agencia", "agência", "afirmou",
     "revelou", "revela", "apontou", "aponta", "mostrou", "mostra", "confirma", "confirmou",
     "explica", "explicou", "ganha", "ganhou", "comenta", "comentou", "garante", "garantiu",
+    "aprovação", "aprovacao", "crítica", "critica", "rotten", "tomatoes", "metacritic",
+    "imdb", "avaliação", "avaliacao", "positiva", "negativa", "baixa", "alta",
     "defende", "defendeu", "critica", "criticou", "anunciou", "lançou", "lancou",
     "promete", "prometeu", "falou", "citou", "pediu", "passa", "segue", "entra",
     "tenta", "relembra", "empresa", "empresas", "governo", "estados", "unidos",
@@ -1487,6 +1518,8 @@ def normalizar_tts(texto, idioma="pt"):
     """Normaliza tickers, siglas opacas, moedas em mercados EN e vazamentos de marca para locução limpa."""
     if not texto:
         return texto
+    # Remove créditos isolados de veículos/portais entre parênteses no fim de parágrafo: '(The Guardian)', '(Exame)', '(NeoFeed)'
+    texto = _RE_CITACAO_VEICULO_FIM.sub("", texto)
     if idioma == "en":
         # Prefixa '$' em commodities/cripto cotados sem moeda (compacto ou narrativo: 'to 3,632.0', 'trading at 60,214.19')
         novas_en = []
@@ -1501,6 +1534,23 @@ def normalizar_tts(texto, idioma="pt"):
         texto = _RE_THE_PEAK_TOLD_LEAK.sub("said", texto)
         texto = _RE_EN_OUR_TAKE.sub(r"\1**Analysis:**", texto)
         return texto
+
+    # Limpa rótulos 'Opção A/B/C/D:' em quizzes para não induzir o NotebookLM a recitar 'alternativa A/B/C/D'
+    if _RE_QUIZ_OPCAO_BULLET.search(texto):
+        texto = _RE_QUIZ_OPCAO_BULLET.sub(r"\1", texto)
+        novas_q = []
+        for linha in texto.splitlines():
+            if re.match(r"^\s*\*{0,2}Resposta\s*:\*{0,2}", linha, re.I):
+                linha = _RE_QUIZ_RESPOSTA_FRASE.sub(
+                    lambda m: f"A {_MAPA_ORDINAL_OPCAO_PT.get(m.group(1).lower(), m.group(1))} frase",
+                    linha,
+                )
+                linha = _RE_QUIZ_RESPOSTA_OPCAO.sub(
+                    lambda m: f"{m.group(1)} {_MAPA_ORDINAL_OPCAO_PT.get(m.group(2).lower(), m.group(2))}",
+                    linha,
+                )
+            novas_q.append(linha)
+        texto = "\n".join(novas_q)
 
     # Limpa vazamentos de portal fonte PT e normaliza grafia/TTS de marcas tech recorrentes
     texto = _RE_NOTA_TECNOBLOG.sub(
