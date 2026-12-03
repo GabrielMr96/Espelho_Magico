@@ -2731,7 +2731,7 @@ def compactar_mega_edicao_detalhado(
     compactar=None,
     limite_bytes=30000,
     min_chars_secao=1800,
-    max_secoes=6,
+    max_secoes=8,
 ):
     """Compacta apenas seções muito extensas em mega-edições (>limite_bytes), preservando 100% das notícias e números."""
     bytes_antes = len((md or "").encode("utf-8"))

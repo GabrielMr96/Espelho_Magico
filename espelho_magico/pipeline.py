@@ -646,9 +646,9 @@ class Pipeline:
             except TypeError:
                 return self.extrator.extrair(conteudo, prompt)
 
-    def _extrair_auxiliar(self, conteudo, prompt, apenas_tier_principal=False):
-        """Chamada leve auxiliar (enquete / revisão estrutural) com timeout curto e sem auto-split (preserva JSON)."""
-        timeout_aux = config.GEMINI_TIMEOUT_AUX
+    def _extrair_auxiliar(self, conteudo, prompt, apenas_tier_principal=False, timeout_override=None):
+        """Chamada leve auxiliar (enquete / revisão estrutural / compactação) sem auto-split (preserva JSON/seção)."""
+        timeout_aux = timeout_override if timeout_override is not None else config.GEMINI_TIMEOUT_AUX
         if apenas_tier_principal:
             return self._extrair_tier_principal(
                 conteudo, prompt, timeout_override=timeout_aux, permitir_auto_divisao=False
@@ -1120,10 +1120,16 @@ class Pipeline:
             and self.extrator
             and len(final.encode("utf-8")) > config.COMPACTAR_MEGA_EDICAO_BYTES
         ):
+            def compactar_secao_aux(conteudo, prompt):
+                timeout_comp = max(config.GEMINI_TIMEOUT_AUX, 60) if len(conteudo) >= 4000 else config.GEMINI_TIMEOUT_AUX
+                return self._extrair_auxiliar(
+                    conteudo, prompt, apenas_tier_principal=False, timeout_override=timeout_comp
+                )
+
             final, info_comp = compactar_mega_edicao_detalhado(
                 final,
                 idioma=idioma,
-                compactar=gerar_enquete,
+                compactar=compactar_secao_aux,
                 limite_bytes=config.COMPACTAR_MEGA_EDICAO_BYTES,
                 min_chars_secao=config.COMPACTAR_SECAO_MIN_CHARS,
             )
