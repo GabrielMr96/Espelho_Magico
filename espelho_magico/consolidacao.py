@@ -286,6 +286,12 @@ _RE_QUIZ_RESPOSTA_FRASE = re.compile(
 _RE_QUIZ_RESPOSTA_OPCAO = re.compile(
     r"\b([Aa])\s+\*{0,2}Op[cç][aã]o\s+([A-E])\*{0,2}",
 )
+_RE_DESC_IMG_DECORATIVA_OU_PORTAL = re.compile(
+    r"[ \t]*\[(?:Descri[cç][aã]o\s+da\s+Imagem|Image\s+Description)\s*:\s*"
+    r"(?:Fotografia\b[^\]]*|[^\]]*\b(?:Sherwood\s+Media|Visual\s+Capitalist|Statista|Getty\s+Images)\b[^\]]*)"
+    r"\][ \t]*(?:\r?\n)?",
+    re.I,
+)
 
 _RE_RODAPE_SEO_CURTO = re.compile(
     r"\b(?:está disponível para|disponível para ps5|encerrou um hiato de|"
@@ -1520,6 +1526,8 @@ def normalizar_tts(texto, idioma="pt"):
         return texto
     # Remove créditos isolados de veículos/portais entre parênteses no fim de parágrafo: '(The Guardian)', '(Exame)', '(NeoFeed)'
     texto = _RE_CITACAO_VEICULO_FIM.sub("", texto)
+    # Remove descrições de imagem puramente decorativas ('Fotografia ...') ou que citam portais gráficos ('Sherwood Media')
+    texto = _RE_DESC_IMG_DECORATIVA_OU_PORTAL.sub("", texto)
     if idioma == "en":
         # Prefixa '$' em commodities/cripto cotados sem moeda (compacto ou narrativo: 'to 3,632.0', 'trading at 60,214.19')
         novas_en = []

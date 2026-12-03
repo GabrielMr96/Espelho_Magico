@@ -204,16 +204,19 @@ def test_prompts_notebooklm_travam_regras_da_auditoria_02_12():
         assert '"Totalmente."' in txt
         assert "silêncio" in txt and "segundos" in txt
 
-    # Cluster 3 (Arquitetura v2 piloto — mais enxuto, sem Elefante Rosa, com Modo Metralhadora e Detector de Bullshit)
+    # Cluster 3 (Arquitetura v2.1 — enxuto, vinheta travada nos 4 nomes, boca-suja bilateral, Detector de Bullshit)
     txt_c3 = _ler_bloco_prompt("cluster_tech_trabalho_saude.md", pasta_prompts=pasta)
-    assert len(txt_c3) <= 4200, f"Cluster 3 v2 deveria ficar enxuto (<=4200): {len(txt_c3)}"
+    assert len(txt_c3) <= 4500, f"Cluster 3 v2.1 excedeu 4500 chars: {len(txt_c3)}"
     assert "do título do topo (#)" in txt_c3
-    assert "MODO METRALHADORA" in txt_c3
+    assert "Alucinação Sintética / Hackeando o Problema / Ata de Reunião / Diagnóstico Sincero" in txt_c3
+    assert "TÃO BOCA-SUJA QUANTO ELA" in txt_c3
+    assert "rajada rápida" in txt_c3
     assert "Selo Detector de Bullshit" in txt_c3
-    assert "sem palavrão na enquete nem nos votos" in txt_c3
+    assert "ZERO palavrão na pergunta, nas 4 escolhas E nos 2 votos" in txt_c3
     assert "Deixem 5 estrelas na porra do Spotify" in txt_c3
     assert '"Fui!"' in txt_c3
     assert "deep dive" not in txt_c3.lower()
+    assert "modo metralhadora" not in txt_c3.lower()
 
     txt_c2 = _ler_bloco_prompt("cluster_entretenimento_esporte.md", pasta_prompts=pasta)
     assert "fluxo de caixa" not in txt_c2.lower()
@@ -672,6 +675,20 @@ def test_reforcos_ata_133_e_pipoca_296_na_raiz():
     assert "A quarta frase é a falsa." in limpo
     assert "[Descrição da Imagem:" not in limpo
     assert "Excelente equilíbrio." in limpo
+
+    # 1b) Remove [Descrição da Imagem: ...] decorativa ('Fotografia...') ou citando portal ('Sherwood Media')
+    md_img = (
+        "# 3 de dezembro de 2026\n\n"
+        "## Confusão ortográfica\n\n"
+        "Buscas dispararam.\n\n"
+        "[Descrição da Imagem: Gráfico comparativo da Sherwood Media mostrando picos de busca.]\n\n"
+        "[Descrição da Imagem: Fotografia colorida mostra um iPhone 16e sendo segurado em uma mão.]\n\n"
+        "[Descrição da Imagem: Gráfico detalhado de vendas de veículos elétricos]\n"
+    )
+    limpo_img = sanitizar_markdown_final(md_img, consolidar=False, idioma="pt")
+    assert "Sherwood Media" not in limpo_img
+    assert "Fotografia colorida" not in limpo_img
+    assert "Gráfico detalhado de vendas de veículos elétricos" in limpo_img
 
     # 2) Revisão estrutural bloqueia Microsoft <- Berkshire, Berkshire <- Curiosidade e Giro <- Confusão narrativa
     md_estrut = (
