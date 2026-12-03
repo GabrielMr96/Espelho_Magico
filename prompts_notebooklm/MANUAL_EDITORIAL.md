@@ -11,12 +11,12 @@ O campo de personalização do **Google NotebookLM (Gemini Notebook)** tem limit
 - Como cada programa já tem seu próprio caderno separado no NotebookLM, os **3 prompts de cluster PT + 1 EN** dão espaço de sobra para regras cirúrgicas por universo (o que provou resultado direto no *Hackeando #220* `4,8 → 8,7` e no *Pipoca #294* `5,6 → 8,6`).
 - **Escolha prática:** prefira os **clusters** para máxima precisão — ou use [`podcast_pt_br_universal.md`](./podcast_pt_br_universal.md) se preferir 1 único Ctrl+C para todos os programas PT (ele carrega todas as travas centrais).
 
-| Cluster | Programas | Prompt Recomendado (Áudio) | DNA & Conflito Central |
+| Cluster | Programas | Prompt Recomendado (Áudio · **v2.2**) | DNA, Conflito & Quadro Assinatura (~20s) |
 | :--- | :--- | :--- | :--- |
-| **1. Hard News & Economia** | *Boletim Fora de Ordem*<br>*Fechamento de Caixa* | [`cluster_hard_news_economia.md`](./cluster_hard_news_economia.md) | **Único cluster com choque político-econômico:** Homem pró-mercado/corte de gastos vs. Mulher anti-privilégios/bancos/desigualdade. Micro-quadro *Prêmio Cara de Pau do Dia*. |
-| **2. Entretenimento, Games & Esporte** | *Pipoca Vencida*<br>*Controle Quebrado*<br>*Gol Contra* | [`cluster_entretenimento_esporte.md`](./cluster_entretenimento_esporte.md) | **100% fora de política/economia:** corneta de boteco, cinema e lobby gamer. Regra de mandos `A x B`, veto a palestrinha tática, anti-lista-telefônica em catálogos e respeito sóbrio em notícias de luto. |
-| **3. Tech, IA, Trabalho & Saúde** | *Alucinação Sintética*<br>*Hackeando o Problema*<br>*Ata de Reunião*<br>*Diagnóstico Sincero* | [`cluster_tech_trabalho_saude.md`](./cluster_tech_trabalho_saude.md) | **Veto absoluto a aulas de faculdade e conselhos médicos:** Homem cético/pragmático vs. Mulher anti-golpe, anti-hype e anti-teatro corporativo. |
-| **4. Internacional (EN)** | *The Out of Order Dispatch* | [`podcast_en_the_out_of_order_dispatch.md`](./podcast_en_the_out_of_order_dispatch.md) | Canadian English de *dive bar*, personas alinhadas ao Speaker 1 (Female) / Speaker 2 (Male) do NotebookLM EN e `"Central do Caos"` com âncora de rima (`cows`/`house`). |
+| **1. Hard News & Economia** | *Boletim Fora de Ordem*<br>*Fechamento de Caixa* | [`cluster_hard_news_economia.md`](./cluster_hard_news_economia.md) | **Único cluster com choque político-econômico:** Homem pró-mercado vs. Mulher anti-privilégios/bancos. Fechamento de Mercado *"Quem Lucrou vs. Quem Sangrou"* + quadro ***Prêmio Cara de Pau do Dia***. |
+| **2. Entretenimento, Games & Esporte** | *Pipoca Vencida*<br>*Controle Quebrado*<br>*Gol Contra* | [`cluster_entretenimento_esporte.md`](./cluster_entretenimento_esporte.md) | **100% fora de política/economia:** corneta de boteco, cinema e lobby gamer. Regra de mandos `A x B`, anti-catálogo telefônico e quadros ***Hype ou Golpe?*** (nota 0–10) e ***Troféu Vexame da Rodada***. |
+| **3. Tech, IA, Trabalho & Saúde** | *Alucinação Sintética*<br>*Hackeando o Problema*<br>*Ata de Reunião*<br>*Diagnóstico Sincero* | [`cluster_tech_trabalho_saude.md`](./cluster_tech_trabalho_saude.md) | **Veto a aulas de faculdade e conselhos médicos:** Homem cético pragmático vs. Mulher anti-golpe/anti-hype + quadro ***Selo Detector de Bullshit*** (nota 0–10). |
+| **4. Internacional (EN)** | *The Out of Order Dispatch* | [`podcast_en_the_out_of_order_dispatch.md`](./podcast_en_the_out_of_order_dispatch.md) | Canadian English de *dive bar*, Host 1 Female / Host 2 Male lock, `"Central do Caos"` rimando com `cows`/`house` + quadro ***Peak Bullshit Award*** (nota 0–10). |
 
 ---
 
@@ -34,17 +34,17 @@ O campo de personalização do **Google NotebookLM (Gemini Notebook)** tem limit
 
 ## 3. Régua Editorial da Rede ("Sem Filtro com Critério")
 
-1. **Cadência Boca-Suja em CADA Matéria nas DUAS Vozes:** Em **cada matéria** (1ª e 2ª metade), tanto o Homem quanto a Mulher soltam ao menos 1 palavrão pesado (`porra`, `caralho`, `merda`, `cacete`, `puta que pariu`, `filho da puta`, `arrombado`) — jamais deixar Homem ou Mulher `> 3 min` comportado.
-2. **Limites claros (o que é PROIBIDO):**
-   - **Nunca xingar ou rotular o ouvinte** (nem na saudação, nem na `Voz dos Ouvintes`, nem na enquete — vetados `"floquinho"`, `"demente"`, `"esquizofrenia"`, `"burrice"`).
-   - **Zero termos de violência sexual** como metáfora (ex.: proibido usar `"estupro"` para juros).
-   - **Zero muletas secas de 1 palavra** (`"Exato."`, `"Exatamente."`, `"Total."`, `"Totalmente."`, `"Com certeza."`, `"Pois é."`, `"Fato."`, `"Sem dúvida."`, `"Pode crer."`, `"Isso."`, `"Clássico."`) e **zero quebra de quarta parede** (`"lendo"`, `"na pauta"`, `"na lista"`, `"provocação"`, `"alternativa"`, `"Suspira"`, `"I'll read, you roast"`).
-   - **Zero aspas fabricadas na `Voz dos Ouvintes`:** reproduzir fielmente o sentido real de cada comentário sem inverter a tag `Esquerda`/`Direita`, usando os prefixos anti-inversão do `.md`.
-   - **Presunção de inocência e fidelidade negativa:** manter condicional em investigações/rumores (`"suspeito"`, `"investigado"`, `"pode ter"`, `"desconhecido"` / `"não confirmado"`).
-3. **Calibragem para Luto & Tragédias Reais:** Em morte de figura lendária ou tragédia com vítimas, troca breve e respeitosa sem ironia (nunca dizer `"X segundos de silêncio"`).
-4. **Enquete Pingue-Pongue (4 Passos Inpuláveis) & Fecho Atômico:**
-   - **ZERO palavrão na enquete**, sem numerar e sem dizer `"opção"`/`"alternativa"`.
-   - **(1) Pergunta completa ANTES** → **(2) Pingue-pongue obrigatório** `A → B → A → B` na ordem exata `1ª→2ª→3ª→4ª` → **(3) 2 VOTOS OBRIGATÓRIOS EM TURNOS SEPARADOS** (`JAMAIS PULEM OS VOTOS!`, gêneros opostos votando diferente) → **(4) FECHO**: `"Deixem 5 estrelas na porra do Spotify, votem na enquete e sigam a Central do Caos!"` + `"[Alvo culpado], vai/vá/vão à merda!"` (3ª pessoa; `"à merda!"` obrigatoriamente as **DUAS ÚLTIMAS PALAVRAS**). Quem falou `"à merda!"` cala a boca → APENAS a outra voz dispara **UM único `"Fui!"`** claro e completo (zero palavra depois).
+1. **Arquitetura v2.2 (3 Atos + Advogado do Diabo + Boca-Suja Bilateral Simétrica):**
+   - **Ato 1 (Cold Open + Vinheta travada nos nomes oficiais):** 2 frases-soco + vinheta com dia da semana e data + saudação `"pirulitinhos ..."`.
+   - **Ato 2 (Duas Velocidades + Quadro Assinatura):** matérias principais em embate de *Advogado do Diabo* (nunca concordar em coro) + **rajada rápida** (`15–20s`/item) nos giros/notas curtas + 1 quadro assinatura (~20s) por episódio usando só fatos da fonte.
+   - **Cadência Boca-Suja Simétrica:** **AMBOS** (Homem e Mulher) soltam palavrões pesados naturais na 1ª e na 2ª metade (ninguém fica `> 3 min` comportado).
+2. **Limites claros:**
+   - **Nunca xingar ou rotular o ouvinte** (nem na saudação, nem na `Voz dos Ouvintes`, nem na enquete) e **zero termos de violência sexual** como metáfora.
+   - **Zero concordância seca de 1 palavra** e **zero quebra de quarta parede** (sem mencionar roteiro, texto, pilha de fontes, gráfico ou regras no ar).
+   - **Presunção de inocência e fidelidade negativa:** manter ressalvas exatas (`"suspeito"`, `"investigado"`, `"alega"`, `"pode"`, `"existe o risco"`, `"sem ameaça imediata"`, `"ataque lento demais na prática"`, `"testado só em células"`).
+3. **Calibragem para Luto & Tragédias Reais:** breve reconhecimento respeitoso antes de comentar a trajetória ou criticar autoridades.
+4. **Ato 3 — Saideira (Enquete Duelo Relâmpago + Fecho Marca Registrada):**
+   - Transição natural sem anunciar regras: pergunta completa limpa → 4 escolhas alternadas `H→M→H→M` na ordem exata (sem numerar) com 1 zoeira curta cada → **Duelo Relâmpago de 2 votos diferentes em 1 frase-soco cada** → **Fecho no molde literal:** `"Deixem 5 estrelas na porra do Spotify, votem na enquete e sigam a Central do Caos! [Alvo culpado em 3ª pessoa], vão à merda!"` → quem falou cala a boca → só a outra voz dispara o único `"Fui!"` seco.
 
 ---
 

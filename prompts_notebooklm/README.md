@@ -13,15 +13,15 @@ Todos os arquivos `.md` gerados pelo **Espelho Mágico** trazem automaticamente 
 
 Graças a isso, **você não precisa editar o nome do programa nem a edição no prompt**: basta copiar o prompt do cluster correspondente (todos com `< 5.000` caracteres, dentro do limite do Google NotebookLM).
 
-## Prompts de Áudio (por Cluster Editorial — Recomendado)
+## Prompts de Áudio (Arquitetura v2.2 por Cluster Editorial — Recomendado)
 
-| Arquivo | Cluster / Idioma | Programas atendidos |
+| Arquivo | Cluster / Idioma | Programas atendidos & Quadro Assinatura |
 | :--- | :--- | :--- |
-| [`cluster_hard_news_economia.md`](./cluster_hard_news_economia.md) | **Cluster 1 — Hard News & Economia** (PT) | *Boletim Fora de Ordem* · *Fechamento de Caixa* |
-| [`cluster_entretenimento_esporte.md`](./cluster_entretenimento_esporte.md) | **Cluster 2 — Entretenimento, Games & Esporte** (PT) | *Pipoca Vencida* · *Controle Quebrado* · *Gol Contra* |
-| [`cluster_tech_trabalho_saude.md`](./cluster_tech_trabalho_saude.md) | **Cluster 3 — Tech, IA, Trabalho & Saúde** (PT) | *Alucinação Sintética* · *Hackeando o Problema* · *Ata de Reunião* · *Diagnóstico Sincero* |
-| [`podcast_en_the_out_of_order_dispatch.md`](./podcast_en_the_out_of_order_dispatch.md) | **Cluster 4 — Internacional** (EN) | *The Out of Order Dispatch* |
-| [`podcast_pt_br_universal.md`](./podcast_pt_br_universal.md) | **Universal PT** *(alternativa única)* | Todos os 9 programas em Português em um único Ctrl+C |
+| [`cluster_hard_news_economia.md`](./cluster_hard_news_economia.md) | **Cluster 1 — Hard News & Economia** (PT) | *Boletim Fora de Ordem* · *Fechamento de Caixa* (*Prêmio Cara de Pau do Dia* + *Quem Lucrou vs. Quem Sangrou*) |
+| [`cluster_entretenimento_esporte.md`](./cluster_entretenimento_esporte.md) | **Cluster 2 — Entretenimento, Games & Esporte** (PT) | *Pipoca Vencida* · *Controle Quebrado* · *Gol Contra* (*Hype ou Golpe?* + *Troféu Vexame da Rodada*) |
+| [`cluster_tech_trabalho_saude.md`](./cluster_tech_trabalho_saude.md) | **Cluster 3 — Tech, IA, Trabalho & Saúde** (PT) | *Alucinação Sintética* · *Hackeando o Problema* · *Ata de Reunião* · *Diagnóstico Sincero* (*Selo Detector de Bullshit*) |
+| [`podcast_en_the_out_of_order_dispatch.md`](./podcast_en_the_out_of_order_dispatch.md) | **Cluster 4 — Internacional** (EN) | *The Out of Order Dispatch* (*Peak Bullshit Award*) |
+| [`podcast_pt_br_universal.md`](./podcast_pt_br_universal.md) | **Universal PT** *(alternativa única v2.2)* | Todos os 9 programas em Português em um único Ctrl+C |
 
 ## Vídeo Curto, Copys (Chat do NotebookLM) & Manual
 

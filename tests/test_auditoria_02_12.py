@@ -192,42 +192,45 @@ def test_prompts_notebooklm_travam_regras_da_auditoria_02_12():
     for arq in (
         "cluster_hard_news_economia.md",
         "cluster_entretenimento_esporte.md",
+        "cluster_tech_trabalho_saude.md",
         "podcast_pt_br_universal.md",
     ):
         txt = _ler_bloco_prompt(arq, pasta_prompts=pasta)
         assert len(txt) <= 5000, f"{arq} excedeu 5000 chars: {len(txt)}"
-        assert "ZERO palavrão na enquete" in txt
-        assert "JAMAIS PULEM OS VOTOS!" in txt
-        assert "DUAS ÚLTIMAS PALAVRAS" in txt
-        assert "CALA A BOCA" in txt
-        assert "condicional" in txt
-        assert '"Totalmente."' in txt
-        assert "silêncio" in txt and "segundos" in txt
+        assert "do título do topo (#)" in txt
+        assert "Regra do Advogado do Diabo" in txt
+        assert "rajada rápida" in txt
+        assert "SIMÉTRICA nas DUAS vozes" in txt
+        assert "Duelo Relâmpago" in txt
+        assert "Deixem 5 estrelas na porra do Spotify" in txt
+        assert '"Fui!"' in txt
+        assert "deep dive" not in txt.lower()
+        assert "modo metralhadora" not in txt.lower()
 
-    # Cluster 3 (Arquitetura v2.1 — enxuto, vinheta travada nos 4 nomes, boca-suja bilateral, Detector de Bullshit)
-    txt_c3 = _ler_bloco_prompt("cluster_tech_trabalho_saude.md", pasta_prompts=pasta)
-    assert len(txt_c3) <= 4500, f"Cluster 3 v2.1 excedeu 4500 chars: {len(txt_c3)}"
-    assert "do título do topo (#)" in txt_c3
-    assert "Alucinação Sintética / Hackeando o Problema / Ata de Reunião / Diagnóstico Sincero" in txt_c3
-    assert "TÃO BOCA-SUJA QUANTO ELA" in txt_c3
-    assert "rajada rápida" in txt_c3
-    assert "Selo Detector de Bullshit" in txt_c3
-    assert "ZERO palavrão na pergunta, nas 4 escolhas E nos 2 votos" in txt_c3
-    assert "Deixem 5 estrelas na porra do Spotify" in txt_c3
-    assert '"Fui!"' in txt_c3
-    assert "deep dive" not in txt_c3.lower()
-    assert "modo metralhadora" not in txt_c3.lower()
+    txt_c1 = _ler_bloco_prompt("cluster_hard_news_economia.md", pasta_prompts=pasta)
+    assert "Boletim Fora de Ordem / Fechamento de Caixa" in txt_c1
+    assert "Prêmio Cara de Pau do Dia" in txt_c1
+    assert "Quem Lucrou vs. Quem Sangrou" in txt_c1
 
     txt_c2 = _ler_bloco_prompt("cluster_entretenimento_esporte.md", pasta_prompts=pasta)
+    assert "Pipoca Vencida / Controle Quebrado / Gol Contra" in txt_c2
     assert "fluxo de caixa" not in txt_c2.lower()
     assert "planilha" not in txt_c2.lower()
     assert "Game Pass" in txt_c2
+    assert "Hype ou Golpe?" in txt_c2
+    assert "Troféu Vexame da Rodada" in txt_c2
+
+    txt_c3 = _ler_bloco_prompt("cluster_tech_trabalho_saude.md", pasta_prompts=pasta)
+    assert "Alucinação Sintética / Hackeando o Problema / Ata de Reunião / Diagnóstico Sincero" in txt_c3
+    assert "Selo Detector de Bullshit" in txt_c3
 
     txt_en = _ler_bloco_prompt("podcast_en_the_out_of_order_dispatch.md", pasta_prompts=pasta)
     assert len(txt_en) <= 5000
     assert 'rhyming with English "cows" or "house"' in txt_en
     assert "HOST 1 — FEMALE VOICE" in txt_en and "HOST 2 — MALE VOICE" in txt_en
     assert "NEVER skip voting!" in txt_en
+    assert "Peak Bullshit Award" in txt_en
+    assert "Devil's Advocate" in txt_en
     assert "mechanically" in txt_en
 
     txt_vid = _ler_bloco_prompt("video_curto_pt_br_universal.md", pasta_prompts=pasta)
