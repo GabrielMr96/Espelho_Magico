@@ -20,28 +20,31 @@ O campo de personalização do **Google NotebookLM (Gemini Notebook)** tem limit
 
 ---
 
-## 2. Modo de Duração no NotebookLM
+## 2. Modo de Duração, Faixa de Ouro & Fluxo Best-of-2
 
 - **Modo Oficial Recomendado: `Padrão / Default` para todos os programas.**
   - O modo *Mais curto / Shorter* frequentemente pula notícias inteiras e corta demais o debate.
-  - Com a **Regra Anti-Palestra** ativa nos prompts de cluster (esgotados os fatos, solte no máximo 1 tirada rápida e avance), o próprio modo **Padrão** já se autorregula em pautas curtas (ex.: *Hackeando #220* de `8,9 KB` fechou em `08m15s` cobrindo 100% das 3 matérias, sem encher linguiça!).
-- **Atenção em Mega-Edições (`> 30 KB`):** rode `python orquestrador.py --auditar` antes de subir e garanta que a curadoria automática de catálogos condensou listas mensais extensas.
+  - Com a **Regra Anti-Palestra** ativa nos prompts de cluster (esgotados os fatos, solte no máximo 1 tirada rápida e avance), o próprio modo **Padrão** já se autorregula em pautas curtas.
+- **Faixa de Ouro do `.md`: `15–28 KB`:**
+  - Acima de **`30 KB`** (mega-edições), o risco de 2ª metade acelerada ou *voice-swap* sobe — o orquestrador já aplica automaticamente dedup de rodapés SEO, conversão de diálogos teatrais em prosa, condensação de catálogos mensais (`###`/bullets) e **compactação factual segura** preservando 100% das notícias e números.
+  - Abaixo de **`14 KB`** (ex.: 3–4 matérias), fique atento ao tamanho do `.m4a` gerado: se o áudio passar de **`13 MB` (> 16–17 min)**, o NotebookLM provavelmente esticou dando palestra/inventando fatos — descarte e gere outro take.
+- **Fluxo Best-of-2:** gerar 2 takes por programa no NotebookLM neutraliza a variância natural do modelo e permite escolher sempre o melhor take (`8,5–9,5 / 10`).
 
 ---
 
 ## 3. Régua Editorial da Rede ("Sem Filtro com Critério")
 
-1. **Cadência Boca-Suja nas DUAS vozes:** Palavrões pesados (`porra`, `caralho`, `merda`, `cacete`, `puta que pariu`, `filho da puta`, `arrombado`) em **praticamente toda matéria** (ao menos 1 a cada 1–2 notícias), alternando entre Homem e Mulher — nunca ficar 2 matérias seguidas ou >3 min comportados.
+1. **Cadência Boca-Suja em CADA Matéria nas DUAS Vozes:** Em **cada matéria** (1ª e 2ª metade), tanto o Homem quanto a Mulher soltam ao menos 1 palavrão pesado (`porra`, `caralho`, `merda`, `cacete`, `puta que pariu`, `filho da puta`, `arrombado`) — jamais deixar Homem ou Mulher `> 3 min` comportado.
 2. **Limites claros (o que é PROIBIDO):**
-   - **Nunca xingar ou rotular o ouvinte** (nem na saudação, nem na `Voz dos Ouvintes`, nem na enquete — vetados `"floquinho"`, `"demente"`, `"milicante"`).
+   - **Nunca xingar ou rotular o ouvinte** (nem na saudação, nem na `Voz dos Ouvintes`, nem na enquete — vetados `"floquinho"`, `"demente"`, `"esquizofrenia"`, `"burrice"`).
    - **Zero termos de violência sexual** como metáfora (ex.: proibido usar `"estupro"` para juros).
-   - **Zero quebra de quarta parede** (`"lendo"`, `"na pauta"`, `"na lista"`, `"provocação"`, `"alternativa"`, `"Suspira"`, `"I'll read, you roast"`).
-   - **Zero aspas fabricadas na `Voz dos Ouvintes`:** reproduzir fielmente o sentido real de cada comentário sem inverter a tag `Esquerda`/`Direita`.
-3. **Calibragem para Luto & Tragédias Reais:** Em morte de figura lendária ou tragédia com vítimas, segurar a zoeira por 15–30s com respeito seco antes de voltar à acidez na pauta seguinte ou contra autoridades incompetentes.
-4. **Enquete Pingue-Pongue & Fecho Atômico:**
-   - Pergunta lida ANTES → **pingue-pongue obrigatório** `A → B → A → B` (nunca 1 voz sozinha despejando as 4 escolhas), sem numerar e sem dizer `"opção"`/`"alternativa"`.
-   - **Turnos separados de gêneros opostos** nos dois votos (1 escolha única por voz).
-   - Após `"vá/vão à merda"` (3ª pessoa, culpado da pauta): **ZERO palavra, moral ou `"porque..."` depois** → a outra voz dispara imediatamente **UM único `"Fui!"`** seco e corta.
+   - **Zero muletas secas de 1 palavra** (`"Exato."`, `"Exatamente."`, `"Total."`, `"Totalmente."`, `"Com certeza."`, `"Pois é."`, `"Fato."`, `"Sem dúvida."`, `"Pode crer."`, `"Isso."`, `"Clássico."`) e **zero quebra de quarta parede** (`"lendo"`, `"na pauta"`, `"na lista"`, `"provocação"`, `"alternativa"`, `"Suspira"`, `"I'll read, you roast"`).
+   - **Zero aspas fabricadas na `Voz dos Ouvintes`:** reproduzir fielmente o sentido real de cada comentário sem inverter a tag `Esquerda`/`Direita`, usando os prefixos anti-inversão do `.md`.
+   - **Presunção de inocência e fidelidade negativa:** manter condicional em investigações/rumores (`"suspeito"`, `"investigado"`, `"pode ter"`, `"desconhecido"` / `"não confirmado"`).
+3. **Calibragem para Luto & Tragédias Reais:** Em morte de figura lendária ou tragédia com vítimas, troca breve e respeitosa sem ironia (nunca dizer `"X segundos de silêncio"`).
+4. **Enquete Pingue-Pongue (4 Passos Inpuláveis) & Fecho Atômico:**
+   - **ZERO palavrão na enquete**, sem numerar e sem dizer `"opção"`/`"alternativa"`.
+   - **(1) Pergunta completa ANTES** → **(2) Pingue-pongue obrigatório** `A → B → A → B` na ordem exata `1ª→2ª→3ª→4ª` → **(3) 2 VOTOS OBRIGATÓRIOS EM TURNOS SEPARADOS** (`JAMAIS PULEM OS VOTOS!`, gêneros opostos votando diferente) → **(4) FECHO**: `"Deixem 5 estrelas na porra do Spotify, votem na enquete e sigam a Central do Caos!"` + `"[Alvo culpado], vai/vá/vão à merda!"` (3ª pessoa; `"à merda!"` obrigatoriamente as **DUAS ÚLTIMAS PALAVRAS**). Quem falou `"à merda!"` cala a boca → APENAS a outra voz dispara **UM único `"Fui!"`** claro e completo (zero palavra depois).
 
 ---
 

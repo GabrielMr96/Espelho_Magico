@@ -14,12 +14,12 @@ Automação que lê newsletters do Gmail (marcador `Espelho_Magico`), arranca o 
 4. **Extração Literal com IA (Circuit Breaker, Cache de Partes e Segunda Passagem Seletiva)**:
    - Extrai o conteúdo sem resumir ou parafrasear usando o Gemini (`gemini-4-hydrogen` como prioridade no tier gratuito), com rotação de chaves, **Circuit Breaker / Cooldown** automático (evita insistir em chave com `429` por 60s ou modelo instável em `503`/`504` por 90s), pausa curta de retentativa no tier principal (`PAUSA_ANTES_DOWNGRADE`) antes de baixar para modelos `lite`/`gemma`, e fallback para provedor alternativo `ALT_*` ou Perplexity com busca web desativada.
    - Entradas extensas são fatiadas preventivamente priorizando fronteiras de artigos datados de feed e categorias de newsletter (`MAX_CHARS_POR_CHAMADA`), com **checkpointing local** em `.cache_partes/` (se uma parte falhar no meio, a próxima execução retoma exatamente de onde parou) e auto-divisão binária reativa em caso de `504` ou `413`.
-   - Chamadas auxiliares leves (geração de enquete e auditoria estrutural) usam timeout curto (`GEMINI_TIMEOUT_AUX=35s`) para falhar/trocar rápido sem travar o grupo.
+   - Chamadas auxiliares leves (geração de enquete e auditoria estrutural) usam timeout curto (`GEMINI_TIMEOUT_AUX=35s`; `60s` para compactação de seções `>= 4 KB`) para falhar/trocar rápido sem travar o grupo.
 5. **Placares Esportivos**: No *Gol Contra*, injeta automaticamente os placares do dia anterior via API pública da ESPN logo abaixo do cabeçalho `# Data`, filtrando por ligas de elite e clubes de destaque.
-6. **Dupla Verificação, Curadoria Editorial & Pré-processador TTS**:
+6. **Dupla Verificação, Curadoria Editorial, Compactação Factual & Pré-processador TTS**:
    - Valida 11 regras pós-extração com exibição compacta no terminal quando tudo passa (`✔`/`🔧`) e tabela detalhada automaticamente em avisos/falhas ou com `--verbose`;
-   - Normaliza marcas (`Disney Plus`, `Paramount Plus`, `MGM Plus`), traduz tickers B3 (`YDUQ3` → `Yduqs`), expande siglas opacas (`NYFCC`, `IFIX`, `RSI`), traduz cabeçalhos ingleses de newsletters PT, remove stubs órfãos, duplas introduções e teasers link-bait (PT e EN), realoca `Em alta`/`Em baixa` e deduplica `Fechamento de Mercado`;
-   - Consolida pautas e franquias do mesmo assunto respeitando promoções da Revisão Estrutural, condensa listas gigantes mensais de catálogo de streaming (eliminando listas de 65 títulos), converte tags de `Voz dos Ouvintes` em prefixos inequívocos com cálculo automático de `Imparcial` e exibe no resumo final o **Cluster + modo Padrão** de cada programa (`Cluster 1/2/3/EN`, alertando `⚠ Padrão (mega)` acima de 30 KB).
+   - Normaliza marcas e siglas para TTS (`Disney Plus`, `Paramount Plus`, `MGM Plus`, `Zul Plus`, `Universo DC`, `ESET`, `Xbox`), traduz tickers B3 (`YDUQ3` → `Yduqs`, `AZZA3` → `Azzas 2154`, etc.), expande siglas opacas (`NYFCC`, `IFIX`, `RSI`, `HPMA`), traduz cabeçalhos ingleses de newsletters PT, limpa referências a portais fonte, remove stubs órfãos, duplas introduções, rodapés SEO repetidos de franquia e teasers link-bait (PT e EN), converte transcrições longas de diálogos de cena/roteiro em prosa jornalística, realoca `Em alta`/`Em baixa` e deduplica `Fechamento de Mercado`;
+   - Consolida pautas e franquias do mesmo assunto respeitando promoções da Revisão Estrutural (sem roubar `###` irmãos), condensa listas mensais extensas de streaming e cinema (`###` por obra), executa **compactação factual segura** de seções extensas apenas em mega-edições (`> 30 KB`, preservando 100% das notícias, subtítulos `###` e números), converte tags de `Voz dos Ouvintes` em prefixos anti-inversão com cálculo automático de `Imparcial` e exibe no resumo final o **Cluster + modo Padrão** de cada programa (`Cluster 1/2/3/EN`).
 7. **Publicação, Copys Automáticas & Telemetria**: Salva o `.md` em `resultados_markdown/`, gera automaticamente copys prontas (Título/Descrição Spotify + Legenda Reels) em `copys_prontas/` (individual + compilado diário `Copys_AAAA-MM-DD.md`), grava telemetria em `metricas_execucao.jsonl`, envia/atualiza no Google Drive, marca e-mails como lidos e emite aviso sonoro discreto (`--sem-som`).
 
 ## 🚀 Como rodar
@@ -62,9 +62,9 @@ Automação que lê newsletters do Gmail (marcador `Espelho_Magico`), arranca o 
 | Onde | O quê |
 | --- | --- |
 | `config.json` | Mapeamento de prefixos → títulos, arquivos públicos e feeds RSS (`fontes_web`), diretrizes específicas por fonte (`dicas_por_prefixo`), idioma (`prefixos_ingles`), deduplicação por título + data/hora (`prefixos_deduplicar_noticias`), ordem de modelos Gemini e filtros de ligas/clubes |
-| `.env` | Chaves de API (`GEMINI_API_KEY`, `ALT_*`, `PERPLEXITY_API_KEY`), `IA_PADRAO`, timeouts (`GEMINI_TIMEOUT`, `GEMINI_TIMEOUT_AUX`), circuit breaker (`COOLDOWN_429_SEG`, `COOLDOWN_503_SEG`), retentativas (`MAX_RODADAS`, `BACKOFF_*`, `PAUSA_ANTES_DOWNGRADE`), segunda passagem (`DUPLA_PASSAGEM_REVISAO`), tamanho máximo por chamada (`MAX_CHARS_POR_CHAMADA`), verificação web (`VERIFICAR_FONTES_WEB`), workers paralelos (`MAX_WORKERS`), som (`NOTIFICAR_SOM`), IDs de pasta do Drive, label do Gmail |
-| `espelho_magico/prompts/` | Diretrizes de extração literal, tratamento de imagens/tabelas/quizzes para áudio e modo unificação |
-| `prompts_notebooklm/` | Prompts universais prontos para copiar e colar no Google NotebookLM (Áudio PT/EN, Vídeo Curto vertical, Legenda de Reels e Título/Descrição Spotify PT/EN) |
+| `.env` | Chaves de API (`GEMINI_API_KEY`, `ALT_*`, `PERPLEXITY_API_KEY`), `IA_PADRAO`, timeouts (`GEMINI_TIMEOUT`, `GEMINI_TIMEOUT_AUX`), circuit breaker (`COOLDOWN_429_SEG`, `COOLDOWN_503_SEG`), retentativas (`MAX_RODADAS`, `BACKOFF_*`, `PAUSA_ANTES_DOWNGRADE`), segunda passagem (`DUPLA_PASSAGEM_REVISAO`), compactação de mega-edições (`COMPACTAR_MEGA_EDICAO*`, `CONDENSAR_CATALOGO_MAX_ITENS`), tamanho máximo por chamada (`MAX_CHARS_POR_CHAMADA`), verificação web (`VERIFICAR_FONTES_WEB`), copys (`GERAR_COPYS`), workers paralelos (`MAX_WORKERS`), som (`NOTIFICAR_SOM`), pasta segura de credenciais (`ESPELHO_SECRETS_DIR`), IDs de pasta do Drive, label do Gmail |
+| `espelho_magico/prompts/` | Diretrizes de extração literal, tratamento de imagens/tabelas/quizzes/diálogos para áudio e modo unificação |
+| `prompts_notebooklm/` | Prompts especializados por cluster editorial (`Cluster 1/2/3/EN`), universal PT, Vídeo Curto vertical, Legenda de Reels, Título/Descrição Spotify PT/EN e `MANUAL_EDITORIAL.md` |
 
 ## 📁 Estrutura
 
@@ -90,6 +90,7 @@ espelho_magico/
 ├── validacao.py           # dupla verificação das 11 regras, pré-auditoria QA e adaptação para podcast
 └── prompts/               # templates de prompts para o Gemini
 prompts_notebooklm/        # prompts por cluster editorial, universal, vídeo curto, Reels, Spotify e Manual Editorial
+scripts/                   # utilitários avulsos de diagnóstico (chaves Gemini, cota 429 e placares ESPN)
 tests/                     # suíte completa de testes unitários (pytest)
 ```
 
@@ -102,6 +103,6 @@ python -m pytest
 
 ## 🛠️ Utilitários
 
-* `python validar_chaves.py`: verifica o status e cota das chaves Gemini configuradas no `.env`.
-* `python monitora_cota.py`: monitora e avisa com som quando uma cota 429 for restabelecida.
-* `python teste_futebol.py`: testa e exibe os placares esportivos de ontem via API da ESPN.
+* `python scripts/validar_chaves.py`: verifica o status e cota das chaves Gemini configuradas no `.env`.
+* `python scripts/monitora_cota.py`: monitora e avisa com som quando uma cota 429 for restabelecida.
+* `python scripts/teste_futebol.py`: testa e exibe os placares esportivos de ontem via API da ESPN.

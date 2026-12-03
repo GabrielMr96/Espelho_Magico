@@ -11,8 +11,12 @@ ENV/
 *.cert
 *.crt
 *.pfx
+*.p12
+*.jks
 client_secret*.json
+client_secrets*.json
 service_account*.json
+.espelho_magico/
 
 # Bytecode e Cache Python
 __pycache__/
@@ -51,6 +55,11 @@ crus/
 .idea/
 .agents/
 .agent/
+
+# Mídia local (evita commit acidental de áudios/vídeos do NotebookLM)
+*.m4a
+*.mp3
+*.mp4
 
 # Sistema Operacional e Temporários
 .DS_Store

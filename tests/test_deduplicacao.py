@@ -145,7 +145,7 @@ def test_bootstrap_gmail_respeita_ultima_data_e_ids_excluidos(tmp_path):
                 "mimeType": "text/html",
                 "headers": [
                     {"name": "Subject", "value": subject},
-                    {"name": "From", "value": "gabriel@gmail.com"},
+                    {"name": "From", "value": "usuario@exemplo.com"},
                     {"name": "Date", "value": date_hdr},
                 ],
                 "body": {"data": b64},

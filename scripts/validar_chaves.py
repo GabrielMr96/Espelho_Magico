@@ -1,10 +1,13 @@
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 from google import genai
 from google.genai.errors import APIError
 
+RAIZ_PROJETO = Path(__file__).resolve().parent.parent
+
 def validar_chaves():
-    load_dotenv()
+    load_dotenv(RAIZ_PROJETO / ".env")
     
     chaves = os.environ.get("GEMINI_API_KEY", "").split(",")
     if not chaves or chaves == [""]:

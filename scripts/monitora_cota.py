@@ -1,5 +1,6 @@
 import os
 import time
+from pathlib import Path
 from dotenv import load_dotenv
 from google import genai
 from google.genai.errors import APIError
@@ -7,10 +8,11 @@ from rich.console import Console
 from rich.table import Table
 import winsound
 
+RAIZ_PROJETO = Path(__file__).resolve().parent.parent
 console = Console()
 
 def monitorar():
-    load_dotenv()
+    load_dotenv(RAIZ_PROJETO / ".env")
     
     api_keys_str = os.environ.get("GEMINI_API_KEY", "")
     api_keys = [k.strip() for k in api_keys_str.split(",") if k.strip()]
@@ -20,7 +22,8 @@ def monitorar():
         return
     
     clientes = [genai.Client(api_key=k) for k in api_keys]
-    modelo = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen")
+    modelos_env = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
+    modelo = os.environ.get("GEMINI_MODEL") or (modelos_env[0] if modelos_env else "gemini-4-hydrogen")
     
     console.print(f"[cyan]Monitorando a cota de {len(clientes)} chave(s) no modelo {modelo}...[/cyan]")
     console.print("[yellow]Pressione Ctrl+C para cancelar.[/yellow]\n")
