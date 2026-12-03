@@ -23,14 +23,14 @@ Graças a isso, **você não precisa editar o nome do programa nem a edição no
 | [`podcast_en_the_out_of_order_dispatch.md`](./podcast_en_the_out_of_order_dispatch.md) | **Cluster 4 — Internacional** (EN) | *The Out of Order Dispatch* |
 | [`podcast_pt_br_universal.md`](./podcast_pt_br_universal.md) | **Universal PT** *(alternativa única)* | Todos os 9 programas em Português em um único Ctrl+C |
 
-## Vídeo Curto, Copys Automáticas & Manual
+## Vídeo Curto, Copys (Chat do NotebookLM) & Manual
 
 | Arquivo | Uso | Observação |
 | :--- | :--- | :--- |
 | [`video_curto_pt_br_universal.md`](./video_curto_pt_br_universal.md) | **Vídeo curto 9:16 (~48–56s)** (Video Overview) | Charges full-bleed sem rostos de políticos + Arte Final no topo com terço inferior livre para legendas |
-| [`spotify_pt_br_universal.md`](./spotify_pt_br_universal.md) | **Título e descrição Spotify** (PT) | Usado automaticamente pelo orquestrador em `copys_prontas/` (ou no chat do NotebookLM) |
-| [`spotify_en_the_out_of_order_dispatch.md`](./spotify_en_the_out_of_order_dispatch.md) | **Spotify title & description** (EN) | Usado automaticamente pelo orquestrador em `copys_prontas/` (ou no chat do NotebookLM) |
-| [`legenda_instagram_pt_br_universal.md`](./legenda_instagram_pt_br_universal.md) | **Legenda para Instagram Reels** (PT) | Usado automaticamente pelo orquestrador em `copys_prontas/` (ou no chat do NotebookLM) |
+| [`spotify_pt_br_universal.md`](./spotify_pt_br_universal.md) | **Título e descrição Spotify** (PT) | Copiar e colar no chat do Google NotebookLM / Gemini Notebook |
+| [`spotify_en_the_out_of_order_dispatch.md`](./spotify_en_the_out_of_order_dispatch.md) | **Spotify title & description** (EN) | Copy & paste in the Google NotebookLM / Gemini Notebook chat |
+| [`legenda_instagram_pt_br_universal.md`](./legenda_instagram_pt_br_universal.md) | **Legenda para Instagram Reels** (PT) | Copiar e colar no chat do Google NotebookLM / Gemini Notebook |
 | [`MANUAL_EDITORIAL.md`](./MANUAL_EDITORIAL.md) | **Manual Editorial & Checklist QA 60s** | Régua de voltagem, limites do *Sem Filtro*, regra dos 12 KB e revisão rápida pré-Spotify |
 
 ## Modo de Duração no NotebookLM

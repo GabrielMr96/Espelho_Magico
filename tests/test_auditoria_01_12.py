@@ -1,6 +1,7 @@
-"""Testes de regressão da auditoria 01/12/2026 e das novas trilhas (curadoria, TTS, copys, telemetria e QA)."""
+"""Testes de regressão da auditoria 01/12/2026 e das novas trilhas (curadoria, TTS, telemetria e QA)."""
 import datetime
 import io
+import re
 from pathlib import Path
 
 from rich.console import Console
@@ -13,11 +14,6 @@ from espelho_magico.consolidacao import (
     extrair_data_de_texto,
     remover_secoes_vazias,
     sanitizar_markdown_final,
-)
-from espelho_magico.copy_generator import (
-    carregar_prompt_copy,
-    limpar_saida_copy,
-    salvar_copys_edicao,
 )
 from espelho_magico.pipeline import ResultadoGrupo
 from espelho_magico.telemetry import carregar_metricas, painel_metricas, registrar_metrica
@@ -37,6 +33,13 @@ def _render_rich(obj, width=180):
     return buf.getvalue()
 
 
+def _ler_bloco_prompt(nome_arquivo, pasta_prompts=None):
+    pasta = Path(pasta_prompts or (Path(__file__).resolve().parent.parent / "prompts_notebooklm"))
+    bruto = (pasta / nome_arquivo).read_text(encoding="utf-8")
+    m = re.search(r"```(?:text|markdown|md)?\s*\r?\n(.*?)\r?\n```", bruto, re.S | re.I)
+    return (m.group(1) if m else bruto).strip()
+
+
 def test_prompts_notebooklm_respeitam_limite_5000_chars():
     pasta = Path(__file__).resolve().parent.parent / "prompts_notebooklm"
     obrigatorios = [
@@ -48,7 +51,7 @@ def test_prompts_notebooklm_respeitam_limite_5000_chars():
         "video_curto_pt_br_universal.md",
     ]
     for arq in obrigatorios:
-        prompt = carregar_prompt_copy(arq, pasta_prompts=pasta)
+        prompt = _ler_bloco_prompt(arq, pasta_prompts=pasta)
         assert len(prompt) > 1000, f"Prompt vazio ou curto demais: {arq}"
         assert len(prompt) <= 5000, f"{arq} excedeu 5.000 chars ({len(prompt)})"
 
@@ -305,44 +308,6 @@ def test_consolidacao_luto_franquia_e_condensacao_catalogo_mensal():
     assert "Além de outros 5 lançamentos previstos no catálogo deste mês." in cond
 
 
-def test_copy_generator_gera_arquivo_individual_e_compilado_diario(tmp_path):
-    md_pt = "# Boletim Fora de Ordem #336 — terça-feira, 1 de dezembro de 2026\n\n## Fato\n\nResumo do caos."
-
-    def fake_gerar(_ctx, prompt):
-        if "Reel" in prompt:
-            return "```text\nGancho absurdo! 🔥\n\nLado A ou Lado B? 👇\n\n🎧 Corte do Boletim (Ep. 336).\n\n#politica #brasil #noticias #podcastbrasil\n```"
-        return "```text\nBoletim Fora de Ordem #336 - **Caos em Brasília** | Senado | Vorcaro [1]\n\nGancho ácido aqui. 🔥\n\n• Tópico 1 💥\n\nCTA Spotify 5 estrelas. 🎧\n```"
-
-    res = salvar_copys_edicao(
-        "Boletim Fora de Ordem #336",
-        md_pt,
-        idioma="pt",
-        gerar=fake_gerar,
-        pasta_copys=tmp_path,
-        incluir_reels=True,
-        data_ref=datetime.date(2026, 12, 1),
-    )
-    assert res["arquivo_individual"].exists()
-    assert res["arquivo_diario"] == tmp_path / "Copys_2026-12-01.md"
-    assert "**" not in res["spotify"]
-    assert "[1]" not in res["spotify"]
-    assert "#podcastbrasil" in res["reels"]
-
-    # Reexecução para a mesma edição substitui no compilado diário sem duplicar
-    salvar_copys_edicao(
-        "Boletim Fora de Ordem #336",
-        md_pt,
-        idioma="pt",
-        gerar=fake_gerar,
-        pasta_copys=tmp_path,
-        incluir_reels=True,
-        data_ref=datetime.date(2026, 12, 1),
-    )
-    diario_txt = (tmp_path / "Copys_2026-12-01.md").read_text(encoding="utf-8")
-    assert diario_txt.count("## Boletim Fora de Ordem #336") == 1
-    assert limpar_saida_copy("```text\n**Olá** [2]\n```") == "Olá"
-
-
 def test_telemetria_registra_jsonl_e_renderiza_painel_metricas(tmp_path):
     arq = tmp_path / "metricas.jsonl"
     r1 = ResultadoGrupo(
@@ -395,8 +360,6 @@ def test_pre_auditoria_qa_detecta_alertas_dica_notebooklm_e_cli():
     txt_qa = _render_rich(tabela_auditoria_qa([qa]))
     assert "Boletim #999" in txt_qa and "duplicada" in txt_qa
 
-    args = orquestrador.parse_args(["--metricas", "14", "--auditar", "Boletim", "--so-copy", "Pipoca", "--sem-copy"])
+    args = orquestrador.parse_args(["--metricas", "14", "--auditar", "Boletim"])
     assert args.metricas == 14
     assert args.auditar == ["Boletim"]
-    assert args.so_copy == ["Pipoca"]
-    assert args.sem_copy is True

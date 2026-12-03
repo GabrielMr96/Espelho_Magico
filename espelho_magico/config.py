@@ -37,7 +37,6 @@ CREDENTIALS_PATH = SECRETS_DIR / "credentials.json"
 
 LOG_PATH = BASE_DIR / "espelho_magico.log"
 RESULTADOS_DIR = BASE_DIR / "resultados_markdown"
-COPYS_DIR = BASE_DIR / "copys_prontas"
 DRY_RUN_DIR = RESULTADOS_DIR / "_dry_run"
 CACHE_PARTES_DIR = BASE_DIR / ".cache_partes"
 METRICAS_PATH = BASE_DIR / "metricas_execucao.jsonl"
@@ -128,7 +127,6 @@ MAX_CHARS_POR_CHAMADA = _env_int("MAX_CHARS_POR_CHAMADA", 7500)
 PAUSA_ENTRE_GRUPOS = _env_int("PAUSA_ENTRE_GRUPOS", 15)
 MAX_WORKERS = _env_int("MAX_WORKERS", 0) or max(1, min(len(GEMINI_API_KEYS), 3))
 NOTIFICAR_SOM = _env_bool("NOTIFICAR_SOM", True)
-GERAR_COPYS = _env_bool("GERAR_COPYS", True)
 CONDENSAR_CATALOGO_MAX_ITENS = _env_int("CONDENSAR_CATALOGO_MAX_ITENS", 5)
 # Compactação factual de matérias muito extensas em mega-edições (>30 KB), preservando 100% das pautas e números.
 COMPACTAR_MEGA_EDICAO = _env_bool("COMPACTAR_MEGA_EDICAO", True)

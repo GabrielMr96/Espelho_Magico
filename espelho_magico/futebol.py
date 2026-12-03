@@ -142,6 +142,37 @@ LEAGUE_CODE_MAP = {
     "afc.champions_elite": "AFC Champions League Elite",
 }
 
+_LIGAS_EXIBICAO = {
+    "laliga": "La Liga",
+    "spanish laliga": "La Liga",
+    "dfb pokal": "Copa da Alemanha",
+}
+
+_CLUBES_EXIBICAO = {
+    "c palace": "Crystal Palace",
+    "man city": "Manchester City",
+    "man utd": "Manchester United",
+    "nottm forest": "Nottingham Forest",
+    "wolves": "Wolverhampton",
+    "sheff utd": "Sheffield United",
+    "west brom": "West Bromwich",
+    "atl madrid": "Atlético de Madrid",
+    "ath bilbao": "Athletic Bilbao",
+    "b leverkusen": "Bayer Leverkusen",
+    "m gladbach": "Borussia Mönchengladbach",
+    "b dortmund": "Borussia Dortmund",
+    "e frankfurt": "Eintracht Frankfurt",
+}
+
+
+def _normalizar_nome_clube(nome):
+    chave = (nome or "").strip().lower()
+    return _CLUBES_EXIBICAO.get(chave, nome)
+
+
+def _normalizar_nome_liga_exibicao(liga):
+    return _LIGAS_EXIBICAO.get(_norm_liga(liga), liga)
+
 
 def extrair_codigo_liga(evento):
     """Extrai o código da liga presente nos links do evento ESPN (/league/<slug>)."""
@@ -252,8 +283,10 @@ def formatar_resultados(dados, data, filtros=None):
         if not score_casa or not score_fora:
             continue
 
+        casa_exib = _normalizar_nome_clube(nome_casa)
+        fora_exib = _normalizar_nome_clube(nome_fora)
         jogos_por_liga.setdefault(liga, []).append(
-            f"{nome_casa} {score_casa} x {score_fora} {nome_fora}"
+            f"{casa_exib} {score_casa} x {score_fora} {fora_exib}"
         )
 
     if not jogos_por_liga:
@@ -261,7 +294,7 @@ def formatar_resultados(dados, data, filtros=None):
 
     linhas = [f"## RESULTADOS RECENTES ({data_br})"]
     for liga in sorted(jogos_por_liga, key=_ordem_liga):
-        linhas.append(f"\n### {liga}")
+        linhas.append(f"\n### {_normalizar_nome_liga_exibicao(liga)}")
         linhas.extend(f"- {j}" for j in jogos_por_liga[liga])
     return "\n".join(linhas) + "\n"
 

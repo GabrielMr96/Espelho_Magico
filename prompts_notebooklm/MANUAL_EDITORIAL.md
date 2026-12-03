@@ -48,11 +48,12 @@ O campo de personalização do **Google NotebookLM (Gemini Notebook)** tem limit
 
 ---
 
-## 4. Copys Automáticas & Fluxo Diário
+## 4. Copys no Chat do Gemini Notebook (Spotify & Reels)
 
-O orquestrador gera automaticamente em `copys_prontas/` (ao final de cada extração, ou sob demanda via `python orquestrador.py --so-copy`):
-- **Arquivo por episódio:** `copys_prontas/<Programa #N> — Copy.md` (Título + Descrição Spotify + Legenda Reels).
-- **Compilado diário único:** `copys_prontas/Copys_<AAAA-MM-DD>.md` — todos os programas do dia em um só arquivo pronto para Ctrl+C / Ctrl+V.
+As copys (Título + Descrição Spotify e Legenda Reels) são geradas diretamente no **chat do Google NotebookLM / Gemini Notebook**, usando os templates prontos desta pasta:
+- **Spotify (PT):** [`spotify_pt_br_universal.md`](./spotify_pt_br_universal.md)
+- **Spotify (EN):** [`spotify_en_the_out_of_order_dispatch.md`](./spotify_en_the_out_of_order_dispatch.md)
+- **Instagram Reels (PT):** [`legenda_instagram_pt_br_universal.md`](./legenda_instagram_pt_br_universal.md)
 
 ---
 

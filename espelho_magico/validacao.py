@@ -1959,6 +1959,10 @@ _RE_CONTAINER_PAI = re.compile(
     r"^(?:fechamento\s+de\s+mercado|markets|big\s+picture|panorama\s+geral|agenda\b)",
     re.I,
 )
+_RE_ABERTURA_CURIOSIDADE = re.compile(
+    r"^(?:pensei\s+no\s+chuveiro|hoje\s+eu\s+aprendi)\b",
+    re.I,
+)
 _ANCORAS_GENERICAS_ANEXACAO = {
     "brasi", "mundo", "global", "estad", "unido", "eua", "usa", "gover", "empre", "pesqu",
     "estudo", "dados", "relat", "segund", "novos", "novas", "maior", "menor", "melho",
@@ -1972,6 +1976,8 @@ def _anexacao_faz_sentido(sec_prev, sec_cur):
     """Guarda determinística contra alucinação em `anexar_ao_anterior` (ex.: Jensen Huang sob Strava)."""
     tit_cur = (sec_cur.get("titulo") or "").strip()
     tit_prev = (sec_prev.get("titulo") or "").strip()
+    if _RE_ABERTURA_CURIOSIDADE.match(tit_prev):
+        return False
     if _RE_TITULO_CONTINUACAO.match(tit_cur):
         return True
     if _RE_SECAO_GIRO_TEASER.match(tit_prev) or _RE_CONTAINER_PAI.match(tit_prev):
@@ -2516,7 +2522,7 @@ def aplicar_dupla_verificacao(
 # --- Pré-auditoria QA (Trilha 4A — --auditar) --------------------------------
 
 _RE_TITULO_INGLES_PT = re.compile(
-    r"^##\s+(?:AI\s+LIKE\s+A\s+PRO|Drop\s+Like\s+It['’]?s\s+Hot|Quick\s+Picks?|Quick\s+Takes?|Need\s+to\s+Know|Big\s+Picture)\s*$",
+    r"^##\s+(?:AI\s+LIKE\s+A\s+PRO|Drop\s+Like\s+It['’]?s\s+Hot|Quick\s+Picks?|Quick\s+Takes?|Need\s+to\s+Know|Big\s+Picture|Paper\s+of\s+the\s+Day)\s*$",
     re.I | re.M,
 )
 

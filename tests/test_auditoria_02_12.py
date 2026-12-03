@@ -1,7 +1,10 @@
-"""Testes de regressão da auditoria de 02/12/2026 (MDs, Copys e Prompts NotebookLM)."""
+"""Testes de regressão das auditorias de 02–03/12/2026 (MDs, Futebol e Prompts NotebookLM)."""
+import datetime
 import json
+import re
 from pathlib import Path
 
+from espelho_magico import futebol
 from espelho_magico.consolidacao import (
     _remover_paragrafos_redundantes,
     condensar_catalogos_mensais_detalhado,
@@ -10,15 +13,22 @@ from espelho_magico.consolidacao import (
     normalizar_tts,
     sanitizar_markdown_final,
 )
-from espelho_magico.copy_generator import carregar_prompt_copy, limpar_saida_copy
 from espelho_magico.validacao import (
     _mesclar_secoes_recuperadas,
     auditar_estrutura_com_ia_detalhado,
+    auditar_markdown_qa,
     compactar_mega_edicao_detalhado,
     contar_noticias,
     remover_ruido_residual,
     reorganizar_bloco_final,
 )
+
+
+def _ler_bloco_prompt(nome_arquivo, pasta_prompts=None):
+    pasta = Path(pasta_prompts or (Path(__file__).resolve().parent.parent / "prompts_notebooklm"))
+    bruto = (pasta / nome_arquivo).read_text(encoding="utf-8")
+    m = re.search(r"```(?:text|markdown|md)?\s*\r?\n(.*?)\r?\n```", bruto, re.S | re.I)
+    return (m.group(1) if m else bruto).strip()
 
 
 def test_revisao_estrutural_bloqueia_anexacao_absurda_jensen_huang_sob_strava_e_consolida():
@@ -177,29 +187,6 @@ def test_normalizar_tts_en_prefixa_dolar_em_markets_e_remove_vazamento_the_peak(
     assert "**Analysis:**" in out
 
 
-def test_copy_generator_limpa_typo_handle_hangul_e_cabecalho_reels():
-    bruto_sp = (
-        "The Out of Order Dispatch #85 - Cyber Chaos | Nvidia | Ottawa\n\n"
-        "• Jensen Huang faces Congress strictly for the vibes, not the chips 칩\n\n"
-        "Follow @centralcodaos.pod right now! 🎙️"
-    )
-    limpo_sp = limpar_saida_copy(bruto_sp, tipo="spotify")
-    assert "칩" not in limpo_sp
-    assert "@centraldocaos.pod" in limpo_sp
-    assert "@centralcodaos.pod" not in limpo_sp
-
-    bruto_reels = (
-        "Gol Contra Ep. 213\n\n"
-        "Neymar e Craque Neto selaram a paz no tapete vermelho 😂⚽\n\n"
-        "Cola na bio (@centralcodaos.pod) e ouve no Spotify!\n\n"
-        "#neymar #brasileirao #futebol #podcastbrasil"
-    )
-    limpo_reels = limpar_saida_copy(bruto_reels, tipo="reels")
-    assert limpo_reels.startswith("Neymar e Craque Neto")
-    assert "@centraldocaos.pod" in limpo_reels
-    assert "@centralcodaos.pod" not in limpo_reels
-
-
 def test_prompts_notebooklm_travam_regras_da_auditoria_02_12():
     pasta = Path(__file__).resolve().parent.parent / "prompts_notebooklm"
     for arq in (
@@ -208,7 +195,7 @@ def test_prompts_notebooklm_travam_regras_da_auditoria_02_12():
         "cluster_tech_trabalho_saude.md",
         "podcast_pt_br_universal.md",
     ):
-        txt = carregar_prompt_copy(arq, pasta_prompts=pasta)
+        txt = _ler_bloco_prompt(arq, pasta_prompts=pasta)
         assert len(txt) <= 5000, f"{arq} excedeu 5000 chars: {len(txt)}"
         assert "ZERO palavrão na enquete" in txt
         assert "JAMAIS PULEM OS VOTOS!" in txt
@@ -218,19 +205,19 @@ def test_prompts_notebooklm_travam_regras_da_auditoria_02_12():
         assert '"Totalmente."' in txt
         assert "silêncio" in txt and "segundos" in txt
 
-    txt_c2 = carregar_prompt_copy("cluster_entretenimento_esporte.md", pasta_prompts=pasta)
+    txt_c2 = _ler_bloco_prompt("cluster_entretenimento_esporte.md", pasta_prompts=pasta)
     assert "fluxo de caixa" not in txt_c2.lower()
     assert "planilha" not in txt_c2.lower()
     assert "Game Pass" in txt_c2
 
-    txt_en = carregar_prompt_copy("podcast_en_the_out_of_order_dispatch.md", pasta_prompts=pasta)
+    txt_en = _ler_bloco_prompt("podcast_en_the_out_of_order_dispatch.md", pasta_prompts=pasta)
     assert len(txt_en) <= 5000
     assert 'rhyming with English "cows" or "house"' in txt_en
     assert "HOST 1 — FEMALE VOICE" in txt_en and "HOST 2 — MALE VOICE" in txt_en
     assert "NEVER skip voting!" in txt_en
     assert "mechanically" in txt_en
 
-    txt_vid = carregar_prompt_copy("video_curto_pt_br_universal.md", pasta_prompts=pasta)
+    txt_vid = _ler_bloco_prompt("video_curto_pt_br_universal.md", pasta_prompts=pasta)
     assert len(txt_vid) <= 5000
     assert "100% da tela 9:16 de cima a baixo" in txt_vid
     assert '"Spotify"' in txt_vid
@@ -524,16 +511,117 @@ def test_prompts_pt_nao_vazam_linha_1_e_prompt_en_trava_anti_palestra():
         "cluster_tech_trabalho_saude.md",
         "podcast_pt_br_universal.md",
     ):
-        txt = carregar_prompt_copy(nome, pasta_prompts=pasta)
+        txt = _ler_bloco_prompt(nome, pasta_prompts=pasta)
         assert len(txt) <= 5000
         assert "da linha 1 (#)" not in txt
         assert "do título do topo (#)" in txt
 
-    txt_en = carregar_prompt_copy("podcast_en_the_out_of_order_dispatch.md", pasta_prompts=pasta)
+    txt_en = _ler_bloco_prompt("podcast_en_the_out_of_order_dispatch.md", pasta_prompts=pasta)
     assert len(txt_en) <= 5000
     assert "stack of sources" in txt_en
     assert "IN EVERY SECTION" in txt_en
     assert "pad short briefs into 20-min essays" in txt_en
     assert '"mechanism"' in txt_en
+
+
+def test_revisao_estrutural_protege_pensei_no_chuveiro_e_hoje_eu_aprendi():
+    md = (
+        "# 3 de dezembro de 2026\n\n"
+        "## Pensei no chuveiro\n\n"
+        "Warren Buffett já disse que paciência vale mais que pressa no mercado.\n\n"
+        "## Como Warren Buffett transformou a Berkshire Hathaway em império\n\n"
+        "A trajetória de seis décadas do megainvestidor à frente da Berkshire Hathaway.\n\n"
+        "## Hoje eu aprendi\n\n"
+        "Os primeiros computadores ocupavam salas inteiras.\n\n"
+        "## Por que os novos chips da Nvidia preocupam Washington\n\n"
+        "O Congresso investiga desvios de chips de inteligência artificial.\n\n"
+        "## Enquete do Dia\n\nQual história marcou mais?\n\n- A\n- B\n- C\n- D\n"
+    )
+    ajustado, acoes, _ = auditar_estrutura_com_ia_detalhado(
+        md,
+        idioma="pt",
+        revisar=lambda _i, _p: '{"anexar_ao_anterior": [2, 4], "remover_secoes_comerciais": [], "promover_subtitulos": []}',
+    )
+    assert acoes == []
+    assert "## Como Warren Buffett transformou a Berkshire Hathaway em império" in ajustado
+    assert "### Como Warren Buffett" not in ajustado
+    assert "## Por que os novos chips da Nvidia preocupam Washington" in ajustado
+    assert "### Por que os novos chips" not in ajustado
+
+
+def test_paper_of_the_day_traduzido_em_pt_e_sinalizado_no_qa():
+    md = (
+        "# 3 de dezembro de 2026\n\n"
+        "## Paper of the Day\n\n"
+        "Pesquisadores avaliaram um novo modelo de previsão climática em larga escala.\n\n"
+        "## Enquete do Dia\n\nVale a pena?\n\n- Sim\n- Não\n- Talvez\n- Depende\n"
+    )
+    qa = auditar_markdown_qa(md, nome="Alucinação Sintética #220", idioma="pt")
+    assert any(a["codigo"] == "titulo_en_em_pt" for a in qa["alertas"])
+
+    out = sanitizar_markdown_final(md, consolidar=False, idioma="pt")
+    assert "## Estudo do Dia" in out
+    assert "Paper of the Day" not in out
+
+
+def test_futebol_normaliza_laliga_dfb_pokal_e_clubes_abreviados_na_exibicao():
+    dados = {"events": [
+        {
+            "links": [{"href": "https://www.espn.com/soccer/match/_/gameId/101/league/esp.1"}],
+            "competitions": [{"competitors": [
+                {"homeAway": "home", "score": "2", "team": {"shortDisplayName": "Real Madrid", "name": "Real Madrid"}},
+                {"homeAway": "away", "score": "1", "team": {"shortDisplayName": "Atl Madrid", "name": "Atletico Madrid"}},
+            ]}],
+        },
+        {
+            "links": [{"href": "https://www.espn.com/soccer/match/_/gameId/102/league/ger.dfb_pokal"}],
+            "competitions": [{"competitors": [
+                {"homeAway": "home", "score": "3", "team": {"shortDisplayName": "Bayern Munich", "name": "Bayern Munich"}},
+                {"homeAway": "away", "score": "0", "team": {"shortDisplayName": "B Leverkusen", "name": "Bayer Leverkusen"}},
+            ]}],
+        },
+        {
+            "links": [{"href": "https://www.espn.com/soccer/match/_/gameId/103/league/eng.1"}],
+            "competitions": [{"competitors": [
+                {"homeAway": "home", "score": "1", "team": {"shortDisplayName": "C Palace", "name": "Crystal Palace"}},
+                {"homeAway": "away", "score": "2", "team": {"shortDisplayName": "Man Utd", "name": "Manchester United"}},
+            ]}],
+        },
+        {
+            "links": [{"href": "https://www.espn.com/soccer/match/_/gameId/104/league/eng.1"}],
+            "competitions": [{"competitors": [
+                {"homeAway": "home", "score": "4", "team": {"shortDisplayName": "Man City", "name": "Manchester City"}},
+                {"homeAway": "away", "score": "1", "team": {"shortDisplayName": "Nottm Forest", "name": "Nottingham Forest"}},
+            ]}],
+        },
+        {
+            "links": [{"href": "https://www.espn.com/soccer/match/_/gameId/105/league/eng.1"}],
+            "competitions": [{"competitors": [
+                {"homeAway": "home", "score": "0", "team": {"shortDisplayName": "Wolves", "name": "Wolverhampton Wanderers"}},
+                {"homeAway": "away", "score": "2", "team": {"shortDisplayName": "Arsenal", "name": "Arsenal"}},
+            ]}],
+        },
+    ]}
+    md = futebol.formatar_resultados(dados, datetime.date(2026, 12, 2))
+    assert "### La Liga" in md and "### Laliga" not in md
+    assert "### Copa da Alemanha" in md and "### DFB Pokal" not in md
+    assert "- Real Madrid 2 x 1 Atlético de Madrid" in md
+    assert "- Bayern Munich 3 x 0 Bayer Leverkusen" in md
+    assert "- Crystal Palace 1 x 2 Manchester United" in md
+    assert "- Manchester City 4 x 1 Nottingham Forest" in md
+    assert "- Wolverhampton 0 x 2 Arsenal" in md
+
+
+def test_prompt_video_curto_nao_censura_marcas_e_trava_fidelidade_factual():
+    txt = _ler_bloco_prompt("video_curto_pt_br_universal.md")
+    assert len(txt) <= 5000
+    assert "Sem nomes próprios" not in txt
+    assert "Sem dar nome à apresentadora" in txt
+    assert "cite normalmente as empresas, pessoas e obras reais das notícias" in txt
+    assert "da linha 1" not in txt
+    assert "do título do topo" in txt
+    assert "JAMAIS atribua corte antigo" in txt
+    assert "condicional" in txt and "testemunha" in txt
+
 
 

@@ -297,8 +297,6 @@ def tabela_resumo(resultados, total_segundos):
         if drive_id:
             url_drive = f"https://drive.google.com/file/d/{drive_id}/view"
             resultado_txt += f" [link={url_drive}][bold cyan]Drive ↗[/bold cyan][/link]"
-        if getattr(r, "copy_gerada", False):
-            resultado_txt += " [magenta]📝 Copy[/magenta]"
 
         total_noticias += r.noticias or 0
         total_subsecoes += sub

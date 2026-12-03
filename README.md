@@ -20,7 +20,7 @@ Automação que lê newsletters do Gmail (marcador `Espelho_Magico`), arranca o 
    - Valida 11 regras pós-extração com exibição compacta no terminal quando tudo passa (`✔`/`🔧`) e tabela detalhada automaticamente em avisos/falhas ou com `--verbose`;
    - Normaliza marcas e siglas para TTS (`Disney Plus`, `Paramount Plus`, `MGM Plus`, `Zul Plus`, `Universo DC`, `ESET`, `Xbox`), traduz tickers B3 (`YDUQ3` → `Yduqs`, `AZZA3` → `Azzas 2154`, etc.), expande siglas opacas (`NYFCC`, `IFIX`, `RSI`, `HPMA`), traduz cabeçalhos ingleses de newsletters PT, limpa referências a portais fonte, remove stubs órfãos, duplas introduções, rodapés SEO repetidos de franquia e teasers link-bait (PT e EN), converte transcrições longas de diálogos de cena/roteiro em prosa jornalística, realoca `Em alta`/`Em baixa` e deduplica `Fechamento de Mercado`;
    - Consolida pautas e franquias do mesmo assunto respeitando promoções da Revisão Estrutural (sem roubar `###` irmãos), condensa listas mensais extensas de streaming e cinema (`###` por obra), executa **compactação factual segura** de seções extensas apenas em mega-edições (`> 30 KB`, preservando 100% das notícias, subtítulos `###` e números), converte tags de `Voz dos Ouvintes` em prefixos anti-inversão com cálculo automático de `Imparcial` e exibe no resumo final o **Cluster + modo Padrão** de cada programa (`Cluster 1/2/3/EN`).
-7. **Publicação, Copys Automáticas & Telemetria**: Salva o `.md` em `resultados_markdown/`, gera automaticamente copys prontas (Título/Descrição Spotify + Legenda Reels) em `copys_prontas/` (individual + compilado diário `Copys_AAAA-MM-DD.md`), grava telemetria em `metricas_execucao.jsonl`, envia/atualiza no Google Drive, marca e-mails como lidos e emite aviso sonoro discreto (`--sem-som`).
+7. **Publicação & Telemetria**: Salva o `.md` em `resultados_markdown/`, grava telemetria em `metricas_execucao.jsonl`, envia/atualiza no Google Drive, marca e-mails como lidos e emite aviso sonoro discreto (`--sem-som`).
 
 ## 🚀 Como rodar
 
@@ -41,10 +41,8 @@ Automação que lê newsletters do Gmail (marcador `Espelho_Magico`), arranca o 
    python orquestrador.py --status              # painel instantâneo do estado local de todos os 10 programas
    python orquestrador.py --auditar             # pré-auditoria QA nos MDs de hoje (ou passe filtros/caminhos)
    python orquestrador.py --metricas            # telemetria histórica de tempo, KB, modelos e avisos (últimos 30d)
-   python orquestrador.py --so-copy             # gera copys prontas (Spotify + Reels) em copys_prontas/ sob demanda
    python orquestrador.py --so-rss              # roda apenas os 3 programas via RSS (ignora trava das 16:50)
    python orquestrador.py --desfazer "Boletim"  # reverte último registro de controle_fontes.json para reextrair
-   python orquestrador.py --sem-copy            # pula a geração automática de copys nesta execução
    python orquestrador.py --dry-run -v          # simulação com logs detalhados de modelos/tentativas no terminal
    python orquestrador.py --grupo "the news"    # filtra apenas um grupo específico
    python orquestrador.py --unificar sim        # mescla 2+ e-mails do mesmo grupo sem perguntar
@@ -62,7 +60,7 @@ Automação que lê newsletters do Gmail (marcador `Espelho_Magico`), arranca o 
 | Onde | O quê |
 | --- | --- |
 | `config.json` | Mapeamento de prefixos → títulos, arquivos públicos e feeds RSS (`fontes_web`), diretrizes específicas por fonte (`dicas_por_prefixo`), idioma (`prefixos_ingles`), deduplicação por título + data/hora (`prefixos_deduplicar_noticias`), ordem de modelos Gemini e filtros de ligas/clubes |
-| `.env` | Chaves de API (`GEMINI_API_KEY`, `ALT_*`, `PERPLEXITY_API_KEY`), `IA_PADRAO`, timeouts (`GEMINI_TIMEOUT`, `GEMINI_TIMEOUT_AUX`), circuit breaker (`COOLDOWN_429_SEG`, `COOLDOWN_503_SEG`), retentativas (`MAX_RODADAS`, `BACKOFF_*`, `PAUSA_ANTES_DOWNGRADE`), segunda passagem (`DUPLA_PASSAGEM_REVISAO`), compactação de mega-edições (`COMPACTAR_MEGA_EDICAO*`, `CONDENSAR_CATALOGO_MAX_ITENS`), tamanho máximo por chamada (`MAX_CHARS_POR_CHAMADA`), verificação web (`VERIFICAR_FONTES_WEB`), copys (`GERAR_COPYS`), workers paralelos (`MAX_WORKERS`), som (`NOTIFICAR_SOM`), pasta segura de credenciais (`ESPELHO_SECRETS_DIR`), IDs de pasta do Drive, label do Gmail |
+| `.env` | Chaves de API (`GEMINI_API_KEY`, `ALT_*`, `PERPLEXITY_API_KEY`), `IA_PADRAO`, timeouts (`GEMINI_TIMEOUT`, `GEMINI_TIMEOUT_AUX`), circuit breaker (`COOLDOWN_429_SEG`, `COOLDOWN_503_SEG`), retentativas (`MAX_RODADAS`, `BACKOFF_*`, `PAUSA_ANTES_DOWNGRADE`), segunda passagem (`DUPLA_PASSAGEM_REVISAO`), compactação de mega-edições (`COMPACTAR_MEGA_EDICAO*`, `CONDENSAR_CATALOGO_MAX_ITENS`), tamanho máximo por chamada (`MAX_CHARS_POR_CHAMADA`), verificação web (`VERIFICAR_FONTES_WEB`), workers paralelos (`MAX_WORKERS`), som (`NOTIFICAR_SOM`), pasta segura de credenciais (`ESPELHO_SECRETS_DIR`), IDs de pasta do Drive, label do Gmail |
 | `espelho_magico/prompts/` | Diretrizes de extração literal, tratamento de imagens/tabelas/quizzes/diálogos para áudio e modo unificação |
 | `prompts_notebooklm/` | Prompts especializados por cluster editorial (`Cluster 1/2/3/EN`), universal PT, Vídeo Curto vertical, Legenda de Reels, Título/Descrição Spotify PT/EN e `MANUAL_EDITORIAL.md` |
 
@@ -82,10 +80,9 @@ espelho_magico/
 ├── deduplicacao.py        # remoção de notícias repetidas (URL + título/data-hora)
 ├── rss_client.py          # coletor RSS nativo com paginação e janela horária
 ├── consolidacao.py        # datas, sanitização, TTS, curadoria de catálogos/pares e consolidação ###
-├── copy_generator.py      # gerador automático de copys Spotify + Reels em copys_prontas/
 ├── telemetry.py           # telemetria JSONL (metricas_execucao.jsonl) e painel --metricas
 ├── web_sources.py         # agrupamento, controle_fontes, auto-sync, --desfazer e web/RSS paralelo
-├── ui.py                  # painéis Rich, resumo com NotebookLM/Drive/Copy, --status, --auditar e som
+├── ui.py                  # painéis Rich, resumo com NotebookLM/Drive, --status, --auditar e som
 ├── pipeline.py            # orquestração, cache de partes (.cache_partes) e publicação
 ├── validacao.py           # dupla verificação das 11 regras, pré-auditoria QA e adaptação para podcast
 └── prompts/               # templates de prompts para o Gemini

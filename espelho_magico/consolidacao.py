@@ -204,6 +204,7 @@ _TITULOS_EN_PARA_PT = (
     (re.compile(r"^(#{2,3}\s+)Need\s+to\s+Know\s*$", re.I), r"\1Giro de Notícias"),
     (re.compile(r"^(#{2,3}\s+)Around\s+the\s+Web\s*$", re.I), r"\1Pela Internet"),
     (re.compile(r"^(#{2,3}\s+)Big\s+Picture\s*$", re.I), r"\1Panorama Geral"),
+    (re.compile(r"^(#{2,3}\s+)Paper\s+of\s+the\s+Day\s*$", re.I), r"\1Estudo do Dia"),
 )
 _MESES_CATALOGO = (
     r"janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro"

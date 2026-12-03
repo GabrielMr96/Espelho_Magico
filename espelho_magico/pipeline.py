@@ -34,7 +34,6 @@ from .consolidacao import (
     remover_secoes_vazias,
     sanitizar_markdown_final,
 )
-from .copy_generator import salvar_copys_edicao
 from .deduplicacao import (
     carregar_historico_noticias,
     deve_deduplicar_noticias,
@@ -138,7 +137,6 @@ class Opcoes:
     verbose: bool = False
     so_rss: bool = False
     sem_som: bool = False
-    sem_copy: bool = False
 
 
 @dataclass
@@ -176,7 +174,6 @@ class ResultadoGrupo:
     subsecoes: int = 0
     modelo: str = ""
     drive_id: str = ""
-    copy_gerada: bool = False
 
     def __str__(self):
         return self.mensagem
@@ -260,7 +257,6 @@ class Pipeline:
         self.prompt_unificacao = carregar_prompt("unificacao")
         self.pasta_saida = config.DRY_RUN_DIR if opcoes.dry_run else config.RESULTADOS_DIR
         self.pasta_historico = config.RESULTADOS_DIR
-        self.pasta_copys = config.COPYS_DIR
         self.pasta_cache_partes = config.CACHE_PARTES_DIR
         self.caminho_metricas = config.METRICAS_PATH
         self.caminho_controle_noticias = config.CONTROLE_NOTICIAS_PATH
@@ -1182,34 +1178,12 @@ class Pipeline:
             subsecoes=subsecoes_consol,
             modelo=modelo_fmt,
             drive_id="",
-            copy_gerada=False,
         )
         if self.opcoes.dry_run:
             log_detalhe.info("[dim]🧪 Dry-run: sem upload, sem marcar e-mails e sem atualizar controle do futebol[/dim]")
             self._etapa(cfg, f"[green]✔ concluído · {kb} · {relatorio.resumo} (dry-run)[/green]", ETAPAS_GRUPO)
             base["segundos"] = time.time() - inicio
             return ResultadoGrupo(nome, "dry", f"🧪 {cfg.nome_final} gerado em modo dry-run", "Gerado (dry-run, sem Drive)", **base)
-
-        # Geração automática de copys prontas (Spotify + Instagram Reels)
-        if config.GERAR_COPYS and not getattr(self.opcoes, "sem_copy", False) and self.extrator:
-            self._etapa(cfg, "📝 gerando copy Spotify/Reels", 4)
-            try:
-                res_copy = salvar_copys_edicao(
-                    nome,
-                    final,
-                    idioma=idioma,
-                    gerar=gerar_enquete,
-                    pasta_copys=self.pasta_copys,
-                    incluir_reels=(idioma != "en"),
-                )
-                if res_copy.get("arquivo_individual"):
-                    base["copy_gerada"] = True
-                    partes_c = ["Spotify"] + (["Reels"] if res_copy.get("reels") else [])
-                    log_detalhe.info(
-                        f"[magenta]📝 Copy pronta ({' + '.join(partes_c)}):[/magenta] {escape(str(res_copy['arquivo_individual']))}"
-                    )
-            except Exception as e:
-                log_detalhe.warning(f"[yellow]⚠ Não foi possível gerar copy automática: {escape(str(e))}[/yellow]")
 
         if dedup_ativo and (itens_extraidos_ok or inicializado_agora):
             registrar_noticias_extraidas(
@@ -1310,7 +1284,7 @@ class Pipeline:
         return resultados
 
 
-# --- Comandos auxiliares (--status, --desfazer, --metricas, --auditar, --so-copy) ---
+# --- Comandos auxiliares (--status, --desfazer, --metricas, --auditar) ---
 
 def executar_status():
     """Exibe painel instantâneo de diagnóstico dos programas sem chamar APIs externas."""
@@ -1373,50 +1347,6 @@ def executar_auditar(alvos=None, pasta_resultados=None):
     console.print(tabela_auditoria_qa(relatorios))
     tem_erro = any(any(a["nivel"] == "erro" for a in r["alertas"]) for r in relatorios)
     return 2 if tem_erro else 0
-
-
-def executar_gerar_copys(alvos=None, pasta_resultados=None, pasta_copys=None, ia=""):
-    """Gera copys prontas (Spotify + Reels) sob demanda (`--so-copy`) para MDs já extraídos."""
-    arquivos = _selecionar_arquivos_md(alvos=alvos, pasta_resultados=pasta_resultados)
-    if not arquivos:
-        console.print(Panel("[yellow]Nenhum arquivo Markdown encontrado para gerar copys.[/yellow]", border_style="yellow", expand=False))
-        return 1
-    try:
-        extrator = Extrator(ia_padrao=ia or None)
-    except ValueError as e:
-        logger.error(f"[bold red]Erro de configuração da IA:[/bold red] {escape(str(e))}")
-        return 1
-
-    def _gerar_aux(conteudo, prompt):
-        return extrator.extrair(
-            conteudo,
-            prompt,
-            timeout_override=config.GEMINI_TIMEOUT_AUX,
-            permitir_auto_divisao=False,
-        )
-
-    pasta_dest = Path(pasta_copys or config.COPYS_DIR)
-    ok_count = 0
-    for arq in arquivos:
-        md = arq.read_text(encoding="utf-8")
-        idioma = "en" if ("dispatch" in arq.stem.lower() or "## Daily Poll" in md) else "pt"
-        console.print(f"[cyan]📝 Gerando copy para[/cyan] [bold]{escape(arq.stem)}[/bold] ({idioma.upper()})...")
-        res = salvar_copys_edicao(
-            arq.stem,
-            md,
-            idioma=idioma,
-            gerar=_gerar_aux,
-            pasta_copys=pasta_dest,
-            incluir_reels=(idioma != "en"),
-        )
-        if res.get("arquivo_individual"):
-            ok_count += 1
-            console.print(f"   [green]✔ Salvo em {escape(str(res['arquivo_individual']))}[/green]")
-        else:
-            console.print(f"   [red]✖ Falha ao gerar copy para {escape(arq.stem)}[/red]")
-
-    console.print(f"\n[bold green]✔ {ok_count}/{len(arquivos)} copy(s) gerada(s) em {escape(str(pasta_dest))}[/bold green]")
-    return 0 if ok_count == len(arquivos) else 2
 
 
 def executar_desfazer(filtros):
