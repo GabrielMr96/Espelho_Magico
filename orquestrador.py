@@ -21,6 +21,7 @@ from espelho_magico.pipeline import (
     executar_auditar,
     executar_desfazer,
     executar_metricas,
+    executar_renderizar_prompts,
     executar_status,
     interativo_disponivel,
 )
@@ -58,6 +59,8 @@ def parse_args(argv=None):
                         help="Coleta e extrai apenas os programas via RSS (ignora janela das 16:50 e trava diária).")
     parser.add_argument("--desfazer", action="append", default=[], metavar="PROGRAMA",
                         help="Reverte a última data/URL registrada em controle_fontes.json para o programa informado.")
+    parser.add_argument("--renderizar-prompts", nargs="*", default=None, metavar="PROGRAMA",
+                        help="Valida e renderiza os prompts modulares de todos os programas (ou dos informados).")
     parser.add_argument("-v", "--verbose", action="store_true",
                         help="Exibe no terminal todos os logs detalhados de tentativas/modelos e tabelas completas de verificação.")
     parser.add_argument("--sem-som", action="store_true",
@@ -76,6 +79,8 @@ def main(argv=None):
         return executar_auditar(alvos=args.auditar)
     if args.desfazer:
         return executar_desfazer(args.desfazer)
+    if args.renderizar_prompts is not None:
+        return executar_renderizar_prompts(alvos=args.renderizar_prompts)
     opcoes = Opcoes(
         dry_run=args.dry_run,
         unificar=args.unificar,

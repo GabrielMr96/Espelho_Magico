@@ -62,13 +62,13 @@ Automação que lê newsletters do Gmail (marcador `Espelho_Magico`), arranca o 
 | `config.json` | Mapeamento de prefixos → títulos, arquivos públicos e feeds RSS (`fontes_web`), diretrizes específicas por fonte (`dicas_por_prefixo`), idioma (`prefixos_ingles`), deduplicação por título + data/hora (`prefixos_deduplicar_noticias`), ordem de modelos Gemini e filtros de ligas/clubes |
 | `.env` | Chaves de API (`GEMINI_API_KEY`, `ALT_*`, `PERPLEXITY_API_KEY`), `IA_PADRAO`, timeouts (`GEMINI_TIMEOUT`, `GEMINI_TIMEOUT_AUX`), circuit breaker (`COOLDOWN_429_SEG`, `COOLDOWN_503_SEG`), retentativas (`MAX_RODADAS`, `BACKOFF_*`, `PAUSA_ANTES_DOWNGRADE`), segunda passagem (`DUPLA_PASSAGEM_REVISAO`), compactação de mega-edições (`COMPACTAR_MEGA_EDICAO*`, `CONDENSAR_CATALOGO_MAX_ITENS`), tamanho máximo por chamada (`MAX_CHARS_POR_CHAMADA`), verificação web (`VERIFICAR_FONTES_WEB`), workers paralelos (`MAX_WORKERS`), som (`NOTIFICAR_SOM`), pasta segura de credenciais (`ESPELHO_SECRETS_DIR`), IDs de pasta do Drive, label do Gmail |
 | `espelho_magico/prompts/` | Diretrizes de extração literal, tratamento de imagens/tabelas/quizzes/diálogos para áudio e modo unificação |
-| `prompts_notebooklm/` | Prompts especializados por cluster editorial (`Cluster 1/2/3/EN`), universal PT, Vídeo Curto vertical, Legenda de Reels, Título/Descrição Spotify PT/EN e `MANUAL_EDITORIAL.md` |
+| `prompts/` | Sistema modular de prompts (`template_base.txt` + `programas.json` para os 9 programas PT), prompt EN (*The Out of Order Dispatch*), Vídeo Curto vertical, Legenda de Reels, Título/Descrição Spotify PT/EN e `MANUAL_EDITORIAL.md` |
 
 ## 📁 Estrutura
 
 ```
-orquestrador.py            # ponto de entrada da CLI (--status, --so-rss, --desfazer, -v...)
-config.json                # mapeamentos e configurações de modelos/ligas/feeds
+orquestrador.py            # ponto de entrada da CLI (--status, --so-rss, --renderizar-prompts, --desfazer, -v...)
+config.json                # mapeamentos, aliases de placares, entidades guarda-chuva, modelos/ligas/feeds
 espelho_magico/
 ├── config.py              # caminhos absolutos e variáveis de ambiente
 ├── log.py                 # console limpo (Rich), modo --verbose e log rotativo completo
@@ -78,15 +78,15 @@ espelho_magico/
 ├── llm.py                 # rotação de chaves, circuit breaker, timeout curto e fallbacks
 ├── futebol.py             # placares ESPN com validação e controle de datas
 ├── deduplicacao.py        # remoção de notícias repetidas (URL + título/data-hora)
-├── rss_client.py          # coletor RSS nativo com paginação e janela horária
-├── consolidacao.py        # datas, sanitização, TTS, curadoria de catálogos/pares e consolidação ###
+├── consolidacao.py        # datas, sanitização, TTS, curadoria, consolidação ### e reconciliação de conflitos
+├── prompt_renderer.py     # renderização modular e validação estrita de prompts por programa
 ├── telemetry.py           # telemetria JSONL (metricas_execucao.jsonl) e painel --metricas
 ├── web_sources.py         # agrupamento, controle_fontes, auto-sync, --desfazer e web/RSS paralelo
 ├── ui.py                  # painéis Rich, resumo com NotebookLM/Drive, --status, --auditar e som
-├── pipeline.py            # orquestração, cache de partes (.cache_partes) e publicação
-├── validacao.py           # dupla verificação das 11 regras, pré-auditoria QA e adaptação para podcast
-└── prompts/               # templates de prompts para o Gemini
-prompts_notebooklm/        # prompts por cluster editorial, universal, vídeo curto, Reels, Spotify e Manual Editorial
+├── pipeline.py            # orquestração, cache de partes (.cache_partes), prompts .prompt.txt e publicação
+├── validacao.py           # dupla verificação, pré-auditoria QA, ordem padrão e adaptação para podcast
+└── prompts/               # templates de prompts para extração e consolidação com Gemini
+prompts/                   # template_base.txt, programas.json, prompt EN, vídeo curto, Reels, Spotify e Manual Editorial
 scripts/                   # utilitários avulsos de diagnóstico (chaves Gemini, cota 429 e placares ESPN)
 tests/                     # suíte completa de testes unitários (pytest)
 ```

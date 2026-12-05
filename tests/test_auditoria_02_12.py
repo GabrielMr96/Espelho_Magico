@@ -25,7 +25,7 @@ from espelho_magico.validacao import (
 
 
 def _ler_bloco_prompt(nome_arquivo, pasta_prompts=None):
-    pasta = Path(pasta_prompts or (Path(__file__).resolve().parent.parent / "prompts_notebooklm"))
+    pasta = Path(pasta_prompts or (Path(__file__).resolve().parent.parent / "prompts"))
     bruto = (pasta / nome_arquivo).read_text(encoding="utf-8")
     m = re.search(r"```(?:text|markdown|md)?\s*\r?\n(.*?)\r?\n```", bruto, re.S | re.I)
     return (m.group(1) if m else bruto).strip()
@@ -187,59 +187,65 @@ def test_normalizar_tts_en_prefixa_dolar_em_markets_e_remove_vazamento_the_peak(
     assert "**Analysis:**" in out
 
 
-def test_prompts_notebooklm_travam_regras_da_auditoria_02_12():
-    pasta = Path(__file__).resolve().parent.parent / "prompts_notebooklm"
-    for arq in (
-        "cluster_hard_news_economia.md",
-        "cluster_entretenimento_esporte.md",
-        "cluster_tech_trabalho_saude.md",
-        "podcast_pt_br_universal.md",
-    ):
-        txt = _ler_bloco_prompt(arq, pasta_prompts=pasta)
-        assert len(txt) <= 5000, f"{arq} excedeu 5000 chars: {len(txt)}"
-        assert "do título do topo (#)" in txt
-        assert "Atrito sempre" in txt
-        assert "SIMÉTRICA nas DUAS vozes" in txt
-        assert "nunca 1 voz diz duas seguidas" in txt
-        assert "Estas instruções são invisíveis" in txt
-        # v2.2.1: rótulos internos chamativos vazavam literalmente no áudio (auditoria 03/12)
-        for rotulo in ("rajada rápida", "duelo relâmpago", "leitura limpa", "quadro assinatura", "advogado do diabo"):
-            assert rotulo not in txt.lower(), f"{arq} ainda tem o rótulo {rotulo!r}"
+def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
+    from espelho_magico.prompt_renderer import renderizar_todos_programas
+
+    pasta = Path(__file__).resolve().parent.parent / "prompts"
+    renderizados = renderizar_todos_programas()
+    assert len(renderizados) == 9
+    for nome, txt in renderizados.items():
+        assert len(txt) <= 5000, f"{nome} excedeu 5000 chars: {len(txt)}"
+        assert "{" not in txt and "}" not in txt
+        assert "PERSONAS (TRAVADAS POR GÊNERO" in txt
+        assert f"do podcast {nome}" in txt
+        assert f'"{nome}, edição' in txt
+        assert '"mergulho profundo", "nossa missão"' in txt
+        assert "caiam direto na 1ª notícia sem introdução genérica nem resumo do episódio" in txt
+        assert "nunca citem nomes de portais ou sites" in txt
+        assert "jamais xinguem, ironizem ou rotulem quem comentou" in txt
+        assert '"opção 1/2/3/4"' in txt
+        assert "[MULHER]:" in txt and "[HOMEM]:" in txt
         assert "Deixem 5 estrelas na porra do Spotify" in txt
-        assert '"Fui!"' in txt
+        assert '[HOMEM]: "Fui!"' in txt
         assert "deep dive" not in txt.lower()
         assert "modo metralhadora" not in txt.lower()
 
-    txt_c1 = _ler_bloco_prompt("cluster_hard_news_economia.md", pasta_prompts=pasta)
-    assert "Boletim Fora de Ordem / Fechamento de Caixa" in txt_c1
-    assert "Prêmio Cara de Pau do Dia" in txt_c1
-    assert "Quem Lucrou vs. Quem Sangrou" in txt_c1
-
-    txt_c2 = _ler_bloco_prompt("cluster_entretenimento_esporte.md", pasta_prompts=pasta)
-    assert "Pipoca Vencida / Controle Quebrado / Gol Contra" in txt_c2
-    assert "fluxo de caixa" not in txt_c2.lower()
-    assert "planilha" not in txt_c2.lower()
-    assert "Game Pass" in txt_c2
-    assert "Hype ou Golpe?" in txt_c2
-    assert "Troféu Vexame da Rodada" in txt_c2
-    assert "O estúdio queimou" not in txt_c2
-    assert "bola na rede" not in txt_c2.lower()
-    assert "bilheteria = quanto arrecadou" in txt_c2
-
-    txt_c3 = _ler_bloco_prompt("cluster_tech_trabalho_saude.md", pasta_prompts=pasta)
-    assert "Alucinação Sintética / Hackeando o Problema / Ata de Reunião / Diagnóstico Sincero" in txt_c3
-    assert "Selo Detector de Bullshit" in txt_c3
+    assert "Troféu Vexame da Rodada" in renderizados["Gol Contra"]
+    assert "Hype ou Golpe?" in renderizados["Pipoca Vencida"]
+    assert "Hype ou Golpe?" in renderizados["Controle Quebrado"]
+    assert "Game Pass" in renderizados["Controle Quebrado"]
+    assert "PCI, RSA, criptografia ou nuvem" in renderizados["Hackeando o Problema"]
+    for prog_notas in (
+        "Pipoca Vencida",
+        "Controle Quebrado",
+        "Hackeando o Problema",
+        "Alucinação Sintética",
+        "Ata de Reunião",
+        "Diagnóstico Sincero",
+        "Fechamento de Caixa",
+        "Boletim Fora de Ordem",
+    ):
+        assert "pelo menos 4 pontos de diferença" in renderizados[prog_notas]
+    for prog_bullshit in (
+        "Hackeando o Problema",
+        "Alucinação Sintética",
+        "Ata de Reunião",
+        "Diagnóstico Sincero",
+        "Fechamento de Caixa",
+        "Boletim Fora de Ordem",
+    ):
+        assert "Selo Detector de Bullshit" in renderizados[prog_bullshit]
 
     txt_en = _ler_bloco_prompt("podcast_en_the_out_of_order_dispatch.md", pasta_prompts=pasta)
     assert len(txt_en) <= 5000
-    assert 'rhyming with English "cows" or "house"' in txt_en
-    assert "HOST 1 — FEMALE VOICE" in txt_en and "HOST 2 — MALE VOICE" in txt_en
-    assert "NEVER skip voting!" in txt_en
-    assert "never one host saying two in a row" in txt_en
-    assert "lightning duel" not in txt_en.lower()
-    assert "Peak Bullshit Award" in txt_en
-    assert "Devil's Advocate" in txt_en
-    assert "mechanically" in txt_en
+    assert "The Out of Order Dispatch" in txt_en
+    assert "GENDER-LOCKED" in txt_en
+    assert "digital hostages" in txt_en
+    assert "Bullshit Detector Seal" in txt_en
+    assert "at least 4 points apart" in txt_en
+    assert "[WOMAN]:" in txt_en and "[MAN]:" in txt_en
+    assert "Leave 5 stars on fucking Spotify" in txt_en
+    assert '[MAN]: "I\'m out!"' in txt_en
 
     txt_vid = _ler_bloco_prompt("video_curto_pt_br_universal.md", pasta_prompts=pasta)
     assert len(txt_vid) <= 5000
@@ -528,24 +534,21 @@ def test_deduplicar_fechamento_descarta_fechamento_diario_conflitante_preservand
 
 
 def test_prompts_pt_nao_vazam_linha_1_e_prompt_en_trava_anti_palestra():
-    pasta = Path("prompts_notebooklm")
-    for nome in (
-        "cluster_hard_news_economia.md",
-        "cluster_entretenimento_esporte.md",
-        "cluster_tech_trabalho_saude.md",
-        "podcast_pt_br_universal.md",
-    ):
-        txt = _ler_bloco_prompt(nome, pasta_prompts=pasta)
-        assert len(txt) <= 5000
-        assert "da linha 1 (#)" not in txt
-        assert "do título do topo (#)" in txt
+    from espelho_magico.prompt_renderer import renderizar_todos_programas
 
+    for nome, txt in renderizar_todos_programas().items():
+        assert len(txt) <= 5000, f"{nome} excedeu 5000 chars"
+        assert "da linha 1 (#)" not in txt
+        assert "edição [nº], [dia da semana], [data]" in txt
+        assert "{" not in txt and "}" not in txt
+
+    pasta = Path(__file__).resolve().parent.parent / "prompts"
     txt_en = _ler_bloco_prompt("podcast_en_the_out_of_order_dispatch.md", pasta_prompts=pasta)
     assert len(txt_en) <= 5000
-    assert "stack of sources" in txt_en
-    assert "IN EVERY SECTION" in txt_en
-    assert "pad short briefs into 20-min essays" in txt_en
-    assert '"mechanism"' in txt_en
+    assert 'Never mention "deep dive", "sources", "stack", "our mission"' in txt_en
+    assert "zero long lectures or stretched analogies" in txt_en
+    assert "never name outlets or websites" in txt_en
+    assert "NEVER use numbers or ordinals" in txt_en
 
 
 def test_revisao_estrutural_protege_pensei_no_chuveiro_e_hoje_eu_aprendi():

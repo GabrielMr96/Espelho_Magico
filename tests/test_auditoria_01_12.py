@@ -34,23 +34,24 @@ def _render_rich(obj, width=180):
 
 
 def _ler_bloco_prompt(nome_arquivo, pasta_prompts=None):
-    pasta = Path(pasta_prompts or (Path(__file__).resolve().parent.parent / "prompts_notebooklm"))
+    pasta = Path(pasta_prompts or (Path(__file__).resolve().parent.parent / "prompts"))
     bruto = (pasta / nome_arquivo).read_text(encoding="utf-8")
     m = re.search(r"```(?:text|markdown|md)?\s*\r?\n(.*?)\r?\n```", bruto, re.S | re.I)
     return (m.group(1) if m else bruto).strip()
 
 
-def test_prompts_notebooklm_respeitam_limite_5000_chars():
-    pasta = Path(__file__).resolve().parent.parent / "prompts_notebooklm"
-    obrigatorios = [
-        "podcast_pt_br_universal.md",
-        "cluster_hard_news_economia.md",
-        "cluster_entretenimento_esporte.md",
-        "cluster_tech_trabalho_saude.md",
-        "podcast_en_the_out_of_order_dispatch.md",
-        "video_curto_pt_br_universal.md",
-    ]
-    for arq in obrigatorios:
+def test_prompts_modulares_e_ativos_respeitam_limite_5000_chars():
+    from espelho_magico.prompt_renderer import renderizar_todos_programas
+
+    renderizados = renderizar_todos_programas(incluir_externos=True)
+    assert len(renderizados) == 10
+    for nome, prompt in renderizados.items():
+        assert len(prompt) > 1000, f"Prompt vazio ou curto demais: {nome}"
+        assert len(prompt) <= 5000, f"{nome} excedeu 5.000 chars ({len(prompt)})"
+        assert "{" not in prompt and "}" not in prompt
+
+    pasta = Path(__file__).resolve().parent.parent / "prompts"
+    for arq in ("podcast_en_the_out_of_order_dispatch.md", "video_curto_pt_br_universal.md"):
         prompt = _ler_bloco_prompt(arq, pasta_prompts=pasta)
         assert len(prompt) > 1000, f"Prompt vazio ou curto demais: {arq}"
         assert len(prompt) <= 5000, f"{arq} excedeu 5.000 chars ({len(prompt)})"

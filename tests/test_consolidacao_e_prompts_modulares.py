@@ -1,0 +1,559 @@
+"""Testes das refatorações: consolidação temática, reconciliação de conflitos, ordem padrão e prompts modulares."""
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+import orquestrador
+from espelho_magico.consolidacao import (
+    consolidar_secoes_mesmo_assunto_detalhado,
+    reconciliar_conflitos_factuais_detalhado,
+)
+from espelho_magico.pipeline import ConfigGrupo, Opcoes, Pipeline
+from espelho_magico.prompt_renderer import (
+    ErroRenderizacaoPrompt,
+    renderizar_prompt_programa,
+    renderizar_todos_programas,
+)
+from espelho_magico.validacao import auditar_estrutura_com_ia_detalhado, reorganizar_bloco_final
+from espelho_magico.web_sources import maior_edicao_existente
+
+PROGRAMAS_ESPERADOS = [
+    "Gol Contra",
+    "Pipoca Vencida",
+    "Controle Quebrado",
+    "Hackeando o Problema",
+    "Alucinação Sintética",
+    "Ata de Reunião",
+    "Diagnóstico Sincero",
+    "Fechamento de Caixa",
+    "Boletim Fora de Ordem",
+]
+
+
+def test_renderizar_todos_os_9_programas_sem_sobrar_chaves():
+    prompts = renderizar_todos_programas()
+    assert list(prompts.keys()) == PROGRAMAS_ESPERADOS
+    for nome, texto in prompts.items():
+        assert len(texto) > 1500
+        assert len(texto) <= 5000, f"{nome} excedeu 5000 chars ({len(texto)})"
+        assert nome in texto
+        assert "{" not in texto and "}" not in texto
+        assert not re.search(r"\{[^{}]*\}", texto)
+
+
+def test_renderizacao_compativel_com_edicao_em_ingles_e_programa_avulso():
+    prompt_en = renderizar_prompt_programa("The Out of Order Dispatch #86.md")
+    assert prompt_en is not None
+    assert "The Out of Order Dispatch" in prompt_en
+    assert "{" not in prompt_en and "}" not in prompt_en
+
+    assert renderizar_prompt_programa("Newsletter Avulsa", obrigar_cadastro=False) is None
+
+
+def test_renderizacao_falha_com_erro_claro_quando_falta_ou_sobra_chave(tmp_path, caplog):
+    tmpl = tmp_path / "template_base.txt"
+    tmpl.write_text("Programa {PROGRAMA} clima {CLIMA} chave {HOMEM} {MULHER} {FOCO_E_RITMO} {ASSINATURA} {ALVO_FECHO}", encoding="utf-8")
+
+    cfg_arq = tmp_path / "programas.json"
+    dados = {
+        "chaves_obrigatorias": ["PROGRAMA", "CLIMA", "HOMEM", "MULHER", "FOCO_E_RITMO", "ASSINATURA", "ALVO_FECHO"],
+        "programas": {
+            "Gol Contra": {
+                "PROGRAMA": "Gol Contra",
+                "CLIMA": "mesa de bar",
+                "HOMEM": "passional",
+                "MULHER": "ácida",
+                "FOCO_E_RITMO": "corneta",
+                "ASSINATURA": "Troféu Vexame",
+                "ALVO_FECHO": "",
+            }
+        },
+    }
+    cfg_arq.write_text(json.dumps(dados), encoding="utf-8")
+
+    with caplog.at_level("ERROR", logger="espelho_magico"):
+        with pytest.raises(ErroRenderizacaoPrompt, match="vazias: ALVO_FECHO"):
+            renderizar_prompt_programa("Gol Contra", caminho_template=tmpl, caminho_programas=cfg_arq)
+    assert "ALVO_FECHO" in caplog.text
+
+    dados["programas"]["Gol Contra"]["ALVO_FECHO"] = "CBF"
+    tmpl.write_text(tmpl.read_text(encoding="utf-8") + " {CHAVE_DESCONHECIDA}", encoding="utf-8")
+    with pytest.raises(ErroRenderizacaoPrompt, match="CHAVE_DESCONHECIDA"):
+        renderizar_prompt_programa("Gol Contra", caminho_template=tmpl, caminho_programas=cfg_arq)
+
+    tmpl.write_text("Sem chaves faltando: {PROGRAMA}", encoding="utf-8")
+    del dados["programas"]["Gol Contra"]["ALVO_FECHO"]
+    cfg_arq.write_text(json.dumps(dados), encoding="utf-8")
+    with pytest.raises(ErroRenderizacaoPrompt, match="ausentes: ALVO_FECHO"):
+        renderizar_prompt_programa("Gol Contra", caminho_template=tmpl, caminho_programas=cfg_arq)
+
+    with pytest.raises(ErroRenderizacaoPrompt, match="não encontrado"):
+        renderizar_prompt_programa("Gol Contra", caminho_template=tmp_path / "nao_existe.txt", caminho_programas=cfg_arq)
+
+
+def test_pipeline_salva_prompt_renderizado_sem_quebrar_ingles_nem_numeracao_md(tmp_path):
+    class ExtratorSimples:
+        def __init__(self, idioma="pt"):
+            self.idioma = idioma
+            self.chamadas = 0
+
+        def extrair(self, _conteudo, _prompt):
+            self.chamadas += 1
+            if self.idioma == "en":
+                return (
+                    "# December 3, 2026\n\n"
+                    "## Wealthsimple Cuts Rewards\n\n" + ("Detailed financial reporting paragraph. " * 9) + "\n\n"
+                    "## Daily Poll\n\nFair change?\n\n- Yes\n- No\n- Maybe\n- Never\n"
+                )
+            return (
+                "# 3 de dezembro de 2026\n\n"
+                "## Brasil vence amistoso\n\n" + ("Cobertura completa da partida internacional. " * 8) + "\n\n"
+                "## Enquete do Dia\n\nQuem jogou melhor?\n\n- Atacante\n- Goleiro\n- Técnico\n- Ninguém\n"
+            )
+
+    # 1) Programa PT dos 9 cadastrados gera .md + .prompt.txt sem quebrar maior_edicao_existente
+    pipe_pt = Pipeline(Opcoes(dry_run=True, max_workers=1), extrator=ExtratorSimples("pt"), drive_service=None, gmail_service=None)
+    pipe_pt.pasta_saida = tmp_path
+    cfg_pt = ConfigGrupo(
+        chave="tns sports",
+        emails=[{
+            "id": None,
+            "assunto": "tns sports: rodada",
+            "remetente": "tns sports",
+            "data": "Thu, 03 Dec 2026 09:00:00 +0000",
+            "conteudo_html": "<p>Brasil vence amistoso com cobertura completa da partida internacional.</p>",
+            "eh_html": True,
+        }],
+        titulo_base="Gol Contra",
+        nome_final="Gol Contra #214.md",
+    )
+    res_pt = pipe_pt.executar([cfg_pt])
+    assert res_pt[0].status == "dry"
+    assert Path(res_pt[0].caminho_prompt).exists()
+    assert res_pt[0].caminho_prompt.endswith("Gol Contra #214.prompt.txt")
+    assert "Gol Contra, edição" in res_pt[0].prompt_podcast
+    assert "{" not in res_pt[0].prompt_podcast
+    assert maior_edicao_existente(tmp_path, "Gol Contra") == 214
+
+    # 2) Programa em inglês continua funcionando e carrega seu prompt EN sem erro
+    pipe_en = Pipeline(Opcoes(dry_run=True, max_workers=1), extrator=ExtratorSimples("en"), drive_service=None, gmail_service=None)
+    pipe_en.pasta_saida = tmp_path
+    cfg_en = ConfigGrupo(
+        chave="peak",
+        emails=[{
+            "id": None,
+            "assunto": "Wealthsimple Cuts Rewards",
+            "remetente": "peak",
+            "data": "Thu, 03 Dec 2026 09:00:00 +0000",
+            "conteudo_html": "<p>Wealthsimple cuts rewards in detailed financial reporting paragraph.</p>",
+            "eh_html": True,
+        }],
+        titulo_base="The Out of Order Dispatch",
+        nome_final="The Out of Order Dispatch #86.md",
+    )
+    res_en = pipe_en.executar([cfg_en])
+    assert res_en[0].status == "dry"
+    assert Path(res_en[0].caminho_prompt).exists()
+    assert "The Out of Order Dispatch" in res_en[0].prompt_podcast
+
+
+def test_cli_renderizar_prompts_retorna_zero():
+    assert orquestrador.main(["--renderizar-prompts"]) == 0
+    assert orquestrador.main(["--renderizar-prompts", "Gol Contra", "Fechamento de Caixa"]) == 0
+
+
+def test_consolidacao_agrupa_franquias_jogos_traducoes_e_pessoas_sem_falsos_positivos():
+    md_cinema = (
+        "# 3 de dezembro de 2026\n\n"
+        "## Owen Wilson confirma retorno como Mobius em Vingadores: Doutor Destino\n\n"
+        "O ator retorna em Vingadores: Doutor Destino sob direção dos Irmãos Russo no dia 17 de dezembro.\n\n"
+        "## Denis Villeneuve exalta atuação de Robert Pattinson em Duna 3\n\n"
+        "Denis Villeneuve elogiou Robert Pattinson como Scytale em Duna: Parte 3 nos cinemas em 17 de dezembro.\n\n"
+        "## Vingadores 5 terá elementos de terror, revelam Irmãos Russo\n\n"
+        "Os Irmãos Russo afirmaram à SFX que Vingadores: Doutor Destino terá tom sombrio com música de Alan Silvestri.\n\n"
+        "## Duna: Parte 3 é aclamado pela crítica em primeiras reações\n\n"
+        "Com Robert Pattinson no centro da trama de Denis Villeneuve, Duna: Parte 3 estreia no dia 15 de dezembro.\n\n"
+        "## Jumanji: Mundo Real não se assusta com Vingadores e Duna\n\n"
+        "A comédia de aventura com Dwayne Johnson mira abertura de US$ 47 milhões mesmo enfrentando Vingadores e Duna.\n\n"
+        "## Enquete do Dia\n\nQual estreia vence?\n\n- Vingadores\n- Duna\n- Jumanji\n- Nenhum\n"
+    )
+    cons_c, _ = consolidar_secoes_mesmo_assunto_detalhado(md_cinema)
+    assert cons_c.count("\n## ") == 4
+    assert "### Vingadores 5 terá elementos de terror, revelam Irmãos Russo" in cons_c
+    assert "### Duna: Parte 3 é aclamado pela crítica em primeiras reações" in cons_c
+    assert "## Jumanji: Mundo Real não se assusta com Vingadores e Duna" in cons_c
+
+    md_games = (
+        "# 3 de dezembro de 2026\n\n"
+        "## Rockstar gastou quase US$ 20 milhões na trilha sonora de GTA VI\n\n"
+        "Em Leonida, GTA VI soma 800 músicas e ultrapassou 53 milhões de unidades na primeira semana para PS5 e Xbox Series.\n\n"
+        "## Marvel’s Iron Man chega em 2027 e ganha trailer de jogabilidade\n\n"
+        "A Motive Studios confirmou Marvel’s Iron Man para 2027 com participação da Vespa e Ultron.\n\n"
+        "## Mesmo sem disco, GTA VI é o jogo físico mais vendido dos EUA em 2026\n\n"
+        "Dados apontam 53 milhões de cópias em dez dias em Leonida para PlayStation 5 e Xbox Series.\n\n"
+        "## Marvel: Homem de Ferro recebe detalhes inéditos e sistema de combate\n\n"
+        "A Motive e a EA detalharam o sistema de combate de 2027 com Vespa e Pantera Negra.\n\n"
+        "## Enquete do Dia\n\nQual você joga?\n\n- GTA\n- Iron Man\n- Ambos\n- Nenhum\n"
+    )
+    cons_g, _ = consolidar_secoes_mesmo_assunto_detalhado(md_games)
+    assert "\n## Mesmo sem disco, GTA VI" not in cons_g
+    assert "### Mesmo sem disco, GTA VI é o jogo físico mais vendido dos EUA em 2026" in cons_g
+    assert "### Marvel: Homem de Ferro recebe detalhes inéditos e sistema de combate" in cons_g
+
+    md_buffett = (
+        "# 3 de dezembro de 2026\n\n"
+        "## RIP Warren Buffett, o bilionário sem pressa\n\n"
+        "O Oráculo de Omaha morreu aos 96 anos após transformar a Berkshire em gigante de US$ 1,2 trilhão.\n\n"
+        "## Impacto Financeiro na Microsoft\n\n"
+        "A Microsoft pode perder até US$ 500 milhões após queda no Outlook.\n\n"
+        "## O retorno da Berkshire Hathaway\n\n"
+        "Warren Buffett transformou a Berkshire Hathaway em referência global nos mercados em Omaha.\n\n"
+        "## Curiosidade do Dia\n\n"
+        "Warren Buffett bebia cinco latas de Coca-Cola por dia.\n\n"
+        "## Como Warren Buffett transformou investidores em uma torcida organizada\n\n"
+        "O lendário investidor Warren Buffett faleceu aos 96 anos em Omaha à frente da Berkshire.\n\n"
+        "## Confusão ortográfica após morte de Warren Buffett\n\n"
+        "Buscas por buffet dispararam após a morte do megainvestidor Warren Buffett.\n\n"
+        "## Enquete do Dia\n\nQual lição fica?\n\n- A\n- B\n- C\n- D\n"
+    )
+    cons_b, _ = consolidar_secoes_mesmo_assunto_detalhado(md_buffett)
+    assert "## RIP Warren Buffett, o bilionário sem pressa" in cons_b
+    assert "### O retorno da Berkshire Hathaway" in cons_b
+    assert "### Como Warren Buffett transformou investidores em uma torcida organizada" in cons_b
+    assert "### Confusão ortográfica após morte de Warren Buffett" in cons_b
+    assert "## Impacto Financeiro na Microsoft" in cons_b
+    assert "## Curiosidade do Dia" in cons_b
+
+
+def test_reconciliar_conflitos_datas_placares_e_estimativas_preservando_aproximacao():
+    md = (
+        "# 3 de dezembro de 2026\n\n"
+        "## RESULTADOS RECENTES\n\n"
+        "- Flamengo 2 x 1 Vasco\n\n"
+        "## Duna 3 nos cinemas\n\n"
+        "Duna: Parte 3 chega aos cinemas em 17 de dezembro de 2026.\n\n"
+        "### Críticas e pré-venda\n\n"
+        "Nos cinemas brasileiros, Duna: Parte 3 estreia no dia 15 de dezembro de 2026.\n\n"
+        "## Clássico carioca\n\n"
+        "Em campo, o confronto terminou com Flamengo 3 x 1 Vasco em noite movimentada.\n\n"
+        "## GTA VI bate recordes\n\n"
+        "GTA VI vendeu 53 milhões na primeira semana.\n\n"
+        "### Ranking físico\n\n"
+        "Estima-se que o jogo tenha vendido 53 milhões em dez dias.\n\n"
+        "## The Mosquito Bowl na Netflix\n\n"
+        "A produção somou 13,7 milhões de visualizações na estreia.\n\n"
+        "### Destaque semanal\n\n"
+        "O filme registrou quase 15 milhões de visualizações no catálogo.\n\n"
+        "## Enquete do Dia\n\nQual tema venceu?\n\n- Duna\n- GTA\n- Clássico\n- Netflix\n"
+    )
+    reconc, info = reconciliar_conflitos_factuais_detalhado(md, idioma="pt")
+    tipos = {(c["secao"], c["tipo"]) for c in info["conflitos_detectados"]}
+    assert ("Duna 3 nos cinemas", "data_estreia") in tipos
+    assert ("Clássico carioca", "placar") in tipos
+    assert ("GTA VI bate recordes", "estimativa_numero") in tipos
+    # "quase 15 milhões" vs "13,7 milhões" está dentro da tolerância de aproximação (<=15%)
+    assert all(c["secao"] != "The Mosquito Bowl na Netflix" for c in info["conflitos_detectados"])
+    assert "15 de dezembro" in reconc and "17 de dezembro" in reconc
+    assert "Nota editorial sobre datas" in reconc
+    assert "Nota editorial sobre placar" in reconc
+    assert "Nota editorial sobre estimativas" in reconc
+
+    # Reconciliação via IA rejeita perda de números e aceita versão íntegra
+    reconc_ia, info_ia = reconciliar_conflitos_factuais_detalhado(
+        "## Duna 3 nos cinemas\n\nEstreia em 17 de dezembro.\n\n### Pré-venda\n\nEstreia no dia 15 de dezembro.",
+        idioma="pt",
+        reconciliar_ia=lambda _t, _p: "## Duna 3 nos cinemas\n\nSem datas definidas.\n\n### Pré-venda\n\nEm breve.",
+    )
+    assert info_ia["reconciliados_ia"] == []
+    assert info_ia["reconciliados_deterministico"] == ["Duna 3 nos cinemas"]
+    assert "15 de dezembro" in reconc_ia and "17 de dezembro" in reconc_ia
+
+
+def test_reorganizar_bloco_final_ordem_padrao_com_giros_agenda_voz_e_ingles():
+    md_pt = (
+        "# 3 de dezembro de 2026\n\n"
+        "## Enquete do Dia\n\nQual?\n\n- A\n- B\n- C\n- D\n\n"
+        "## Giro de Notícias\n\n- Nota curta 1.\n\n"
+        "## Voz dos Ouvintes\n\n- **Elogio:** \"Ótimo\"\n\n"
+        "## Agenda do Dia\n\n- 19h: Jogo.\n\n"
+        "## Matéria Principal\n\nTexto da matéria principal.\n\n"
+        "## Hoje eu aprendi\n\nCuriosidade de abertura.\n"
+    )
+    out, info = reorganizar_bloco_final(md_pt, idioma="pt")
+    assert info["mudou_ordem"] is True
+    titulos = [l for l in out.splitlines() if l.startswith("## ")]
+    assert titulos == [
+        "## Hoje eu aprendi",
+        "## Matéria Principal",
+        "## Giro de Notícias",
+        "## Agenda do Dia",
+        "## Voz dos Ouvintes",
+        "## Enquete do Dia",
+    ]
+
+    md_sem_voz = (
+        "# 3 de dezembro de 2026\n\n"
+        "## Tiros Rápidos\n\n- Fato rápido.\n\n"
+        "## Matéria Principal\n\nCorpo completo.\n\n"
+        "## Enquete do Dia\n\nPergunta?\n\n- X\n- Y\n- Z\n- W\n"
+    )
+    out_sem_voz, _ = reorganizar_bloco_final(md_sem_voz, idioma="pt")
+    assert "## Voz dos Ouvintes" not in out_sem_voz
+    assert [l for l in out_sem_voz.splitlines() if l.startswith("## ")] == [
+        "## Matéria Principal",
+        "## Tiros Rápidos",
+        "## Enquete do Dia",
+    ]
+
+    md_en = (
+        "# December 3, 2026\n\n"
+        "## Quick Picks\n\n- Brief item.\n\n"
+        "## Wealthsimple Story\n\nMain story body.\n\n"
+        "## Daily Poll\n\nFair?\n\n- Yes\n- No\n- Maybe\n- Skip\n"
+    )
+    out_en, _ = reorganizar_bloco_final(md_en, idioma="en")
+    assert [l for l in out_en.splitlines() if l.startswith("## ")] == [
+        "## Wealthsimple Story",
+        "## Quick Picks",
+        "## Daily Poll",
+    ]
+
+
+def test_auditoria_estrutural_agrupar_mesmo_tema_nao_adjacente():
+    md = (
+        "# 3 de dezembro de 2026\n\n"
+        "## RIP Warren Buffett, o bilionário sem pressa\n\n"
+        "Warren Buffett morreu aos 96 anos deixando a Berkshire Hathaway sob comando de Greg Abel.\n\n"
+        "## Alerta quântico na NSA\n\n"
+        "A NSA publicou cronograma para criptografia pós-quântica até 2035.\n\n"
+        "## O legado de Warren Buffett nos investimentos\n\n"
+        "O megainvestidor Warren Buffett transformou a Berkshire Hathaway ao longo de seis décadas.\n\n"
+        "## Enquete do Dia\n\nQuem merece destaque?\n\n- Buffett\n- NSA\n- Ambos\n- Nenhum\n"
+    )
+    ajustado, acoes, _ = auditar_estrutura_com_ia_detalhado(
+        md,
+        idioma="pt",
+        revisar=lambda _i, _p: (
+            '{"anexar_ao_anterior": [], '
+            '"agrupar_mesmo_tema": [{"principal": 1, "subtopicos": [3]}], '
+            '"remover_secoes_comerciais": [], "promover_subtitulos": []}'
+        ),
+    )
+    assert any("agrupada como '###'" in a for a in acoes)
+    assert "### O legado de Warren Buffett nos investimentos" in ajustado
+    assert ajustado.count("\n## ") == 3
+
+
+def test_consolidacao_nao_funde_premiacao_generica_e_usa_aliases_de_config():
+    md_premio = (
+        "# 3 de dezembro de 2026\n\n"
+        "## Prêmio Anual 2026: Confira a lista completa de vencedores\n\n"
+        "### Categoria A\n\n- Título Alpha\n\n"
+        "### Categoria B\n\n- Título Beta\n\n"
+        "### Categoria C\n\n- Título Gama\n\n"
+        "### Categoria D\n\n- Título Delta\n\n"
+        "## Jogo Epsilon ganha nova expansão em 2027\n\n"
+        "A expansão de Jogo Epsilon trará três capítulos inéditos no próximo ano.\n"
+    )
+    cons_p, info_p = consolidar_secoes_mesmo_assunto_detalhado(md_premio)
+    assert info_p["secoes_concatenadas"] == []
+    assert "## Jogo Epsilon ganha nova expansão em 2027" in cons_p
+
+    # Confirma normalização de alias de placar vinda de config.json
+    md_placar = (
+        "# 3 de dezembro de 2026\n\n"
+        "## RESULTADOS RECENTES\n\n"
+        "- Galo 2 x 0 Cruzeiro\n\n"
+        "## Clássico mineiro\n\n"
+        "Fontes citaram vitória de Atlético-MG 1 x 0 Cruzeiro FC no clássico.\n"
+    )
+    _, info_pl = reconciliar_conflitos_factuais_detalhado(md_placar, idioma="pt")
+    assert any(c["tipo"] == "placar" for c in info_pl["conflitos_detectados"])
+
+
+def test_codigos_numericos_0xx_aleatorios_e_ddds_nao_fundem_pautas_distintas():
+    from espelho_magico.validacao import _numeros
+
+    md = (
+        "# 5 de dezembro de 2026\n\n"
+        "## Operadoras mudam tarifas para DDD 011 em chamadas corporativas\n\n"
+        "O ajuste nas ligações com código 011 atinge contratos empresariais na capital paulista com reajuste de 4,5%.\n\n"
+        "## Novo golpe financeiro usa ligações falsas com prefixo 011 e 041\n\n"
+        "Criminosos simulam centrais bancárias com DDD 011 e DDD 041 para capturar senhas de aposentados.\n\n"
+        "## Falha crítica exibe erro 042 em terminais portuários\n\n"
+        "O código de erro 042 interrompeu o despacho aduaneiro durante três horas na manhã de quinta-feira.\n\n"
+        "## Polícia investiga contrabando no voo 008 e no lote 007 da carga\n\n"
+        "Agentes federais apreenderam equipamentos eletrônicos declarados no lote 007 vindos no voo 008.\n\n"
+        "## 041: Município amplia horário das unidades básicas de saúde\n\n"
+        "A região atendida pelo código 041 recebeu reforço de médicos plantonistas e medicamentos.\n\n"
+        "## Denis Villeneuve promete honrar tradições de 007 no cinema\n\n"
+        "O cineasta assumiu a direção criativa do próximo longa de 007 após elogios da equipe.\n\n"
+        "## Lote 007 de medicamentos é recolhido por falha de rotulagem\n\n"
+        "A vigilância sanitária determinou o recolhimento preventivo do lote 007 distribuído em farmácias.\n\n"
+        "## Enquete do Dia\n\nQual tema preocupa mais?\n\n- A\n- B\n- C\n- D\n"
+    )
+    cons, info = consolidar_secoes_mesmo_assunto_detalhado(md)
+    assert info["secoes_concatenadas"] == []
+    assert cons.count("\n## ") == 8
+    assert not (set(_numeros(md)) - set(_numeros(cons)))
+
+    # Garante também que Duna 3 vs 007 (codinome externo no config.json) com mesmo diretor não se fundem
+    md_obras = (
+        "# 5 de dezembro de 2026\n\n"
+        "## Denis Villeneuve exalta atuação de Robert Pattinson em Duna 3\n\n"
+        "Denis Villeneuve comentou as gravações finais de Duna 3 nos desertos da Hungria.\n\n"
+        "## Denis Villeneuve assume direção de 007 em nova fase\n\n"
+        "Denis Villeneuve detalhou os planos de filmagem para 007 em estúdios de Londres.\n\n"
+        "## Enquete do Dia\n\nQual você prefere?\n\n- A\n- B\n- C\n- D\n"
+    )
+    cons_o, info_o = consolidar_secoes_mesmo_assunto_detalhado(md_obras)
+    assert info_o["secoes_concatenadas"] == []
+    assert "## Denis Villeneuve exalta atuação de Robert Pattinson em Duna 3" in cons_o
+    assert "## Denis Villeneuve assume direção de 007 em nova fase" in cons_o
+
+
+def test_consolidacao_em_edicoes_reais_recentes_sem_regressao_nem_perda_numerica():
+    from espelho_magico.validacao import _numeros
+
+    pasta = Path(__file__).resolve().parent.parent / "resultados_markdown"
+    if not pasta.exists():
+        return
+
+    arqs_03 = ["Pipoca Vencida #296.md", "Controle Quebrado #295.md"]
+    arqs_recentes = [
+        "Pipoca Vencida #298.md",
+        "Controle Quebrado #297.md",
+        "Boletim Fora de Ordem #340.md",
+        "The Out of Order Dispatch #88.md",
+    ]
+    for nome in arqs_03:
+        arq = pasta / nome
+        if arq.exists():
+            txt = arq.read_text(encoding="utf-8")
+            cons, info = consolidar_secoes_mesmo_assunto_detalhado(txt)
+            assert len(info["secoes_concatenadas"]) >= 1
+            assert not (set(_numeros(txt)) - set(_numeros(cons)))
+
+    for nome in arqs_recentes:
+        arq = pasta / nome
+        if arq.exists():
+            txt = arq.read_text(encoding="utf-8")
+            cons, info = consolidar_secoes_mesmo_assunto_detalhado(txt)
+            if nome == "Pipoca Vencida #298.md":
+                # Caso real da auditoria: o H3 deslocado de Vingadores sob Eu Sou o Rocky é realocado e deduplicado.
+                assert "### Diretor de Vingadores: Doutor Destino diz que você só precisa ver 2 produções antes do filme" not in cons
+                assert "Autoridade de Variância Temporal" in cons
+            else:
+                assert info["secoes_concatenadas"] == []
+                assert not (set(_numeros(txt)) - set(_numeros(cons)))
+
+
+def test_nao_aninha_por_mencao_secundaria_no_corpo_e_deduplica_noticia_repetida():
+    from espelho_magico.validacao import _anexacao_faz_sentido, _numeros
+
+    # 1) Seções separadas: Obra A apenas cita Obra B no corpo; nova matéria sobre Obra B vai para Obra B e deduplica.
+    md_separado = (
+        "# 5 de dezembro de 2026\n\n"
+        "## Vingadores: Doutor Destino\n\n"
+        "### Joe Russo reduz drasticamente a lista do que assistir antes do filme\n\n"
+        "Em entrevista ao Times, o codiretor Joe Russo afirmou que apenas a série Loki e Vingadores: Ultimato (2019) são essenciais para acompanhar Vingadores: Doutor Destino.\n\n"
+        "## Eu Sou o Rocky é removido de 120 cinemas nos EUA\n\n"
+        "Em sua quinta semana de exibição, Eu Sou o Rocky perdeu salas para abrir espaço às estreias de Vingadores: Doutor Destino e Duna: Parte III.\n\n"
+        "## Diretor de Vingadores: Doutor Destino diz que você só precisa ver 2 produções antes do filme\n\n"
+        "Em entrevista ao New York Times, o diretor Joe Russo afirmou que o público precisa assistir a apenas duas produções do MCU antes de Vingadores: Doutor Destino:\n\n"
+        "- **Vingadores Ultimato:** Mostra os heróis derrotando Thanos.\n"
+        "- **Loki:** Acompanha o protagonista na AVT (Autoridade de Variância Temporal).\n\n"
+        "## Enquete do Dia\n\nQual você vê?\n\n- A\n- B\n- C\n- D\n"
+    )
+    cons_sep, info_sep = consolidar_secoes_mesmo_assunto_detalhado(md_separado)
+    assert any("Vingadores: Doutor Destino" in x for x in info_sep["secoes_concatenadas"])
+    assert not any("Eu Sou o Rocky" in x for x in info_sep["secoes_concatenadas"])
+    assert info_sep.get("subsecoes_deduplicadas")
+    assert cons_sep.count("### Joe Russo") == 1
+    assert "### Diretor de Vingadores" not in cons_sep
+    assert "Autoridade de Variância Temporal" in cons_sep
+
+    # 2) H3 já aninhado por engano dentro de Obra A é solto, movido para Obra B e deduplicado contra o H3 quase idêntico.
+    md_aninhado = (
+        "# 5 de dezembro de 2026\n\n"
+        "## Vingadores: Doutor Destino\n\n"
+        "### Joe Russo reduz drasticamente a lista do que assistir antes do filme\n\n"
+        "Em entrevista ao Times, o codiretor Joe Russo afirmou que apenas a série Loki e Vingadores: Ultimato (2019) são essenciais para acompanhar Vingadores: Doutor Destino.\n\n"
+        "## Eu Sou o Rocky é removido de 120 cinemas nos EUA\n\n"
+        "Em sua quinta semana de exibição, Eu Sou o Rocky perdeu salas para abrir espaço às estreias de Vingadores: Doutor Destino e Duna: Parte III.\n\n"
+        "### Diretor de Vingadores: Doutor Destino diz que você só precisa ver 2 produções antes do filme\n\n"
+        "Em entrevista ao New York Times, o diretor Joe Russo afirmou que o público precisa assistir a apenas duas produções do MCU antes de Vingadores: Doutor Destino:\n\n"
+        "- **Vingadores Ultimato:** Mostra os heróis derrotando Thanos.\n"
+        "- **Loki:** Acompanha o protagonista na AVT (Autoridade de Variância Temporal).\n\n"
+        "## Enquete do Dia\n\nQual você vê?\n\n- A\n- B\n- C\n- D\n"
+    )
+    cons_ani, info_ani = consolidar_secoes_mesmo_assunto_detalhado(md_aninhado)
+    assert info_ani.get("subsecoes_deduplicadas")
+    assert "### Diretor de Vingadores" not in cons_ani
+    assert "Autoridade de Variância Temporal" in cons_ani
+    assert "120" in cons_ani and "2019" in cons_ani
+
+    # 3) _anexacao_faz_sentido na revisão estrutural também bloqueia anexação por menção secundária no corpo.
+    sec_rocky = {
+        "titulo": "Eu Sou o Rocky é removido de 120 cinemas nos EUA",
+        "linhas": [
+            "## Eu Sou o Rocky é removido de 120 cinemas nos EUA",
+            "O filme perdeu salas para abrir espaço a Vingadores: Doutor Destino e Duna: Parte III.",
+        ],
+    }
+    sec_ving = {
+        "titulo": "Diretor de Vingadores: Doutor Destino comenta sequência",
+        "linhas": [
+            "## Diretor de Vingadores: Doutor Destino comenta sequência",
+            "Em entrevista, Joe Russo falou sobre a sequência com Loki e Ultimato.",
+        ],
+    }
+    assert _anexacao_faz_sentido(sec_rocky, sec_ving) is False
+
+
+def test_deduplicacao_subsecao_parafraseada_no_mesmo_h2_preservando_numeros():
+    from espelho_magico.validacao import _numeros
+
+    md = (
+        "# 4 de dezembro de 2026\n\n"
+        "## Big Techs pedem criptografia pós-quântica\n\n"
+        "Amazon, Anthropic, Apple, Cloudflare, Google, Microsoft, OpenAI e Oracle assinaram comunicado pedindo migração urgente para criptografia pós-quântica antes de ataques quânticos.\n\n"
+        "### Big techs defendem migração urgente para criptografia pós-quântica\n\n"
+        "Amazon, Anthropic, Apple, Cloudflare, Google, Microsoft, OpenAI e Oracle publicaram comunicado conjunto defendendo transição urgente da criptografia tradicional até 2035.\n\n"
+        "## Enquete do Dia\n\nQuem lidera?\n\n- A\n- B\n- C\n- D\n"
+    )
+    cons, info = consolidar_secoes_mesmo_assunto_detalhado(md)
+    assert info.get("subsecoes_deduplicadas")
+    assert "### Big techs defendem migração urgente" not in cons
+    assert "2035" in cons
+    assert not (set(_numeros(md)) - set(_numeros(cons)))
+
+
+def test_sanitizar_converte_rankings_h3_em_bullets_e_remove_subtitulo_conversacional():
+    from espelho_magico.consolidacao import sanitizar_markdown_final
+
+    md = (
+        "# 5 de dezembro de 2026\n\n"
+        "## Big Techs pedem criptografia pós-quântica\n\n"
+        "Texto principal.\n\n"
+        "### Ficou difícil de entender? Vamos por partes…\n\n"
+        "A explicação objetiva continua aqui sem perder nenhum dado de 12%.\n\n"
+        "## As séries mais assistidas da plataforma\n\n"
+        "Ranking de audiência anual:\n\n"
+        "### 1º Série Alpha\n\n"
+        "Acompanhou investigação policial no sul do país.\n\n"
+        "### 2º Série Beta\n\n"
+        "Drama histórico ambientado no século XIX.\n\n"
+        "### 3º Série Gama\n\n"
+        "Comédia de escritório com 10 episódios.\n\n"
+        "## Enquete do Dia\n\nQual você assiste?\n\n- Alpha\n- Beta\n- Gama\n- Nenhuma\n"
+    )
+    limpo = sanitizar_markdown_final(md, consolidar=False, idioma="pt")
+    assert "### Ficou difícil de entender" not in limpo
+    assert "A explicação objetiva continua aqui sem perder nenhum dado de 12%." in limpo
+    assert "### 1º Série Alpha" not in limpo
+    assert "- **1º Série Alpha:** Acompanhou investigação policial no sul do país." in limpo
+    assert "- **2º Série Beta:** Drama histórico ambientado no século XIX." in limpo
+    assert "- **3º Série Gama:** Comédia de escritório com 10 episódios." in limpo

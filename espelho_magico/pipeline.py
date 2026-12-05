@@ -31,6 +31,7 @@ from .consolidacao import (
     inserir_apos_h1,
     normalizar_tts,
     realocar_em_alta_em_baixa,
+    reconciliar_conflitos_factuais_detalhado,
     remover_secoes_vazias,
     sanitizar_markdown_final,
 )
@@ -52,6 +53,12 @@ from .llm import (
     verificar_completude,
 )
 from .log import console, contexto_grupo, escape, log_arquivo, log_detalhe, logger
+from .prompt_renderer import (
+    ErroRenderizacaoPrompt,
+    renderizar_prompt_programa,
+    renderizar_todos_programas,
+    salvar_prompt_edicao,
+)
 from .telemetry import painel_metricas, registrar_metrica
 from .ui import (
     _ICONE_STATUS,
@@ -75,6 +82,7 @@ from .validacao import (
     compactar_mega_edicao_detalhado,
     contar_noticias,
     renderizar_relatorio,
+    reorganizar_bloco_final,
 )
 from .web_sources import (
     _ALIASES_PREFIXO,
@@ -174,6 +182,8 @@ class ResultadoGrupo:
     subsecoes: int = 0
     modelo: str = ""
     drive_id: str = ""
+    caminho_prompt: str = ""
+    prompt_podcast: str = ""
 
     def __str__(self):
         return self.mensagem
@@ -261,6 +271,10 @@ class Pipeline:
         self.caminho_metricas = config.METRICAS_PATH
         self.caminho_controle_noticias = config.CONTROLE_NOTICIAS_PATH
         self.caminho_controle_fontes = config.CONTROLE_FONTES_PATH
+        self.caminho_template_prompt = config.PROMPT_TEMPLATE_BASE_PATH
+        self.caminho_programas_prompt = config.PROMPT_PROGRAMAS_PATH
+        self.salvar_prompt = config.SALVAR_PROMPT_RENDERIZADO
+        self.sufixo_prompt = config.PROMPT_SAIDA_SUFIXO
         self.pares_fontes = config.PARES_FONTES
         self.em_standby = []
         self._hoje_ref = None
@@ -1080,7 +1094,7 @@ class Pipeline:
         houve_downgrade = bool(getattr(self._tls_extracao, "houve_downgrade", False))
         revisar_estrutura = (
             revisar_estrutura_aux
-            if (config.DUPLA_PASSAGEM_REVISAO and self.extrator and (foi_fatiado or houve_downgrade))
+            if (config.DUPLA_PASSAGEM_REVISAO and self.extrator and (foi_fatiado or houve_downgrade or cfg.unificar))
             else None
         )
 
@@ -1104,6 +1118,21 @@ class Pipeline:
             titulos_protegidos=getattr(relatorio, "titulos_promovidos_revisao", None),
         )
         subsecoes_consol += len(info_consol2["secoes_concatenadas"])
+        try:
+            def reconciliar_ia_aux(conteudo, prompt):
+                return self._extrair_auxiliar(conteudo, prompt, apenas_tier_principal=True)
+
+            final, info_reconc = reconciliar_conflitos_factuais_detalhado(
+                final,
+                idioma=idioma,
+                reconciliar_ia=reconciliar_ia_aux if self.extrator else None,
+            )
+            if info_reconc["conflitos_detectados"]:
+                log_detalhe.info(
+                    f"[cyan]⚖ Reconciliação factual: {len(info_reconc['conflitos_detectados'])} divergência(s) tratada(s)[/cyan]"
+                )
+        except Exception as exc_rec:
+            logger.warning(f"[yellow]⚠ Erro ao reconciliar conflitos factuais ({escape(str(exc_rec))}).[/yellow]")
         final, info_cat = condensar_catalogos_mensais_detalhado(
             final,
             max_itens_por_plataforma=config.CONDENSAR_CATALOGO_MAX_ITENS,
@@ -1140,8 +1169,12 @@ class Pipeline:
                     f"[cyan]✂️ Compactação factual (mega-edição): {len(info_comp['secoes_compactadas'])} seção(ões) "
                     f"enxugada(s) ({kb_a:.1f} KB → {kb_d:.1f} KB, 100% das pautas e números preservados)[/cyan]"
                 )
-        # Reaplica normalização TTS após dupla verificação/reparo de integridade (cobre tickers/moedas restaurados)
+        # Reaplica normalização TTS e ordem padronizada após compactação/reparo (pautas -> giros/agenda -> Voz -> Enquete)
         final = normalizar_tts(final, idioma=idioma)
+        try:
+            final, _ = reorganizar_bloco_final(final, idioma=idioma)
+        except Exception as exc_ord:
+            logger.warning(f"[yellow]⚠ Erro ao garantir ordem final do Markdown ({escape(str(exc_ord))}).[/yellow]")
         final = aplicar_cabecalho_edicao(final, cfg.nome_final, idioma=idioma)
 
         tabela_verif = renderizar_verificacao_se_preciso(relatorio, nome, verbose=self.opcoes.verbose)
@@ -1163,6 +1196,28 @@ class Pipeline:
         for ck in getattr(self._tls_extracao, "chaves_cache_grupo", []):
             _remover_cache_partes(self.pasta_cache_partes, ck)
 
+        caminho_prompt_str = ""
+        prompt_podcast_txt = ""
+        erro_prompt = False
+        if self.salvar_prompt:
+            try:
+                arq_prompt, prompt_podcast_txt = salvar_prompt_edicao(
+                    cfg.titulo_base,
+                    self.pasta_saida,
+                    cfg.nome_final,
+                    caminho_template=self.caminho_template_prompt,
+                    caminho_programas=self.caminho_programas_prompt,
+                    sufixo=self.sufixo_prompt,
+                )
+                if arq_prompt:
+                    caminho_prompt_str = str(arq_prompt)
+            except ErroRenderizacaoPrompt as exc_p:
+                erro_prompt = True
+                logger.error(f"[bold red]✖ Erro ao renderizar prompt de {escape(cfg.titulo_base)}: {escape(str(exc_p))}[/bold red]")
+            except Exception as exc_p:
+                erro_prompt = True
+                logger.error(f"[bold red]✖ Falha inesperada ao salvar prompt de {escape(cfg.titulo_base)}: {escape(str(exc_p))}[/bold red]")
+
         sub_txt = f" (+{subsecoes_consol} sub)" if subsecoes_consol else ""
         log_detalhe.info(
             f"[bold green]💾 Salvo:[/bold green] [bold]{escape(str(caminho))}[/bold] "
@@ -1173,11 +1228,13 @@ class Pipeline:
             segundos=0.0,
             noticias=noticias,
             verificacao=relatorio.resumo,
-            tem_aviso=relatorio.tem_aviso,
+            tem_aviso=relatorio.tem_aviso or erro_prompt,
             caracteres=len(final),
             subsecoes=subsecoes_consol,
             modelo=modelo_fmt,
             drive_id="",
+            caminho_prompt=caminho_prompt_str,
+            prompt_podcast=prompt_podcast_txt,
         )
         if self.opcoes.dry_run:
             log_detalhe.info("[dim]🧪 Dry-run: sem upload, sem marcar e-mails e sem atualizar controle do futebol[/dim]")
@@ -1347,6 +1404,42 @@ def executar_auditar(alvos=None, pasta_resultados=None):
     console.print(tabela_auditoria_qa(relatorios))
     tem_erro = any(any(a["nivel"] == "erro" for a in r["alertas"]) for r in relatorios)
     return 2 if tem_erro else 0
+
+
+def executar_renderizar_prompts(alvos=None, caminho_template=None, caminho_programas=None):
+    """Valida e exibe a renderização dos prompts modulares (todos os 9 programas ou filtros informados)."""
+    try:
+        if alvos:
+            renderizados = {
+                alvo: renderizar_prompt_programa(
+                    alvo,
+                    caminho_template=caminho_template,
+                    caminho_programas=caminho_programas,
+                    obrigar_cadastro=True,
+                )
+                for alvo in alvos
+            }
+        else:
+            renderizados = renderizar_todos_programas(
+                caminho_template=caminho_template,
+                caminho_programas=caminho_programas,
+                incluir_externos=True,
+            )
+    except ErroRenderizacaoPrompt as exc:
+        console.print(Panel(f"[bold red]{escape(str(exc))}[/bold red]", title="✖ Prompts modulares", border_style="red", expand=False))
+        return 1
+    except Exception as exc:
+        logger.exception("Erro inesperado ao renderizar prompts modulares")
+        console.print(Panel(f"[bold red]{escape(str(exc))}[/bold red]", title="✖ Prompts modulares", border_style="red", expand=False))
+        return 1
+
+    linhas = [
+        f"✔ [bold]{escape(nome)}[/bold]: {len(txt):,} chars · 0 chaves pendentes"
+        for nome, txt in renderizados.items()
+    ]
+    console.print()
+    console.print(Panel("\n".join(linhas), title="🎙 Prompts modulares validados", border_style="green", expand=False))
+    return 0
 
 
 def executar_desfazer(filtros):

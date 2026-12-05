@@ -671,12 +671,19 @@ def test_completa_imparcial_voz_remove_ovicio_form_e_higieniza_risos_moeda():
     assert _status(rel, "Voz dos Ouvintes") == CORRIGIDO
     assert not rel.tem_aviso
 
-    raiz = Path(__file__).resolve().parent.parent / "prompts_notebooklm"
-    for nome in ("podcast_pt_br_universal.md", "podcast_en_the_out_of_order_dispatch.md"):
-        conteudo = (raiz / nome).read_text(encoding="utf-8")
-        bloco = re.search(r"```text\s*(.*?)\s*```", conteudo, re.S)
-        assert bloco is not None
-        assert len(bloco.group(1)) < 5000
+    from espelho_magico.prompt_renderer import renderizar_todos_programas
+
+    renderizados = renderizar_todos_programas(incluir_externos=True)
+    assert len(renderizados) == 10
+    for nome_prog, txt in renderizados.items():
+        assert len(txt) < 5000, f"{nome_prog} excedeu 5000 chars: {len(txt)}"
+        assert "{" not in txt and "}" not in txt
+
+    raiz = Path(__file__).resolve().parent.parent / "prompts"
+    conteudo_en = (raiz / "podcast_en_the_out_of_order_dispatch.md").read_text(encoding="utf-8")
+    bloco = re.search(r"```text\s*(.*?)\s*```", conteudo_en, re.S)
+    assert bloco is not None
+    assert len(bloco.group(1)) < 5000
 
 
 def test_cobertura_pautas_detecta_e_recupera_noticia_sem_numeros_omitida():
