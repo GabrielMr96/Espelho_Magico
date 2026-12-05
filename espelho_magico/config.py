@@ -44,7 +44,9 @@ CONTROLE_GOL_PATH = BASE_DIR / "controle_gol.json"
 CONTROLE_NOTICIAS_PATH = BASE_DIR / "controle_noticias.json"
 CONTROLE_FONTES_PATH = BASE_DIR / "controle_fontes.json"
 PROMPTS_DIR = PACKAGE_DIR / "prompts"
-PROMPTS_NOTEBOOKLM_DIR = BASE_DIR / "prompts_notebooklm"
+PROMPTS_PODCAST_DIR = Path(os.environ.get("PROMPTS_PODCAST_DIR") or (BASE_DIR / "prompts"))
+PROMPT_TEMPLATE_BASE_PATH = Path(os.environ.get("PROMPT_TEMPLATE_BASE_PATH") or (PROMPTS_PODCAST_DIR / "template_base.txt"))
+PROMPT_PROGRAMAS_PATH = Path(os.environ.get("PROMPT_PROGRAMAS_PATH") or (PROMPTS_PODCAST_DIR / "programas.json"))
 CONFIG_JSON_PATH = BASE_DIR / "config.json"
 
 # --- config.json -------------------------------------------------------------
@@ -66,6 +68,7 @@ DICAS_POR_PREFIXO = {k.lower(): v for k, v in _CONFIG.get("dicas_por_prefixo", {
 FONTES_WEB = {k.lower(): v for k, v in _CONFIG.get("fontes_web", {}).items()}
 VERIFICAR_FONTES_WEB = _env_bool("VERIFICAR_FONTES_WEB", True)
 FUTEBOL = _CONFIG["futebol"]
+CONSOLIDACAO = _CONFIG.get("consolidacao", {})
 
 # --- Google ------------------------------------------------------------------
 GOOGLE_SCOPES = [
@@ -132,3 +135,5 @@ CONDENSAR_CATALOGO_MAX_ITENS = _env_int("CONDENSAR_CATALOGO_MAX_ITENS", 5)
 COMPACTAR_MEGA_EDICAO = _env_bool("COMPACTAR_MEGA_EDICAO", True)
 COMPACTAR_MEGA_EDICAO_BYTES = _env_int("COMPACTAR_MEGA_EDICAO_BYTES", 30000)
 COMPACTAR_SECAO_MIN_CHARS = _env_int("COMPACTAR_SECAO_MIN_CHARS", 1800)
+SALVAR_PROMPT_RENDERIZADO = _env_bool("SALVAR_PROMPT_RENDERIZADO", True)
+PROMPT_SAIDA_SUFIXO = os.environ.get("PROMPT_SAIDA_SUFIXO", ".prompt.txt").strip() or ".prompt.txt"

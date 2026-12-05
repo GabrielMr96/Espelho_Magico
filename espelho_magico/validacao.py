@@ -1,8 +1,8 @@
 """Dupla verificação pós-extração.
 
 Depois que a IA devolve o Markdown, este módulo confere se as regras do prompt de extração
-(`prompts/espelho_magico.md`) foram cumpridas e se o arquivo está no formato que o prompt do
-podcast (`prompts_notebooklm/`) espera. O que for seguro é corrigido automaticamente; o resto
+(`espelho_magico/prompts/`) foram cumpridas e se o arquivo está no formato que os prompts
+modulares de podcast (`prompts/`) esperam. O que for seguro é corrigido automaticamente; o resto
 vira aviso no relatório exibido no terminal e gravado no log.
 
 Regras verificadas:
@@ -25,6 +25,8 @@ from difflib import SequenceMatcher
 from rich import box
 from rich.markup import escape
 from rich.table import Table
+
+from .log import logger
 
 OK, CORRIGIDO, AVISO, FALHA = "ok", "corrigido", "aviso", "falha"
 ICONES = {OK: "✔", CORRIGIDO: "🔧", AVISO: "⚠", FALHA: "✖"}
@@ -666,11 +668,24 @@ def _adaptar_ouvintes(linhas, idioma):
 
 
 _RE_ABERTURA_DROPS = re.compile(r"^(?:hoje\s+eu\s+aprendi|pensei\s+no\s+chuveiro)\b", re.I)
-_RE_AGENDA = re.compile(r"^agenda(?:\s+(?:da\s+semana|do\s+dia|esportiva|econ[ôo]mica))?$", re.I)
+_RE_RESULTADOS_ESPORTE = re.compile(r"^resultados\b", re.I)
+_RE_GIRO_OU_NOTAS_CURTAS = re.compile(
+    r"^(?:giro\b|um\s+giro\s+pelas\b|mundo\s+afora\b|brasil\s+adentro\b|pelo\s+(?:mundo|brasil)\b|"
+    r"tour\s+de\s+(?:manchetes|headlines)|tiros\s+r[áa]pidos\b|notas\s+curtas\b|"
+    r"destaques\s+r[áa]pidos\b|headlines\b|radar\b|need\s+to\s+know\b|"
+    r"quick\s+(?:picks?|takes?)\b|around\s+the\s+web\b|pela\s+internet\b|"
+    r"drop\s+like\s+it['’]?s\s+hot\b|ia\s+por\s+a[íi]\b)",
+    re.I,
+)
+_RE_AGENDA = re.compile(
+    r"^(?:agenda(?:\s+(?:da\s+(?:semana|rodada)|do\s+dia|de\s+(?:hoje|eventos)|esportiva|econ[ôo]mica))?|"
+    r"today'?s\s+schedule|upcoming\s+events)$",
+    re.I,
+)
 
 
 def reorganizar_bloco_final(md, idioma="pt"):
-    """Garante a ordem aberturas Drops → notícias → Agenda → Voz dos Ouvintes → Enquete do Dia e padroniza os títulos.
+    """Garante a ordem padrão (# → principais agrupadas → notas curtas/giros/agenda → Voz dos Ouvintes → Enquete).
 
     Devolve (md, info) com: mudou_ordem, voz (qtde de seções unificadas), trocas_ouvintes,
     enquete_renomeada, opcoes_enquete, perguntas_enquete e detalhes para o relatório.
@@ -679,13 +694,14 @@ def reorganizar_bloco_final(md, idioma="pt"):
     voz = [s for s in secoes if _eh_voz(s)]
     enquetes = [s for s in secoes if _eh_enquete(s)]
     corpo_bruto = [s for s in secoes if _eh_secao_noticia(s)]
+    resultados = [s for s in corpo_bruto if _RE_RESULTADOS_ESPORTE.match(s["titulo"])]
     aberturas = [s for s in corpo_bruto if _RE_ABERTURA_DROPS.match(s["titulo"])]
+    giros = [s for s in corpo_bruto if _RE_GIRO_OU_NOTAS_CURTAS.match(s["titulo"])]
     agendas = [s for s in corpo_bruto if _RE_AGENDA.match(s["titulo"])]
-    miolo = [
-        s for s in corpo_bruto
-        if not _RE_ABERTURA_DROPS.match(s["titulo"]) and not _RE_AGENDA.match(s["titulo"])
-    ]
-    corpo = aberturas + miolo + agendas
+    especiais_ids = {id(s) for s in (resultados + aberturas + giros + agendas)}
+    principais = [s for s in corpo_bruto if id(s) not in especiais_ids]
+    # Ordem padronizada: placares/abertura Drops → pautas principais → giros/notas curtas → agenda.
+    corpo = resultados + aberturas + principais + giros + agendas
     idx_ultima_noticia = max((i for i, s in enumerate(secoes) if _eh_secao_noticia(s)), default=-1)
     primeiro_voz = next((i for i, s in enumerate(secoes) if _eh_voz(s)), len(secoes))
     fora_de_ordem = [
@@ -694,8 +710,14 @@ def reorganizar_bloco_final(md, idioma="pt"):
         if (not _eh_secao_noticia(s))
         and (i < idx_ultima_noticia or (_eh_enquete(s) and voz and i < primeiro_voz))
     ]
-    if aberturas and corpo_bruto and corpo_bruto[0] is not aberturas[0]:
-        fora_de_ordem.extend(s["titulo"] for s in aberturas)
+    if aberturas and corpo_bruto:
+        esperado_ini = resultados[-1] if resultados else None
+        idx_esp = (corpo_bruto.index(esperado_ini) + 1) if esperado_ini in corpo_bruto else 0
+        if idx_esp < len(corpo_bruto) and corpo_bruto[idx_esp] is not aberturas[0]:
+            fora_de_ordem.extend(s["titulo"] for s in aberturas)
+    if principais and giros:
+        ultimo_principal = max(i for i, s in enumerate(corpo_bruto) if s in principais)
+        fora_de_ordem.extend(s["titulo"] for i, s in enumerate(corpo_bruto) if s in giros and i < ultimo_principal)
     if agendas and corpo_bruto and corpo_bruto[-1] is not agendas[-1]:
         fora_de_ordem.extend(s["titulo"] for s in agendas)
     info = {
@@ -710,7 +732,7 @@ def reorganizar_bloco_final(md, idioma="pt"):
         "opcoes_enquete": 0,
         "perguntas_enquete": 0,
         "tem_enquete": bool(enquetes),
-        "fora_de_ordem": fora_de_ordem,
+        "fora_de_ordem": list(dict.fromkeys(fora_de_ordem)),
     }
 
     nova_ordem = corpo + voz + enquetes
@@ -1877,38 +1899,45 @@ PROMPT_AUDITORIA_ESTRUTURAL = {
         "de uma edição que passou por fatiamento de blocos ou modelo de fallback. "
         "Analise APENAS defeitos estruturais claros e responda EXCLUSIVAMENTE com um JSON válido "
         "(sem markdown, sem explicações) no formato:\n"
-        '{"anexar_ao_anterior": [4], "remover_secoes_comerciais": [1], "promover_subtitulos": [{"secao": 6, "subtitulo": "Título"}]}\n\n'
+        '{"anexar_ao_anterior": [4], "agrupar_mesmo_tema": [{"principal": 1, "subtopicos": [5, 8]}], '
+        '"remover_secoes_comerciais": [1], "promover_subtitulos": [{"secao": 6, "subtitulo": "Título"}]}\n\n'
         "Regras estritas:\n"
         "1. `anexar_ao_anterior`: liste o número da seção SOMENTE quando ela for claramente continuação/subtópico "
         "da seção imediatamente anterior (ex.: 'No Brasil, a lógica é parecida' logo após previdência global, "
         "'Como Ativar o Portal Temporal' logo após o guia do portal, 'Motivos pelos quais ligações continuam...' logo após bloqueio de chamadas, "
         "ou notas soltas que claramente continuam um 'Tour de Manchetes' acima). NUNCA junte duas notícias distintas "
         "que tenham manchetes e fatos próprios (ex.: não anexe uma notícia própria de jogo/filme sob outra notícia do mesmo estúdio).\n"
-        "2. `remover_secoes_comerciais`: liste o número da seção SOMENTE quando ela for 100% propaganda, cupom, oferta de Black Friday "
+        "2. `agrupar_mesmo_tema`: liste `{\"principal\": N, \"subtopicos\": [M, ...]}` SOMENTE quando matérias "
+        "distantes no arquivo tratam do MESMO assunto, filme, jogo, clube, pessoa ou empresa (ex.: duas matérias sobre "
+        "o mesmo filme/jogo/personalidade em partes diferentes do texto). NUNCA agrupe obras distintas.\n"
+        "3. `remover_secoes_comerciais`: liste o número da seção SOMENTE quando ela for 100% propaganda, cupom, oferta de Black Friday "
         "ou publieditorial puro sem fato jornalístico específico (ex.: 'Cupom NordVPN', 'O que a NordVPN protege', ou texto promocional "
         "genérico sobre benefícios de previdência privada/produto financeiro mesmo sem o nome da marca). "
         "NUNCA remova notícias reais de tecnologia, negócios ou estudos patrocinados com dados/pesquisa concretos.\n"
-        "3. `promover_subtitulos`: liste `{\"secao\": N, \"subtitulo\": \"...\"}` SOMENTE quando um subtítulo `###` "
+        "4. `promover_subtitulos`: liste `{\"secao\": N, \"subtitulo\": \"...\"}` SOMENTE quando um subtítulo `###` "
         "dentro da seção N for na verdade uma notícia completamente diferente e independente que ficou aninhada por engano "
         "(NUNCA promova subtítulos `###` de seções contêiner como 'Fechamento de Mercado', 'Big Picture' ou 'Giro de Notícias').\n"
         "Se tudo estiver correto, retorne listas vazias: "
-        '{"anexar_ao_anterior": [], "remover_secoes_comerciais": [], "promover_subtitulos": []}.'
+        '{"anexar_ao_anterior": [], "agrupar_mesmo_tema": [], "remover_secoes_comerciais": [], "promover_subtitulos": []}.'
     ),
     "en": (
         "You are the structural editor for Espelho Mágico. You received a compact outline of `##` sections "
         "from an edition that was chunk-split or processed by a fallback model. "
         "Identify ONLY clear structural defects and reply EXCLUSIVELY with valid JSON (no markdown fences, no commentary):\n"
-        '{"anexar_ao_anterior": [4], "remover_secoes_comerciais": [1], "promover_subtitulos": [{"secao": 6, "subtitulo": "Title"}]}\n\n'
+        '{"anexar_ao_anterior": [4], "agrupar_mesmo_tema": [{"principal": 1, "subtopicos": [5, 8]}], '
+        '"remover_secoes_comerciais": [1], "promover_subtitulos": [{"secao": 6, "subtitulo": "Title"}]}\n\n'
         "Strict rules:\n"
         "1. `anexar_ao_anterior`: list a section number ONLY if it is unambiguously a continuation/subtopic of the immediately preceding section "
         "that got split across a chunk boundary. NEVER merge two distinct news stories.\n"
-        "2. `remover_secoes_comerciais`: list a section number ONLY if it is 100% pure ad, affiliate coupon, Black Friday offer, or sponsored pitch "
+        "2. `agrupar_mesmo_tema`: list `{\"principal\": N, \"subtopicos\": [M, ...]}` ONLY when non-adjacent sections cover the EXACT SAME "
+        "topic, movie, game, team, person, or company. NEVER merge distinct works.\n"
+        "3. `remover_secoes_comerciais`: list a section number ONLY if it is 100% pure ad, affiliate coupon, Black Friday offer, or sponsored pitch "
         "with zero independent journalism. NEVER remove real business/tech news or studies with real research data.\n"
-        "3. `promover_subtitulos`: list `{\"secao\": N, \"subtitulo\": \"...\"}` ONLY if a `###` subheading inside section N "
+        "4. `promover_subtitulos`: list `{\"secao\": N, \"subtitulo\": \"...\"}` ONLY if a `###` subheading inside section N "
         "is actually a completely unrelated news story mistakenly nested there (NEVER promote `###` children of intentional "
         "container sections like 'Big Picture', 'Markets', 'News Briefs' or 'Radar' that would leave the parent `##` empty).\n"
         "If everything looks clean, return empty lists: "
-        '{"anexar_ao_anterior": [], "remover_secoes_comerciais": [], "promover_subtitulos": []}.'
+        '{"anexar_ao_anterior": [], "agrupar_mesmo_tema": [], "remover_secoes_comerciais": [], "promover_subtitulos": []}.'
     ),
 }
 
@@ -2023,6 +2052,17 @@ def _anexacao_faz_sentido(sec_prev, sec_cur):
     txt_cur = "\n".join(sec_cur.get("linhas") or [])
     stems_prev, ents_prev = _ancoras_pauta(txt_prev)
     stems_cur, ents_cur = _ancoras_pauta(txt_cur)
+    # Impede anexar uma notícia própria só porque a seção anterior mencionou seu tema de passagem no corpo.
+    stems_tit_prev, ents_tit_prev = _ancoras_pauta(tit_prev)
+    _, ents_tit_cur = _ancoras_pauta(tit_cur)
+    ancoras_tit_prev = (
+        {e for e in ents_tit_prev if e not in _ANCORAS_GENERICAS_ANEXACAO and not e.isdigit()}
+        | {s for s in stems_tit_prev if s not in _ANCORAS_GENERICAS_ANEXACAO and len(s) >= 5}
+    )
+    ents_tit_cur_relev = {e for e in ents_tit_cur if e not in _ANCORAS_GENERICAS_ANEXACAO and not e.isdigit()}
+    if ents_tit_cur_relev and ancoras_tit_prev and not (ancoras_tit_prev & (stems_cur | ents_cur)):
+        return False
+
     stems_comuns = (stems_prev & stems_cur) - _ANCORAS_GENERICAS_ANEXACAO
     ents_comuns = {e for e in (ents_prev & ents_cur) if e not in _ANCORAS_GENERICAS_ANEXACAO and not e.isdigit()}
     return len(ents_comuns) >= 1 or len(stems_comuns) >= 3
@@ -2070,7 +2110,19 @@ def auditar_estrutura_com_ia_detalhado(md, idioma="pt", revisar=None):
         reverse=True,
     )
 
-    # 3) Valida promoções de subtítulos ### para ##
+    # 3) Valida agrupamentos temáticos não-adjacentes (agrupar_mesmo_tema)
+    agrupar_req = []
+    for grupo in plano.get("agrupar_mesmo_tema") or []:
+        if not isinstance(grupo, dict):
+            continue
+        princ = grupo.get("principal")
+        subs_g = grupo.get("subtopicos") or []
+        if isinstance(princ, int) and 1 <= princ <= n_aud and isinstance(subs_g, list):
+            subs_validos = [x for x in subs_g if isinstance(x, int) and 1 <= x <= n_aud and x != princ]
+            if subs_validos:
+                agrupar_req.append((princ, subs_validos))
+
+    # 4) Valida promoções de subtítulos ### para ##
     promover_req = []
     for item in plano.get("promover_subtitulos") or []:
         if not isinstance(item, dict):
@@ -2080,7 +2132,7 @@ def auditar_estrutura_com_ia_detalhado(md, idioma="pt", revisar=None):
         if isinstance(sec_num, int) and 1 <= sec_num <= n_aud and sub_tit:
             promover_req.append((mapa_num_para_idx[sec_num], sub_tit))
 
-    if not indices_remover and not anexar_nums and not promover_req:
+    if not indices_remover and not anexar_nums and not agrupar_req and not promover_req:
         return md, [], []
 
     # Trabalha em cópia limpa das seções
@@ -2148,7 +2200,54 @@ def auditar_estrutura_com_ia_detalhado(md, idioma="pt", revisar=None):
         novas_secoes.pop(pos_cur)
         orig_para_pos = {s["_orig_idx"]: pos for pos, s in enumerate(novas_secoes) if s["_orig_idx"] is not None}
 
-    # C) Remover seções 100% comerciais
+    # C) Agrupar seções distantes do mesmo tema sob a seção principal
+    if agrupar_req:
+        absorvidos_grupo = set()
+        orig_para_pos = {s["_orig_idx"]: pos for pos, s in enumerate(novas_secoes) if s["_orig_idx"] is not None}
+        for princ_num, sub_nums in agrupar_req:
+            idx_princ_orig = mapa_num_para_idx[princ_num]
+            if idx_princ_orig in indices_remover or idx_princ_orig in absorvidos_grupo:
+                continue
+            pos_princ = orig_para_pos.get(idx_princ_orig)
+            if pos_princ is None:
+                continue
+            sec_princ = novas_secoes[pos_princ]
+            tit_princ = (sec_princ.get("titulo") or "").strip()
+            if (
+                _RE_ABERTURA_CURIOSIDADE.match(tit_princ)
+                or _RE_QUADRO_INDEPENDENTE.match(tit_princ)
+                or _RE_CONTAINER_PAI.match(tit_princ)
+                or _RE_SECAO_GIRO_TEASER.match(tit_princ)
+                or _RE_AGENDA.match(tit_princ)
+            ):
+                continue
+            for sub_num in sub_nums:
+                idx_sub_orig = mapa_num_para_idx[sub_num]
+                if idx_sub_orig in indices_remover or idx_sub_orig in absorvidos_grupo or idx_sub_orig == idx_princ_orig:
+                    continue
+                pos_sub = orig_para_pos.get(idx_sub_orig)
+                if pos_sub is None:
+                    continue
+                sec_sub = novas_secoes[pos_sub]
+                tit_sub = (sec_sub.get("titulo") or "").strip()
+                if (
+                    _RE_ABERTURA_CURIOSIDADE.match(tit_sub)
+                    or _RE_QUADRO_INDEPENDENTE.match(tit_sub)
+                    or _RE_CONTAINER_PAI.match(tit_sub)
+                    or _RE_SECAO_GIRO_TEASER.match(tit_sub)
+                    or _RE_AGENDA.match(tit_sub)
+                ):
+                    continue
+                if not _anexacao_faz_sentido(sec_princ, sec_sub):
+                    continue
+                corpo_sub = _sem_rabo(sec_sub["linhas"][1:])
+                sec_princ["linhas"] = _sem_rabo(sec_princ["linhas"]) + ["", f"### {sec_sub['titulo']}", ""] + corpo_sub
+                acoes.append(f"'{sec_sub['titulo'][:40]}' agrupada como '###' em '{sec_princ['titulo'][:35]}'")
+                absorvidos_grupo.add(idx_sub_orig)
+        if absorvidos_grupo:
+            novas_secoes = [s for s in novas_secoes if s["_orig_idx"] not in absorvidos_grupo]
+
+    # D) Remover seções 100% comerciais
     finais = []
     for s in novas_secoes:
         if s["_orig_idx"] in indices_remover:
@@ -2656,7 +2755,29 @@ def auditar_markdown_qa(md, nome="", idioma=None):
     if cits_veic:
         alertas.append({"nivel": "aviso", "codigo": "citacao_veiculo_parentese", "msg": f"Crédito(s) de veículo no fim de parágrafo: {', '.join(cits_veic[:3])}"})
 
-    # 7) Enquete ausente no final
+    # 7) Enquete ausente no final e ordem padronizada do miolo (principais -> giros/notas -> agenda)
+    idxs_principais = [
+        i for i, s in enumerate(secoes)
+        if _eh_secao_noticia(s)
+        and not _RE_RESULTADOS_ESPORTE.match(s["titulo"])
+        and not _RE_ABERTURA_DROPS.match(s["titulo"])
+        and not _RE_GIRO_OU_NOTAS_CURTAS.match(s["titulo"])
+        and not _RE_AGENDA.match(s["titulo"])
+    ]
+    if idxs_principais:
+        ult_principal = max(idxs_principais)
+        fora_miolo = [
+            s["titulo"]
+            for i, s in enumerate(secoes)
+            if i < ult_principal and (_RE_GIRO_OU_NOTAS_CURTAS.match(s["titulo"]) or _RE_AGENDA.match(s["titulo"]))
+        ]
+        if fora_miolo:
+            alertas.append({
+                "nivel": "aviso",
+                "codigo": "ordem_secoes",
+                "msg": f"Giro/Agenda antes de pauta principal: {', '.join(fora_miolo[:3])}",
+            })
+
     if not secoes or not _RE_ENQUETE.match(secoes[-1]["titulo"]):
         alertas.append({"nivel": "erro", "codigo": "sem_enquete_final", "msg": "Última seção não é Enquete do Dia / Daily Poll"})
 

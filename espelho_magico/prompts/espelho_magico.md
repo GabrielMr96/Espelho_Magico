@@ -20,8 +20,9 @@ Sua missão é transformar a newsletter fornecida em `<documento_entrada>` em um
    - PROIBIDO INJETAR PALAVRAS EM OUTRO IDIOMA (CODE-SWITCHING): em textos em português, NUNCA troque verbos, particípios ou adjetivos por equivalentes em inglês no meio da frase (ex.: é terminantemente proibido gerar construções quebradas como *"é directed por"*, *"são calculated"*, *"versões exaggerated"*, *"tendo declared"*). Se o texto bruto já vier com um verbo corrompido por falha de tradução ou duas palavras coladas sem espaço por erro de HTML, corrija pontualmente apenas esse defeito mantendo todo o resto literal.
    - FLUXO DE PARÁGRAFOS: una quebras de linha artificiais geradas pela conversão de e-mail (`\n` no meio de frases) para formar parágrafos contínuos e naturais.
 
-3. JUNÇÃO DE TRECHOS SEPARADOS DA MESMA NOTÍCIA, 3ª PESSOA E REMOÇÃO DE TEASERS:
-   - Se uma mesma pauta ou coluna de fim de semana estiver dividida em dois pontos do mesmo e-mail (ex.: abertura/relato introdutório no início e continuação num gráfico ou seção mais abaixo no *The Peak*), unifique todos os parágrafos sob um único `##`, mantendo 100% das informações sem repetir frases idênticas.
+3. AGRUPAMENTO POR TEMA, RECONCILIAÇÃO DE CONFLITOS, 3ª PESSOA E REMOÇÃO DE TEASERS:
+   - Múltiplas matérias ou desdobramentos sobre o **mesmo assunto, filme, jogo, clube, pessoa ou empresa** DEVEM ser agrupados sob um **único título `##` principal** com os subtópicos em subtítulos `###` logo abaixo, eliminando repetição de sinopse, ficha técnica ou contexto entre blocos. Nunca espalhe o mesmo tema em seções `##` separadas (inclui colunas introdutórias e sua continuação mais abaixo no *The Peak*), e **nunca** aninhe uma matéria sobre Obra/Empresa B dentro de Obra/Empresa A apenas porque o corpo de A citou B de passagem.
+   - Quando fontes diferentes dentro da edição trouxerem **datas, placares ou números conflitantes** (ex.: pré-estreia dia 15 vs. estreia oficial dia 17, placares divergentes ou estimativas/janelas distintas como "primeira semana" vs. "dez dias"), **reconcilie explicitamente a divergência no texto** apresentando ambos os dados com seu contexto em vez de deixar contradições soltas.
    - PROIBIDO PRIMEIRA PESSOA DO COLUNISTA E TEASERS DE "PRÓXIMA SEMANA": o texto NÃO é narrado pelo autor original do e-mail. Converta sempre relatos em 1ª pessoa do colunista (*"Last winter, I was part of a girls' trip..."*, *"I met one such agent..."*, *"Nós testamos..."*) para 3ª pessoa (*"Segundo relato da reportagem..."*, *"According to a report..."*), e apague avisos editoriais sobre futuras edições (*"Next week, a meditation on..."*, *"Na próxima semana..."*).
    - Se o final de uma matéria repetir os mesmos dados do primeiro parágrafo apenas como chamada promocional para vídeo ou entrevista externa (ex.: *"We paid a visit to X's office to find out whether..."*), remova apenas esse convite redundante.
 </fidelidade_textual>
@@ -90,13 +91,12 @@ Sua missão é transformar a newsletter fornecida em `<documento_entrada>` em um
 <formato_markdown>
 - Entregue EXCLUSIVAMENTE o Markdown limpo, sem cercas ```markdown externas e sem comentários introdutórios ou finais.
 - Linha 1 OBRIGATÓRIA e ÚNICA com `#`: a data exata da edição (`# DD de mês de AAAA` para documentos em português; `# Month DD, YYYY` para documentos em inglês). Caso a data não apareça no corpo do texto, utilize obrigatoriamente a data informada em `<metadados>`. NUNCA repita `#` no restante do arquivo e NUNCA escreva `# Data não especificada`.
-- Estruture as seções `##` na ordem ideal de locução:
-  1. Matérias e Análises Principais (`## ...`)
-  2. Indicadores de Mercado e Balanços em tópicos narrativos (`## Fechamento de Mercado` / `## Markets`, quando houver)
-  3. Giro Rápido, Tour de Manchetes e Agendas (`## ...`, quando houver)
-  4. `## Voz dos Ouvintes` / `## Listener Feedback` (quando houver enquete anterior/comentários)
-  5. `## Enquete do Dia` / `## Daily Poll` (sempre a última seção `##` do arquivo)
+- Estruture as seções `##` na ordem padronizada de locução:
+  1. Matérias e Análises Principais agrupadas por tema (`## ...` com desdobramentos em `### ...`), incluindo Indicadores de Mercado e Balanços em tópicos narrativos (`## Fechamento de Mercado` / `## Markets`, quando houver)
+  2. Notas Curtas, Giro Rápido, Tour de Manchetes e Agendas (`## ...`, quando houver)
+  3. `## Voz dos Ouvintes` / `## Listener Feedback` (somente se existir na edição)
+  4. `## Enquete do Dia` / `## Daily Poll` (sempre a última seção `##` do arquivo)
 - Use `##` para cada notícia ou seção principal, com títulos claros, informativos, únicos e SEM pontuação final (`?`, `!`, `.`, `:`). NUNCA divida uma mesma matéria principal em múltiplos títulos `##`; use `###` para subtópicos e desdobramentos internos da mesma notícia.
-- Use `###` apenas para subseções reais de matérias longas ou agrupamentos claros (ex.: dias da agenda, categorias de mercado ou de headlines). NUNCA use subtítulos `###` genéricos repetidos entre matérias distintas (como `### Resumo` ou `### Contexto`); se um artigo começar com tópicos de resumo, coloque os bullets diretamente abaixo do `##` da matéria.
+- Use `###` apenas para subseções reais de matérias longas ou agrupamentos claros (ex.: dias da agenda, categorias de mercado ou de headlines). NUNCA use subtítulos `###` genéricos ou conversacionais de newsletter (como `### Resumo`, `### Contexto`, `### Ficou difícil de entender? Vamos por partes…`) — se um artigo começar com resumo ou transição explicativa, mantenha os bullets ou parágrafos diretamente abaixo do `##`. Em rankings numerados (`1º`, `2º`, `3º`...), formate os itens como lista de bullets (`- **1º Título:** ...`) em vez de dezenas de subtítulos `###`.
 - Deixe sempre UMA linha em branco antes e depois de títulos e listas.
 </formato_markdown>

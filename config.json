@@ -157,6 +157,26 @@
   ],
 
   "futebol": {
+    "aliases_placares": {
+      "galo": "atletico mg",
+      "atletico mineiro": "atletico mg",
+      "atletico mg": "atletico mg",
+      "atletico pr": "athletico pr",
+      "athletico paranaense": "athletico pr",
+      "athletico pr": "athletico pr",
+      "inter": "internacional",
+      "internacional": "internacional",
+      "man utd": "manchester united",
+      "man united": "manchester united",
+      "manchester united": "manchester united",
+      "man city": "manchester city",
+      "manchester city": "manchester city",
+      "psg": "paris saint germain",
+      "paris saint germain": "paris saint germain",
+      "bayer leverkusen": "leverkusen",
+      "rb leipzig": "leipzig",
+      "red bull bragantino": "bragantino"
+    },
     "dias_janela_segunda": 3,
     "garantir_janela_segunda": true,
     "dias_max_pendentes": 5,
@@ -220,6 +240,21 @@
       "milan", "ac milan", "napoli", "as roma", "roma",
       "benfica", "porto", "sporting cp", "ajax", "psv",
       "al nassr", "al hilal", "al ittihad", "inter miami"
+    ]
+  },
+
+  "consolidacao": {
+    "codinomes_obras_numericos": [
+      "007"
+    ],
+    "entidades_ombrela": [
+      "marvel", "marvel studios", "dc", "universo dc", "disney", "disney plus",
+      "netflix", "prime video", "amazon", "hbo", "hbo max", "max", "warner", "warner bros",
+      "sony", "apple", "apple tv", "apple tv plus", "paramount", "paramount plus",
+      "globoplay", "globo", "a24", "ea", "xbox", "playstation", "nintendo", "switch",
+      "steam", "ccxp", "tga", "game awards", "the game awards",
+      "rotten tomatoes", "metacritic", "brasil", "estados unidos", "eua", "usa",
+      "china", "europa", "mundo", "hollywood", "londres", "sao paulo", "rio de janeiro"
     ]
   }
 }

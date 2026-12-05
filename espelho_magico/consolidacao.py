@@ -2,9 +2,12 @@
 import datetime
 import email.utils
 import re
+import unicodedata
 from difflib import SequenceMatcher
 from pathlib import Path
 
+from . import config
+from .log import escape, log_detalhe, logger
 from .validacao import _numeros
 
 SEPARADOR = "\n\n---\n\n"
@@ -255,6 +258,12 @@ _RE_FECHAMENTO_MERCADO = re.compile(r"^#{2,3}\s+(?:Fechamento\s+de\s+Mercado|Pan
 _RE_NAO_PEGADINHA_RISOS = re.compile(r"^\s*\*?N[aã]o\s+[eé]\s+pegadinha,?\s*risos\.?\*?[ \t]*", re.I | re.M)
 _RE_RISOS_CACOETE = re.compile(r"(?:\s*\(\s*risos\.?\s*\)|(?:,\s*|\.\s+)risos\.?(?=\s|[\)*_.,;!?]|$))", re.I)
 _RE_SUBTITULO_ESTAGI = re.compile(r"^(#{2,4}\s+)Estagi(?:\b[,!?:]?\s+.*)$", re.I | re.M)
+_RE_SUBTITULO_CONVERSACIONAL_RUIDO = re.compile(
+    r"^###\s+(?:ficou\s+dif[ií]cil\s+de\s+entender\??(?:\s+vamos\s+por\s+partes)?|"
+    r"vamos\s+por\s+partes|resumo|contexto)\s*[.…!:?]*\s*$",
+    re.I,
+)
+_RE_RANKING_H3 = re.compile(r"^###\s+((?:\d+[º°.)\-]?|#\d+)\s+.+?)\s*$")
 _RE_CONECTOR_ORFAO_SECAO = re.compile(r"(^#{2,3}\s+[^\n]+\n+)Pelo\s+contr[aá]rio,\s+([^\s])", re.M)
 _RE_TEXTO_MOSTRA = re.compile(r"\b(O|o)\s+texto\s+mostra\s+como\b")
 _RE_CITACAO_VEICULO_FIM = re.compile(
@@ -402,10 +411,17 @@ _SECOES_GIRO = (
 _PREFIXOS_ESPECIAIS_NAO_FUNDIR = (
     "resultados", "fechamento de mercado", "markets", "agenda", "voz dos",
     "listener", "enquete", "daily poll", "aspas do dia", "quote of the day",
-    "curiosidade", "game do", "trivia", "drop the pin", "around the web",
+    "curiosidade", "estudo do dia", "paper of the day",
+    "game do", "trivia", "drop the pin", "around the web",
     "confira a lista", "panorama", "lançamentos", "lancamentos",
     "principais lançamentos", "principais lancamentos", "estreias de", "estreias do",
     "tudo o que chega",
+)
+
+_RE_SECAO_PREMIACAO_OU_LISTA = re.compile(
+    r"\b(?:awards?|premia[çc][aã]o|vencedores|indicados|lista\s+completa|"
+    r"confira\s+os\s+vencedores|ranking\s+completo)\b",
+    re.I,
 )
 
 
@@ -802,9 +818,25 @@ def _eh_secao_giro(titulo):
     return any(tit == g or tit.startswith(g) for g in _SECOES_GIRO)
 
 
-def _eh_secao_especial_nao_fundir(titulo):
+def _eh_secao_lista_ou_premiacao(titulo, linhas=None):
+    """Identifica seções estruturais de premiação/catálogo para evitar que absorvam notícias avulsas."""
+    if titulo and _RE_SECAO_PREMIACAO_OU_LISTA.search(titulo):
+        return True
+    if not linhas:
+        return False
+    qtd_h3 = sum(1 for l in linhas[1:] if l.startswith("### "))
+    qtd_bullets = sum(1 for l in linhas[1:] if re.match(r"^\s*[-*•]\s+", l))
+    # Seções com muitos subblocos de lista (>= 4 subtítulos ### e predomínio de bullets) funcionam como catálogos.
+    return qtd_h3 >= 4 and qtd_bullets >= qtd_h3
+
+
+def _eh_secao_especial_nao_fundir(titulo, linhas=None):
     tit = (titulo or "").strip().lower()
     if not tit:
+        return True
+    if _RE_ABERTURA_DROPS_TIT.match(tit):
+        return True
+    if _eh_secao_lista_ou_premiacao(titulo, linhas=linhas):
         return True
     return _eh_secao_giro(tit) or any(tit.startswith(p) for p in _PREFIXOS_ESPECIAIS_NAO_FUNDIR)
 
@@ -901,19 +933,207 @@ def _norm_titulo_chave(titulo):
     return re.sub(r"[^a-z0-9áéíóúâêôãõç]+", " ", (titulo or "").lower()).strip()
 
 
-def _entidades_franquia_titulo(titulo):
-    """Captura prefixos/franquias com numeral (ex.: 'vingadores 5', 'homem-aranha', 'harry potter')."""
-    t = (titulo or "").lower()
-    achados = set()
-    for m in re.finditer(r"\b([a-záéíóúâêôãõç]{5,}\s+\d{1,2})\b", t):
-        achados.add(m.group(1))
-    m_pref = re.match(r"^\s*([^:–—\-]{4,35}):", t)
+_ROMANOS_OBRA = {
+    "ii": "2", "iii": "3", "iv": "4", "v": "5",
+    "vi": "6", "vii": "7", "viii": "8", "ix": "9", "x": "10",
+}
+
+
+def _sem_acento_consolidacao(texto):
+    decomp = unicodedata.normalize("NFKD", texto or "")
+    return "".join(ch for ch in decomp if not unicodedata.combining(ch)).lower()
+
+
+def _limpar_nome_obra(txt):
+    return re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(txt)).strip()
+
+
+def _entidades_ombrela_config():
+    """Carrega de config.json estúdios/plataformas/locais genéricos que não devem fundir matérias sozinhos."""
+    brutos = (getattr(config, "CONSOLIDACAO", None) or {}).get("entidades_ombrela") or []
+    return {_limpar_nome_obra(item) for item in brutos if _limpar_nome_obra(item)}
+
+
+def _eh_entidade_ombrela(termo):
+    norm = _limpar_nome_obra(termo)
+    if not norm:
+        return False
+    ombrelas = _entidades_ombrela_config()
+    if norm in ombrelas:
+        return True
+    # Eventos anuais recorrentes com ano colado ou separado por espaço (ex.: 'evento26', 'evento 2026') caem na mesma regra.
+    sem_ano = re.sub(r"\s*\d{2,4}$", "", norm).strip()
+    return bool(sem_ano and sem_ano in ombrelas)
+
+
+def _codinomes_obras_numericos_config():
+    """Carrega de config.json codinomes numéricos curtos conhecidos para evitar captura cega de DDDs/lotes/voos."""
+    brutos = (getattr(config, "CONSOLIDACAO", None) or {}).get("codinomes_obras_numericos") or []
+    return {_limpar_nome_obra(item) for item in brutos if _limpar_nome_obra(item)}
+
+
+# Rótulos que indicam que o número seguinte é DDD, voo, lote ou código operacional — nunca título de obra.
+_RE_ROTULO_NUMERICO_NAO_OBRA = re.compile(
+    r"\b(?:ddd|erro|c[oó]digo|voo|lote|ramal|linha|sala|porta|setor|protocolo|"
+    r"chamado|cep|lei|artigo|item|n[uú]mero|n[º°]|n\.)\s*$",
+    re.I,
+)
+
+
+def _extrair_obras_e_franquias(titulo):
+    """Extrai chaves normalizadas de obras/franquias (ex.: 'Franquia VI'->'franquia 6', 'Obra: Parte 3'->'obra 3') e prefixo."""
+    t_orig = (titulo or "").strip()
+    obras = set()
+    prefixo_lider = ""
+
+    # Franquias com numeral arábico ou romano exige palavra capitalizada/sigla antes do número
+    # (impede falsos positivos como 'morre aos 93' ou 'nos anos 90').
+    rx_num = re.compile(
+        r"\b([A-ZÁÉÍÓÚÂÊÔÃÕÇ0-9][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç]{1,18}"
+        r"(?:\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ0-9][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç]{1,16})?)"
+        r"\s*(?::\s*)?(?:Parte?\s+)?(\d{1,2}|II|III|IV|V|VI|VII|VIII|IX|X)\b"
+    )
+    for m in rx_num.finditer(t_orig):
+        base = re.sub(r"\s+", " ", _limpar_nome_obra(m.group(1))).strip()
+        if not base or base in _STOPWORDS_TOPICO or base in {"temporada", "episodio", "episodios", "ano", "anos", "dia", "dias", "mes", "meses", "parte", "part"}:
+            continue
+        num = _ROMANOS_OBRA.get(m.group(2).lower(), m.group(2))
+        if num == "0" or len(num) > 2:
+            continue
+        chave = f"{base} {num}"
+        obras.add(chave)
+        partes_b = base.split()
+        if len(partes_b) > 1 and partes_b[0] in {"the", "os", "as"}:
+            obras.add(f"{partes_b[-1]} {num}")
+
+    # Subtítulos próprios com dois-pontos (ex.: 'Obra A: Subtítulo X').
+    rx_dois_pontos = re.compile(
+        r"([A-ZÁÉÍÓÚÂÊÔÃÕÇ0-9][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç0-9’'&-]{1,30}"
+        r"(?:\s+(?:de|da|do|das|dos|of|the|[A-ZÁÉÍÓÚÂÊÔÃÕÇ0-9][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç0-9’'&-]{1,25})){0,2})"
+        r"\s*:\s*"
+        r"([A-ZÁÉÍÓÚÂÊÔÃÕÇ0-9][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç0-9’'&-]{1,30}"
+        r"(?:\s+(?:de|da|do|das|dos|a|o|um|uma|of|the|II|III|IV|V|[A-ZÁÉÍÓÚÂÊÔÃÕÇ0-9][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç0-9’'&-]{1,25})){0,2})"
+    )
+    for m in rx_dois_pontos.finditer(t_orig):
+        esq = _limpar_nome_obra(m.group(1))
+        # Remove prefixo editorial de função antes do nome da obra (ex.: 'Diretor de Obra X: Subtítulo').
+        esq = re.sub(
+            r"^(?:diretor(?:a)?|criador(?:a)?|ator|atriz|roteirista|produtor(?:a)?|"
+            r"elenco|protagonista|vilao|astro)\s+(?:de|da|do)\s+",
+            "",
+            esq,
+        ).strip()
+        dir_ = _limpar_nome_obra(m.group(2))
+        if esq and not _eh_entidade_ombrela(esq) and len(esq) >= 3:
+            obras.add(esq)
+        if esq and dir_ and not _eh_entidade_ombrela(esq):
+            obras.add(f"{esq} {dir_}")
+
+    # Prefixo líder no início do título antes de dois-pontos.
+    m_pref = re.match(r"^\s*([^:–—\-]{3,38}):", t_orig)
+    codinomes_num = _codinomes_obras_numericos_config()
     if m_pref:
-        pref = _norm_titulo_chave(m_pref.group(1))
-        palavras = [p for p in pref.split() if len(p) >= 4 and p not in _STOPWORDS_TOPICO]
-        if palavras:
-            achados.add(" ".join(palavras[:3]))
-    return achados
+        pref_limpo = _limpar_nome_obra(m_pref.group(1))
+        pals = [p for p in pref_limpo.split() if (len(p) >= 3 or p.isdigit()) and p not in _STOPWORDS_TOPICO]
+        cand_pref = " ".join(pals[:3])
+        # Prefixo puramente numérico (ex.: '011: ...', '041: ...') só identifica obra se constar na lista externa.
+        pref_eh_num_desconhecido = cand_pref.isdigit() and cand_pref not in codinomes_num
+        if cand_pref and not _eh_entidade_ombrela(cand_pref) and not pref_eh_num_desconhecido:
+            prefixo_lider = cand_pref
+            if not any(cand_pref in o for o in obras):
+                obras.add(cand_pref)
+
+    # Reconhece apenas codinomes numéricos explícitos em config.json sem rótulo operacional antes (DDD/erro/voo/lote).
+    for cod in codinomes_num:
+        for m_cod in re.finditer(rf"\b{re.escape(cod)}\b", t_orig, flags=re.I):
+            if not _RE_ROTULO_NUMERICO_NAO_OBRA.search(t_orig[:m_cod.start()]):
+                obras.add(cod)
+
+    return obras, prefixo_lider
+
+
+def _entidades_especificas_texto(texto):
+    """Extrai entidades próprias e siglas não-genéricas para detectar vínculo real ou conflito de tema."""
+    limpo = re.sub(r"[*_`\"'“”‘’]", "", texto or "")
+    ents = set()
+    for m in re.finditer(
+        r"\b([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç0-9&-]{2,}(?:\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç0-9&-]{2,}){0,2})\b",
+        limpo,
+    ):
+        norm = _limpar_nome_obra(m.group(1))
+        if not norm or norm in _STOPWORDS_TOPICO or norm in _STOPWORDS_ENTIDADE_SEO or _eh_entidade_ombrela(norm):
+            continue
+        pals = [p for p in norm.split() if p not in _STOPWORDS_TOPICO and not _eh_entidade_ombrela(p)]
+        if not pals:
+            continue
+        if len(pals) >= 2:
+            ents.add(" ".join(pals[:2]))
+            if len(pals) >= 3:
+                ents.add(" ".join(pals[-2:]))
+        elif len(pals[0]) >= 4 or pals[0].isupper():
+            ents.add(pals[0])
+    # Anos futuros ou siglas uppercase relevantes (ex.: '2027', siglas de 2-6 letras).
+    for m_sig in re.finditer(r"\b([A-Z]{2,6}|202[6-9]|203\d)\b", limpo):
+        tok = m_sig.group(1).lower()
+        if not _eh_entidade_ombrela(tok):
+            ents.add(tok)
+    return ents
+
+
+def _tem_conflito_obra_principal(
+    prefixo_lider_nov,
+    obras_ant,
+    obras_nov,
+    texto_ant_norm,
+    texto_nov_norm,
+    tit_ant_norm="",
+    ents_tit_ant=None,
+):
+    """Bloqueia agrupamento quando duas matérias tratam claramente de obras/franquias distintas."""
+    # Se a nova seção abre com 'Obra X: ...' e essa obra não aparece na seção principal, trata-se de pauta distinta.
+    if prefixo_lider_nov and prefixo_lider_nov not in texto_ant_norm:
+        return True
+    # Impede que uma matéria de Obra B seja absorvida por uma seção de Obra A só porque A citou B no corpo.
+    if obras_nov and not (obras_ant & obras_nov):
+        obra_no_titulo_ant = bool(tit_ant_norm) and any(
+            len(o) >= 3 and re.search(rf"\b{re.escape(o)}\b", tit_ant_norm)
+            for o in obras_nov
+        )
+        if not obra_no_titulo_ant and ents_tit_ant:
+            ents_ant_relev = [
+                e for e in ents_tit_ant
+                if len(e) >= 4 and not e.isdigit() and not _eh_entidade_ombrela(e)
+            ]
+            if ents_ant_relev and not any(
+                re.search(rf"\b{re.escape(e)}\b", texto_nov_norm) for e in ents_ant_relev
+            ):
+                return True
+    if obras_ant and obras_nov and not (obras_ant & obras_nov):
+        # Considera mesma franquia quando uma referência tem numeral ('Franquia 5') e outra usa subtítulo ('Franquia: Subtítulo').
+        bases_ant = {re.sub(r"\s+\d+$", "", o): (re.search(r"(\d+)$", o).group(1) if re.search(r"(\d+)$", o) else None) for o in obras_ant}
+        mesma_franquia_sem_conflito = False
+        for o_nov in obras_nov:
+            base_nov = re.sub(r"\s+\d+$", "", o_nov)
+            m_num = re.search(r"(\d+)$", o_nov)
+            num_nov = m_num.group(1) if m_num else None
+            if base_nov in bases_ant and not _eh_entidade_ombrela(base_nov):
+                num_ant = bases_ant[base_nov]
+                if num_ant is None or num_nov is None or num_ant == num_nov:
+                    mesma_franquia_sem_conflito = True
+                    break
+        if mesma_franquia_sem_conflito:
+            return False
+        menciona_ant_em_nov = any(len(o) >= 3 and re.search(rf"\b{re.escape(o)}\b", texto_nov_norm) for o in obras_ant)
+        menciona_nov_em_ant = any(len(o) >= 3 and re.search(rf"\b{re.escape(o)}\b", texto_ant_norm) for o in obras_nov)
+        if not (menciona_ant_em_nov and menciona_nov_em_ant):
+            return True
+    return False
+
+
+def _entidades_franquia_titulo(titulo):
+    """Captura prefixos/franquias com numeral e títulos com dois-pontos para retrocompatibilidade."""
+    obras, _ = _extrair_obras_e_franquias(titulo)
+    return obras
 
 
 def _eh_mesmo_evento_pessoa(tit1, tit2, comum_tit, pares_comuns):
@@ -933,8 +1153,336 @@ def _eh_mesma_franquia_serie(tit1, tit2, comum_tit, pares_comuns):
     return any(m in t1 for m in marcadores) and any(m in t2 for m in marcadores)
 
 
+def _dividir_blocos_com_h3(corpo_txt):
+    """Separa o preâmbulo inicial de uma seção dos eventuais subtítulos `###` internos já existentes."""
+    linhas = (corpo_txt or "").splitlines()
+    intro = []
+    subs = []
+    sub_atual = None
+    for linha in linhas:
+        if linha.startswith("### "):
+            sub_atual = {"titulo": linha[4:].strip(), "linhas": []}
+            subs.append(sub_atual)
+        elif sub_atual is None:
+            intro.append(linha)
+        else:
+            sub_atual["linhas"].append(linha)
+    return "\n".join(intro).strip(), subs
+
+
+def _filtrar_blocos_redundantes_para_anexacao(corpo_str, vistos_alvo, bullets_alvo_norm, vistos_ents, nums_alvo=None):
+    """Remove parágrafos, bullets e rodapés SEO repetidos (sem apagar números inéditos) antes de anexar em `###`."""
+    blocos_novos = []
+    nums_alvo_set = nums_alvo if nums_alvo is not None else set()
+    for b in re.split(r"\n{2,}", corpo_str or ""):
+        b_str = b.strip()
+        if not b_str:
+            continue
+        linhas_b = b_str.splitlines()
+        if all(re.match(r"^\s*[-*•]\s+", l) for l in linhas_b if l.strip()):
+            filtradas_b = [
+                l for l in linhas_b
+                if not l.strip()
+                or _norm_paragrafo(re.sub(r"^\s*[-*•]\s+", "", l)) not in bullets_alvo_norm
+                or bool(set(_numeros(l)) - nums_alvo_set)
+            ]
+            if not any(l.strip() for l in filtradas_b):
+                continue
+            b_str = "\n".join(filtradas_b).strip()
+        eh_prosa = not b_str.startswith("#") and not re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", b_str) and b_str != "---"
+        nb = _norm_paragrafo(b_str)
+        tem_num_inedito = bool(set(_numeros(b_str)) - nums_alvo_set)
+        if eh_prosa and nb and not tem_num_inedito:
+            tb = _tokens_paragrafo(nb)
+            if (len(nb) >= 55 or _eh_rodape_seo_curto(nb)) and _paragrafo_ja_visto(nb, tb, vistos_alvo):
+                continue
+            if _eh_rodape_sinopse_seo(nb) and vistos_ents:
+                ents_b = _entidades_paragrafo(b_str)
+                if len(ents_b) >= 2 and len(ents_b & vistos_ents) / len(ents_b) >= 0.75:
+                    continue
+        blocos_novos.append(b_str)
+    return blocos_novos
+
+
+def _pares_proprios_curtos(titulo):
+    """Captura pares adjacentes de nomes próprios mesmo com sobrenome curto (ex.: 'Nome A Sobrenome')."""
+    palavras = re.findall(r"[A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç]+", titulo or "")
+    return {
+        frozenset((a.lower(), b.lower()))
+        for a, b in zip(palavras, palavras[1:])
+        if len(a) >= 3 and len(b) >= 3 and a[0].isupper() and b[0].isupper()
+    }
+
+
+def _tokens_lead_comparacao(titulo, corpo, excluir_tokens=None):
+    """Extrai palavras informativas (>= 3 letras) do título + abertura (incluindo bullets ligados por ':')."""
+    excluir = set(excluir_tokens or ())
+    paragrafos = [b.strip() for b in re.split(r"\n{2,}", corpo or "") if b.strip()]
+    lead = paragrafos[0] if paragrafos else ""
+    if lead.endswith(":") and len(paragrafos) > 1:
+        lead = f"{lead} {paragrafos[1]}"
+    bruto = _sem_acento_consolidacao(f"{titulo or ''} {lead}")
+    tokens = set()
+    for w in re.findall(r"[a-z0-9]{3,}", bruto):
+        if w in excluir or w.isdigit() or _eh_entidade_ombrela(w):
+            continue
+        if w in {_sem_acento_consolidacao(sw) for sw in _STOPWORDS_TOPICO}:
+            continue
+        # Ignora verbos de relato/preposições/cidades-evento comuns que inflam similaridade superficial.
+        if w in {"com", "para", "por", "uma", "uns", "das", "dos", "que", "como", "mais", "apenas", "disse", "afirmou", "segundo", "sobre", "entre", "sao", "paulo"}:
+            continue
+        tokens.add(w)
+    return tokens
+
+
+def _eh_mesmo_fato_subsecao(tit_a, corpo_a, tit_b, corpo_b, ents_pai=None):
+    """Detecta quando dois blocos tratam do mesmo fato jornalístico com títulos parafraseados de portais distintos."""
+    if not corpo_a or not corpo_b:
+        return False
+    norm_a = _norm_paragrafo(corpo_a)[:650]
+    norm_b = _norm_paragrafo(corpo_b)[:650]
+    if norm_a and norm_b:
+        sim_corpo = SequenceMatcher(None, norm_a, norm_b).ratio()
+        if sim_corpo >= 0.62 and (len(norm_b) >= 150 or sim_corpo >= 0.72):
+            return True
+        # Subtópicos curtos (< 150 chars, ex.: atualização de 1 frase) só caem se forem cópia quase literal.
+        if len(norm_b) < 150:
+            return False
+
+    excluir_pai = {_sem_acento_consolidacao(e) for e in (ents_pai or set())}
+    excluir_tokens_pai = {tok for e in excluir_pai for tok in e.split() if len(tok) >= 3}
+
+    ents_a = {
+        e for e in _entidades_especificas_texto(f"{tit_a}\n{corpo_a}")
+        if e not in excluir_pai and not _eh_entidade_ombrela(e)
+    }
+    ents_b = {
+        e for e in _entidades_especificas_texto(f"{tit_b}\n{corpo_b}")
+        if e not in excluir_pai and not _eh_entidade_ombrela(e)
+    }
+    ents_comuns = {e for e in (ents_a & ents_b) if len(e) >= 4 and not e.isdigit()}
+
+    toks_a = _tokens_lead_comparacao(tit_a, corpo_a, excluir_tokens=excluir_tokens_pai)
+    toks_b = _tokens_lead_comparacao(tit_b, corpo_b, excluir_tokens=excluir_tokens_pai)
+    lead_comum = toks_a & toks_b
+    overlap_lead = len(lead_comum) / max(1, min(len(toks_a), len(toks_b))) if (toks_a and toks_b) else 0.0
+
+    # Termos significativos apenas dos títulos (fora da obra pai) evitam fundir subpautas distintas no mesmo painel/evento.
+    toks_tit_a = _tokens_lead_comparacao(tit_a, "", excluir_tokens=excluir_tokens_pai)
+    toks_tit_b = _tokens_lead_comparacao(tit_b, "", excluir_tokens=excluir_tokens_pai)
+    tem_acao_tit_comum = bool(toks_tit_a & toks_tit_b)
+
+    sim_tit = SequenceMatcher(None, _norm_titulo_chave(tit_a), _norm_titulo_chave(tit_b)).ratio()
+    if sim_tit >= 0.65 and overlap_lead >= 0.45 and len(lead_comum) >= 4:
+        return True
+    if not tem_acao_tit_comum and sim_tit < 0.42:
+        return False
+    if len(ents_comuns) >= 3 and overlap_lead >= 0.35 and len(lead_comum) >= 4:
+        return True
+    if len(ents_comuns) >= 2 and sim_tit >= 0.45 and overlap_lead >= 0.30 and len(lead_comum) >= 6:
+        return True
+    if len(ents_comuns) >= 2 and overlap_lead >= 0.45 and len(lead_comum) >= 5:
+        return True
+    return False
+
+
+def _mesclar_subsecao_duplicada(bloco_base_txt, corpo_dup_txt):
+    """Mescla dados/bullets inéditos de um bloco duplicado no bloco canônico sem repetir o lead."""
+    blocos_base = [b.strip() for b in re.split(r"\n{2,}", bloco_base_txt or "") if b.strip()]
+    blocos_dup = [b.strip() for b in re.split(r"\n{2,}", corpo_dup_txt or "") if b.strip()]
+    if not blocos_dup:
+        return bloco_base_txt
+
+    nums_base = set(_numeros(bloco_base_txt))
+    vistos_base = [
+        (_norm_paragrafo(b), _tokens_paragrafo(_norm_paragrafo(b)))
+        for b in blocos_base
+        if len(_norm_paragrafo(b)) >= 40
+    ]
+    bullets_base_norm = {
+        _norm_paragrafo(re.sub(r"^\s*[-*•]\s+", "", l))
+        for b in blocos_base
+        for l in b.splitlines()
+        if re.match(r"^\s*[-*•]\s+", l)
+    }
+
+    adicoes = []
+    for idx_b, b_dup in enumerate(blocos_dup):
+        linhas_b = b_dup.splitlines()
+        nums_extra = set(_numeros(b_dup)) - nums_base
+        # O 1º parágrafo de prosa de uma notícia duplicada é descartado se não trouxer nenhum número inédito.
+        if idx_b == 0 and not any(re.match(r"^\s*[-*•]\s+", l) for l in linhas_b):
+            if not nums_extra:
+                continue
+            adicoes.append(b_dup)
+            nums_base.update(_numeros(b_dup))
+            continue
+
+        if all(re.match(r"^\s*[-*•]\s+", l) for l in linhas_b if l.strip()):
+            novas_bullets = [
+                l for l in linhas_b
+                if not l.strip()
+                or (
+                    _norm_paragrafo(re.sub(r"^\s*[-*•]\s+", "", l)) not in bullets_base_norm
+                    and bool(set(_numeros(l)) - nums_base or len(_norm_paragrafo(l)) >= 35)
+                )
+            ]
+            if novas_bullets:
+                adicoes.append("\n".join(novas_bullets).strip())
+                nums_base.update(_numeros("\n".join(novas_bullets)))
+            continue
+
+        nb = _norm_paragrafo(b_dup)
+        tb = _tokens_paragrafo(nb)
+        if not nums_extra and nb and _paragrafo_ja_visto(nb, tb, vistos_base):
+            continue
+        if nums_extra:
+            adicoes.append(b_dup)
+            nums_base.update(_numeros(b_dup))
+
+    if not adicoes:
+        return bloco_base_txt
+    return (bloco_base_txt.rstrip() + "\n\n" + "\n\n".join(adicoes)).strip()
+
+
+def _realocar_h3_deslocados(secoes):
+    """Solta subtítulos `###` aninhados em `##` alheio (só por citação no corpo) quando há `##` próprio da obra."""
+    candidatos_h2 = []
+    for idx, s in enumerate(secoes):
+        tit = (s.get("titulo") or "").strip()
+        if not tit or _eh_secao_especial_nao_fundir(tit, linhas=s.get("linhas")):
+            continue
+        obras_h2, _ = _extrair_obras_e_franquias(tit)
+        candidatos_h2.append((idx, _limpar_nome_obra(tit), obras_h2))
+
+    novas_secoes = []
+    alterou = False
+    for idx, s in enumerate(secoes):
+        tit_p = (s.get("titulo") or "").strip()
+        if not tit_p or _eh_secao_especial_nao_fundir(tit_p, linhas=s.get("linhas")):
+            novas_secoes.append(s)
+            continue
+
+        conteudo_p, rabo_p = _separar_rabo(s["linhas"][1:])
+        intro_p, subs_p = _dividir_blocos_com_h3("\n".join(conteudo_p))
+        if not subs_p:
+            novas_secoes.append(s)
+            continue
+
+        obras_p, _ = _extrair_obras_e_franquias(tit_p)
+        ents_p = _entidades_especificas_texto(tit_p)
+        t_p = _palavras_topico(tit_p)
+        ancoras_distintivas_p = [
+            e for e in (ents_p | obras_p)
+            if len(e) >= 4 and not e.isdigit() and not _eh_entidade_ombrela(e)
+        ]
+
+        subs_mantidos = []
+        extraidos = []
+        for sub in subs_p:
+            sub_tit = sub["titulo"]
+            sub_corpo = "\n".join(sub["linhas"]).strip()
+            obras_c, _ = _extrair_obras_e_franquias(sub_tit)
+            ents_c = _entidades_especificas_texto(sub_tit)
+            t_c = _palavras_topico(sub_tit)
+            sub_full_norm = _limpar_nome_obra(f"{sub_tit} {sub_corpo}")
+
+            sem_vinculo_pai = (
+                bool(obras_c or ents_c)
+                and not (obras_c & obras_p)
+                and not (ents_c & ents_p)
+                and not (t_c & t_p)
+                and bool(ancoras_distintivas_p)
+                and not any(re.search(rf"\b{re.escape(a)}\b", sub_full_norm) for a in ancoras_distintivas_p)
+            )
+            alvo_proprio_existe = sem_vinculo_pai and any(
+                idx_q != idx
+                and (
+                    bool(obras_c & obras_q)
+                    or any(len(o) >= 4 and re.search(rf"\b{re.escape(o)}\b", tit_q_norm) for o in (obras_c | ents_c))
+                )
+                for idx_q, tit_q_norm, obras_q in candidatos_h2
+            )
+            if alvo_proprio_existe and sub_corpo:
+                extraidos.append({
+                    "titulo": sub_tit,
+                    "linhas": [f"## {sub_tit}", ""] + sub["linhas"],
+                })
+                alterou = True
+            else:
+                subs_mantidos.append(sub)
+
+        if len(subs_mantidos) == len(subs_p):
+            novas_secoes.append(s)
+            continue
+
+        linhas_p = [f"## {tit_p}"]
+        if intro_p:
+            linhas_p.extend(["", intro_p])
+        for sub in subs_mantidos:
+            linhas_p.extend(["", f"### {sub['titulo']}"] + (["", *sub["linhas"]] if sub["linhas"] else []))
+        linhas_p.extend(rabo_p)
+        novas_secoes.append({"titulo": tit_p, "linhas": linhas_p})
+        novas_secoes.extend(extraidos)
+
+    return novas_secoes if alterou else secoes
+
+
+def _deduplicar_subsecoes_internas(secao):
+    """Deduplica subseções `###` quase idênticas entre si ou à introdução da mesma seção `##`."""
+    tit_pai = (secao.get("titulo") or "").strip()
+    if not tit_pai or _eh_secao_especial_nao_fundir(tit_pai, linhas=secao.get("linhas")):
+        return secao, [], set()
+
+    conteudo, rabo = _separar_rabo(secao["linhas"][1:])
+    intro_txt, subs = _dividir_blocos_com_h3("\n".join(conteudo))
+    if not subs:
+        return secao, [], set()
+
+    ents_pai = _entidades_especificas_texto(tit_pai) | _extrair_obras_e_franquias(tit_pai)[0]
+    nums_titulos_removidos = set()
+    dups_resolvidos = []
+    subs_finais = []
+
+    for sub in subs:
+        sub_tit = sub["titulo"]
+        sub_corpo = "\n".join(sub["linhas"]).strip()
+        if not sub_corpo:
+            continue
+
+        if intro_txt and _eh_mesmo_fato_subsecao(tit_pai, intro_txt, sub_tit, sub_corpo, ents_pai=ents_pai):
+            intro_txt = _mesclar_subsecao_duplicada(intro_txt, sub_corpo)
+            nums_titulos_removidos.update(_numeros(sub_tit))
+            dups_resolvidos.append(f"{sub_tit[:40]} ⊂ {tit_pai[:30]}")
+            continue
+
+        mesclado = False
+        for existente in subs_finais:
+            ex_corpo = "\n".join(existente["linhas"]).strip()
+            if _eh_mesmo_fato_subsecao(existente["titulo"], ex_corpo, sub_tit, sub_corpo, ents_pai=ents_pai):
+                novo_ex = _mesclar_subsecao_duplicada(ex_corpo, sub_corpo)
+                existente["linhas"] = novo_ex.splitlines()
+                nums_titulos_removidos.update(_numeros(sub_tit))
+                dups_resolvidos.append(f"{sub_tit[:40]} ⊂ {existente['titulo'][:30]}")
+                mesclado = True
+                break
+        if not mesclado:
+            subs_finais.append({"titulo": sub_tit, "linhas": sub_corpo.splitlines()})
+
+    if not dups_resolvidos:
+        return secao, [], set()
+
+    novas_linhas = [f"## {tit_pai}"]
+    if intro_txt:
+        novas_linhas.extend(["", intro_txt])
+    for sub in subs_finais:
+        novas_linhas.extend(["", f"### {sub['titulo']}", ""] + sub["linhas"])
+    novas_linhas.extend(rabo)
+    return {"titulo": tit_pai, "linhas": novas_linhas}, dups_resolvidos, nums_titulos_removidos
+
+
 def consolidar_secoes_mesmo_assunto_detalhado(texto, titulos_protegidos=None):
-    """Concatena seções `##` do mesmo assunto sob `###` e absorve bullets redundantes sem perder números.
+    """Agrupa desdobramentos do mesmo tema/obra/clube/pessoa/empresa sob `##` único com `###` sem perder números.
 
     `titulos_protegidos`: conjunto opcional de títulos (normalizados ou crus) recém-promovidos pela
     Revisão Estrutural que NÃO devem ser re-aninhados automaticamente.
@@ -945,115 +1493,228 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto, titulos_protegidos=None):
     if not texto or not texto.strip():
         return texto, info
 
-    protegidos = {_norm_titulo_chave(t) for t in (titulos_protegidos or []) if t}
-    nums_antes = set(_numeros(texto))
-    secoes, absorvidos = _absorver_bullets_redundantes(_dividir_h2(texto))
-    info["bullets_absorvidos"] = absorvidos
+    try:
+        protegidos = {_norm_titulo_chave(t) for t in (titulos_protegidos or []) if t}
+        nums_antes = set(_numeros(texto))
+        secoes, absorvidos = _absorver_bullets_redundantes(_dividir_h2(texto))
+        secoes = _realocar_h3_deslocados(secoes)
+        info["bullets_absorvidos"] = absorvidos
+        nums_titulos_dup_descartados = set()
 
-    consolidadas = []
-    meta_norm = []
-    for s in secoes:
-        tit = s["titulo"]
-        if _eh_secao_especial_nao_fundir(tit) or (tit and _norm_titulo_chave(tit) in protegidos):
-            consolidadas.append(s)
-            meta_norm.append(None)
-            continue
+        consolidadas = []
+        meta_norm = []
+        for s in secoes:
+            tit = s["titulo"]
+            if _eh_secao_especial_nao_fundir(tit, linhas=s.get("linhas")) or (tit and _norm_titulo_chave(tit) in protegidos):
+                consolidadas.append(s)
+                meta_norm.append(None)
+                continue
 
-        t_nov = _palavras_topico(tit)
-        pares_nov = _pares_proprios_adjacentes(tit)
-        franq_nov = _entidades_franquia_titulo(tit)
-        miolo_nov, rabo_nov = _separar_rabo(s["linhas"][1:])
-        corpo_nov_txt = "\n".join(miolo_nov).strip()
-        c_nov = _palavras_topico(corpo_nov_txt)
+            t_nov = _palavras_topico(tit)
+            pares_nov = _pares_proprios_adjacentes(tit)
+            pares_curtos_nov = _pares_proprios_curtos(tit)
+            obras_nov, prefixo_lider_nov = _extrair_obras_e_franquias(tit)
+            ents_tit_nov = _entidades_especificas_texto(tit)
+            miolo_nov, rabo_nov = _separar_rabo(s["linhas"][1:])
+            corpo_nov_txt = "\n".join(miolo_nov).strip()
+            c_nov = _palavras_topico(corpo_nov_txt)
+            ents_nov = ents_tit_nov | _entidades_especificas_texto(corpo_nov_txt)
+            texto_nov_norm = _limpar_nome_obra(f"{tit} {corpo_nov_txt}")
 
-        idx_alvo = None
-        melhor_score = None
-        if corpo_nov_txt:
-            for k, meta in enumerate(meta_norm):
-                if meta is None:
-                    continue
-                t_ant, c_ant, pares_ant, franq_ant, tit_ant = meta
-                comum_tit = t_ant & t_nov
-                comum_franq = franq_ant & franq_nov
-                if not comum_tit and not comum_franq:
-                    continue
-                comum_total = (t_ant | c_ant) & (t_nov | c_nov)
-                comum_corpo = c_ant & c_nov
-                ratio_corpo = len(comum_corpo) / max(1, min(len(c_ant), len(c_nov)))
-                pares_comuns = pares_ant & pares_nov
-                so_nome_pessoa = len(comum_tit) == 2 and frozenset(comum_tit) in pares_comuns
-                excecao_evento = so_nome_pessoa and (
-                    _eh_mesmo_evento_pessoa(tit_ant, tit, comum_tit, pares_comuns)
-                    or _eh_mesma_franquia_serie(tit_ant, tit, comum_tit, pares_comuns)
+            idx_alvo = None
+            melhor_score = None
+            if corpo_nov_txt:
+                for k, meta in enumerate(meta_norm):
+                    if meta is None:
+                        continue
+                    (
+                        t_ant,
+                        c_ant,
+                        pares_ant,
+                        pares_curtos_ant,
+                        obras_ant,
+                        ents_tit_ant,
+                        ents_ant,
+                        texto_ant_norm,
+                        tit_ant_norm,
+                        tit_ant,
+                    ) = meta
+
+                    if _tem_conflito_obra_principal(
+                        prefixo_lider_nov,
+                        obras_ant,
+                        obras_nov,
+                        texto_ant_norm,
+                        texto_nov_norm,
+                        tit_ant_norm=tit_ant_norm,
+                        ents_tit_ant=ents_tit_ant,
+                    ):
+                        continue
+
+                    comum_tit = t_ant & t_nov
+                    comum_obras = obras_ant & obras_nov
+                    pares_comuns = pares_ant & pares_nov
+                    comum_ents_especificas = ents_ant & ents_nov
+                    # Remove tokens de primeiro nome que pertencem a pessoas/personagens distintos (ex.: Pessoa A vs Pessoa B).
+                    pares_disjuntos_tokens = {
+                        w for w in comum_tit
+                        if any(w in p for p in (pares_curtos_ant - pares_curtos_nov))
+                        and any(w in p for p in (pares_curtos_nov - pares_curtos_ant))
+                    }
+                    comum_tit_filtrado = comum_tit - pares_disjuntos_tokens
+
+                    # Cross-mention bidirecional exige entidades próprias distintas entre títulos (exclui anos soltos e mesmo token igual).
+                    def _termos_distintivos(ents_set):
+                        termos = set()
+                        for e in ents_set:
+                            if len(e) >= 4 and not e.isdigit():
+                                termos.add(e)
+                            pals_e = e.split()
+                            if len(pals_e) >= 2:
+                                primeiro = pals_e[0]
+                                if len(primeiro) >= 8 and primeiro not in _STOPWORDS_TOPICO and not _eh_entidade_ombrela(primeiro):
+                                    termos.add(primeiro)
+                        return termos
+
+                    ents_tit_ant_dist = _termos_distintivos(ents_tit_ant | obras_ant) - (ents_tit_nov | obras_nov)
+                    ents_tit_nov_dist = _termos_distintivos(ents_tit_nov | obras_nov) - (ents_tit_ant | obras_ant)
+                    cruz_bidirecional = (
+                        any(re.search(rf"\b{re.escape(e)}\b", texto_nov_norm) for e in ents_tit_ant_dist)
+                        and any(re.search(rf"\b{re.escape(e)}\b", texto_ant_norm) for e in ents_tit_nov_dist)
+                    )
+
+                    if not comum_tit_filtrado and not comum_obras and not pares_comuns and not cruz_bidirecional:
+                        continue
+
+                    comum_total = (t_ant | c_ant) & (t_nov | c_nov)
+                    comum_corpo = c_ant & c_nov
+                    ratio_corpo = len(comum_corpo) / max(1, min(len(c_ant), len(c_nov)))
+                    so_nome_pessoa = len(comum_tit) == 2 and frozenset(comum_tit) in pares_comuns
+                    excecao_evento = so_nome_pessoa and (
+                        _eh_mesmo_evento_pessoa(tit_ant, tit, comum_tit, pares_comuns)
+                        or _eh_mesma_franquia_serie(tit_ant, tit, comum_tit, pares_comuns)
+                    )
+                    # Mesma pessoa + entidade compartilhada do mesmo caso/empresa (ex.: Pessoa X + Empresa Y), sem conflito de obra.
+                    mesma_pessoa_mesmo_caso = so_nome_pessoa and (
+                        len(comum_ents_especificas - {p for par in pares_comuns for p in par}) >= 1
+                        or (len(comum_corpo) >= 2 and bool(re.search(r"\b(?:morte|morre|morreu|rip)\b", f"{tit_ant} {tit}", re.I)))
+                    )
+                    # Título traduzido compartilhando palavra-chave e múltiplas entidades da mesma equipe/estúdio.
+                    match_traducao_entidades = (
+                        len(comum_tit_filtrado) >= 1
+                        and (len(comum_ents_especificas) >= 3 or (len(comum_ents_especificas) >= 2 and ratio_corpo >= 0.25))
+                    )
+                    match_forte_corpo = len(comum_corpo) >= 6 and ratio_corpo >= 0.45
+                    nums_comuns_obra = bool((set(_numeros(corpo_nov_txt)) & set(_numeros(texto_ant_norm))) - comum_obras)
+                    match_obra = bool(comum_obras) and (len(comum_total) >= 2 or nums_comuns_obra)
+
+                    if (
+                        match_obra
+                        or cruz_bidirecional
+                        or match_traducao_entidades
+                        or (not so_nome_pessoa and len(comum_tit_filtrado) >= 2 and len(comum_total) >= 5)
+                        or ((excecao_evento or mesma_pessoa_mesmo_caso) and len(comum_tit) >= 2 and len(comum_total) >= 2)
+                        or (len(comum_tit_filtrado) >= 1 and match_forte_corpo)
+                    ):
+                        match_obra_titulo = bool(comum_obras) or (
+                            bool(obras_nov)
+                            and any(len(o) >= 3 and re.search(rf"\b{re.escape(o)}\b", tit_ant_norm) for o in obras_nov)
+                        )
+                        score = (
+                            1 if match_obra_titulo else 0,
+                            len(ents_tit_ant & ents_tit_nov),
+                            len(comum_tit_filtrado),
+                            len(comum_ents_especificas),
+                            len(comum_corpo),
+                            len(comum_total),
+                            -k,
+                        )
+                        if melhor_score is None or score > melhor_score:
+                            melhor_score = score
+                            idx_alvo = k
+
+            if idx_alvo is None:
+                consolidadas.append(s)
+                # Mantém metadados da seção-base (evita propagação transitiva para temas não-relacionados).
+                meta_norm.append((
+                    t_nov,
+                    c_nov,
+                    pares_nov,
+                    pares_curtos_nov,
+                    obras_nov,
+                    ents_tit_nov,
+                    ents_nov,
+                    texto_nov_norm,
+                    _limpar_nome_obra(tit),
+                    tit,
+                ))
+                continue
+
+            alvo = consolidadas[idx_alvo]
+            conteudo_alvo, rabo_alvo = _separar_rabo(alvo["linhas"])
+            nums_alvo = set(_numeros("\n".join(conteudo_alvo[1:])))
+            vistos_alvo = [
+                (_norm_paragrafo(b), _tokens_paragrafo(_norm_paragrafo(b)))
+                for b in re.split(r"\n{2,}", "\n".join(conteudo_alvo[1:]))
+                if len(_norm_paragrafo(b)) >= 55 or _eh_rodape_seo_curto(_norm_paragrafo(b))
+            ]
+            vistos_ents = _entidades_paragrafo("\n".join(conteudo_alvo[1:]))
+            bullets_alvo_norm = {
+                _norm_paragrafo(re.sub(r"^\s*[-*•]\s+", "", l))
+                for l in conteudo_alvo[1:]
+                if re.match(r"^\s*[-*•]\s+", l)
+            }
+            h3_existentes_alvo = {
+                _norm_titulo_chave(l[4:]) for l in conteudo_alvo[1:] if l.startswith("### ")
+            }
+
+            intro_nov, subs_nov = _dividir_blocos_com_h3(corpo_nov_txt)
+            extra_linhas = []
+            blocos_intro = _filtrar_blocos_redundantes_para_anexacao(
+                intro_nov, vistos_alvo, bullets_alvo_norm, vistos_ents, nums_alvo=nums_alvo
+            )
+            if blocos_intro:
+                extra_linhas.extend([f"### {tit}", ""] + "\n\n".join(blocos_intro).split("\n"))
+            for sub in subs_nov:
+                sub_tit_norm = _norm_titulo_chave(sub["titulo"])
+                blocos_sub = _filtrar_blocos_redundantes_para_anexacao(
+                    "\n".join(sub["linhas"]), vistos_alvo, bullets_alvo_norm, vistos_ents, nums_alvo=nums_alvo
                 )
-                match_forte_corpo = len(comum_corpo) >= 6 and ratio_corpo >= 0.45
-                match_franquia = bool(comum_franq) and len(comum_total) >= 3
-                if (
-                    (not so_nome_pessoa and len(comum_tit) >= 2 and len(comum_total) >= 5)
-                    or (excecao_evento and len(comum_tit) >= 2 and len(comum_total) >= 2)
-                    or (len(comum_tit) >= 1 and match_forte_corpo)
-                    or match_franquia
-                ):
-                    score = (len(comum_corpo), len(comum_total), k)
-                    if melhor_score is None or score > melhor_score:
-                        melhor_score = score
-                        idx_alvo = k
-
-        if idx_alvo is None:
-            consolidadas.append(s)
-            meta_norm.append((t_nov, c_nov, pares_nov, franq_nov, tit))
-            continue
-
-        alvo = consolidadas[idx_alvo]
-        conteudo_alvo, rabo_alvo = _separar_rabo(alvo["linhas"])
-        vistos_alvo = [
-            (_norm_paragrafo(b), _tokens_paragrafo(_norm_paragrafo(b)))
-            for b in re.split(r"\n{2,}", "\n".join(conteudo_alvo[1:]))
-            if len(_norm_paragrafo(b)) >= 55
-        ]
-        bullets_alvo_norm = {
-            _norm_paragrafo(re.sub(r"^\s*[-*•]\s+", "", l))
-            for l in conteudo_alvo[1:]
-            if re.match(r"^\s*[-*•]\s+", l)
-        }
-        blocos_novos = []
-        for b in re.split(r"\n{2,}", corpo_nov_txt):
-            b_str = b.strip()
-            if not b_str:
-                continue
-            linhas_b = b_str.splitlines()
-            if all(re.match(r"^\s*[-*•]\s+", l) for l in linhas_b if l.strip()):
-                filtradas_b = [
-                    l for l in linhas_b
-                    if not l.strip()
-                    or _norm_paragrafo(re.sub(r"^\s*[-*•]\s+", "", l)) not in bullets_alvo_norm
-                ]
-                if not any(l.strip() for l in filtradas_b):
+                if not blocos_sub or sub_tit_norm in h3_existentes_alvo:
                     continue
-                b_str = "\n".join(filtradas_b).strip()
-            eh_prosa = not b_str.startswith("#") and not re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", b_str) and b_str != "---"
-            nb = _norm_paragrafo(b_str)
-            if eh_prosa and len(nb) >= 55 and _paragrafo_ja_visto(nb, _tokens_paragrafo(nb), vistos_alvo):
-                continue
-            blocos_novos.append(b_str)
+                if extra_linhas:
+                    extra_linhas.append("")
+                extra_linhas.extend([f"### {sub['titulo']}", ""] + "\n\n".join(blocos_sub).split("\n"))
 
-        if blocos_novos:
-            extra_linhas = [f"### {tit}", ""] + "\n\n".join(blocos_novos).split("\n")
-            alvo["linhas"] = conteudo_alvo + [""] + extra_linhas + (rabo_nov or rabo_alvo)
-        elif rabo_nov and not rabo_alvo:
-            alvo["linhas"] = conteudo_alvo + rabo_nov
-        info["secoes_concatenadas"].append(f"{tit} → {alvo['titulo']}")
+            if extra_linhas:
+                alvo["linhas"] = conteudo_alvo + [""] + extra_linhas + (rabo_nov or rabo_alvo)
+            elif rabo_nov and not rabo_alvo:
+                alvo["linhas"] = conteudo_alvo + rabo_nov
+            info["secoes_concatenadas"].append(f"{tit} → {alvo['titulo']}")
 
-    reconstruido = "\n\n".join(
-        re.sub(r"\n{3,}", "\n\n", "\n".join(s["linhas"]).strip())
-        for s in consolidadas
-        if any(l.strip() for l in s["linhas"])
-    )
-    reconstruido = re.sub(r"\n{3,}", "\n\n", reconstruido).strip()
+        # Passada final dentro de cada seção ## para eliminar eventuais subseções ### parafraseadas repetidas.
+        for idx_c, sec_c in enumerate(consolidadas):
+            sec_dedup, dups_c, nums_tit_dup = _deduplicar_subsecoes_internas(sec_c)
+            if dups_c:
+                consolidadas[idx_c] = sec_dedup
+                nums_titulos_dup_descartados.update(nums_tit_dup)
+                info.setdefault("subsecoes_deduplicadas", []).extend(dups_c)
 
-    if nums_antes - set(_numeros(reconstruido)):
+        reconstruido = "\n\n".join(
+            re.sub(r"\n{3,}", "\n\n", "\n".join(s["linhas"]).strip())
+            for s in consolidadas
+            if any(l.strip() for l in s["linhas"])
+        )
+        reconstruido = re.sub(r"\n{3,}", "\n\n", reconstruido).strip()
+
+        nums_esperados = nums_antes - nums_titulos_dup_descartados
+        if nums_esperados - set(_numeros(reconstruido)):
+            logger.warning("[yellow]⚠ Consolidação abortada para preservar 100% dos números originais.[/yellow]")
+            return texto, {"secoes_concatenadas": [], "bullets_absorvidos": []}
+        return reconstruido, info
+    except Exception as exc:
+        logger.warning(f"[yellow]⚠ Erro ao consolidar seções do mesmo assunto ({escape(str(exc))}); mantendo texto original.[/yellow]")
         return texto, {"secoes_concatenadas": [], "bullets_absorvidos": []}
-    return reconstruido, info
 
 
 def consolidar_secoes_mesmo_assunto(texto, titulos_protegidos=None):
@@ -1341,6 +2002,73 @@ _RE_FECHAMENTO_DIA_PURO = re.compile(
     re.I,
 )
 _RE_PERIODO_ACUMULADO = re.compile(r"\b(?:m[êe]s|ano|semana|acumulad[oa]|trimestre)\b", re.I)
+
+
+def normalizar_rankings_h3_em_bullets(texto):
+    """Converte sequências de 3+ subtítulos `###` numerados curtos (rankings 1º/2º/3º) em lista de bullets."""
+    if not texto or "### " not in texto:
+        return texto
+    secoes = _dividir_h2(texto)
+    alteradas = []
+    houve_mudanca = False
+    for s in secoes:
+        linhas = s["linhas"]
+        if not s["titulo"] or not any(_RE_RANKING_H3.match(l) for l in linhas):
+            alteradas.append(s)
+            continue
+
+        # Agrupa eventuais blocos `### Nº ...` consecutivos com exatamente 1 parágrafo curto cada.
+        blocos_pre = []
+        itens_rank = []
+        em_rank = False
+        idx = 0
+        while idx < len(linhas):
+            m_r = _RE_RANKING_H3.match(linhas[idx])
+            if m_r:
+                em_rank = True
+                tit_item = m_r.group(1).strip()
+                j = idx + 1
+                corpo_item = []
+                while j < len(linhas) and not linhas[j].startswith("#"):
+                    if linhas[j].strip():
+                        corpo_item.append(linhas[j].strip())
+                    j += 1
+                eh_item_curto = (
+                    len(corpo_item) == 1
+                    and not re.match(r"^\s*[-*•]\s+", corpo_item[0])
+                    and corpo_item[0] != "---"
+                    and len(corpo_item[0]) <= 500
+                )
+                itens_rank.append((tit_item, corpo_item, eh_item_curto, linhas[idx:j]))
+                idx = j
+                continue
+            if em_rank:
+                break
+            blocos_pre.append(linhas[idx])
+            idx += 1
+
+        # Só converte quando o bloco termina com >= 3 itens numerados consecutivos curtos.
+        if (
+            idx == len(linhas)
+            and len(itens_rank) >= 3
+            and all(curto for _, _, curto, _ in itens_rank)
+        ):
+            bullets = [f"- **{tit_i}:** {corp_i[0]}" for tit_i, corp_i, _, _ in itens_rank]
+            while blocos_pre and not blocos_pre[-1].strip():
+                blocos_pre.pop()
+            novas_l = blocos_pre + [""] + bullets
+            alteradas.append({"titulo": s["titulo"], "linhas": novas_l})
+            houve_mudanca = True
+        else:
+            alteradas.append(s)
+
+    if not houve_mudanca:
+        return texto
+    return re.sub(
+        r"\n{3,}",
+        "\n\n",
+        "\n\n".join("\n".join(s["linhas"]).strip() for s in alteradas if s["linhas"]),
+    ).strip()
 
 
 def deduplicar_fechamento_mercado(texto):
@@ -1685,6 +2413,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
         if (
             _RE_CREDITO_RESIDUAL.match(l_strip)
             or _RE_LINHA_CREDITO_SOLTO.match(l_strip)
+            or _RE_SUBTITULO_CONVERSACIONAL_RUIDO.match(l_strip)
             or re.match(r"^\*{0,2}[“\"”❝❞]\*{0,2}$", l_strip)
             or re.match(r"^>\s*[—–\-]\s*\(@\)\s*$", l_strip)
         ):
@@ -1710,6 +2439,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = normalizar_tts(limpo, idioma=idioma)
     limpo = converter_dialogos_roteiro_em_prosa(limpo, idioma=idioma)
     limpo = remover_stubs_orfaos(limpo)
+    limpo = normalizar_rankings_h3_em_bullets(limpo)
     limpo = colapsar_dupla_introducao(limpo)
     limpo = deduplicar_secoes(limpo, consolidar=consolidar)
     limpo = realocar_em_alta_em_baixa(limpo)
@@ -1727,3 +2457,417 @@ def eh_extracao_vazia_ou_invalida(texto):
         return True
     sem_h1 = re.sub(r"^#\s+.*$", "", limpo, flags=re.M).strip()
     return len(sem_h1) < MINIMO_CARACTERES_EDICAO
+
+
+# --- Reconciliação de datas, placares e números conflitantes -----------------
+
+PROMPT_RECONCILIACAO_CONFLITOS = {
+    "pt": (
+        "Você é editor jornalístico de precisão. A seção Markdown abaixo agrupa fontes diferentes "
+        "com divergências explícitas listadas em <conflitos>. Reconcilie essas contradições no próprio texto "
+        "(ex.: explicite pré-estreia vs. estreia oficial, estimativas independentes ou janelas diferentes), "
+        "mantendo 100% dos fatos, citações, título `##`, subtítulos `###` e números originais em 3ª pessoa "
+        "jornalística (sem inventar dados, sem virar roteiro de podcast e sem cercas ```)."
+    ),
+    "en": (
+        "You are a precision news editor. The Markdown section below merges multiple sources with explicit "
+        "divergences listed in <conflicts>. Reconcile those contradictions inline (e.g., clarify early preview vs. "
+        "official release date, independent estimates, or distinct timeframes), preserving 100% of facts, quotes, "
+        "`##` heading, `###` subheadings, and original numbers in objective 3rd-person journalism (no invented data, "
+        "no podcast script format, no ``` fences)."
+    ),
+}
+
+_RE_SECAO_IGNORAR_RECONCILIACAO = re.compile(
+    r"^(?:resultados|fechamento\s+de\s+mercado|panorama\s+de\s+mercado|markets|"
+    r"agenda|voz\s+dos|listener|enquete|daily\s+poll|"
+    r"(?:principais\s+)?lan[çc]amentos|estreias\s+d[eo]|tudo\s+o\s+que\s+chega|"
+    r"curiosidade|game\s+do|quiz|trivia|drop\s+the\s+pin)\b",
+    re.I,
+)
+_RE_JA_RECONCILIADO = re.compile(
+    r"(?:nota\s+editorial\s+sobre|editorial\s+note\s+on|pr[eé]-estreia\s+vs\.?|fontes\s+distintas|different\s+sources)",
+    re.I,
+)
+_RE_VERBO_ESTREIA = re.compile(
+    r"\b(?:estreia(?:r[aá])?|estreando|lan[çc]amento|lan[çc]ad[oa]|chega(?:r[aá])?\s+aos\s+cinemas|"
+    r"chegam\s+ao\s+cat[aá]logo|nos\s+cinemas\s+brasileiros|em\s+exibi[çc][aã]o|"
+    r"premieres?|releases?|launches?|opens?\s+in\s+theaters)\b",
+    re.I,
+)
+_RE_INTERVALO_DATA = re.compile(
+    r"\b(?:de|entre)\s+\d{1,2}\s+(?:a|e|–|-)\s+\d{1,2}\s+de\s+[a-záéíóúâêôãõç]+\b|"
+    r"\b[a-záéíóúâêôãõç]+\s+\d{1,2}\s*(?:–|-|to|and)\s*\d{1,2}\b",
+    re.I,
+)
+_RE_DATA_DIA_MES_PT = re.compile(
+    r"\b(?:dia\s+)?(\d{1,2})\s+de\s+(janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|"
+    r"setembro|outubro|novembro|dezembro)(?:\s+de\s+(20\d{2}))?\b",
+    re.I,
+)
+_RE_DATA_MES_DIA_EN = re.compile(
+    r"\b(january|february|march|april|may|june|july|august|september|october|november|december)"
+    r"\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(20\d{2}))?\b",
+    re.I,
+)
+_RE_PLACAR_COMPLETO = re.compile(
+    r"\b([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç.-]{2,}(?:\s+(?:de|da|do|dos|das|[A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç.-]{1,}))?)"
+    r"\s+(\d{1,2})\s*[xX×]\s*(\d{1,2})\s+"
+    r"([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç.-]{2,}(?:\s+(?:de|da|do|dos|das|[A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç.-]{1,}))?)\b"
+)
+_RE_JANELAS_VENDAS = (
+    ("primeira_semana", re.compile(r"\b(?:primeira\s+semana|first\s+week|7\s+dias|sete\s+dias)\b", re.I), "primeira semana"),
+    ("dez_dias", re.compile(r"\b(?:dez\s+dias|10\s+dias|ten\s+days)\b", re.I), "dez dias"),
+    ("primeiro_dia", re.compile(r"\b(?:primeiro\s+dia|first\s+day|dia\s+1|day\s+one)\b", re.I), "primeiro dia"),
+    ("primeiro_mes", re.compile(r"\b(?:primeiro\s+m[êe]s|first\s+month|30\s+dias)\b", re.I), "primeiro mês"),
+)
+_RE_APROX = re.compile(
+    r"\b(?:quase|cerca\s+de|aproximadamente|perto\s+de|mais\s+de|menos\s+de|ao\s+redor\s+de|"
+    r"nearly|almost|about|around|over|roughly)\b",
+    re.I,
+)
+_GRUPOS_METRICAS = (
+    ("bilheteria", re.compile(r"\b(?:bilheteria|arrecadou|arrecada[çc][aã]o|box\s+office|abertura\s+nos\s+eua)\b", re.I)),
+    ("orcamento", re.compile(r"\b(?:or[çc]amento|custou|budget)\b", re.I)),
+    ("visualizacoes", re.compile(r"\b(?:visualiza[çc][õo]es|views)\b", re.I)),
+    ("demissoes", re.compile(r"\b(?:demiss[õo]es|demitir[aá]|layoffs?|cortes\s+de\s+vagas)\b", re.I)),
+)
+
+
+def _normalizar_clube_placar(nome):
+    norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(nome)).strip()
+    aliases_cfg = (getattr(config, "FUTEBOL", None) or {}).get("aliases_placares") or {}
+    aliases = {_limpar_nome_obra(k): _limpar_nome_obra(v) for k, v in aliases_cfg.items() if k and v}
+    if norm in aliases:
+        return aliases[norm]
+    # Remove siglas/palavras institucionais genéricas (FC, SC, EC, Club, etc.) antes de reconsultar aliases.
+    sem_inst = re.sub(r"\b(?:fc|sc|ec|ac|cf|clube|club|esporte clube)\b", " ", norm).strip()
+    sem_inst = re.sub(r"\s+", " ", sem_inst)
+    return aliases.get(sem_inst, sem_inst or norm)
+
+
+def _extrair_placares_texto(texto):
+    achados = []
+    for m in _RE_PLACAR_COMPLETO.finditer(texto or ""):
+        t1 = _normalizar_clube_placar(m.group(1))
+        t2 = _normalizar_clube_placar(m.group(4))
+        if len(t1) < 3 or len(t2) < 3 or t1 == t2:
+            continue
+        par = frozenset((t1, t2))
+        achados.append({
+            "par": par,
+            "mandante": t1,
+            "visitante": t2,
+            "g1": int(m.group(2)),
+            "g2": int(m.group(3)),
+            "bruto": m.group(0).strip(),
+        })
+    return achados
+
+
+def _dividir_frases_reconciliacao(texto):
+    linhas_prosa = [
+        l.strip() for l in (texto or "").splitlines()
+        if l.strip() and not l.strip().startswith("#")
+    ]
+    frases = []
+    for l in linhas_prosa:
+        for f in re.split(r"(?<=[.!?])\s+", l):
+            if f.strip():
+                frases.append(f.strip())
+    return frases
+
+
+def _parse_valor_metrica(frase):
+    """Extrai `(valor_float, escala_normalizada, texto_bruto, eh_aprox)` de valores numéricos relevantes."""
+    out = []
+    rx = re.compile(
+        r"((?:quase|cerca\s+de|aproximadamente|perto\s+de|nearly|almost|about|around)?\s*)"
+        r"((?:US\$|R\$|€|£)?\s*\d+(?:[.,]\d+)?\s*(?:milh[õo]es|milh[ãa]o|bilh[õo]es|bilh[ãa]o|mil|million|billion|%)?)",
+        re.I,
+    )
+    for m in rx.finditer(frase):
+        bruto_num = re.search(r"(\d+(?:[.,]\d+)?)", m.group(2))
+        if not bruto_num:
+            continue
+        num_str = bruto_num.group(1)
+        low_m = m.group(2).lower()
+        # Ignora anos civis isolados (1900..2099) sem moeda ou unidade para não confundir época histórica com estimativa.
+        if re.fullmatch(r"(?:19|20)\d{2}", num_str) and not any(
+            k in low_m for k in ("us$", "r$", "€", "£", "mil", "bilh", "%")
+        ):
+            continue
+        if "." in num_str and "," not in num_str and len(num_str.split(".")[-1]) == 3:
+            val = float(num_str.replace(".", ""))
+        else:
+            val = float(num_str.replace(".", "").replace(",", ".") if "," in num_str and "." in num_str else num_str.replace(",", "."))
+        escala = "unidade"
+        if "bilh" in low_m or "billion" in low_m:
+            escala = "bi"
+        elif "milh" in low_m or "million" in low_m:
+            escala = "mi"
+        elif "%" in low_m:
+            escala = "%"
+        elif "mil" in low_m:
+            escala = "mil"
+        if "us$" in low_m:
+            escala = "usd_" + escala
+        elif "r$" in low_m:
+            escala = "brl_" + escala
+        eh_aprox = bool(_RE_APROX.search(m.group(1)))
+        out.append((val, escala, m.group(0).strip(), eh_aprox))
+    return out
+
+
+def _detectar_conflitos_secao(secao, placares_resultados_globais=None):
+    """Detecta conflitos internos (datas de estreia, janelas/estimativas) ou divergência de placar na seção."""
+    tit = secao.get("titulo") or ""
+    if not tit or _RE_SECAO_IGNORAR_RECONCILIACAO.match(tit):
+        return []
+    corpo = "\n".join(secao.get("linhas", [])[1:]).strip()
+    if not corpo or _RE_JA_RECONCILIADO.search(corpo):
+        return []
+
+    conflitos = []
+    frases = _dividir_frases_reconciliacao(corpo)
+
+    # 1) Datas conflitantes para estreia/lançamento no mesmo mês
+    por_mes_ano = {}
+    for frase in frases:
+        if not _RE_VERBO_ESTREIA.search(frase) or _RE_INTERVALO_DATA.search(frase):
+            continue
+        for m in _RE_DATA_DIA_MES_PT.finditer(frase):
+            dia = int(m.group(1))
+            mes = _MAPA_MESES_NOME.get(m.group(2).lower())
+            ano = m.group(3) or ""
+            if mes and 1 <= dia <= 31:
+                por_mes_ano.setdefault((mes, ano), []).append((dia, m.group(0).strip()))
+        for m in _RE_DATA_MES_DIA_EN.finditer(frase):
+            dia = int(m.group(2))
+            mes = _MAPA_MESES_NOME.get(m.group(1).lower())
+            ano = m.group(3) or ""
+            if mes and 1 <= dia <= 31:
+                por_mes_ano.setdefault((mes, ano), []).append((dia, m.group(0).strip()))
+
+    for (_, _), ocorrencias in por_mes_ano.items():
+        dias_unicos = {}
+        for dia, texto_d in ocorrencias:
+            dias_unicos.setdefault(dia, texto_d)
+        if len(dias_unicos) >= 2:
+            lista_txt = [dias_unicos[d] for d in sorted(dias_unicos)]
+            conflitos.append({"tipo": "data_estreia", "valores": lista_txt[:3]})
+            break
+
+    # 2) Placares divergentes dentro da seção ou contra ## RESULTADOS RECENTES
+    placares_sec = _extrair_placares_texto(corpo)
+    por_par = {}
+    for p in list(placares_resultados_globais or []) + placares_sec:
+        chave_par = p["par"]
+        assinatura = (p["mandante"], p["g1"], p["g2"])
+        por_par.setdefault(chave_par, []).append((assinatura, p["bruto"]))
+    for chave_par, lista_p in por_par.items():
+        if not any(p["par"] == chave_par for p in placares_sec):
+            continue
+        assinaturas = {}
+        for ass, br in lista_p:
+            assinaturas.setdefault(ass, br)
+        if len(assinaturas) >= 2:
+            conflitos.append({"tipo": "placar", "valores": list(assinaturas.values())[:2]})
+            break
+
+    # 3) Mesmo número em janelas temporais conflitantes (ex.: '53 milhões na 1ª semana' vs '53 milhões em 10 dias')
+    janelas_por_num = {}
+    for frase in frases:
+        nums_f = set(_numeros(frase))
+        if not nums_f:
+            continue
+        for j_id, j_rx, j_nome in _RE_JANELAS_VENDAS:
+            if j_rx.search(frase):
+                for num_norm in nums_f:
+                    if len(num_norm) >= 2 and not re.fullmatch(r"20[23]\d", num_norm):
+                        janelas_por_num.setdefault(num_norm, {})[j_id] = j_nome
+    for num_norm, janelas in janelas_por_num.items():
+        if len(janelas) >= 2:
+            nomes_j = list(janelas.values())[:2]
+            conflitos.append({
+                "tipo": "estimativa_numero",
+                "valores": [f"{num_norm} ({nomes_j[0]})", f"{num_norm} ({nomes_j[1]})"],
+            })
+            break
+
+    # 4) Estimativas conflitantes na mesma métrica/escala fora de tolerância de arredondamento (15% com "quase/cerca de")
+    # Ignora bullets rotulados ('- **Item:** ...') que tratam de assuntos distintos na mesma lista.
+    if not any(c["tipo"] == "estimativa_numero" for c in conflitos):
+        por_metrica = {}
+        for frase in frases:
+            if re.match(r"^\s*[-*•]\s+\*{0,2}[^:*\n]{2,40}:\*{0,2}\s+", frase):
+                continue
+            for m_nome, m_rx in _GRUPOS_METRICAS:
+                if m_rx.search(frase):
+                    for val, escala, txt_v, eh_aprox in _parse_valor_metrica(frase):
+                        if escala != "unidade" or val >= 100:
+                            por_metrica.setdefault((m_nome, escala), []).append((val, txt_v, eh_aprox))
+        for _, ocorrs in por_metrica.items():
+            distintos = []
+            for v, t, ap in ocorrs:
+                if not any(abs(v - v0) < 1e-6 for v0, _, _ in distintos):
+                    distintos.append((v, t, ap))
+            if len(distintos) >= 2:
+                v_min, t_min, _ = min(distintos, key=lambda x: x[0])
+                v_max, t_max, ap_max = max(distintos, key=lambda x: x[0])
+                # Arredondamento aproximado ('quase 15 milhões' vs '13,7 milhões') dentro de 15% é coerente, não conflito.
+                if ap_max and v_min > 0 and ((v_max - v_min) / v_min) <= 0.15:
+                    continue
+                conflitos.append({"tipo": "estimativa_numero", "valores": [t_min, t_max]})
+                break
+
+    return conflitos
+
+
+def _validar_secao_reconciliada(orig, cand, titulo_h2):
+    """Aceita reconciliação por IA somente se preservar título ##, subtítulos ### e 100% dos números."""
+    t = (cand or "").strip()
+    m_cerca = re.match(r"^```(?:markdown|md)?\s*\n(.*?)\n```\s*$", t, flags=re.S | re.I)
+    if m_cerca:
+        t = m_cerca.group(1).strip()
+    if not t:
+        return None
+    linhas = t.splitlines()
+    while linhas and not linhas[0].strip():
+        linhas.pop(0)
+    if not linhas or not linhas[0].startswith("## "):
+        return None
+    linhas[0] = f"## {titulo_h2}"
+    cand_norm = "\n".join(linhas).strip()
+
+    h3_orig = [l[4:].strip() for l in orig.splitlines() if l.startswith("### ")]
+    h3_cand = [l[4:].strip() for l in cand_norm.splitlines() if l.startswith("### ")]
+    if len(h3_cand) != len(h3_orig):
+        return None
+
+    if set(_numeros(orig)) - set(_numeros(cand_norm)):
+        return None
+    if re.search(r"https?://|www\.", cand_norm) and not re.search(r"https?://|www\.", orig):
+        return None
+    return cand_norm
+
+
+def _nota_reconciliacao_deterministica(conflito, idioma="pt"):
+    vals = conflito.get("valores") or []
+    a = vals[0] if len(vals) > 0 else "?"
+    b = vals[1] if len(vals) > 1 else "?"
+    tipo = conflito.get("tipo")
+    if idioma == "en":
+        if tipo == "data_estreia":
+            return (
+                f"*Editorial note on dates: different sources list distinct release dates ({a} vs. {b}), "
+                "a common gap between early previews and wide theatrical openings.*"
+            )
+        if tipo == "placar":
+            return (
+                f"*Editorial note on scores: different sources report conflicting scorelines ({a} vs. {b}); "
+                "official league results should be used as final reference.*"
+            )
+        return (
+            f"*Editorial note on figures: different sources cite distinct estimates or timeframes for the same metric "
+            f"({a} vs. {b}), reflecting independent reports.*"
+        )
+    if tipo == "data_estreia":
+        return (
+            f"*Nota editorial sobre datas: fontes distintas apontam datas diferentes para o lançamento ({a} e {b}), "
+            "variação comum entre pré-estreia e estreia oficial.*"
+        )
+    if tipo == "placar":
+        return (
+            f"*Nota editorial sobre placar: fontes distintas registraram placares divergentes para o confronto ({a} vs. {b}); "
+            "vale seguir o placar oficial nos resultados da rodada.*"
+        )
+    return (
+        f"*Nota editorial sobre estimativas: fontes distintas trazem números ou janelas diferentes para o mesmo dado "
+        f"({a} vs. {b}), refletindo levantamentos independentes.*"
+    )
+
+
+def reconciliar_conflitos_factuais_detalhado(texto, idioma="pt", reconciliar_ia=None):
+    """Detecta e reconcilia datas, placares e estimativas conflitantes dentro das seções agrupadas.
+
+    Retorna `(md_reconciliado, {"conflitos_detectados": [...], "reconciliados_ia": [...], "reconciliados_deterministico": [...]})`.
+    """
+    info = {"conflitos_detectados": [], "reconciliados_ia": [], "reconciliados_deterministico": []}
+    if not texto or not texto.strip():
+        return texto, info
+
+    try:
+        secoes = _dividir_h2(texto)
+        placares_globais = []
+        for s in secoes:
+            tit_low = (s["titulo"] or "").strip().lower()
+            if tit_low.startswith("resultados"):
+                placares_globais.extend(_extrair_placares_texto("\n".join(s["linhas"])))
+
+        alteradas = []
+        houve_mudanca = False
+        prompt_base = PROMPT_RECONCILIACAO_CONFLITOS.get(idioma, PROMPT_RECONCILIACAO_CONFLITOS["pt"])
+
+        for s in secoes:
+            conflitos = _detectar_conflitos_secao(s, placares_resultados_globais=placares_globais)
+            if not conflitos:
+                alteradas.append(s)
+                continue
+
+            tit = s["titulo"]
+            for c in conflitos:
+                info["conflitos_detectados"].append({"secao": tit, **c})
+
+            conteudo, rabo = _separar_rabo(s["linhas"])
+            bloco_orig = "\n".join(conteudo).strip()
+            resolvido_ia = None
+            if reconciliar_ia:
+                resumo_conflitos = "\n".join(
+                    f"- {c['tipo']}: {' vs. '.join(c['valores'])}" for c in conflitos
+                )
+                payload = f"<conflitos>\n{resumo_conflitos}\n</conflitos>\n\n{bloco_orig}"
+                try:
+                    resp = reconciliar_ia(payload, prompt_base)
+                    resolvido_ia = _validar_secao_reconciliada(bloco_orig, resp, tit)
+                except Exception as exc_ia:
+                    log_detalhe.warning(
+                        f"[yellow]⚠ Reconciliação com IA falhou em '{escape(tit)}' ({escape(str(exc_ia))}); "
+                        f"aplicando nota determinística.[/yellow]"
+                    )
+                    resolvido_ia = None
+
+            if resolvido_ia:
+                s = {"titulo": tit, "linhas": resolvido_ia.splitlines() + rabo}
+                info["reconciliados_ia"].append(tit)
+                houve_mudanca = True
+            else:
+                notas = [_nota_reconciliacao_deterministica(c, idioma=idioma) for c in conflitos]
+                s = {"titulo": tit, "linhas": conteudo + [""] + notas + rabo}
+                info["reconciliados_deterministico"].append(tit)
+                houve_mudanca = True
+            alteradas.append(s)
+
+        if not houve_mudanca:
+            return texto, info
+
+        reconstruido = "\n\n".join(
+            re.sub(r"\n{3,}", "\n\n", "\n".join(s["linhas"]).strip())
+            for s in alteradas
+            if any(l.strip() for l in s["linhas"])
+        )
+        reconstruido = re.sub(r"\n{3,}", "\n\n", reconstruido).strip()
+        log_detalhe.info(
+            f"[cyan]⚖ Reconciliação de conflitos: {len(info['conflitos_detectados'])} divergência(s) "
+            f"reconciliada(s)[/cyan]"
+        )
+        return reconstruido, info
+    except Exception as exc:
+        logger.warning(f"[yellow]⚠ Erro na reconciliação de conflitos ({escape(str(exc))}); mantendo texto original.[/yellow]")
+        return texto, info
+
+
+def reconciliar_conflitos_factuais(texto, idioma="pt", reconciliar_ia=None):
+    """Wrapper simplificado de `reconciliar_conflitos_factuais_detalhado`: retorna apenas o Markdown."""
+    novo, _ = reconciliar_conflitos_factuais_detalhado(texto, idioma=idioma, reconciliar_ia=reconciliar_ia)
+    return novo
