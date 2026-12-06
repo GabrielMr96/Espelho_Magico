@@ -1,0 +1,118 @@
+# Base de Conhecimento do Orquestrador Espelho Mágico
+
+Documento versionado de referência editorial e técnica construído a partir da mineração completa do histórico real armazenado em `resultados_markdown/`, das regras de extração/consolidação/validação e da telemetria de execução do pipeline.
+
+> **Nota sobre escopo:** As melhorias listadas na [Seção 5](#5-roadmap-priorizado-de-melhorias-sugeridas-impacto-vs-esforço) são **recomendações documentadas para aprovação futura** e ainda não estão implementadas no código atual.
+
+---
+
+## 1. Resumo Executivo e Escopo da Mineração
+
+- **Acervo histórico minerado:** **722 arquivos `.md`** (718 edições dos 10 programas ativos + 1 arquivo avulso `Noticias do Canadá Para Brasileiros` + 3 arquivos legados `teste_20260904_*` / `teste_20260905_*`) e **14 arquivos `.prompt.txt` legados**.
+- **Telemetria observada (`metricas_execucao.jsonl`):** **30 execuções** registradas com **100% de status `ok`** e **0 avisos** na dupla verificação pós-extração.
+  - Tempo por grupo: média de **193,3 s** (mínimo **13,6 s**, máximo **948,1 s** — picos concentrados em mega-edições multi-partes).
+  - Modelos predominantes: `3-flash` (15 execuções) e `4-hydrogen` (14 execuções).
+- **Evolução histórica vs. estado recente:**
+  - Nos 722 arquivos acumulados (que incluem edições anteriores às melhorias v2), os alertas mais comuns no QA estrutural (`auditar_markdown_qa`) eram `sem_enquete_final` (563), `modo_curto` (440), `ordem_secoes` (238), `titulo_en_em_pt` (188) e `citacao_veiculo_parentese` (103).
+  - Nas **últimas edições ativas** de cada programa (pós-regras v2, consolidação temática e dupla verificação), a taxa de conformidade estrutural subiu drasticamente: os problemas remanescentes concentram-se em poucos pontos recorrentes de nicho, **mega-edições fragmentadas (`Pipoca Vencida`)**, **tickers B3 não mapeados (`Fechamento de Caixa`)**, **excesso de subtítulos `###` (`Gol Contra`)** e **margem estreita até o teto de 5.000 caracteres do NotebookLM**.
+
+---
+
+## 2. Padrões por Programa (Histórico Completo vs. Últimas 10 Edições)
+
+### 2.1 Tabela Quantitativa Consolidada
+
+| Programa | Edições | Faixa `#` | KB Médio (Hist.) | KB Últ. 10 `[mín–máx]` | Notícias (Hist. / Últ. 10) | `###` Últ. 10 (média / máx) | Última Edição (`KB` · notícias) |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | --- |
+| **Alucinação Sintética** | 30 | `#63..#92` | 9,5 KB | 9,9 `[8,5–11,7]` | 7,1 / 7,9 | 0,2 / 2 | `#92` (11,5 KB · 8) |
+| **Ata de Reunião** | 48 | `#87..#134` | 10,0 KB | 14,6 `[8,5–21,8]` | 6,2 / 10,8 | 2,3 / 6 | `#134` (11,0 KB · 9) |
+| **Boletim Fora de Ordem** | 107 | `#235..#341` | 12,2 KB | 12,8 `[8,6–15,4]` | 11,3 / 11,4 | 2,8 / 11 | `#341` (11,3 KB · 8) |
+| **Controle Quebrado** | 96 | `#202..#297` | 17,7 KB | 14,1 `[3,5–23,1]` | 11,0 / 9,0 | 2,7 / 10 | `#297` (3,5 KB · 3) |
+| **Diagnóstico Sincero** | 29 | `#67..#95` | 7,3 KB | 7,4 `[6,8–8,9]` | 6,3 / 7,2 | 3,8 / 8 | `#95` (7,1 KB · 6) |
+| **Fechamento de Caixa** | 73 | `#115..#187` | 9,3 KB | 15,5 `[9,6–23,9]` | 7,0 / 10,2 | 10,3 / 14 | `#187` (11,9 KB · 7) |
+| **Gol Contra** | 86 | `#130..#215` | 10,3 KB | 10,6 `[8,0–12,6]` | 8,5 / 8,5 | 16,8 / 30 | `#215` (11,5 KB · 7) |
+| **Hackeando o Problema** | 65 | `#159..#223` | 7,8 KB | 9,7 `[2,1–16,5]` | 2,3 / 2,6 | 6,4 / 13 | `#223` (2,1 KB · 1) |
+| **Pipoca Vencida** | 96 | `#203..#298` | **30,4 KB** | **38,7 `[19,3–52,2]`** | 18,0 / 21,9 | 16,9 / 47 | `#298` (44,2 KB · 26) |
+| **The Out of Order Dispatch** | 88 | `#1..#88` | 8,3 KB | 8,5 `[7,9–9,8]` | 7,4 / 8,2 | 1,5 / 4 | `#88` (7,9 KB · 4) |
+
+### 2.2 Perfil Editorial e Pontos de Atenção por Programa
+
+- **Alucinação Sintética:** Volume estável (~10 KB), todas as edições na faixa enxuta (`< 12 KB`). Nas últimas 10 edições apresentou recorrentemente a seção `## IA por aí` posicionada antes de pautas principais (`ordem_secoes` em 10/10) e histórico de cabeçalhos em inglês herdados do `AiDrops` (`## AI Like a Pro`, `## Drop Like It's Hot`, hoje já traduzidos no pós-processamento).
+- **Ata de Reunião:** Após a ativação do pareamento `TechDrops` + `tns business`, o tamanho médio saltou de 10,0 KB para **14,6 KB** (máx. 21,8 KB). Histórico inclui 7 rankings estruturados em `###` e citações parentéticas de veículos (`(Bloomberg)`, `(NeoFeed)`, `(CNBC)`) em 4/10 edições recentes.
+- **Boletim Fora de Ordem:** Programa com maior histórico (`#235..#341`, 107 edições), mistura pautas densas com giros (`83/107`) e `Voz dos Ouvintes` (`19/107`). Concentrou o caso extremo de número gigante não formatado (`52!` por extenso em dígitos — 68 algarismos em `#341`) e receitas culinárias eventuais (`#341`).
+- **Controle Quebrado:** Média geral de 17,7 KB, com amplitude alta (`2,9 KB` a `31,8 KB` — 7 mega-edições históricas e 11 premiações). Nas últimas 10 edições ficou estável em 14,1 KB com 0 erros de `lista_longa` ou `mega_edicao`, chegando a edições bem curtas (`#297` com 3,5 KB e 3 notícias).
+- **Diagnóstico Sincero:** Programa mais enxuto e previsível (`7,4 KB` médios nas últimas 10, 100% `< 12 KB`). Quase sempre inclui giro (`28/29`), eventuais notas/receitas de bem-estar (`#86`) e teasers de pergunta sem resposta (`#94`).
+- **Fechamento de Caixa:** Com o pareamento `tns money` + `MoneyDrops`, subiu para **15,5 KB** médios (10,2 notícias e média de **10,3 `###`** por edição). É o principal gerador atual de tickers B3 crus no corpo (`USIM5`, `GOAU4`, `VAMO3`, `MRVE3`, `FLRY3`, `COGN3`, `HAPV3` em **8/10** recentes), citações parentéticas (`6/10`) e listas longas >12 bullets (`4/10`, até 18 bullets em `#184`).
+- **Gol Contra:** Tamanho médio constante (~10,6 KB), mas apresenta a maior densidade estrutural de `###` em edições médias: **16,8 `###` em média** nas últimas 10 (pico de **30 `###`** em `#211` e **40 `###`** no histórico), somada a listas com >12 bullets (17 bullets em `#215`), causada por placares da ESPN e agendas com muitos jogos.
+- **Hackeando o Problema:** Alta variância entre dias com poucas notícias (`#223` teve **2,1 KB** e apenas 1 matéria; 26/65 `< 6 KB`) e dossiês densos (até 20,5 KB). Frequente presença de subtítulos conversacionais em `###` (`Resumo`, `Entenda`, `Contexto` — 8 ocorrências) e explicações longas de protocolos técnicos.
+- **Pipoca Vencida:** Único programa cronicamente em regime de **mega-edição** (**30,4 KB** de média histórica e **38,7 KB** nas últimas 10 edições, chegando a **52,9 KB** e **47 `###`**). Das 96 edições, **49 ultrapassaram 30 KB** (6/10 recentes). Também concentra a maioria das premiações (`14`), catálogos mensais de streaming e casos críticos de latência (até 687–948 s em execuções com múltiplas partes) e duplicação parafraseada entre portais.
+- **The Out of Order Dispatch:** Muito enxuto e consistente (**8,5 KB** médios nas últimas 10 edições, faixa `7,9–9,8 KB`, ~8,2 notícias). Os alertas residuais limitam-se a créditos parentéticos ocasionais (`2/10`) e ordem de `Quick Picks` / `Markets` (`5/10`).
+
+---
+
+## 3. Estruturas Problemáticas Recorrentes
+
+1. **Rankings numerados (`1º`, `#1` em `###`):** Recorrentes em `Ata de Reunião` (7 edições) e `Pipoca Vencida` (2). Quando o modelo transforma cada posição em `###`, gera leitura entrecortada; exige regra de ordem crescente/decrescente e agrupamento verbal fluido em áudio.
+2. **Premiações extensas (`Awards` / Oscar / Game Awards / Emmy):** Observadas em `Pipoca Vencida` (14 edições) e `Controle Quebrado` (11 edições), chegando a gerar **30–47 `###`** numa única edição. Quebra o ritmo de mesa de bar se virar leitura de lista de indicados sem curadoria.
+3. **Receitas culinárias longas:** Ocorrem esporadicamente em blocos de estilo de vida (`Boletim #341`, `Diagnóstico #86`, `Fechamento #181`, `Pipoca #294`, `Ata` x4), com quantidades fracionárias, temperaturas e modo de preparo passo a passo que consomem tempo de áudio sem valor editorial.
+4. **Giros e agendas com listas extensas (>12 bullets):** Presentes em `Gol Contra` (listas de 15–17 jogos/placares) e `Fechamento de Caixa` (13–18 indicadores/ações seguidos). Disparam alerta `lista_longa` (43 ocorrências totais) por risco de leitura robótica no TTS.
+5. **Voz dos Ouvintes (`## Voz dos Ouvintes` / `## Listener Feedback`):** Presente em `Boletim Fora de Ordem` (19 edições), `Gol Contra` (14) e `Alucinação Sintética` (3). Pontos críticos identificados:
+   - Risco de **alucinação completa** da seção quando a newsletter não publicou feedback naquele dia (ex.: edições de segunda ou edições sem retorno da enquete anterior).
+   - Risco de **inversão de polaridade** entre críticas da esquerda e da direita quando os rótulos vinham apenas ao final da frase — mitigado com prefixos inequívocos antes das aspas e cálculo automático do percentual `Imparcial` (`100 - Esquerda - Direita`).
+
+---
+
+## 4. Catálogo de Falhas Reais Observadas no Histórico
+
+### 4.1 Ruído Residual de Newsletters e Portais
+- **Sintomas reais:** Links e CTAs (`clique aqui` em `Gol Contra #146`), URLs soltas (`Hackeando #217`), blocos/cabeçalhos em inglês herdados (`## AI Like a Pro`, `## Drop Like It's Hot`, `## Quick Picks` em `Alucinação Sintética`), teasers sem fato concreto (`Boletim #337`, `Diagnóstico #94`) e créditos de veículo entre parênteses no fim do parágrafo (`(Bloomberg)`, `(NeoFeed)`, `(InfoMoney)`, `(CNBC)` — **103 ocorrências** no histórico, concentradas em `Fechamento de Caixa`, `The Out of Order Dispatch` e `Ata de Reunião`).
+- **Status atual:** Links/imagens, blocos comerciais (`Dropped by`, `FOMO Zero`, `Peak Premium`), cabeçalhos ingleses de drops e maioria dos teasers já são sanitizados em `consolidacao.py` / `validacao.py`; créditos parentéticos no fim de parágrafo continuam apenas como alerta QA.
+
+### 4.2 Duplicações Parafraseadas e Hierarquia `##` / `###`
+- **Caso real `Pipoca Vencida #298.md`:** A mesma notícia sobre declarações de Joe Russo acerca de *Vingadores: Doutor Destino* apareceu duas vezes em veículos distintos (*Times* vs. *New York Times*) com títulos diferentes, e a segunda ocorrência acabou aninhada erroneamente como `###` dentro de `## Eu Sou o Rocky é removido de 120 cinemas nos EUA` apenas porque o corpo da matéria de *Rocky* citava *Duna* e *Vingadores* de passagem.
+  - **Status atual:** Corrigido em `consolidacao.py` (aninhamento exige compatibilidade de título, não menção secundária de passagem; deduplicação por fato/entidades dentro da mesma seção).
+- **Ordem de seções (`ordem_secoes`):** Em `Alucinação Sintética` (`#83..#92`), a seção `## IA por aí` aparece sistematicamente antes de pautas principais em **10/10** edições recentes porque o padrão ainda não está incluído em `_RE_GIRO_OU_NOTAS_CURTAS`.
+- **Seções vazias (`h2_vazio`):** 3 ocorrências pontuais no histórico (`Boletim #235`, `Diagnóstico #77`, `Gol Contra #209` com cabeçalho de data órfão).
+
+### 4.3 Números, Tickers, Entidades e Armadilhas de TTS
+- **Números gigantes por extenso em dígitos:** Em `Boletim Fora de Ordem #341`, o cálculo de `52!` foi extraído literalmente com **68 dígitos** (`80.658.175.170.943.878.571.660.636.856.403.766.975.289.505.440.883.277.824`), o que trava ou torna ininteligível a leitura por TTS. **Status atual:** Já mitigado por `compactar_numeros_gigantes` em `consolidacao.py`.
+- **Tickers B3 crus:** Em `Fechamento de Caixa`, **8 das últimas 10 edições** mantiveram tickers no texto sem expansão para o nome da empresa (`USIM5`, `GOAU4`, `VAMO3`, `MRVE3`, `FLRY3`, `COGN3`, `HAPV3` etc.), pois os códigos não constavam no dicionário `_TICKERS_B3`.
+- **Sobrenomes órfãos sem prévia do nome completo e marcas com `+`:** Sobrenomes isolados na abertura de nota já ganharam trava no prompt de extração (`espelho_magico/prompts/espelho_magico.md`), e sufixos como `Disney+` / `Paramount+` já são normalizados para `Plus` em `normalizar_tts`.
+- **Símbolos especiais e luto:** Regras recentes nos prompts de podcast travaram o tratamento respeitoso sem gírias em casos de morte real e bloquearam invenção de comentários/enquetes quando `Voz dos Ouvintes` estiver ausente.
+
+### 4.4 Alerta Crítico: Proximidade do Teto de 5.000 Caracteres nos Prompts Renderizados
+
+O NotebookLM impõe limite rígido de **5.000 caracteres** no campo de instruções personalizadas. A medição atual de `--renderizar-prompts` mostra folga crítica em 5 dos 10 programas:
+
+| Programa | Chars Atuais | Folga até 5.000 | Nível de Risco |
+| --- | ---: | ---: | --- |
+| **Fechamento de Caixa** | **4.956** | **44 chars** | **Crítico** |
+| **The Out of Order Dispatch** | **4.945** | **55 chars** | **Crítico** |
+| **Boletim Fora de Ordem** | **4.934** | **66 chars** | **Crítico** |
+| **Hackeando o Problema** | **4.914** | **86 chars** | **Crítico** |
+| **Diagnóstico Sincero** | **4.910** | **90 chars** | **Crítico** |
+| Controle Quebrado | 4.805 | 195 chars | Atenção |
+| Pipoca Vencida | 4.776 | 224 chars | Atenção |
+| Ata de Reunião | 4.727 | 273 chars | Moderado |
+| Alucinação Sintética | 4.724 | 276 chars | Moderado |
+| Gol Contra | 4.619 | 381 chars | Confortável |
+
+> **Risco operacional:** Qualquer acréscimo de apenas 1 frase (~60 chars) em `prompts/template_base.txt` quebrará imediatamente o teto de 5.000 caracteres em até 5 programas simultaneamente caso não haja enxugamento redacional prévio.
+
+---
+
+## 5. Roadmap Priorizado de Melhorias Sugeridas (Impacto vs. Esforço)
+
+> **Status:** Catálogo de backlog para decisão futura — nenhuma destas melhorias foi implementada ainda.
+
+| Prioridade | Melhoria Sugerida | Impacto | Esforço | Evidência / Ganho Esperado |
+| :---: | --- | :---: | :---: | --- |
+| **P0** | **Enxugar texto redundante em `template_base.txt`, `programas.json` e `podcast_en_the_out_of_order_dispatch.md`** | Alto | Baixo | Recuperar **350–500 chars** de folga nos 5 programas hoje entre 4.910 e 4.956 chars, eliminando risco de estouro do teto de 5.000 no NotebookLM. |
+| **P0** | **Incluir `IA por aí` em `_RE_GIRO_OU_NOTAS_CURTAS` (`validacao.py`)** | Médio-Alto | Muito Baixo | Elimina o falso/recorrente desalinhamento `ordem_secoes` presente em **10/10** edições recentes do *Alucinação Sintética*. |
+| **P0** | **Expandir mapeamento de tickers B3 (`_TICKERS_B3` / arquivo externo)** | Alto | Baixo | Resolve os códigos crus remanescentes (`USIM5`, `GOAU4`, `VAMO3`, `MRVE3` etc.) presentes em **8/10** edições recentes do *Fechamento de Caixa*. |
+| **P1** | **Evoluir `compactar_mega_edicao_detalhado` para mega-edições fragmentadas (`Pipoca Vencida`)** | Alto | Médio | Hoje o filtro só compacta seções `>= 1.800 chars` (máx. 8). Em edições com 20–26 notícias médias de 1,2–1,7 KB (`Pipoca #298` = 44,2 KB, 687 s), reduz volume para `< 30 KB` evitando aceleração da 2ª metade do áudio no NotebookLM. |
+| **P1** | **Condensação automática de placares/agendas extensos no `Gol Contra`** | Alto | Médio | Agrupar por competição em prosa compacta quando passar de 12 itens, reduzindo picos de **30–40 `###`** e listas de **17+ bullets** sem perder placares. |
+| **P1** | **Limpar citações parentéticas de veículo no fim de parágrafo (`citacao_veiculo_parentese`)** | Médio | Baixo-Médio | Automatizar remoção/conversão de `(Bloomberg)`, `(NeoFeed)`, `(InfoMoney)` já sinalizados em **103** arquivos históricos e frequentes em `Fechamento de Caixa` (6/10) e `Ata de Reunião` (4/10). |
+| **P2** | **Persistir resumo compacto das últimas pautas de `Ata de Reunião` em arquivo de estado** | Médio | Médio | Como `resultados_markdown/` agora é temporário, salvar o resumo da edição de quinta garante o filtro anti-repetição de sexta (`evitar_repeticao_com_ultima_edicao`) mesmo após limpeza da pasta. |
+| **P2** | **Fallback determinístico para premiações (`Awards`) e receitas longas** | Médio | Médio | Compactar categorias secundárias de premiações (30+ `###`) e passos detalhados de culinária quando a extração literal deixar a lista crua no Markdown final. |
+| **P2** | **Enriquecer `metricas_execucao.jsonl` com `kb`, `alertas_qa` e `partes`** | Médio | Baixo-Médio | Permitir acompanhar evolução de tamanho e latência (picos de 687–948 s) diretamente no painel `--metricas`. |
