@@ -20,6 +20,7 @@ from .deduplicacao import (
     normalizar_chave_url,
 )
 from .log import escape, log_detalhe, logger
+from .prompt_renderer import limpar_arquivos_temporarios
 from .rss_client import coletar_feed_rss, janela_horaria_liberada
 
 _ALIASES_PREFIXO = {
@@ -41,6 +42,7 @@ _SLUG_URL_PARA_PREFIXO = {
 
 _RE_NIGHT = re.compile(r"(?<![a-z])night(?![a-z])", re.I)
 _LOCK_CONTROLE_FONTES = threading.Lock()
+_LOCK_CONTROLE_EDICOES = threading.Lock()
 
 
 def agrupar_emails(emails, mapeamento):
@@ -67,13 +69,132 @@ def glob_escape(texto):
     return re.sub(r"([\[\]\*\?])", r"[\1]", texto)
 
 
-def maior_edicao_existente(pasta, titulo_base):
+def carregar_controle_edicoes(caminho=None):
+    """Lê `controle_edicoes.json` com o maior número de edição (#N) já emitido por programa."""
+    arq = Path(caminho) if caminho else config.CONTROLE_EDICOES_PATH
+    if not arq.exists():
+        return {}
+    try:
+        dados = json.loads(arq.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(dados, dict):
+        return {}
+    limpo = {}
+    for chave, valor in dados.items():
+        titulo = str(chave or "").strip()
+        if not titulo:
+            continue
+        try:
+            num = int(valor)
+        except (TypeError, ValueError):
+            continue
+        if num > 0:
+            limpo[titulo] = max(limpo.get(titulo, 0), num)
+    return limpo
+
+
+def salvar_controle_edicoes(dados, caminho=None):
+    """Grava `controle_edicoes.json` de forma atômica para preservar a numeração contínua das edições."""
+    arq = Path(caminho) if caminho else config.CONTROLE_EDICOES_PATH
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    tmp = arq.with_name(f"{arq.name}.tmp")
+    tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp.replace(arq)
+
+
+def registrar_edicao_processada(titulo_base, numero, caminho=None):
+    """Atualiza o maior número de edição (#N) de `titulo_base` sem nunca retroceder."""
+    titulo = (titulo_base or "").strip()
+    try:
+        num = int(numero)
+    except (TypeError, ValueError):
+        return 0
+    if not titulo or num <= 0:
+        return 0
+    with _LOCK_CONTROLE_EDICOES:
+        dados = carregar_controle_edicoes(caminho)
+        atual = int(dados.get(titulo, 0) or 0)
+        novo = max(atual, num)
+        if novo > atual or titulo not in dados:
+            dados[titulo] = novo
+            salvar_controle_edicoes(dados, caminho)
+        return novo
+
+
+def sincronizar_controle_edicoes(pasta, caminho=None):
+    """Importa para `controle_edicoes.json` os maiores #N encontrados em arquivos `.md` de `pasta`."""
+    pasta_p = Path(pasta) if pasta else None
+    encontrados = {}
+    if pasta_p and pasta_p.exists():
+        for arq in pasta_p.glob("*.md"):
+            if not arq.is_file():
+                continue
+            m = re.match(r"^(.*?)\s+#(\d+)\.md$", arq.name)
+            if not m:
+                continue
+            titulo = m.group(1).strip()
+            num = int(m.group(2))
+            if titulo and num > 0:
+                encontrados[titulo] = max(encontrados.get(titulo, 0), num)
+    with _LOCK_CONTROLE_EDICOES:
+        dados = carregar_controle_edicoes(caminho)
+        alterou = False
+        for titulo, num in encontrados.items():
+            if num > int(dados.get(titulo, 0) or 0):
+                dados[titulo] = num
+                alterou = True
+        if alterou or (encontrados and not (Path(caminho) if caminho else config.CONTROLE_EDICOES_PATH).exists()):
+            salvar_controle_edicoes(dados, caminho)
+        return dict(dados)
+
+
+def maior_edicao_existente(pasta, titulo_base, caminho_controle=None):
     maior = 0
-    for arq in Path(pasta).glob(f"{glob_escape(titulo_base)} #*.md"):
-        m = re.search(r"#(\d+)\.md$", arq.name)
-        if m:
-            maior = max(maior, int(m.group(1)))
+    pasta_p = Path(pasta) if pasta else None
+    if pasta_p and pasta_p.exists():
+        for arq in pasta_p.glob(f"{glob_escape(titulo_base)} #*.md"):
+            m = re.search(r"#(\d+)\.md$", arq.name)
+            if m:
+                maior = max(maior, int(m.group(1)))
+
+    arq_controle = None
+    if caminho_controle is not None:
+        arq_controle = Path(caminho_controle)
+    elif pasta_p:
+        try:
+            if pasta_p.resolve() == Path(config.RESULTADOS_DIR).resolve():
+                arq_controle = Path(config.CONTROLE_EDICOES_PATH)
+        except Exception:
+            arq_controle = None
+
+    if arq_controle is not None:
+        dados = carregar_controle_edicoes(arq_controle)
+        maior_ctrl = int(dados.get(titulo_base, 0) or 0)
+        if not maior_ctrl:
+            alvo_low = (titulo_base or "").strip().lower()
+            for k, v in dados.items():
+                if k.strip().lower() == alvo_low:
+                    maior_ctrl = max(maior_ctrl, int(v or 0))
+        maior = max(maior, maior_ctrl)
     return maior
+
+
+def limpar_pasta_resultados_markdown(
+    pasta_resultados,
+    modo_lote=True,
+    programas_atuais=None,
+    hoje=None,
+):
+    """Limpa `.md` temporários de `resultados_markdown/` (tudo em lote; dias anteriores e programa atual no modo avulso)."""
+    return limpar_arquivos_temporarios(
+        pasta_resultados,
+        ".md",
+        modo_lote=modo_lote,
+        programas_atuais=programas_atuais,
+        hoje=hoje,
+        rotulo="Markdown(s)",
+    )
 
 
 def nome_fallback(assunto, agora=None):

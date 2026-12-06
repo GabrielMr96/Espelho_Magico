@@ -55,6 +55,7 @@ from .llm import (
 from .log import console, contexto_grupo, escape, log_arquivo, log_detalhe, logger
 from .prompt_renderer import (
     ErroRenderizacaoPrompt,
+    limpar_pasta_prompts_temporarios,
     renderizar_prompt_programa,
     renderizar_todos_programas,
     salvar_prompt_edicao,
@@ -97,11 +98,14 @@ from .web_sources import (
     carregar_controle_fontes,
     desfazer_controle_fonte,
     glob_escape,
+    limpar_pasta_resultados_markdown,
     maior_edicao_existente,
     montar_contexto_edicao_anterior,
     nome_fallback,
+    registrar_edicao_processada,
     registrar_fontes_processadas,
     salvar_controle_fontes,
+    sincronizar_controle_edicoes,
     sincronizar_controle_fontes_com_local,
     ultima_data_extraida_local,
 )
@@ -267,10 +271,12 @@ class Pipeline:
         self.prompt_unificacao = carregar_prompt("unificacao")
         self.pasta_saida = config.DRY_RUN_DIR if opcoes.dry_run else config.RESULTADOS_DIR
         self.pasta_historico = config.RESULTADOS_DIR
+        self.pasta_prompts_temp = (config.TEMP_PROMPTS_DIR / "_dry_run") if opcoes.dry_run else config.TEMP_PROMPTS_DIR
         self.pasta_cache_partes = config.CACHE_PARTES_DIR
         self.caminho_metricas = config.METRICAS_PATH
         self.caminho_controle_noticias = config.CONTROLE_NOTICIAS_PATH
         self.caminho_controle_fontes = config.CONTROLE_FONTES_PATH
+        self.caminho_controle_edicoes = config.CONTROLE_EDICOES_PATH
         self.caminho_template_prompt = config.PROMPT_TEMPLATE_BASE_PATH
         self.caminho_programas_prompt = config.PROMPT_PROGRAMAS_PATH
         self.salvar_prompt = config.SALVAR_PROMPT_RENDERIZADO
@@ -309,7 +315,11 @@ class Pipeline:
             prox_por_titulo[titulo_base] += 1
             log_detalhe.info(f"[bold green]▶ Número da edição automatizado (sequencial): {numero}[/bold green]")
             return f"{titulo_base} #{numero}.md"
-        maior = maior_edicao_existente(self.pasta_historico, titulo_base)
+        maior = maior_edicao_existente(
+            self.pasta_historico,
+            titulo_base,
+            caminho_controle=self.caminho_controle_edicoes,
+        )
         if maior > 0:
             numero = str(maior + 1)
             prox_por_titulo[titulo_base] = maior + 2
@@ -1203,7 +1213,7 @@ class Pipeline:
             try:
                 arq_prompt, prompt_podcast_txt = salvar_prompt_edicao(
                     cfg.titulo_base,
-                    self.pasta_saida,
+                    self.pasta_prompts_temp,
                     cfg.nome_final,
                     caminho_template=self.caminho_template_prompt,
                     caminho_programas=self.caminho_programas_prompt,
@@ -1259,6 +1269,16 @@ class Pipeline:
 
         self._etapa(cfg, "☁ enviando ao Drive e marcando e-mails", 5)
         registrar_fontes_processadas(emails_ok + emails_so_duplicados, cfg.chave, self.caminho_controle_fontes)
+        m_ed = re.search(r"#(\d+)\.md$", cfg.nome_final or "")
+        if m_ed:
+            try:
+                registrar_edicao_processada(
+                    cfg.titulo_base,
+                    int(m_ed.group(1)),
+                    caminho=self.caminho_controle_edicoes,
+                )
+            except Exception as e:
+                logger.warning(f"[yellow]⚠ Erro ao salvar controle de edições: {escape(str(e))}[/yellow]")
         drive_id = ""
         if self.drive:
             try:
@@ -1292,6 +1312,36 @@ class Pipeline:
 
     # -- execução paralela --
     def executar(self, configs):
+        if configs:
+            # Em execução avulsa (--grupo / --url com 1 programa), limpa dias anteriores e apenas o programa atual.
+            modo_lote = (len(configs) > 1) or (not self.opcoes.grupos and not self.opcoes.urls)
+            programas_atuais = [cfg.titulo_base for cfg in configs]
+            if not self.opcoes.dry_run:
+                try:
+                    sincronizar_controle_edicoes(
+                        self.pasta_historico,
+                        caminho=self.caminho_controle_edicoes,
+                    )
+                except Exception as exc_sync:
+                    logger.warning(f"[yellow]⚠ Erro ao sincronizar controle de edições ({escape(str(exc_sync))}).[/yellow]")
+            try:
+                limpar_pasta_resultados_markdown(
+                    self.pasta_saida,
+                    modo_lote=modo_lote,
+                    programas_atuais=programas_atuais,
+                )
+            except Exception as exc_limp_md:
+                logger.warning(f"[yellow]⚠ Erro ao limpar Markdowns temporários ({escape(str(exc_limp_md))}).[/yellow]")
+            if self.salvar_prompt:
+                try:
+                    limpar_pasta_prompts_temporarios(
+                        self.pasta_prompts_temp,
+                        modo_lote=modo_lote,
+                        programas_atuais=programas_atuais,
+                        sufixo=self.sufixo_prompt,
+                    )
+                except Exception as exc_limp:
+                    logger.warning(f"[yellow]⚠ Erro ao limpar prompts temporários ({escape(str(exc_limp))}).[/yellow]")
         workers = max(1, min(self.opcoes.max_workers or config.MAX_WORKERS, len(configs)))
         self._nao_iniciados = len(configs)
         console.rule(f"[bold cyan]④ Extração com IA · {len(configs)} programa(s) · {workers} em paralelo[/bold cyan]")

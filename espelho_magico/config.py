@@ -43,6 +43,7 @@ METRICAS_PATH = BASE_DIR / "metricas_execucao.jsonl"
 CONTROLE_GOL_PATH = BASE_DIR / "controle_gol.json"
 CONTROLE_NOTICIAS_PATH = BASE_DIR / "controle_noticias.json"
 CONTROLE_FONTES_PATH = BASE_DIR / "controle_fontes.json"
+CONTROLE_EDICOES_PATH = BASE_DIR / "controle_edicoes.json"
 PROMPTS_DIR = PACKAGE_DIR / "prompts"
 PROMPTS_PODCAST_DIR = Path(os.environ.get("PROMPTS_PODCAST_DIR") or (BASE_DIR / "prompts"))
 PROMPT_TEMPLATE_BASE_PATH = Path(os.environ.get("PROMPT_TEMPLATE_BASE_PATH") or (PROMPTS_PODCAST_DIR / "template_base.txt"))
@@ -69,6 +70,9 @@ FONTES_WEB = {k.lower(): v for k, v in _CONFIG.get("fontes_web", {}).items()}
 VERIFICAR_FONTES_WEB = _env_bool("VERIFICAR_FONTES_WEB", True)
 FUTEBOL = _CONFIG["futebol"]
 CONSOLIDACAO = _CONFIG.get("consolidacao", {})
+_PASTA_PROMPTS_TEMP_CFG = (_CONFIG.get("pasta_prompts_temporarios") or "temp_prompts").strip() or "temp_prompts"
+_TEMP_PROMPTS_BRUTO = Path(os.environ.get("TEMP_PROMPTS_DIR") or _PASTA_PROMPTS_TEMP_CFG)
+TEMP_PROMPTS_DIR = _TEMP_PROMPTS_BRUTO if _TEMP_PROMPTS_BRUTO.is_absolute() else (BASE_DIR / _TEMP_PROMPTS_BRUTO)
 
 # --- Google ------------------------------------------------------------------
 GOOGLE_SCOPES = [

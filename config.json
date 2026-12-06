@@ -256,5 +256,7 @@
       "rotten tomatoes", "metacritic", "brasil", "estados unidos", "eua", "usa",
       "china", "europa", "mundo", "hollywood", "londres", "sao paulo", "rio de janeiro"
     ]
-  }
+  },
+
+  "pasta_prompts_temporarios": "temp_prompts"
 }

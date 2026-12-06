@@ -20,7 +20,7 @@ Automação que lê newsletters do Gmail (marcador `Espelho_Magico`), arranca o 
    - Valida 11 regras pós-extração com exibição compacta no terminal quando tudo passa (`✔`/`🔧`) e tabela detalhada automaticamente em avisos/falhas ou com `--verbose`;
    - Normaliza marcas e siglas para TTS (`Disney Plus`, `Paramount Plus`, `MGM Plus`, `Zul Plus`, `Universo DC`, `ESET`, `Xbox`), traduz tickers B3 (`YDUQ3` → `Yduqs`, `AZZA3` → `Azzas 2154`, etc.), expande siglas opacas (`NYFCC`, `IFIX`, `RSI`, `HPMA`), traduz cabeçalhos ingleses de newsletters PT, limpa referências a portais fonte, remove stubs órfãos, duplas introduções, rodapés SEO repetidos de franquia e teasers link-bait (PT e EN), converte transcrições longas de diálogos de cena/roteiro em prosa jornalística, realoca `Em alta`/`Em baixa` e deduplica `Fechamento de Mercado`;
    - Consolida pautas e franquias do mesmo assunto respeitando promoções da Revisão Estrutural (sem roubar `###` irmãos), condensa listas mensais extensas de streaming e cinema (`###` por obra), executa **compactação factual segura** de seções extensas apenas em mega-edições (`> 30 KB`, preservando 100% das notícias, subtítulos `###` e números), converte tags de `Voz dos Ouvintes` em prefixos anti-inversão com cálculo automático de `Imparcial` e exibe no resumo final o **Cluster + modo Padrão** de cada programa (`Cluster 1/2/3/EN`).
-7. **Publicação & Telemetria**: Salva o `.md` em `resultados_markdown/`, grava telemetria em `metricas_execucao.jsonl`, envia/atualiza no Google Drive, marca e-mails como lidos e emite aviso sonoro discreto (`--sem-som`).
+7. **Publicação & Telemetria**: Salva o `.md` na pasta de trabalho temporária `resultados_markdown/` (limpa automaticamente a cada execução — todos os `.md` anteriores no modo lote, ou dias anteriores + programa atual no modo avulso, enquanto a numeração `#N` continua salva em `controle_edicoes.json`), gera o prompt do podcast em `temp_prompts/`, grava telemetria em `metricas_execucao.jsonl`, envia/atualiza no Google Drive, marca e-mails como lidos e emite aviso sonoro discreto (`--sem-som`).
 
 ## 🚀 Como rodar
 
@@ -83,9 +83,10 @@ espelho_magico/
 ├── telemetry.py           # telemetria JSONL (metricas_execucao.jsonl) e painel --metricas
 ├── web_sources.py         # agrupamento, controle_fontes, auto-sync, --desfazer e web/RSS paralelo
 ├── ui.py                  # painéis Rich, resumo com NotebookLM/Drive, --status, --auditar e som
-├── pipeline.py            # orquestração, cache de partes (.cache_partes), prompts .prompt.txt e publicação
+├── pipeline.py            # orquestração, cache de partes (.cache_partes), pastas temporárias e publicação
 ├── validacao.py           # dupla verificação, pré-auditoria QA, ordem padrão e adaptação para podcast
 └── prompts/               # templates de prompts para extração e consolidação com Gemini
+docs/                      # base de conhecimento do orquestrador (BASE_CONHECIMENTO_ORQUESTRADOR.md)
 prompts/                   # template_base.txt, programas.json, prompt EN, vídeo curto, Reels, Spotify e Manual Editorial
 scripts/                   # utilitários avulsos de diagnóstico (chaves Gemini, cota 429 e placares ESPN)
 tests/                     # suíte completa de testes unitários (pytest)

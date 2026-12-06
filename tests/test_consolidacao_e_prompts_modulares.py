@@ -113,9 +113,12 @@ def test_pipeline_salva_prompt_renderizado_sem_quebrar_ingles_nem_numeracao_md(t
                 "## Enquete do Dia\n\nQuem jogou melhor?\n\n- Atacante\n- Goleiro\n- Técnico\n- Ninguém\n"
             )
 
-    # 1) Programa PT dos 9 cadastrados gera .md + .prompt.txt sem quebrar maior_edicao_existente
+    # 1) Programa PT dos 9 cadastrados gera .md em pasta_saida e .prompt.txt em pasta_prompts_temp isolada
+    pasta_md = tmp_path / "md"
+    pasta_temp_prompts = tmp_path / "temp_prompts"
     pipe_pt = Pipeline(Opcoes(dry_run=True, max_workers=1), extrator=ExtratorSimples("pt"), drive_service=None, gmail_service=None)
-    pipe_pt.pasta_saida = tmp_path
+    pipe_pt.pasta_saida = pasta_md
+    pipe_pt.pasta_prompts_temp = pasta_temp_prompts
     cfg_pt = ConfigGrupo(
         chave="tns sports",
         emails=[{
@@ -132,14 +135,17 @@ def test_pipeline_salva_prompt_renderizado_sem_quebrar_ingles_nem_numeracao_md(t
     res_pt = pipe_pt.executar([cfg_pt])
     assert res_pt[0].status == "dry"
     assert Path(res_pt[0].caminho_prompt).exists()
+    assert Path(res_pt[0].caminho_prompt).parent == pasta_temp_prompts
+    assert not (pasta_md / "Gol Contra #214.prompt.txt").exists()
     assert res_pt[0].caminho_prompt.endswith("Gol Contra #214.prompt.txt")
     assert "Gol Contra, edição" in res_pt[0].prompt_podcast
     assert "{" not in res_pt[0].prompt_podcast
-    assert maior_edicao_existente(tmp_path, "Gol Contra") == 214
+    assert maior_edicao_existente(pasta_md, "Gol Contra") == 214
 
     # 2) Programa em inglês continua funcionando e carrega seu prompt EN sem erro
     pipe_en = Pipeline(Opcoes(dry_run=True, max_workers=1), extrator=ExtratorSimples("en"), drive_service=None, gmail_service=None)
-    pipe_en.pasta_saida = tmp_path
+    pipe_en.pasta_saida = pasta_md
+    pipe_en.pasta_prompts_temp = pasta_temp_prompts
     cfg_en = ConfigGrupo(
         chave="peak",
         emails=[{
@@ -156,6 +162,8 @@ def test_pipeline_salva_prompt_renderizado_sem_quebrar_ingles_nem_numeracao_md(t
     res_en = pipe_en.executar([cfg_en])
     assert res_en[0].status == "dry"
     assert Path(res_en[0].caminho_prompt).exists()
+    assert Path(res_en[0].caminho_prompt).parent == pasta_temp_prompts
+    assert not (pasta_md / "The Out of Order Dispatch #86.prompt.txt").exists()
     assert "The Out of Order Dispatch" in res_en[0].prompt_podcast
 
 
@@ -417,9 +425,8 @@ def test_codigos_numericos_0xx_aleatorios_e_ddds_nao_fundem_pautas_distintas():
 def test_consolidacao_em_edicoes_reais_recentes_sem_regressao_nem_perda_numerica():
     from espelho_magico.validacao import _numeros
 
-    pasta = Path(__file__).resolve().parent.parent / "resultados_markdown"
-    if not pasta.exists():
-        return
+    pasta = Path(__file__).resolve().parent / "fixtures" / "edicoes_reais"
+    assert pasta.exists(), f"Pasta de fixtures ausente: {pasta}"
 
     arqs_03 = ["Pipoca Vencida #296.md", "Controle Quebrado #295.md"]
     arqs_recentes = [
@@ -430,24 +437,24 @@ def test_consolidacao_em_edicoes_reais_recentes_sem_regressao_nem_perda_numerica
     ]
     for nome in arqs_03:
         arq = pasta / nome
-        if arq.exists():
-            txt = arq.read_text(encoding="utf-8")
-            cons, info = consolidar_secoes_mesmo_assunto_detalhado(txt)
-            assert len(info["secoes_concatenadas"]) >= 1
-            assert not (set(_numeros(txt)) - set(_numeros(cons)))
+        assert arq.exists(), f"Fixture ausente: {arq}"
+        txt = arq.read_text(encoding="utf-8")
+        cons, info = consolidar_secoes_mesmo_assunto_detalhado(txt)
+        assert len(info["secoes_concatenadas"]) >= 1
+        assert not (set(_numeros(txt)) - set(_numeros(cons)))
 
     for nome in arqs_recentes:
         arq = pasta / nome
-        if arq.exists():
-            txt = arq.read_text(encoding="utf-8")
-            cons, info = consolidar_secoes_mesmo_assunto_detalhado(txt)
-            if nome == "Pipoca Vencida #298.md":
-                # Caso real da auditoria: o H3 deslocado de Vingadores sob Eu Sou o Rocky é realocado e deduplicado.
-                assert "### Diretor de Vingadores: Doutor Destino diz que você só precisa ver 2 produções antes do filme" not in cons
-                assert "Autoridade de Variância Temporal" in cons
-            else:
-                assert info["secoes_concatenadas"] == []
-                assert not (set(_numeros(txt)) - set(_numeros(cons)))
+        assert arq.exists(), f"Fixture ausente: {arq}"
+        txt = arq.read_text(encoding="utf-8")
+        cons, info = consolidar_secoes_mesmo_assunto_detalhado(txt)
+        if nome == "Pipoca Vencida #298.md":
+            # Caso real da auditoria: o H3 deslocado de Vingadores sob Eu Sou o Rocky é realocado e deduplicado.
+            assert "### Diretor de Vingadores: Doutor Destino diz que você só precisa ver 2 produções antes do filme" not in cons
+            assert "Autoridade de Variância Temporal" in cons
+        else:
+            assert info["secoes_concatenadas"] == []
+            assert not (set(_numeros(txt)) - set(_numeros(cons)))
 
 
 def test_nao_aninha_por_mencao_secundaria_no_corpo_e_deduplica_noticia_repetida():
@@ -557,3 +564,219 @@ def test_sanitizar_converte_rankings_h3_em_bullets_e_remove_subtitulo_conversaci
     assert "- **1º Série Alpha:** Acompanhou investigação policial no sul do país." in limpo
     assert "- **2º Série Beta:** Drama histórico ambientado no século XIX." in limpo
     assert "- **3º Série Gama:** Comédia de escritório com 10 episódios." in limpo
+
+
+def test_temp_prompts_limpeza_lote_vs_avulso_e_isolamento_markdown(tmp_path):
+    import datetime
+    import os
+    from espelho_magico.prompt_renderer import limpar_pasta_prompts_temporarios
+
+    class ExtratorSimples:
+        def extrair(self, _conteudo, _prompt):
+            return (
+                "# 6 de dezembro de 2026\n\n"
+                "## Gol de placa define clássico\n\n" + ("Cobertura completa da partida decisiva do campeonato. " * 7) + "\n\n"
+                "## Enquete do Dia\n\nQuem foi o craque?\n\n- A\n- B\n- C\n- D\n"
+            )
+
+    pasta_md = tmp_path / "resultados"
+    pasta_temp = tmp_path / "temp_prompts"
+    pasta_temp.mkdir(parents=True)
+
+    # Cria prompts simulados: um de ontem, um de outro programa hoje e um antigo do próprio programa hoje.
+    ontem_ts = (datetime.datetime.now() - datetime.timedelta(days=2)).timestamp()
+    arq_ontem = pasta_temp / "Fechamento de Caixa #185.prompt.txt"
+    arq_ontem.write_text("ontem", encoding="utf-8")
+    os.utime(arq_ontem, (ontem_ts, ontem_ts))
+
+    arq_outro_hoje = pasta_temp / "Pipoca Vencida #298.prompt.txt"
+    arq_outro_hoje.write_text("pipoca hoje", encoding="utf-8")
+
+    arq_mesmo_prog_hoje = pasta_temp / "Gol Contra #214.prompt.txt"
+    arq_mesmo_prog_hoje.write_text("gol antigo", encoding="utf-8")
+
+    arq_nao_prompt = pasta_temp / "notas.txt"
+    arq_nao_prompt.write_text("manter", encoding="utf-8")
+
+    # 1) Modo avulso (1 programa via --grupo): apaga dias anteriores + edição anterior do mesmo programa, preserva outro programa de hoje.
+    pipe_avulso = Pipeline(
+        Opcoes(dry_run=False, max_workers=1, grupos=["Gol Contra"]),
+        extrator=ExtratorSimples(),
+        drive_service=None,
+        gmail_service=None,
+    )
+    pipe_avulso.pasta_saida = pasta_md
+    pipe_avulso.pasta_prompts_temp = pasta_temp
+    cfg_gol = ConfigGrupo(
+        chave="tns sports",
+        emails=[{
+            "id": None,
+            "assunto": "tns sports: rodada",
+            "remetente": "tns sports",
+            "data": "Sun, 06 Dec 2026 09:00:00 +0000",
+            "conteudo_html": "<p>Gol de placa define clássico em cobertura completa da partida decisiva.</p>",
+            "eh_html": True,
+        }],
+        titulo_base="Gol Contra",
+        nome_final="Gol Contra #215.md",
+    )
+    pipe_avulso.executar([cfg_gol])
+
+    assert not arq_ontem.exists()
+    assert not arq_mesmo_prog_hoje.exists()
+    assert arq_outro_hoje.exists()
+    assert arq_nao_prompt.exists()
+    assert (pasta_temp / "Gol Contra #215.prompt.txt").exists()
+    assert (pasta_md / "Gol Contra #215.md").exists()
+    assert list(pasta_md.glob("*.prompt.txt")) == []
+
+    # 2) Modo lote (múltiplos programas / execução padrão): limpa TODOS os .prompt.txt antigos antes dos novos.
+    limpos = limpar_pasta_prompts_temporarios(pasta_temp, modo_lote=True)
+    assert len(limpos) == 2
+    assert list(pasta_temp.glob("*.prompt.txt")) == []
+    assert arq_nao_prompt.exists()
+
+
+def test_compactar_numeros_gigantes_sem_afetar_valores_comuns():
+    from espelho_magico.consolidacao import compactar_numeros_gigantes, sanitizar_markdown_final
+    from espelho_magico.validacao import OK, checar_integridade
+
+    fatorial_52 = (
+        "80.658.175.170.943.878.571.660.636.856.403.766.975.289.505.440.883.277.824.000.000.000.000"
+    )
+    md_pt = (
+        "# 6 de dezembro de 2026\n\n"
+        "## Curiosidade matemática no baralho\n\n"
+        f"Um baralho completo permite {fatorial_52} (ou 8 seguido de 67 zeros) combinações possíveis.\n\n"
+        "Outro cálculo exato envolve 100000000000000000000 combinações teóricas.\n\n"
+        "Os valores usuais continuam intactos: bilheteria de US$ 1.500.000, receita de R$ 1.200.000.000.000, "
+        "placar de 2 x 1 no sábado de 2026, CPF 123.456.789-01, CNPJ 12.345.678/0001-90 e protocolo #99887766554433221100.\n"
+    )
+    out_pt = sanitizar_markdown_final(md_pt, consolidar=False, idioma="pt")
+    assert fatorial_52 not in out_pt
+    assert "aproximadamente 8 seguido de 67 zeros" in out_pt
+    assert "(ou 8 seguido de 67 zeros)" not in out_pt
+    assert "1 seguido de 20 zeros" in out_pt
+    assert "US$ 1.500.000" in out_pt
+    assert "R$ 1.200.000.000.000" in out_pt
+    assert "2 x 1" in out_pt
+    assert "2026" in out_pt
+    assert "123.456.789-01" in out_pt
+    assert "12.345.678/0001-90" in out_pt
+    assert "#99887766554433221100" in out_pt
+
+    status_int, _ = checar_integridade(md_pt, out_pt)
+    assert status_int == OK
+
+    txt_en = f"A standard deck has {fatorial_52} possible shuffles."
+    out_en = compactar_numeros_gigantes(txt_en, idioma="en")
+    assert out_en == "A standard deck has roughly 8 followed by 67 zeros possible shuffles."
+
+
+def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
+    renderizados = renderizar_todos_programas(incluir_externos=True)
+    assert len(renderizados) == 10
+    for nome, txt in renderizados.items():
+        assert len(txt) <= 5000, f"{nome} excedeu 5000 chars ({len(txt)})"
+        assert "{" not in txt and "}" not in txt
+        if nome == "The Out of Order Dispatch":
+            assert "NEVER invent, simulate, or quote fake listener messages" in txt
+            assert "kicked the bucket" in txt and "croaked" in txt and "bit the dust" in txt
+        else:
+            assert "PROIBIDO inventar, simular ou citar mensagens fictícias de ouvintes" in txt
+            assert "empacotou" in txt and "bateu as botas" in txt and "foi de arrasta" in txt
+
+
+def test_resultados_markdown_limpeza_lote_vs_avulso(tmp_path):
+    import datetime
+    import os
+    from espelho_magico.web_sources import limpar_pasta_resultados_markdown
+
+    pasta_md = tmp_path / "resultados_markdown"
+    pasta_md.mkdir(parents=True)
+    sub_dry = pasta_md / "_dry_run"
+    sub_dry.mkdir()
+    arq_dry = sub_dry / "Pipoca Vencida #298.md"
+    arq_dry.write_text("dry", encoding="utf-8")
+
+    ontem_ts = (datetime.datetime.now() - datetime.timedelta(days=2)).timestamp()
+    arq_ontem = pasta_md / "Fechamento de Caixa #186.md"
+    arq_ontem.write_text("ontem", encoding="utf-8")
+    os.utime(arq_ontem, (ontem_ts, ontem_ts))
+
+    arq_outro_hoje = pasta_md / "Pipoca Vencida #298.md"
+    arq_outro_hoje.write_text("pipoca hoje", encoding="utf-8")
+
+    arq_mesmo_hoje = pasta_md / "Gol Contra #214.md"
+    arq_mesmo_hoje.write_text("gol antigo hoje", encoding="utf-8")
+
+    # 1) Modo avulso (1 programa): apaga dias anteriores + programa atual, preserva outro programa de hoje e subpasta _dry_run.
+    limpos_avulso = limpar_pasta_resultados_markdown(
+        pasta_md,
+        modo_lote=False,
+        programas_atuais=["Gol Contra"],
+    )
+    assert len(limpos_avulso) == 2
+    assert not arq_ontem.exists()
+    assert not arq_mesmo_hoje.exists()
+    assert arq_outro_hoje.exists()
+    assert arq_dry.exists()
+
+    # 2) Modo lote: remove TODOS os .md da raiz de pasta_md, sem tocar na subpasta _dry_run.
+    limpos_lote = limpar_pasta_resultados_markdown(pasta_md, modo_lote=True)
+    assert len(limpos_lote) == 1
+    assert not arq_outro_hoje.exists()
+    assert arq_dry.exists()
+
+
+def test_numeracao_edicoes_persiste_com_resultados_markdown_vazio(tmp_path):
+    from espelho_magico.ui import painel_status
+    from espelho_magico.web_sources import (
+        carregar_controle_edicoes,
+        maior_edicao_existente,
+        registrar_edicao_processada,
+        sincronizar_controle_edicoes,
+    )
+
+    pasta_vazia = tmp_path / "resultados_markdown"
+    pasta_vazia.mkdir()
+    ctrl_edicoes = tmp_path / "controle_edicoes.json"
+
+    # Bootstrap a partir de disco seguido de limpeza total da pasta.
+    (pasta_vazia / "Pipoca Vencida #298.md").write_text("# Edição", encoding="utf-8")
+    (pasta_vazia / "Boletim Fora de Ordem #341.md").write_text("# Edição", encoding="utf-8")
+    sincronizar_controle_edicoes(pasta_vazia, caminho=ctrl_edicoes)
+    for arq in pasta_vazia.glob("*.md"):
+        arq.unlink()
+    assert list(pasta_vazia.iterdir()) == []
+
+    # Com a pasta vazia, maior_edicao_existente e Pipeline._proximo_nome_edicao mantêm a sequência.
+    assert maior_edicao_existente(pasta_vazia, "Pipoca Vencida", caminho_controle=ctrl_edicoes) == 298
+    assert maior_edicao_existente(pasta_vazia, "Boletim Fora de Ordem", caminho_controle=ctrl_edicoes) == 341
+
+    class ExtratorFake:
+        def extrair(self, _c, _p):
+            return ""
+
+    pipe = Pipeline(Opcoes(dry_run=False, interativo=False), ExtratorFake(), None, None)
+    pipe.pasta_historico = pasta_vazia
+    pipe.pasta_saida = pasta_vazia
+    pipe.caminho_controle_edicoes = ctrl_edicoes
+    assert pipe._proximo_nome_edicao("Pipoca Vencida", {}) == "Pipoca Vencida #299.md"
+
+    # Persistência não regride se um número menor for informado depois.
+    assert registrar_edicao_processada("Pipoca Vencida", 299, caminho=ctrl_edicoes) == 299
+    assert registrar_edicao_processada("Pipoca Vencida", 295, caminho=ctrl_edicoes) == 299
+    assert carregar_controle_edicoes(ctrl_edicoes)["Pipoca Vencida"] == 299
+
+    # --status continua exibindo a última edição mesmo com resultados_markdown vazio.
+    tabela = painel_status(
+        pasta_resultados=pasta_vazia,
+        caminho_controle_fontes=tmp_path / "controle_fontes.json",
+        caminho_controle_noticias=tmp_path / "controle_noticias.json",
+        caminho_controle_edicoes=ctrl_edicoes,
+        token_path=tmp_path / "token.json",
+        cache_partes_dir=tmp_path / "cache",
+    )
+    assert "#299" in tabela.columns[2]._cells
+    assert "#341" in tabela.columns[2]._cells

@@ -344,6 +344,7 @@ def painel_status(
     pasta_resultados=None,
     caminho_controle_fontes=None,
     caminho_controle_noticias=None,
+    caminho_controle_edicoes=None,
     token_path=None,
     cache_partes_dir=None,
     agora=None,
@@ -352,6 +353,11 @@ def painel_status(
     pasta_resultados = Path(pasta_resultados or config.RESULTADOS_DIR)
     caminho_controle_fontes = Path(caminho_controle_fontes or config.CONTROLE_FONTES_PATH)
     caminho_controle_noticias = Path(caminho_controle_noticias or config.CONTROLE_NOTICIAS_PATH)
+    caminho_controle_edicoes = (
+        Path(caminho_controle_edicoes)
+        if caminho_controle_edicoes is not None
+        else config.CONTROLE_EDICOES_PATH
+    )
     token_path = Path(token_path or config.TOKEN_PATH)
     cache_partes_dir = Path(cache_partes_dir or config.CACHE_PARTES_DIR)
 
@@ -407,7 +413,11 @@ def painel_status(
         else:
             origem = "📧 Gmail + site"
 
-        maior_ed = maior_edicao_existente(pasta_resultados, titulo) if pasta_resultados.exists() else 0
+        maior_ed = maior_edicao_existente(
+            pasta_resultados,
+            titulo,
+            caminho_controle=caminho_controle_edicoes,
+        )
         ed_txt = f"#{maior_ed}" if maior_ed else "[dim]—[/dim]"
 
         ultima_local = ultima_data_extraida_local(pasta_resultados, titulo) if pasta_resultados.exists() else None

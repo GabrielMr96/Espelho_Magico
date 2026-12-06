@@ -533,7 +533,9 @@ def test_beehiiv_night_nao_da_falso_positivo_por_palavras_genericas_espalhadas()
 
 
 def test_preparar_grupos_ordena_noite_anterior_antes_da_manha_hoje(tmp_path):
-    pipe = Pipeline(Opcoes(dry_run=True, unificar="sim"), extrator=None, drive_service=None, gmail_service=None)
+    pipe = Pipeline(Opcoes(dry_run=True, unificar="sim", interativo=False), extrator=None, drive_service=None, gmail_service=None)
+    pipe.pasta_historico = tmp_path
+    pipe.pasta_saida = tmp_path
     emails = [
         {"id": None, "assunto": "the news: 18/11/2026", "remetente": "the news", "data": "Wed, 18 Nov 2026 09:00:00 +0000", "conteudo_html": "<p>Manhã</p>"},
         {"id": None, "assunto": "the news: NIGHT #352", "remetente": "the news", "data": "Tue, 17 Nov 2026 09:00:00 +0000", "conteudo_html": "<p>Noite</p>"},
