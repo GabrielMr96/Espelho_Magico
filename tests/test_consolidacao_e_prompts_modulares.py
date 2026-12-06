@@ -37,7 +37,7 @@ def test_renderizar_todos_os_9_programas_sem_sobrar_chaves():
     assert list(prompts.keys()) == PROGRAMAS_ESPERADOS
     for nome, texto in prompts.items():
         assert len(texto) > 1500
-        assert len(texto) <= 5000, f"{nome} excedeu 5000 chars ({len(texto)})"
+        assert len(texto) <= 4600, f"{nome} excedeu 4600 chars ({len(texto)})"
         assert nome in texto
         assert "{" not in texto and "}" not in texto
         assert not re.search(r"\{[^{}]*\}", texto)
@@ -677,14 +677,35 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
     renderizados = renderizar_todos_programas(incluir_externos=True)
     assert len(renderizados) == 10
     for nome, txt in renderizados.items():
-        assert len(txt) <= 5000, f"{nome} excedeu 5000 chars ({len(txt)})"
+        assert len(txt) <= 4600, f"{nome} excedeu 4600 chars ({len(txt)})"
         assert "{" not in txt and "}" not in txt
         if nome == "The Out of Order Dispatch":
+            assert "MALE VOICE = Man; FEMALE VOICE = Woman" in txt
+            assert "COLD OPEN (UP TO 15s)" in txt and "digital hostages" in txt
+            assert "deep dive" in txt and "sources" in txt and "our mission" in txt
+            assert "Bullshit Detector Seal" in txt and "at least 4 points apart" in txt
+            assert "no A/B/C/D or 1/2/3/4" in txt
+            assert "Bloomberg, Reuters, NYT" in txt
             assert "NEVER invent, simulate, or quote fake listener messages" in txt
             assert "kicked the bucket" in txt and "croaked" in txt and "bit the dust" in txt
+            assert "[WOMAN]" in txt and "[MAN]" in txt and '"first"' in txt and '"I\'m out!"' in txt
         else:
+            assert "VOZ MASCULINA = Homem; VOZ FEMININA = Mulher" in txt
+            assert "ABERTURA (ATÉ 15s)" in txt and "pirulitinhos" in txt
+            assert "bastidores" in txt and "fontes" in txt and "mergulho profundo" in txt and "nossa missão" in txt
+            assert "sem letras A/B/C/D nem números 1/2/3/4" in txt
             assert "PROIBIDO inventar, simular ou citar mensagens fictícias de ouvintes" in txt
+            assert "arrombado" in txt and "imbecil" in txt and "iludido" in txt
             assert "empacotou" in txt and "bateu as botas" in txt and "foi de arrasta" in txt
+            assert "[MULHER]" in txt and "[HOMEM]" in txt and '"primeira"' in txt and '"Fui!"' in txt
+            if nome == "Gol Contra":
+                assert "Troféu Vexame da Rodada" in txt
+            elif nome in ("Pipoca Vencida", "Controle Quebrado"):
+                assert "Hype ou Golpe?" in txt and "pelo menos 4 pontos de diferença" in txt
+            else:
+                assert "Selo Detector de Bullshit" in txt and "pelo menos 4 pontos de diferença" in txt
+            if nome == "Hackeando o Problema":
+                assert "PCI, RSA, criptografia ou nuvem" in txt
 
 
 def test_resultados_markdown_limpeza_lote_vs_avulso(tmp_path):
@@ -780,3 +801,127 @@ def test_numeracao_edicoes_persiste_com_resultados_markdown_vazio(tmp_path):
     )
     assert "#299" in tabela.columns[2]._cells
     assert "#341" in tabela.columns[2]._cells
+
+
+def test_historico_pautas_ata_preserva_filtro_sexta_com_pasta_vazia_e_poda_14_dias(tmp_path):
+    import datetime
+    from espelho_magico.web_sources import (
+        carregar_historico_pautas,
+        montar_contexto_edicao_anterior,
+        registrar_historico_pautas,
+    )
+
+    pasta_vazia = tmp_path / "resultados_markdown"
+    pasta_vazia.mkdir()
+    arq_hist = tmp_path / "historico_pautas.json"
+
+    md_antiga = (
+        "# Ata de Reunião #120 — quinta-feira, 12 de novembro de 2026\n\n"
+        "## Pauta expirada de duas semanas atrás\n\nTexto antigo que deve expirar na retenção de 14 dias.\n"
+    )
+    md_quinta = (
+        "# Ata de Reunião #134 — quinta-feira, 3 de dezembro de 2026\n\n"
+        "## Hoje eu aprendi\n\nCuriosidade curta de abertura.\n\n"
+        "## IA redefine reuniões corporativas\n\nEmpresas cortam 30% das chamadas semanais após auditoria de produtividade.\n\n"
+        "## Enquete do Dia\n\nAprovado?\n\n- Sim\n- Não\n- Talvez\n- Nunca\n"
+    )
+    registrar_historico_pautas(
+        "Ata de Reunião",
+        "Ata de Reunião #120.md",
+        md_antiga,
+        data_edicao=datetime.date(2026, 11, 12),
+        caminho=arq_hist,
+        retencao_dias=14,
+    )
+    registrar_historico_pautas(
+        "Ata de Reunião",
+        "Ata de Reunião #134.md",
+        md_quinta,
+        data_edicao=datetime.date(2026, 12, 3),
+        caminho=arq_hist,
+        retencao_dias=14,
+    )
+    hist = carregar_historico_pautas(arq_hist)
+    edicoes_salvas = [r["edicao"] for r in hist.get("Ata de Reunião", [])]
+    assert "Ata de Reunião #134" in edicoes_salvas
+    assert "Ata de Reunião #120" not in edicoes_salvas
+
+    class ExtratorFake:
+        def extrair(self, _c, _p):
+            return ""
+
+    pipe = Pipeline(Opcoes(dry_run=False, interativo=False), ExtratorFake(), None, None)
+    pipe.pasta_historico = pasta_vazia
+    pipe.pasta_saida = pasta_vazia
+    pipe.caminho_historico_pautas = arq_hist
+    pipe._hoje_ref = datetime.date(2026, 12, 4)
+
+    e_td_sex = {
+        "id": None,
+        "assunto": "techdrops: sexta",
+        "remetente": "techdrops",
+        "fonte_chave": "techdrops",
+        "data": "Fri, 04 Dec 2026 09:07:00 +0000",
+        "conteudo_html": "<p>Edição de sexta</p>",
+    }
+    cfgs = pipe.preparar_grupos([e_td_sex])
+    assert len(cfgs) == 1
+    assert "IA redefine reuniões corporativas" in cfgs[0].contexto_edicao_anterior
+    assert "Hoje eu aprendi" not in cfgs[0].contexto_edicao_anterior
+    # Chamada direta também funciona mesmo sem arquivos em pasta_vazia
+    ctx = montar_contexto_edicao_anterior(
+        pasta_vazia,
+        "Ata de Reunião",
+        datetime.date(2026, 12, 4),
+        janela_dias=2,
+        caminho_historico=arq_hist,
+    )
+    assert "Ata de Reunião #134" in ctx
+
+
+def test_ia_por_ai_reorganizado_para_giro_e_sem_alerta_ordem():
+    from espelho_magico.validacao import auditar_markdown_qa
+
+    md = (
+        "# Alucinação Sintética #92 — sábado, 5 de dezembro de 2026\n\n"
+        "## IA por aí\n\n- **OpenAI:** testou agente corporativo em 100 empresas.\n\n"
+        "## Google lança modelo com janela ampliada\n\nA novidade reduz latência em 40% na nuvem.\n\n"
+        "## Enquete do Dia\n\nQual avanço importa mais?\n\n- A\n- B\n- C\n- D\n"
+    )
+    qa_antes = auditar_markdown_qa(md, nome="Alucinação Sintética #92")
+    assert any(a["codigo"] == "ordem_secoes" for a in qa_antes["alertas"])
+
+    reorg, info = reorganizar_bloco_final(md, idioma="pt")
+    assert info["mudou_ordem"] is True
+    assert reorg.index("## Google lança modelo") < reorg.index("## IA por aí")
+    qa_depois = auditar_markdown_qa(reorg, nome="Alucinação Sintética #92")
+    assert not any(a["codigo"] == "ordem_secoes" for a in qa_depois["alertas"])
+
+
+def test_tickers_b3_expandidos_e_citacoes_parenteticas_sem_falsos_positivos():
+    from espelho_magico.consolidacao import sanitizar_markdown_final
+    from espelho_magico.validacao import auditar_markdown_qa
+
+    md = (
+        "# Fechamento de Caixa #188 — sábado, 6 de dezembro de 2026\n\n"
+        "## Giro pelo pregão da B3\n\n"
+        "Ações da Vamos (VAMO3), USIM5, GOAU4, MRVE3, ROXO34 e MXRF11 lideraram as buscas na bolsa (InfoMoney).\n\n"
+        "O banco central manteve a taxa de juros sem alteração em Brasília (via Bloomberg).\n\n"
+        "O conselho aprovou novo aporte no trimestre. (Reuters)\n\n"
+        "No Amapá (AP), o mercado de tecnologia ainda utiliza padrões antigos (HTML5), (HTTP3) e (MPEG4) além de metas de (2026), dados nos (EUA), aportes de (US$ 10 bi), variação do (IPCA) e alta de (+2,5%) (Fonte: NeoFeed).\n\n"
+        "## Enquete do Dia\n\nO que movimenta o mercado?\n\n- A\n- B\n- C\n- D\n"
+    )
+    out = sanitizar_markdown_final(md, consolidar=False, idioma="pt")
+    assert "VAMO3" not in out and "Vamos" in out
+    assert "USIM5" not in out and "Usiminas" in out
+    assert "GOAU4" not in out and "Metalúrgica Gerdau" in out
+    assert "MRVE3" not in out and "MRV" in out
+    assert "ROXO34" not in out and "Nubank" in out
+    assert "MXRF11" not in out and "Maxi Renda" in out
+    for ruido in ("(InfoMoney)", "(via Bloomberg)", "(Reuters)", "(Fonte: NeoFeed)"):
+        assert ruido not in out
+    for legitimo in ("(HTML5)", "(HTTP3)", "(MPEG4)", "(2026)", "(EUA)", "(US$ 10 bi)", "(IPCA)", "(+2,5%)", "(AP)"):
+        assert legitimo in out
+
+    qa = auditar_markdown_qa(out, nome="Fechamento de Caixa #188")
+    assert not any(a["codigo"] == "citacao_veiculo_parentese" for a in qa["alertas"])

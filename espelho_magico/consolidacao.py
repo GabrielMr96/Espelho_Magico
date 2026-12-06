@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import config
 from .log import escape, log_detalhe, logger
-from .validacao import _numeros
+from .validacao import _numeros, compilar_regex_citacao_veiculo
 
 SEPARADOR = "\n\n---\n\n"
 MINIMO_CARACTERES_EDICAO = 250
@@ -98,107 +98,65 @@ _RE_EMBED_X_ORFAO = re.compile(
     r"(?:respondeu|reagiu|comentou)\s+(?:à|a)\s+not[íi]cia\.\s*(?=\n+#{2,3}\s|\Z)",
     re.I,
 )
-_RE_TICKER_B3_PAREN = re.compile(r"[ \t]*\(\s*[A-Z]{4}(?:3|4|5|6|11|34)\s*\)")
-_TICKERS_B3 = {
+_RE_TICKER_B3_PAREN = re.compile(r"[ \t]*\(\s*([A-Z]{4}(?:3|4|5|6|11|31|32|33|34|35|39))\s*\)")
+_RE_CTX_FINANCEIRO_B3 = re.compile(
+    r"(?:\b(?:B3|Ibovespa|IBOV|IFIX|bolsa|a[cç][õo]es|pap[ée]is|preg[ãa]o|FII|cota[cç][ãa]o|BDR|ticker|dividendo|alta|baixa)\b|R\$|%)",
+    re.I,
+)
+_TICKERS_B3_FALLBACK = {
     "MGLU3": "Magazine Luiza",
     "YDUQ3": "Yduqs",
-    "MBRF3": "Marfrig BRF",
-    "NTCO3": "Natura",
-    "NATU3": "Natura",
     "PETR4": "Petrobras",
-    "PETR3": "Petrobras",
     "VALE3": "Vale",
-    "ITUB4": "Itaú",
-    "BBDC4": "Bradesco",
-    "BBAS3": "Banco do Brasil",
-    "WEGE3": "WEG",
-    "ABEV3": "Ambev",
-    "AURE3": "Auren",
-    "KEPL3": "Kepler Weber",
-    "RENT3": "Localiza",
-    "LREN3": "Lojas Renner",
-    "RADL3": "Raia Drogasil",
-    "SUZB3": "Suzano",
-    "GGBR4": "Gerdau",
-    "EMBR3": "Embraer",
-    "ELET3": "Eletrobras",
-    "SBSP3": "Sabesp",
-    "BPAC11": "BTG Pactual",
-    "B3SA3": "B3",
-    "HAPV3": "Hapvida",
-    "RDOR3": "Rede D'Or",
-    "COGN3": "Cogna",
-    "BHIA3": "Casas Bahia",
-    "CVCB3": "CVC",
-    "AZUL4": "Azul",
-    "GOLL4": "Gol",
-    "AMER3": "Americanas",
-    "PRIO3": "PRIO",
-    "CSNA3": "CSN",
-    "EQTL3": "Equatorial",
-    "EGIE3": "Engie",
-    "CMIG4": "Cemig",
-    "CPLE6": "Copel",
-    "CPLE3": "Copel",
-    "SANB11": "Santander",
-    "BRAV3": "Brava Energia",
-    "VIVA3": "Vivara",
-    "CEAB3": "C&A",
-    "AZZA3": "Azzas 2154",
-    "ARZZ3": "Azzas 2154",
-    "SOMA3": "Azzas 2154",
-    "ITSA4": "Itaúsa",
-    "BBDC3": "Bradesco",
-    "ELET6": "Eletrobras",
-    "VIVT3": "Vivo",
-    "TIMS3": "TIM",
-    "KLBN11": "Klabin",
-    "JBSS3": "JBS",
-    "BRFS3": "BRF",
-    "MRFG3": "Marfrig",
-    "BEEF3": "Minerva",
-    "SLCE3": "SLC Agrícola",
-    "RAIL3": "Rumo",
-    "CCRO3": "CCR",
-    "VBBR3": "Vibra Energia",
-    "UGPA3": "Ultrapar",
-    "CSAN3": "Cosan",
-    "RAIZ4": "Raízen",
-    "ASAI3": "Assaí",
-    "CRFB3": "Carrefour Brasil",
-    "PCAR3": "Pão de Açúcar",
-    "PETZ3": "Petz",
-    "LWSA3": "Locaweb",
-    "TOTS3": "Totvs",
-    "POSI3": "Positivo",
-    "INTB3": "Intelbras",
-    "PSSA3": "Porto Seguro",
-    "BBSE3": "BB Seguridade",
-    "CXSE3": "Caixa Seguridade",
-    "IRBR3": "IRB Brasil",
-    "FLRY3": "Fleury",
-    "HYPE3": "Hypera",
-    "ENEV3": "Eneva",
-    "CPFE3": "CPFL Energia",
-    "TAEE11": "Taesa",
-    "ISAE4": "ISA Energia Brasil",
-    "ALOS3": "Allos",
-    "MULT3": "Multiplan",
-    "IGTI11": "Iguatemi",
-    "MRVE3": "MRV",
-    "CYRE3": "Cyrela",
-    "EZTC3": "EZTEC",
     "USIM5": "Usiminas",
     "GOAU4": "Metalúrgica Gerdau",
-    "BRAP4": "Bradespar",
-    "CMIN3": "CSN Mineração",
-    "SMTO3": "São Martinho",
-    "DXCO3": "Dexco",
-    "ALPA4": "Alpargatas",
-    "GRND3": "Grendene",
-    "VULC3": "Vulcabras",
+    "VAMO3": "Vamos",
+    "MRVE3": "MRV",
 }
-_RE_TICKER_B3_SOLTO = re.compile(r"\b(" + "|".join(_TICKERS_B3) + r")\b")
+_FALSOS_POSITIVOS_B3_PADRAO = {"HTML5", "HTTP3", "MPEG4", "SATA3", "NVME4", "PCIE4", "PCIE5", "WIFI6", "IPTV4"}
+
+
+def _carregar_mapa_tickers_b3():
+    """Carrega o dicionário de tickers B3 e lista de falsos positivos a partir de `config.json`."""
+    cfg_cons = getattr(config, "CONSOLIDACAO", None) or {}
+    bruto = cfg_cons.get("tickers_b3")
+    tickers = (
+        {str(k).strip().upper(): str(v).strip() for k, v in bruto.items() if str(k).strip() and str(v).strip()}
+        if isinstance(bruto, dict) and bruto
+        else dict(_TICKERS_B3_FALLBACK)
+    )
+    fp_bruto = cfg_cons.get("tickers_b3_falsos_positivos")
+    falsos = (
+        {str(x).strip().upper() for x in fp_bruto if str(x).strip()}
+        if isinstance(fp_bruto, (list, tuple)) and fp_bruto
+        else set(_FALSOS_POSITIVOS_B3_PADRAO)
+    )
+    return tickers, falsos
+
+
+def _substituir_tickers_b3(texto):
+    """Remove tickers B3 entre parênteses sem falsos positivos e expande tickers soltos conhecidos para fala."""
+    tickers, falsos = _carregar_mapa_tickers_b3()
+    ctx_financeiro_doc = bool(_RE_CTX_FINANCEIRO_B3.search(texto or ""))
+
+    def _repl_paren(match):
+        codigo = match.group(1).upper()
+        if codigo in falsos:
+            return match.group(0)
+        if codigo in tickers:
+            return ""
+        # Para tickers fora da lista explícita, exige contexto financeiro próximo para não remover códigos genéricos.
+        inicio = max(0, match.start() - 120)
+        fim = min(len(texto), match.end() + 60)
+        if _RE_CTX_FINANCEIRO_B3.search(texto[inicio:fim]) or ctx_financeiro_doc:
+            return ""
+        return match.group(0)
+
+    texto = _RE_TICKER_B3_PAREN.sub(_repl_paren, texto)
+    if tickers:
+        alt = "|".join(re.escape(k) for k in sorted(tickers, key=len, reverse=True))
+        texto = re.sub(rf"\b({alt})\b", lambda m: tickers.get(m.group(1), m.group(1)), texto)
+    return texto
 _RE_NUMERO_GIGANTE = re.compile(
     r"(?<![A-Za-z0-9_/.-])"
     r"(\d{18,}|\d{1,3}(?:[.,\u00a0\u202f ]\d{3}){5,})"
@@ -277,17 +235,6 @@ _RE_SUBTITULO_CONVERSACIONAL_RUIDO = re.compile(
 _RE_RANKING_H3 = re.compile(r"^###\s+((?:\d+[º°.)\-]?|#\d+)\s+.+?)\s*$")
 _RE_CONECTOR_ORFAO_SECAO = re.compile(r"(^#{2,3}\s+[^\n]+\n+)Pelo\s+contr[aá]rio,\s+([^\s])", re.M)
 _RE_TEXTO_MOSTRA = re.compile(r"\b(O|o)\s+texto\s+mostra\s+como\b")
-_RE_CITACAO_VEICULO_FIM = re.compile(
-    r"[ \t]*\(\s*(?:"
-    r"The\s+Guardian|Exame|NeoFeed|Bloomberg(?:\s+L[ií]nea)?|Reuters|InfoMoney|"
-    r"Valor(?:\s+Econ[ôo]mico)?|Estad[aã]o|Folha(?:\s+de\s+S\.?\s*Paulo)?|G1|O\s+Globo|UOL|"
-    r"CNN(?:\s+Brasil)?|BBC|NYT|(?:The\s+)?New\s+York\s+Times|WSJ|(?:The\s+)?Wall\s+Street\s+Journal|"
-    r"Financial\s+Times|FT|CNBC|TechCrunch|The\s+Verge|The\s+Information|The\s+Canadian\s+Press|"
-    r"Axios|Wired|Forbes|TechRadar|Sherwood\s+Media|Pipeline|Brazil\s+Journal|Seu\s+Dinheiro|"
-    r"Money\s+Times|InvestNews|Metr[óo]poles|Poder360|Associated\s+Press|AP|AFP"
-    r")\s*\)[ \t]*(?=$|\r?\n)",
-    re.I,
-)
 _RE_QUIZ_OPCAO_BULLET = re.compile(
     r"^(\s*[-*•]\s+)\*{0,2}Op[cç][aã]o\s+[A-E]\s*:?\*{0,2}[ \t]*",
     re.I | re.M,
@@ -2302,8 +2249,8 @@ def normalizar_tts(texto, idioma="pt"):
     if not texto:
         return texto
     texto = compactar_numeros_gigantes(texto, idioma=idioma)
-    # Remove créditos isolados de veículos/portais entre parênteses no fim de parágrafo: '(The Guardian)', '(Exame)', '(NeoFeed)'
-    texto = _RE_CITACAO_VEICULO_FIM.sub("", texto)
+    # Remove créditos isolados de veículos/portais entre parênteses no fim de frase/parágrafo: '(The Guardian)', '(InfoMoney).'
+    texto = compilar_regex_citacao_veiculo().sub("", texto)
     # Remove descrições de imagem puramente decorativas ('Fotografia ...') ou que citam portais gráficos ('Sherwood Media')
     texto = _RE_DESC_IMG_DECORATIVA_OU_PORTAL.sub("", texto)
     if idioma == "en":
@@ -2351,10 +2298,8 @@ def normalizar_tts(texto, idioma="pt"):
     texto = re.sub(r"\bUniverso\s+DC\s*\(\s*DCU\s*\)", "Universo DC", texto, flags=re.I)
     texto = re.sub(r"\bDCU\b", "Universo DC", texto)
 
-    # Remove tickers B3 entre parênteses logo após o nome da empresa: 'Magazine Luiza (MGLU3)' -> 'Magazine Luiza'
-    texto = _RE_TICKER_B3_PAREN.sub("", texto)
-    # Substitui tickers B3 soltos pelo nome falável da companhia
-    texto = _RE_TICKER_B3_SOLTO.sub(lambda m: _TICKERS_B3.get(m.group(1), m.group(1)), texto)
+    # Remove tickers B3 entre parênteses sem falsos positivos e expande tickers soltos conhecidos para locução
+    texto = _substituir_tickers_b3(texto)
 
     # Expande siglas opacas na primeira menção (apenas se ainda não estiverem explicadas por perto)
     expansoes = (

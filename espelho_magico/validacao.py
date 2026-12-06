@@ -26,6 +26,7 @@ from rich import box
 from rich.markup import escape
 from rich.table import Table
 
+from . import config
 from .log import logger
 
 OK, CORRIGIDO, AVISO, FALHA = "ok", "corrigido", "aviso", "falha"
@@ -671,10 +672,11 @@ _RE_ABERTURA_DROPS = re.compile(r"^(?:hoje\s+eu\s+aprendi|pensei\s+no\s+chuveiro
 _RE_RESULTADOS_ESPORTE = re.compile(r"^resultados\b", re.I)
 _RE_GIRO_OU_NOTAS_CURTAS = re.compile(
     r"^(?:giro\b|um\s+giro\s+pelas\b|mundo\s+afora\b|brasil\s+adentro\b|pelo\s+(?:mundo|brasil)\b|"
-    r"tour\s+de\s+(?:manchetes|headlines)|tiros\s+r[áa]pidos\b|notas\s+curtas\b|"
-    r"destaques\s+r[áa]pidos\b|headlines\b|radar\b|need\s+to\s+know\b|"
+    r"tour\s+de\s+(?:manchetes|headlines)|tiros\s+r[áa]pidos\b|notas\s+(?:curtas|r[áa]pidas)\b|"
+    r"destaques\s+r[áa]pidos\b|outros\s+destaques\b|(?:mais|outras)\s+not[íi]cias\b|"
+    r"rapidinhas?\b|curtas\b|tamb[ée]m\s+no\s+radar\b|headlines\b|radar\b|need\s+to\s+know\b|"
     r"quick\s+(?:picks?|takes?)\b|around\s+the\s+web\b|pela\s+internet\b|"
-    r"drop\s+like\s+it['’]?s\s+hot\b|ia\s+por\s+a[íi]\b)",
+    r"drop\s+like\s+it['’]?s\s+hot\b|ia\s+(?:por\s+a[íi]|pelo\s+mundo|em\s+alta)\b|por\s+a[íi]\b)",
     re.I,
 )
 _RE_AGENDA = re.compile(
@@ -2750,15 +2752,9 @@ def auditar_markdown_qa(md, nome="", idioma=None):
             if re.search(r"\[(?:Descri[cç][aã]o\s+da\s+Imagem|Image\s+Description)\s*:", bloco_v, re.I):
                 alertas.append({"nivel": "aviso", "codigo": "descricao_imagem_voz", "msg": "Voz dos Ouvintes contém [Descrição da Imagem: ...] sem números (risco de alucinação de %)"})
 
-    # 6b) Citações isoladas de veículos entre parênteses no fim de linha: (The Guardian), (Exame), (NeoFeed)
-    cits_veic = [
-        m.strip()
-        for m in re.findall(
-            r"\(\s*(?:The\s+Guardian|Exame|NeoFeed|Bloomberg(?:\s+L[ií]nea)?|Reuters|InfoMoney|Valor(?:\s+Econ[ôo]mico)?|Estad[aã]o|Folha|CNN|BBC|NYT|WSJ|CNBC)\s*\)[ \t]*(?=\r?$)",
-            texto,
-            re.I | re.M,
-        )
-    ]
+    # 6b) Citações isoladas de veículos entre parênteses no fim de frase/parágrafo: (The Guardian), (Exame), (NeoFeed), (InfoMoney).
+    rx_cit_veic = compilar_regex_citacao_veiculo()
+    cits_veic = [m.group(0).strip() for m in rx_cit_veic.finditer(texto)]
     if cits_veic:
         alertas.append({"nivel": "aviso", "codigo": "citacao_veiculo_parentese", "msg": f"Crédito(s) de veículo no fim de parágrafo: {', '.join(cits_veic[:3])}"})
 
@@ -2841,6 +2837,37 @@ _RE_VAZAMENTO_ROTEIRO_COMPACT = re.compile(
     r"^\s*(?:aqui\s+est[áa]\s+a\s+se[çc][ãa]o|here\s+is\s+the\s+tightened))",
     re.I | re.M,
 )
+
+
+_VEICULOS_CITACAO_PADRAO = (
+    "The Guardian", "Exame", "NeoFeed", "Bloomberg Línea", "Bloomberg", "Reuters",
+    "InfoMoney", "Valor Econômico", "Valor", "Estadão", "Folha de S.Paulo", "Folha",
+    "O Globo", "UOL", "CNN Brasil", "CNN", "BBC", "NYT", "The New York Times",
+    "WSJ", "The Wall Street Journal", "Financial Times", "CNBC", "TechCrunch",
+    "The Verge", "The Information", "The Canadian Press", "Toronto Star", "Globe and Mail",
+    "Axios", "Wired", "Forbes", "TechRadar", "Sherwood Media", "Brazil Journal",
+    "Seu Dinheiro", "Money Times", "InvestNews", "Metrópoles", "Poder360", "AFP", "G1",
+)
+
+
+def compilar_regex_citacao_veiculo():
+    """Compila regex de citações parentéticas residuais de portais a partir de `config.json`."""
+    cfg_lista = (getattr(config, "CONSOLIDACAO", None) or {}).get("veiculos_citacao_parentetica")
+    veiculos = cfg_lista if isinstance(cfg_lista, (list, tuple)) and cfg_lista else _VEICULOS_CITACAO_PADRAO
+    alternativas = []
+    vistas = set()
+    for item in sorted((str(v).strip() for v in veiculos if str(v).strip()), key=len, reverse=True):
+        chave = item.lower()
+        if chave in vistas:
+            continue
+        vistas.add(chave)
+        padrao_item = re.escape(item).replace(r"\ ", r"\s+")
+        alternativas.append(padrao_item)
+    miolo = "|".join(alternativas)
+    return re.compile(
+        rf"[ \t]*\(\s*(?:(?:fonte|source|via)\s*:\s*|via\s+)?(?:{miolo})\s*\)[ \t]*(?=[.!?](?=\s|$)|$)",
+        re.I | re.M,
+    )
 
 
 def _limpar_cercas_compact(texto):

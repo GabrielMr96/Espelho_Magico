@@ -2,7 +2,7 @@
 
 Documento versionado de referência editorial e técnica construído a partir da mineração completa do histórico real armazenado em `resultados_markdown/`, das regras de extração/consolidação/validação e da telemetria de execução do pipeline.
 
-> **Nota sobre escopo:** As melhorias listadas na [Seção 5](#5-roadmap-priorizado-de-melhorias-sugeridas-impacto-vs-esforço) são **recomendações documentadas para aprovação futura** e ainda não estão implementadas no código atual.
+> **Nota sobre escopo:** Os itens marcados como `Pendente` na [Seção 5](#5-roadmap-priorizado-de-melhorias-sugeridas-impacto-vs-esforço) são recomendações documentadas para aprovação futura e ainda não foram implementados no código atual.
 
 ---
 
@@ -80,39 +80,35 @@ Documento versionado de referência editorial e técnica construído a partir da
 - **Sobrenomes órfãos sem prévia do nome completo e marcas com `+`:** Sobrenomes isolados na abertura de nota já ganharam trava no prompt de extração (`espelho_magico/prompts/espelho_magico.md`), e sufixos como `Disney+` / `Paramount+` já são normalizados para `Plus` em `normalizar_tts`.
 - **Símbolos especiais e luto:** Regras recentes nos prompts de podcast travaram o tratamento respeitoso sem gírias em casos de morte real e bloquearam invenção de comentários/enquetes quando `Voz dos Ouvintes` estiver ausente.
 
-### 4.4 Alerta Crítico: Proximidade do Teto de 5.000 Caracteres nos Prompts Renderizados
+### 4.4 Teto de 5.000 Caracteres nos Prompts Renderizados (Resolvido em P0)
 
-O NotebookLM impõe limite rígido de **5.000 caracteres** no campo de instruções personalizadas. A medição atual de `--renderizar-prompts` mostra folga crítica em 5 dos 10 programas:
+O NotebookLM impõe limite rígido de **5.000 caracteres** no campo de instruções personalizadas. Após o enxugamento cirúrgico de `template_base.txt`, `programas.json` e `podcast_en_the_out_of_order_dispatch.md` (preservando 100% das travas editoriais), todos os 10 programas passaram a operar entre **3.988** e **4.261 caracteres**, com folga mínima de **739 caracteres**:
 
-| Programa | Chars Atuais | Folga até 5.000 | Nível de Risco |
-| --- | ---: | ---: | --- |
-| **Fechamento de Caixa** | **4.956** | **44 chars** | **Crítico** |
-| **The Out of Order Dispatch** | **4.945** | **55 chars** | **Crítico** |
-| **Boletim Fora de Ordem** | **4.934** | **66 chars** | **Crítico** |
-| **Hackeando o Problema** | **4.914** | **86 chars** | **Crítico** |
-| **Diagnóstico Sincero** | **4.910** | **90 chars** | **Crítico** |
-| Controle Quebrado | 4.805 | 195 chars | Atenção |
-| Pipoca Vencida | 4.776 | 224 chars | Atenção |
-| Ata de Reunião | 4.727 | 273 chars | Moderado |
-| Alucinação Sintética | 4.724 | 276 chars | Moderado |
-| Gol Contra | 4.619 | 381 chars | Confortável |
-
-> **Risco operacional:** Qualquer acréscimo de apenas 1 frase (~60 chars) em `prompts/template_base.txt` quebrará imediatamente o teto de 5.000 caracteres em até 5 programas simultaneamente caso não haja enxugamento redacional prévio.
+| Programa | Antes (v2.3) | Depois (P0) | Ganho | Folga até 5.000 | Status |
+| --- | ---: | ---: | ---: | ---: | --- |
+| **Fechamento de Caixa** | 4.956 | **4.244** | `-712` | 756 chars | Confortável |
+| **The Out of Order Dispatch** | 4.945 | **3.988** | `-957` | 1.012 chars | Confortável |
+| **Boletim Fora de Ordem** | 4.934 | **4.261** | `-673` | 739 chars | Confortável |
+| **Hackeando o Problema** | 4.914 | **4.184** | `-730` | 816 chars | Confortável |
+| **Diagnóstico Sincero** | 4.910 | **4.159** | `-751` | 841 chars | Confortável |
+| **Controle Quebrado** | 4.805 | **4.102** | `-703` | 898 chars | Confortável |
+| **Pipoca Vencida** | 4.776 | **4.063** | `-713` | 937 chars | Confortável |
+| **Ata de Reunião** | 4.727 | **4.025** | `-702` | 975 chars | Confortável |
+| **Alucinação Sintética** | 4.724 | **4.001** | `-723` | 999 chars | Confortável |
+| **Gol Contra** | 4.619 | **4.007** | `-612` | 993 chars | Confortável |
 
 ---
 
 ## 5. Roadmap Priorizado de Melhorias Sugeridas (Impacto vs. Esforço)
 
-> **Status:** Catálogo de backlog para decisão futura — nenhuma destas melhorias foi implementada ainda.
-
-| Prioridade | Melhoria Sugerida | Impacto | Esforço | Evidência / Ganho Esperado |
-| :---: | --- | :---: | :---: | --- |
-| **P0** | **Enxugar texto redundante em `template_base.txt`, `programas.json` e `podcast_en_the_out_of_order_dispatch.md`** | Alto | Baixo | Recuperar **350–500 chars** de folga nos 5 programas hoje entre 4.910 e 4.956 chars, eliminando risco de estouro do teto de 5.000 no NotebookLM. |
-| **P0** | **Incluir `IA por aí` em `_RE_GIRO_OU_NOTAS_CURTAS` (`validacao.py`)** | Médio-Alto | Muito Baixo | Elimina o falso/recorrente desalinhamento `ordem_secoes` presente em **10/10** edições recentes do *Alucinação Sintética*. |
-| **P0** | **Expandir mapeamento de tickers B3 (`_TICKERS_B3` / arquivo externo)** | Alto | Baixo | Resolve os códigos crus remanescentes (`USIM5`, `GOAU4`, `VAMO3`, `MRVE3` etc.) presentes em **8/10** edições recentes do *Fechamento de Caixa*. |
-| **P1** | **Evoluir `compactar_mega_edicao_detalhado` para mega-edições fragmentadas (`Pipoca Vencida`)** | Alto | Médio | Hoje o filtro só compacta seções `>= 1.800 chars` (máx. 8). Em edições com 20–26 notícias médias de 1,2–1,7 KB (`Pipoca #298` = 44,2 KB, 687 s), reduz volume para `< 30 KB` evitando aceleração da 2ª metade do áudio no NotebookLM. |
-| **P1** | **Condensação automática de placares/agendas extensos no `Gol Contra`** | Alto | Médio | Agrupar por competição em prosa compacta quando passar de 12 itens, reduzindo picos de **30–40 `###`** e listas de **17+ bullets** sem perder placares. |
-| **P1** | **Limpar citações parentéticas de veículo no fim de parágrafo (`citacao_veiculo_parentese`)** | Médio | Baixo-Médio | Automatizar remoção/conversão de `(Bloomberg)`, `(NeoFeed)`, `(InfoMoney)` já sinalizados em **103** arquivos históricos e frequentes em `Fechamento de Caixa` (6/10) e `Ata de Reunião` (4/10). |
-| **P2** | **Persistir resumo compacto das últimas pautas de `Ata de Reunião` em arquivo de estado** | Médio | Médio | Como `resultados_markdown/` agora é temporário, salvar o resumo da edição de quinta garante o filtro anti-repetição de sexta (`evitar_repeticao_com_ultima_edicao`) mesmo após limpeza da pasta. |
-| **P2** | **Fallback determinístico para premiações (`Awards`) e receitas longas** | Médio | Médio | Compactar categorias secundárias de premiações (30+ `###`) e passos detalhados de culinária quando a extração literal deixar a lista crua no Markdown final. |
-| **P2** | **Enriquecer `metricas_execucao.jsonl` com `kb`, `alertas_qa` e `partes`** | Médio | Baixo-Médio | Permitir acompanhar evolução de tamanho e latência (picos de 687–948 s) diretamente no painel `--metricas`. |
+| Prioridade | Melhoria Sugerida | Status | Impacto | Esforço | Evidência / Ganho Esperado |
+| :---: | --- | :---: | :---: | :---: | --- |
+| **P0** | **Enxugar texto redundante em `template_base.txt`, `programas.json` e `podcast_en_the_out_of_order_dispatch.md`** | **Concluído** | Alto | Baixo | Todos os 10 prompts reduzidos para **3.988–4.261 chars** (`739–1.012` chars de folga até 5.000), preservando 100% das travas editoriais. |
+| **P0** | **Incluir `IA por aí` em `_RE_GIRO_OU_NOTAS_CURTAS` (`validacao.py`)** | **Concluído** | Médio-Alto | Muito Baixo | Cobertura ampliada para `IA por aí`, `IA pelo mundo`, `Notas rápidas`, `Rapidinhas` etc., eliminando o alerta `ordem_secoes` em **10/10** edições recentes do *Alucinação Sintética*. |
+| **P0** | **Expandir mapeamento de tickers B3 (`config.json` + `consolidacao.py`)** | **Concluído** | Alto | Baixo | Mapa externalizado em `config.json` (~160 ações, BDRs e FIIs, cobrindo `USIM5`, `GOAU4`, `VAMO3`, `MRVE3`, `ROXO34`, `MXRF11`) com trava anti-falsos positivos (`HTML5`, `HTTP3`, `MPEG4`). |
+| **P1** | **Evoluir `compactar_mega_edicao_detalhado` para mega-edições fragmentadas (`Pipoca Vencida`)** | Pendente | Alto | Médio | Hoje o filtro só compacta seções `>= 1.800 chars` (máx. 8). Em edições com 20–26 notícias médias de 1,2–1,7 KB (`Pipoca #298` = 44,2 KB, 687 s), reduz volume para `< 30 KB` evitando aceleração da 2ª metade do áudio no NotebookLM. |
+| **P1** | **Condensação automática de placares/agendas extensos no `Gol Contra`** | Pendente | Alto | Médio | Agrupar por competição em prosa compacta quando passar de 12 itens, reduzindo picos de **30–40 `###`** e listas de **17+ bullets** sem perder placares. |
+| **P1** | **Limpar citações parentéticas de veículo no fim de parágrafo (`citacao_veiculo_parentese`)** | **Concluído** | Médio | Baixo-Médio | Lista de portais externalizada em `config.json`; remoção automática antes/depois da pontuação final sem afetar parênteses de anos, siglas (`IPCA`, `EUA`, `AP`) ou moedas. |
+| **P2** | **Persistir resumo compacto das últimas pautas de `Ata de Reunião` em arquivo de estado** | **Concluído** | Médio | Médio | Persistido em `historico_pautas.json` (retenção automática de 14 dias), preservando o filtro anti-repetição de sexta-feira mesmo com `resultados_markdown/` vazio. |
+| **P2** | **Fallback determinístico para premiações (`Awards`) e receitas longas** | Pendente | Médio | Médio | Compactar categorias secundárias de premiações (30+ `###`) e passos detalhados de culinária quando a extração literal deixar a lista crua no Markdown final. |
+| **P2** | **Enriquecer `metricas_execucao.jsonl` com `kb`, `alertas_qa` e `partes`** | Pendente | Médio | Baixo-Médio | Permitir acompanhar evolução de tamanho e latência (picos de 687–948 s) diretamente no painel `--metricas`. |
