@@ -18,7 +18,7 @@ O campo de personalização do **Google NotebookLM (Gemini Notebook)** tem limit
 python orquestrador.py --renderizar-prompts
 ```
 
-- Além disso, o pipeline salva automaticamente o arquivo `.prompt.txt` renderizado ao lado do `.md` de cada edição gerada em `resultados_markdown/`.
+- Além disso, o pipeline salva automaticamente o arquivo `.prompt.txt` renderizado na pasta temporária dedicada (`temp_prompts/`, configurável via `config.json` e ignorada pelo Git), limpando tudo antes de execuções em lote ou removendo dias anteriores e substituindo apenas o programa atual em execuções avulsas.
 
 | Programa | Arquivo / Origem do Prompt | Foco, Portais Vetados & Quadro Assinatura |
 | :--- | :--- | :--- |
@@ -53,11 +53,12 @@ python orquestrador.py --renderizar-prompts
    - **Abertura (até 15s):** 1 provocação curta de cada (máx. 10 palavras; sem piada com morte real) + vinheta oficial + `"pirulitinhos"` com adjetivo irônico ligado ao tema do dia (exemplos específicos em PT; no Dispatch em EN, proibido reciclar *"digital hostages"*).
    - **Queda direta na 1ª notícia:** terminou a vinheta, começa direto a 1ª matéria — **zero resumo do episódio**, zero menção a *"mergulho profundo"*, *"nossa missão"*, *"bastidores"*, *"fontes"* ou *"aspas"*.
    - **Giros, Listas & Quizzes:** papo corrido **sem ler números de ordem nem letras A/B/C/D**; notas opostas nos quadros de 0–10 com **pelo menos 4 pontos de diferença** (nunca iguais nem coladas como 8 e 10 ou 9 e 10).
-2. **Rigor & Palavrão Bilateral:**
+2. **Rigor, Respeito em Morte Real & Palavrão Bilateral:**
    - Fidelidade absoluta a números, datas, meses, profissões/cargos/modalidades, moedas (`US$` vs. `R$` / `€`) e ressalvas; **nunca citar nomes de portais ou sites**.
+   - **Morte real:** apenas reconhecimento breve e respeitoso — **zero piada, ironia ou gíria debochada** (nunca `"empacotou"`, `"bateu as botas"`, `"foi de arrasta"` / *"kicked the bucket"*, *"croaked"*, *"bit the dust"*), mesmo para bilionários, executivos ou figuras públicas.
    - Palavrão pesado e natural nas **DUAS vozes** na 1ª e na 2ª metade; **zero violência sexual** e **zero ofensa a ouvintes**.
 3. **Saideira Travada por Voz (`[MULHER]`/`[HOMEM]` e `[WOMAN]`/`[MAN]`):**
-   - **`Voz dos Ouvintes`:** rebater apenas o argumento com respeito — **jamais xingar, ironizar ou rotular quem comentou** (zero *"arrombado"*, *"imbecil"* ou *"iludido"*).
+   - **`Voz dos Ouvintes`:** rebater apenas o argumento com respeito — **jamais xingar, ironizar ou rotular quem comentou** (zero *"arrombado"*, *"imbecil"* ou *"iludido"*). Se **NÃO** houver seção/comentários de ouvintes no roteiro, é **PROIBIDO inventar ou simular mensagens fictícias** — pular direto para a enquete.
    - **Enquete:** apenas a Mulher lê a pergunta inteira e comenta a escolha inicial; alternam lendo só o texto puro das alternativas (**proibido usar números ou ordinais**: *"opção 1/2/3/4"*, *"primeira"*, *"segunda"*, *"terceira"*, *"quarta"*, *"a próxima"*, *"a última"*); votos diferentes em **1 frase curta cada**.
    - **Fecho exato (jamais inverter vozes):** Mulher dispara as 5 estrelas no Spotify + enquete + Central do Caos + alvo culpado em 3ª pessoa (`"vão à merda!"` / `"go to hell!"`); Homem encerra seco com `"Fui!"` / `"I'm out!"`.
 
@@ -77,7 +78,8 @@ As copys (Título + Descrição Spotify e Legenda Reels) são geradas diretament
 1. **Abertura (`0:00–0:20`):** nome do programa, nº da edição, dia da semana, data, apelido inédito nos *pirulitinhos* e **queda direta na 1ª notícia sem resumo/bastidores**.
 2. **Meio do episódio:** ritmo enxuto sem aulas longas, notas com `>= 4` pontos de diferença, **zero nomes de portais/sites** e palavrão natural nas duas vozes até o fim.
 3. **Últimos 60 segundos (Voz dos Ouvintes + Enquete + Fecho):**
-   - Na `Voz dos Ouvintes`: sem xingar, ironizar ou rotular ouvintes?
+   - Na `Voz dos Ouvintes`: sem xingar/rotular ouvintes — e sem inventar mensagens fictícias caso a seção não exista no `.md`?
+   - Em morte real: reconhecimento breve e respeitoso sem piada ou gírias debochadas?
    - Na `Enquete`: Mulher leu a pergunta, zero números/ordinais nas 4 alternativas, dois votos diferentes de 1 frase?
    - No `Fecho`: `[MULHER]` soltou o fecho oficial e `[HOMEM]` encerrou apenas com `"Fui!"` (ou `"I'm out!"`)?
 4. **Vídeo Curto (Stories/Reels):** cortou os 3s finais do logo `Gemini Notebook`? Sem rostos de políticos? Arte Final no topo com legendas livres embaixo?

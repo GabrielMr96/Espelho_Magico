@@ -199,6 +199,17 @@ _TICKERS_B3 = {
     "VULC3": "Vulcabras",
 }
 _RE_TICKER_B3_SOLTO = re.compile(r"\b(" + "|".join(_TICKERS_B3) + r")\b")
+_RE_NUMERO_GIGANTE = re.compile(
+    r"(?<![A-Za-z0-9_/.-])"
+    r"(\d{18,}|\d{1,3}(?:[.,\u00a0\u202f ]\d{3}){5,})"
+    r"(?!(?:\d|[A-Za-z_]|/\d))"
+    r"(?:\s*(?:\(\s*(?:ou\s+(?:seja,?\s*)?|aproximadamente\s+|cerca\s+de\s+|roughly\s+|about\s+)?\d+\s+(?:seguido\s+de|followed\s+by)\s+\d+\s+zeros?\s*\)|,\s*ou\s+seja,?\s+\d+\s+(?:seguido\s+de|followed\s+by)\s+\d+\s+zeros?))?",
+    re.I,
+)
+_RE_PREFIXO_IDENTIFICADOR_NUM = re.compile(
+    r"(?:#|0x|\b(?:id|protocolo|conta|chaves?|hash|isbn|issn|cpf|cnpj|c[oó]digo|n[º°])\s*[:#-]?\s*)$",
+    re.I,
+)
 _TITULOS_EN_PARA_PT = (
     (re.compile(r"^(#{2,3}\s+)AI\s+LIKE\s+A\s+PRO\s*$", re.I), r"\1Na Prática"),
     (re.compile(r"^(#{2,3}\s+)Drop\s+Like\s+It['’]?s\s+Hot\s*$", re.I), r"\1Tiros Rápidos"),
@@ -2248,10 +2259,49 @@ def condensar_catalogos_mensais_detalhado(texto, max_itens_por_plataforma=5):
     return re.sub(r"\n{3,}", "\n\n", reconstruido).strip(), info
 
 
-def normalizar_tts(texto, idioma="pt"):
-    """Normaliza tickers, siglas opacas, moedas em mercados EN e vazamentos de marca para locução limpa."""
+def compactar_numeros_gigantes(texto, idioma="pt"):
+    """Converte sequências numéricas gigantescas (18+ dígitos) para forma falável no áudio, preservando códigos e valores comuns."""
     if not texto:
         return texto
+
+    def _subst(m):
+        prefixo = texto[: m.start()]
+        if _RE_PREFIXO_IDENTIFICADOR_NUM.search(prefixo):
+            return m.group(0)
+        bruto_num = m.group(1)
+        digitos = re.sub(r"[^0-9]", "", bruto_num)
+        if len(digitos) < 18 or digitos.startswith("0"):
+            return m.group(0)
+
+        n_zeros = len(digitos) - 1
+        d1 = int(digitos[0])
+        if int(digitos[1]) >= 5:
+            d1 += 1
+            if d1 == 10:
+                d1 = 1
+                n_zeros += 1
+
+        exato = all(ch == "0" for ch in digitos[1:])
+        pref_low = prefixo.lower().rstrip()
+        ja_tem_aprox = pref_low.endswith((
+            "aproximadamente", "cerca de", "quase", "roughly", "about", "around", "nearly",
+        ))
+        if idioma == "en":
+            if exato or ja_tem_aprox:
+                return f"{d1} followed by {n_zeros} zeros"
+            return f"roughly {d1} followed by {n_zeros} zeros"
+        if exato or ja_tem_aprox:
+            return f"{d1} seguido de {n_zeros} zeros"
+        return f"aproximadamente {d1} seguido de {n_zeros} zeros"
+
+    return _RE_NUMERO_GIGANTE.sub(_subst, texto)
+
+
+def normalizar_tts(texto, idioma="pt"):
+    """Normaliza tickers, números gigantes, siglas opacas, moedas em mercados EN e vazamentos de marca para locução limpa."""
+    if not texto:
+        return texto
+    texto = compactar_numeros_gigantes(texto, idioma=idioma)
     # Remove créditos isolados de veículos/portais entre parênteses no fim de parágrafo: '(The Guardian)', '(Exame)', '(NeoFeed)'
     texto = _RE_CITACAO_VEICULO_FIM.sub("", texto)
     # Remove descrições de imagem puramente decorativas ('Fotografia ...') ou que citam portais gráficos ('Sherwood Media')

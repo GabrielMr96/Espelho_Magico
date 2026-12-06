@@ -1003,9 +1003,16 @@ def _analisar_integridade(entrada, saida):
     proporcao = (len(saida_limpa) * 100 // len(entrada_limpa)) if entrada_limpa.strip() else 0
     if not nums_in:
         return 100, [], {}, proporcao, entrada_limpa
-    presentes = [n for n in nums_in if n in nums_out]
+    # Números gigantes (18+ dígitos) compactados para TTS preservam a ordem de grandeza ('seguido de N zeros').
+    presentes = [
+        n for n in nums_in
+        if n in nums_out or (len(n) >= 18 and str(len(n) - 1) in nums_out)
+    ]
     pct = len(presentes) * 100 // len(nums_in)
-    faltantes = {n: nums_in[n] for n in nums_in if n not in nums_out}
+    faltantes = {
+        n: nums_in[n] for n in nums_in
+        if n not in nums_out and not (len(n) >= 18 and str(len(n) - 1) in nums_out)
+    }
     return pct, presentes, faltantes, proporcao, entrada_limpa
 
 

@@ -8,7 +8,7 @@ O **Espelho Mágico** renderiza automaticamente o prompt exato de cada programa 
 
 - [`template_base.txt`](./template_base.txt) — molde único com as **13 chaves** modulares (`{PROGRAMA}`, `{CLIMA}`, `{HOMEM}`, `{MULHER}`, `{ATRITO_DINAMICA}`, `{LUTO_ABERTURA}`, `{EXEMPLOS_PIRULITINHOS}`, `{FOCO_E_RITMO}`, `{TIPO_NOTAS_CURTAS}`, `{ASSINATURA}`, `{RIGOR_FACTUAL}`, `{PORTAIS_VETADOS}`, `{ALVO_FECHO}`).
 - [`programas.json`](./programas.json) — módulos específicos de cada um dos 9 programas em português (exemplos de *pirulitinhos*, regras de foco, notas com diferença mínima de 4 pontos, portais/sites vetados por nicho e alvo do fecho) e o ponteiro externo para a edição em inglês.
-- Ao gerar qualquer edição, o orquestrador valida que zero `{...}` ficou sem substituição e salva `<Edição>.prompt.txt` ao lado do `.md` em `resultados_markdown/`.
+- Ao gerar qualquer edição, o orquestrador valida que zero `{...}` ficou sem substituição e salva `<Edição>.prompt.txt` na pasta temporária dedicada (`temp_prompts/`, configurável via `config.json` e ignorada pelo Git), limpando os anteriores automaticamente em lote ou substituindo apenas o dia/programa no modo avulso.
 
 ```powershell
 python orquestrador.py --renderizar-prompts
