@@ -43,6 +43,11 @@ _SLUG_URL_PARA_PREFIXO = {
 _RE_NIGHT = re.compile(r"(?<![a-z])night(?![a-z])", re.I)
 _LOCK_CONTROLE_FONTES = threading.Lock()
 _LOCK_CONTROLE_EDICOES = threading.Lock()
+_LOCK_HISTORICO_PAUTAS = threading.Lock()
+_TITULOS_IGNORAR_HISTORICO = (
+    "enquete do dia", "daily poll", "voz dos ouvintes",
+    "listener feedback", "hoje eu aprendi", "pensei no chuveiro",
+)
 
 
 def agrupar_emails(emails, mapeamento):
@@ -605,9 +610,134 @@ def desfazer_controle_fonte(
     return revertidas
 
 
-def montar_contexto_edicao_anterior(pasta, titulo_base, data_referencia, janela_dias=2):
+def _extrair_resumo_pautas_md(conteudo, limite_itens=12, max_chars_resumo=220):
+    """Extrai títulos e inícios das pautas principais de um `.md` para deduplicação entre edições."""
+    itens = []
+    for sec in re.split(r"(?m)^##\s+", conteudo or "")[1:]:
+        linhas = [l.strip() for l in sec.splitlines() if l.strip()]
+        if not linhas:
+            continue
+        titulo_sec = linhas[0].strip()
+        if any(titulo_sec.lower().startswith(ig) for ig in _TITULOS_IGNORAR_HISTORICO):
+            continue
+        corpo_sec = " ".join(l for l in linhas[1:] if not l.startswith("#"))[:max_chars_resumo]
+        itens.append({"titulo": titulo_sec, "resumo": corpo_sec})
+        if len(itens) >= limite_itens:
+            break
+    return itens
+
+
+def _formatar_itens_historico(itens):
+    return [
+        f"- {it['titulo']}: {it['resumo']}" if it.get("resumo") else f"- {it['titulo']}"
+        for it in (itens or [])[:12]
+        if isinstance(it, dict) and it.get("titulo")
+    ]
+
+
+def carregar_historico_pautas(caminho=None):
+    """Lê `historico_pautas.json` com os resumos recentes de edições para evitar repetição."""
+    arq = Path(caminho) if caminho else config.HISTORICO_PAUTAS_PATH
+    if not arq.exists():
+        return {}
+    try:
+        dados = json.loads(arq.read_text(encoding="utf-8"))
+        return dados if isinstance(dados, dict) else {}
+    except Exception:
+        return {}
+
+
+def salvar_historico_pautas(dados, caminho=None):
+    """Grava `historico_pautas.json` de forma atômica."""
+    arq = Path(caminho) if caminho else config.HISTORICO_PAUTAS_PATH
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    tmp = arq.with_name(f"{arq.name}.tmp")
+    tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(arq)
+
+
+def registrar_historico_pautas(
+    titulo_base,
+    nome_edicao,
+    conteudo_md,
+    data_edicao=None,
+    caminho=None,
+    retencao_dias=14,
+):
+    """Salva as pautas da edição em `historico_pautas.json` mantendo apenas os últimos `retencao_dias` dias."""
+    titulo = (titulo_base or "").strip()
+    edicao = Path(str(nome_edicao or "")).stem.strip()
+    if not titulo or not edicao or not conteudo_md:
+        return []
+
+    itens = _extrair_resumo_pautas_md(conteudo_md)
+    if not itens:
+        return []
+
+    primeiras = "\n".join(conteudo_md.splitlines()[:5])
+    dt = data_edicao if isinstance(data_edicao, datetime.date) else (extrair_data_de_texto(primeiras) or datetime.date.today())
+    ref_poda = max(dt, datetime.date.today())
+    limite = ref_poda - datetime.timedelta(days=max(1, int(retencao_dias)))
+
+    with _LOCK_HISTORICO_PAUTAS:
+        dados = carregar_historico_pautas(caminho)
+        atuais = list(dados.get(titulo) or [])
+        filtrados = []
+        for reg in atuais:
+            if not isinstance(reg, dict):
+                continue
+            if (reg.get("edicao") or "").strip() == edicao:
+                continue
+            dt_str = (reg.get("data") or "").strip()
+            try:
+                dt_reg = datetime.date.fromisoformat(dt_str)
+            except ValueError:
+                continue
+            if dt_reg >= limite:
+                filtrados.append(reg)
+
+        filtrados.append({"edicao": edicao, "data": dt.isoformat(), "itens": itens})
+        filtrados.sort(key=lambda r: (r.get("data", ""), r.get("edicao", "")), reverse=True)
+        dados[titulo] = filtrados
+        salvar_historico_pautas(dados, caminho)
+    return itens
+
+
+def montar_contexto_edicao_anterior(pasta, titulo_base, data_referencia, janela_dias=2, caminho_historico=None):
     """Resume os títulos e inícios das matérias da última edição recente de `titulo_base` (evita repetição na sexta)."""
-    if not pasta or not titulo_base or not data_referencia:
+    if not titulo_base or not data_referencia:
+        return ""
+
+    arq_hist = None
+    if caminho_historico is not None:
+        arq_hist = Path(caminho_historico)
+    elif pasta:
+        try:
+            if Path(pasta).resolve() == Path(config.RESULTADOS_DIR).resolve():
+                arq_hist = Path(config.HISTORICO_PAUTAS_PATH)
+        except Exception:
+            arq_hist = None
+
+    if arq_hist is not None:
+        dados_hist = carregar_historico_pautas(arq_hist)
+        registros = list(dados_hist.get(titulo_base) or [])
+        registros.sort(key=lambda r: (r.get("data", ""), r.get("edicao", "")), reverse=True)
+        for reg in registros:
+            if not isinstance(reg, dict):
+                continue
+            try:
+                dt_reg = datetime.date.fromisoformat((reg.get("data") or "").strip())
+            except ValueError:
+                continue
+            delta = (data_referencia - dt_reg).days
+            if delta <= 0 or delta > janela_dias:
+                continue
+            linhas_fmt = _formatar_itens_historico(reg.get("itens"))
+            if linhas_fmt:
+                ed_nome = (reg.get("edicao") or titulo_base).strip()
+                return f"Edição anterior: {ed_nome} ({dt_reg:%d/%m/%Y})\n" + "\n".join(linhas_fmt)
+
+    if not pasta or not Path(pasta).exists():
         return ""
     arquivos = []
     for arq in Path(pasta).glob(f"{glob_escape(titulo_base)} #*.md"):
@@ -616,11 +746,6 @@ def montar_contexto_edicao_anterior(pasta, titulo_base, data_referencia, janela_
             arquivos.append((int(m.group(1)), arq))
     arquivos.sort(key=lambda par: par[0], reverse=True)
 
-    ignorar_titulos = (
-        "enquete do dia", "daily poll", "voz dos ouvintes",
-        "listener feedback", "hoje eu aprendi", "pensei no chuveiro",
-    )
-    blocos_edicoes = []
     for _, arq in arquivos[:5]:
         try:
             conteudo = arq.read_text(encoding="utf-8", errors="ignore")
@@ -633,23 +758,10 @@ def montar_contexto_edicao_anterior(pasta, titulo_base, data_referencia, janela_
         delta = (data_referencia - dt_arq).days
         if delta <= 0 or delta > janela_dias:
             continue
-        itens = []
-        secoes = re.split(r"(?m)^##\s+", conteudo)[1:]
-        for sec in secoes:
-            linhas = [l.strip() for l in sec.splitlines() if l.strip()]
-            if not linhas:
-                continue
-            titulo_sec = linhas[0].strip()
-            if any(titulo_sec.lower().startswith(ig) for ig in ignorar_titulos):
-                continue
-            corpo_sec = " ".join(l for l in linhas[1:] if not l.startswith("#"))[:220]
-            itens.append(f"- {titulo_sec}: {corpo_sec}" if corpo_sec else f"- {titulo_sec}")
-        if itens:
-            blocos_edicoes.append(
-                f"Edição anterior: {arq.stem} ({dt_arq:%d/%m/%Y})\n" + "\n".join(itens[:12])
-            )
-            break
-    return "\n\n".join(blocos_edicoes)
+        linhas_fmt = _formatar_itens_historico(_extrair_resumo_pautas_md(conteudo))
+        if linhas_fmt:
+            return f"Edição anterior: {arq.stem} ({dt_arq:%d/%m/%Y})\n" + "\n".join(linhas_fmt)
+    return ""
 
 
 def _verificar_fonte_thenews(chave, titulo_base, arquivo_url, ultima_data, get=requests.get, datas_necessarias=None):

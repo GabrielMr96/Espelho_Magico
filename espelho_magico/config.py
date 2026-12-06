@@ -44,6 +44,7 @@ CONTROLE_GOL_PATH = BASE_DIR / "controle_gol.json"
 CONTROLE_NOTICIAS_PATH = BASE_DIR / "controle_noticias.json"
 CONTROLE_FONTES_PATH = BASE_DIR / "controle_fontes.json"
 CONTROLE_EDICOES_PATH = BASE_DIR / "controle_edicoes.json"
+HISTORICO_PAUTAS_PATH = BASE_DIR / "historico_pautas.json"
 PROMPTS_DIR = PACKAGE_DIR / "prompts"
 PROMPTS_PODCAST_DIR = Path(os.environ.get("PROMPTS_PODCAST_DIR") or (BASE_DIR / "prompts"))
 PROMPT_TEMPLATE_BASE_PATH = Path(os.environ.get("PROMPT_TEMPLATE_BASE_PATH") or (PROMPTS_PODCAST_DIR / "template_base.txt"))

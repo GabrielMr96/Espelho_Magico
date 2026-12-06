@@ -104,6 +104,7 @@ from .web_sources import (
     nome_fallback,
     registrar_edicao_processada,
     registrar_fontes_processadas,
+    registrar_historico_pautas,
     salvar_controle_fontes,
     sincronizar_controle_edicoes,
     sincronizar_controle_fontes_com_local,
@@ -277,6 +278,7 @@ class Pipeline:
         self.caminho_controle_noticias = config.CONTROLE_NOTICIAS_PATH
         self.caminho_controle_fontes = config.CONTROLE_FONTES_PATH
         self.caminho_controle_edicoes = config.CONTROLE_EDICOES_PATH
+        self.caminho_historico_pautas = config.HISTORICO_PAUTAS_PATH
         self.caminho_template_prompt = config.PROMPT_TEMPLATE_BASE_PATH
         self.caminho_programas_prompt = config.PROMPT_PROGRAMAS_PATH
         self.salvar_prompt = config.SALVAR_PROMPT_RENDERIZADO
@@ -487,6 +489,7 @@ class Pipeline:
                         titulo_base,
                         d1,
                         janela_dias=int(cfg_evitar.get("janela_dias", 2)),
+                        caminho_historico=self.caminho_historico_pautas,
                     )
                     if contexto_ant:
                         log_detalhe.info(
@@ -1279,6 +1282,20 @@ class Pipeline:
                 )
             except Exception as e:
                 logger.warning(f"[yellow]⚠ Erro ao salvar controle de edições: {escape(str(e))}[/yellow]")
+        if any(
+            (par.get("titulo") or "").strip().lower() == cfg.titulo_base.strip().lower()
+            and par.get("evitar_repeticao_com_ultima_edicao")
+            for par in (self.pares_fontes or [])
+        ):
+            try:
+                registrar_historico_pautas(
+                    cfg.titulo_base,
+                    cfg.nome_final,
+                    final,
+                    caminho=self.caminho_historico_pautas,
+                )
+            except Exception as e:
+                logger.warning(f"[yellow]⚠ Erro ao salvar histórico de pautas: {escape(str(e))}[/yellow]")
         drive_id = ""
         if self.drive:
             try:
