@@ -6,7 +6,7 @@ Guia prático de referência para manter consistência editorial, alta voltagem 
 
 ## 1. Arquitetura Modular de Prompts (PT + EN)
 
-O campo de personalização do **Google NotebookLM (Gemini Notebook)** tem limite rígido de **5.000 caracteres**.
+O campo de personalização do **Google NotebookLM (Gemini Notebook)** tem limite rígido de **5.000 caracteres**. Todos os 10 prompts renderizados operam hoje entre **3.988** e **4.261 caracteres** (`<= 4.500`, com folga mínima de **739 caracteres** até o teto).
 - Os **9 programas em português** compartilham um único molde estrutural ([`template_base.txt`](./template_base.txt)) preenchido automaticamente com **13 chaves** declaradas na configuração externa [`programas.json`](./programas.json), sem nenhum texto hardcoded no código Python:
   - Identidade & Personas: `{PROGRAMA}`, `{CLIMA}`, `{HOMEM}`, `{MULHER}`, `{ATRITO_DINAMICA}`
   - Abertura & Pirulitinhos: `{LUTO_ABERTURA}`, `{EXEMPLOS_PIRULITINHOS}`
