@@ -356,7 +356,11 @@ def test_pre_auditoria_qa_detecta_alertas_dica_notebooklm_e_cli():
     )
     qa = auditar_markdown_qa(md_problemas, nome="Boletim #999")
     codigos = {a["codigo"] for a in qa["alertas"]}
-    assert {"modo_curto", "h2_duplicado", "h2_vazio", "lista_longa", "titulo_en_em_pt", "imparcial_faltante", "sem_enquete_final"} <= codigos
+    assert {"modo_curto", "h2_duplicado", "h2_vazio", "lista_longa", "titulo_en_em_pt", "imparcial_faltante"} <= codigos
+    assert "sem_enquete_final" not in codigos
+
+    qa_res = auditar_markdown_qa(md_problemas + "\n## Enquete do Dia\n\nQual?\n\n- A\n- B\n", nome="Boletim #999")
+    assert "enquete_residual" in {a["codigo"] for a in qa_res["alertas"]}
 
     txt_qa = _render_rich(tabela_auditoria_qa([qa]))
     assert "Boletim #999" in txt_qa and "duplicada" in txt_qa

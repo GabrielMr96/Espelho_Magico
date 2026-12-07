@@ -188,8 +188,9 @@ def test_telemetria_callback_e_timeout_override_chamadas_auxiliares(tmp_path):
                     "# 28 de novembro de 2026\n\n"
                     "## Nova descoberta científica\n\n"
                     + ("Texto completo da matéria com muitos detalhes interessantes para o programa. " * 6)
+                    + "\n\n## Segunda descoberta científica\n\nMais detalhes relevantes para a edição.\n"
                 )
-            return "## Enquete do Dia\n\nO que você achou?\n\n- Incrível\n- Normal\n- Fraco\n- Tanto faz"
+            return '{"anexar_ao_anterior": [], "remover_secoes_comerciais": [], "promover_subtitulos": []}'
 
     gm = GeminiMock()
     ext = Extrator(gemini=gm, alternativo=None, ia_padrao="gemini")
@@ -213,11 +214,12 @@ def test_telemetria_callback_e_timeout_override_chamadas_auxiliares(tmp_path):
         }],
         titulo_base="Alucinação Sintética",
         nome_final="Alucinação Sintética #225.md",
+        unificar=True,
     )
     res = pipe.executar([cfg])
     assert res[0].status == "dry"
     assert "3.6-flash" in res[0].modelo
-    # 1ª chamada (extração principal) sem timeout_override; 2ª chamada (enquete) com GEMINI_TIMEOUT_AUX (35s)
+    # 1ª chamada (extração principal) sem timeout_override; 2ª chamada (auditoria estrutural auxiliar) com GEMINI_TIMEOUT_AUX (35s)
     assert chamadas_timeout[0] is None
     assert chamadas_timeout[1] == config.GEMINI_TIMEOUT_AUX
 

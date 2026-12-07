@@ -203,9 +203,10 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
         assert "caiam direto na 1ª notícia sem introdução genérica nem resumo do episódio" in txt
         assert "nunca citem nomes de portais ou sites" in txt
         assert "jamais xinguem, ironizem ou rotulem quem comentou" in txt
-        assert '"opção 1/2/3/4"' in txt
+        assert "sem letras A/B/C/D nem números 1/2/3/4" in txt
+        assert "Enquete do Dia" not in txt
         assert "[MULHER]:" in txt and "[HOMEM]:" in txt
-        assert "Deixem 5 estrelas na porra do Spotify" in txt
+        assert "Deixem 5 estrelas na porra do Spotify, comentem no episódio e sigam a Central do Caos!" in txt
         assert '[HOMEM]: "Fui!"' in txt
         assert "deep dive" not in txt.lower()
         assert "modo metralhadora" not in txt.lower()
@@ -236,15 +237,19 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
     ):
         assert "Selo Detector de Bullshit" in renderizados[prog_bullshit]
 
-    txt_en = _ler_bloco_prompt("podcast_en_the_out_of_order_dispatch.md", pasta_prompts=pasta)
-    assert len(txt_en) <= 5000
+    from espelho_magico.prompt_renderer import renderizar_prompt_programa
+
+    txt_en = renderizar_prompt_programa("The Out of Order Dispatch")
+    assert len(txt_en) <= 4500
+    assert "{" not in txt_en and "}" not in txt_en
     assert "The Out of Order Dispatch" in txt_en
     assert "GENDER-LOCKED" in txt_en
     assert "digital hostages" in txt_en
     assert "Bullshit Detector Seal" in txt_en
     assert "at least 4 points apart" in txt_en
+    assert "Daily Poll" not in txt_en
     assert "[WOMAN]:" in txt_en and "[MAN]:" in txt_en
-    assert "Leave 5 stars on fucking Spotify" in txt_en
+    assert "Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos!" in txt_en
     assert '[MAN]: "I\'m out!"' in txt_en
 
     txt_vid = _ler_bloco_prompt("video_curto_pt_br_universal.md", pasta_prompts=pasta)
@@ -534,21 +539,24 @@ def test_deduplicar_fechamento_descarta_fechamento_diario_conflitante_preservand
 
 
 def test_prompts_pt_nao_vazam_linha_1_e_prompt_en_trava_anti_palestra():
-    from espelho_magico.prompt_renderer import renderizar_todos_programas
+    from espelho_magico.prompt_renderer import (
+        renderizar_prompt_programa,
+        renderizar_todos_programas,
+    )
 
     for nome, txt in renderizar_todos_programas().items():
-        assert len(txt) <= 5000, f"{nome} excedeu 5000 chars"
+        assert len(txt) <= 4500, f"{nome} excedeu 4500 chars"
         assert "da linha 1 (#)" not in txt
         assert "edição [nº], [dia da semana], [data]" in txt
         assert "{" not in txt and "}" not in txt
 
-    pasta = Path(__file__).resolve().parent.parent / "prompts"
-    txt_en = _ler_bloco_prompt("podcast_en_the_out_of_order_dispatch.md", pasta_prompts=pasta)
-    assert len(txt_en) <= 5000
+    txt_en = renderizar_prompt_programa("The Out of Order Dispatch")
+    assert len(txt_en) <= 4500
+    assert "{" not in txt_en and "}" not in txt_en
     assert 'Never mention "deep dive", "sources", "stack", "our mission"' in txt_en
-    assert "zero long lectures or stretched analogies" in txt_en
+    assert "zero long lectures or stretched analogies" in txt_en or "zero lectures or stretched analogies" in txt_en
     assert "never name outlets or websites" in txt_en
-    assert "NEVER use numbers or ordinals" in txt_en
+    assert "no A/B/C/D or 1/2/3/4" in txt_en
 
 
 def test_revisao_estrutural_protege_pensei_no_chuveiro_e_hoje_eu_aprendi():

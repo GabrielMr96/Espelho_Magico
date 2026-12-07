@@ -18,8 +18,6 @@ from espelho_magico.validacao import (
     AVISO,
     CORRIGIDO,
     OK,
-    _contexto_para_enquete,
-    _montar_bloco_enquete,
     aplicar_dupla_verificacao,
     contar_noticias,
     converter_tabelas_em_topicos,
@@ -60,7 +58,7 @@ def test_remove_links_e_imagens():
     assert "Veja o trailer aqui." in saida
 
 
-def test_reorganiza_voz_e_enquete_para_o_final_e_adapta_leitores():
+def test_reorganiza_voz_para_o_final_remove_enquete_e_adapta_leitores():
     md = (
         "# 10 de novembro de 2026\n\n"
         "## Enquete do Dia\n\nO futebol ficou chato?\n\n- Sim\n- Não\n\n"
@@ -70,38 +68,34 @@ def test_reorganiza_voz_e_enquete_para_o_final_e_adapta_leitores():
     )
     saida, info = reorganizar_bloco_final(md, "pt")
     titulos = [l for l in saida.split("\n") if l.startswith("## ")]
-    assert titulos == ["## Notícia Principal", "## Voz dos Ouvintes", "## Enquete do Dia"]
+    assert titulos == ["## Notícia Principal", "## Voz dos Ouvintes"]
+    assert "## Enquete do Dia" not in saida
     assert "### Resultado da Enquete de Ontem" in saida and "### Opinião do Ouvinte" in saida
     assert "2.230 ouvintes" in saida and "comentário de ouvinte no programa" in saida
     assert "sobre a edição." in saida
-    assert info["mudou_ordem"] and info["opcoes_enquete"] == 2
+    assert info["mudou_ordem"] and info["enquetes_removidas"] == 1
 
 
-def test_dupla_verificacao_cria_enquete_com_ia_quando_fonte_nao_tem():
+def test_dupla_verificacao_nao_cria_enquete_e_preserva_noticias():
     md = "# 10 de novembro de 2026\n\n## GTA VI ganha festival\n\nFestival em Miami.\n\n## Until Dawn 2 sem coop\n\nSó singleplayer."
     chamadas = []
 
     def gerar(conteudo, prompt):
         chamadas.append(prompt)
-        return "## Enquete do Dia\n\nQual é o maior absurdo da semana?\n\n- Festival de GTA\n- Until Dawn solo\n- Os dois\n- Nenhum"
+        return "## Enquete do Dia\n\nQual é o maior absurdo?\n\n- A\n- B"
 
     saida, rel = aplicar_dupla_verificacao(md, entrada=md, idioma="pt", gerar=gerar, extrair_data=extrair_data_de_texto)
-    assert chamadas, "deveria pedir a enquete à IA"
-    assert saida.split("\n## ")[-1].startswith("Enquete do Dia")
-    assert "- Festival de GTA" in saida
-    assert _status(rel, "Enquete do Dia") == CORRIGIDO
+    assert not chamadas, "não deveria pedir enquete à IA"
+    assert "Enquete do Dia" not in saida
     assert _status(rel, "Cabeçalho") == OK
     assert contar_noticias(saida) == 2
 
 
-def test_dupla_verificacao_usa_fallback_se_ia_falhar_e_respeita_ingles():
+def test_dupla_verificacao_converte_tabela_e_respeita_ingles_sem_daily_poll():
     md = "# November 10, 2026\n\n## Markets\n\n| Asset | Value |\n| --- | --- |\n| TSX | 35,789 |\n\n## Nvidia Probe\n\nText."
 
-    def gerar(conteudo, prompt):
-        raise RuntimeError("503")
-
-    saida, rel = aplicar_dupla_verificacao(md, entrada=md, idioma="en", gerar=gerar, extrair_data=extrair_data_de_texto)
-    assert "## Daily Poll" in saida and "- Markets" in saida and "- Nvidia Probe" in saida
+    saida, rel = aplicar_dupla_verificacao(md, entrada=md, idioma="en", extrair_data=extrair_data_de_texto)
+    assert "## Daily Poll" not in saida and "## Markets" in saida and "## Nvidia Probe" in saida
     assert "- **TSX:** Value: 35,789" in saida
     assert _status(rel, "Tabelas") == CORRIGIDO
     assert _status(rel, "Idioma") == OK
@@ -200,7 +194,7 @@ def test_integridade_recupera_omissoes_com_ia():
     assert not rel.tem_aviso
 
 
-def test_corrige_cabecalho_h1_multiplo_e_enquete_incompleta():
+def test_corrige_cabecalho_h1_multiplo_e_remove_enquete_residual():
     entrada = "Data do e-mail: 13 de novembro de 2026\n\nTexto qualquer"
     md = (
         "Introdução antes do cabeçalho.\n\n"
@@ -212,13 +206,13 @@ def test_corrige_cabecalho_h1_multiplo_e_enquete_incompleta():
         entrada=entrada,
         idioma="pt",
         extrair_data=extrair_data_de_texto,
-        gerar=lambda _c, _p: "## Enquete do Dia\n\nQual sua escolha?\n\n- A\n- B\n- C",
     )
     assert final.startswith("# 13 de novembro de 2026\n")
     assert _status(rel, "Cabeçalho") == CORRIGIDO
     assert "## Título sobrando" in final
+    assert "Enquete do Dia" not in final
     assert _status(rel, "Notícias") == OK
-    assert _status(rel, "Enquete do Dia") == CORRIGIDO
+    assert _status(rel, "Ordem") == CORRIGIDO
     assert not rel.tem_aviso
 
 
@@ -232,11 +226,12 @@ def test_promove_subtitulos_h3_quando_faltam_h2():
     final, rel = aplicar_dupla_verificacao(md, idioma="pt", extrair_data=extrair_data_de_texto)
     assert "## Primeira notícia" in final
     assert "## Segunda notícia" in final
+    assert "Enquete do Dia" not in final
     assert _status(rel, "Notícias") == CORRIGIDO
     assert not rel.tem_aviso
 
 
-def test_unifica_multiplas_enquetes_no_mesmo_bloco():
+def test_remove_bloco_enquete_com_multiplas_perguntas():
     md = (
         "# 13 de novembro de 2026\n\n"
         "## Notícia única\n\nDetalhes da notícia.\n\n"
@@ -244,11 +239,11 @@ def test_unifica_multiplas_enquetes_no_mesmo_bloco():
         "Segunda pergunta?\n\n- Talvez\n- Nunca\n"
     )
     final, rel = aplicar_dupla_verificacao(md, idioma="pt", extrair_data=extrair_data_de_texto)
-    c_enq = _checagem(rel, "Enquete do Dia")
-    assert c_enq.status == CORRIGIDO
-    assert "2 enquetes" in c_enq.encontrado
-    assert "Primeira pergunta?" in c_enq.corrigido
+    assert "## Notícia única" in final
+    assert "Enquete do Dia" not in final
+    assert "Primeira pergunta?" not in final
     assert "Segunda pergunta?" not in final
+    assert _status(rel, "Ordem") == CORRIGIDO
     assert not rel.tem_aviso
 
 
@@ -329,19 +324,14 @@ def test_relatorio_detalha_encontrado_e_corrigido_e_notifica_em_tempo_real():
     assert "2 bloco(s)" in c_voz.encontrado and "'leitores' → 'ouvintes'" in c_voz.encontrado
     assert "unificado(s) em '## Voz dos Ouvintes'" in c_voz.corrigido
 
-    c_enq = _checagem(rel, "Enquete do Dia")
-    assert c_enq.status == CORRIGIDO
-    assert "1 opção" in c_enq.encontrado and "O mercado exagerou?" in c_enq.corrigido
-
     c_ord = _checagem(rel, "Ordem")
     assert c_ord.status == CORRIGIDO
-    assert "fora de posição" in c_ord.encontrado and "reordenado" in c_ord.corrigido
+    assert "enquete(s) residual(is)" in c_ord.encontrado and "enquetes descartadas" in c_ord.corrigido
 
     # Eventos em tempo real têm ia_inicio + corrigido para reparos com IA e determinísticos
     ia_inicios = [(r, d) for ev, r, d in eventos if ev == "ia_inicio"]
     assert any(r == "Idioma (sem inglês misturado)" and "é directed" in d["encontrado"] for r, d in ia_inicios)
     assert any(r == "Integridade (números)" and "140" in d["encontrado"] for r, d in ia_inicios)
-    assert any(r == "Enquete do Dia" and "1 opção" in d["encontrado"] for r, d in ia_inicios)
 
     corrigidos = [(r, d) for ev, r, d in eventos if ev == "corrigido"]
     assert any(r == "Integridade (números)" and d["usou_ia"] and "100%" in d["corrigido"] for r, d in corrigidos)
@@ -418,10 +408,11 @@ def test_pipeline_loga_detalhes_dupla_verificacao(tmp_path, caplog):
     mensagens = "\n".join(Text.from_markup(r.message).plain for r in caplog.records)
     assert "[Tabelas → tópicos]" in mensagens and "Ibovespa" in mensagens
     assert "[Integridade (números)]" in mensagens and "140" in mensagens and "100%" in mensagens
-    assert "[Enquete do Dia]" in mensagens and "O resultado convenceu?" in mensagens
+    assert "🎲 Dinâmicas [Boletim Fora de Ordem]" in mensagens
+    assert "[Enquete do Dia]" not in mensagens
 
 
-def test_enquete_bilingue_com_pergunta_em_bullet_nao_duplica_e_deduplica_extra():
+def test_enquete_bilingue_e_duplicada_sao_removidas_sem_chamar_ia():
     md_unico = (
         "# November 14, 2026\n\n"
         "## Travel Agents\n\nTravellers are using travel agents again.\n\n"
@@ -438,13 +429,11 @@ def test_enquete_bilingue_com_pergunta_em_bullet_nao_duplica_e_deduplica_extra()
         extrair_data=extrair_data_de_texto,
         gerar=lambda c, p: chamadas_ia.append(p) or "## Daily Poll\n\nDuplicada?\n\n- A\n- B\n- C\n- D",
     )
-    assert not chamadas_ia, "não deveria recriar/duplicar enquete reconhecendo Daily Poll / Enquete do Dia"
-    assert final.count("## Daily Poll") == 1
-    assert "Daily Poll / Enquete do Dia" not in final
-    assert "\nHow do you prefer to book your vacations?\n\n- Through a professional human travel agent" in final
-    c_enq = _checagem(rel, "Daily Poll")
-    assert c_enq.status == CORRIGIDO
-    assert "3 opções" in c_enq.corrigido
+    assert not chamadas_ia, "não deveria gerar nem recriar enquete"
+    assert "Daily Poll" not in final and "Enquete do Dia" not in final
+    assert "How do you prefer to book your vacations?" not in final
+    assert "## Travel Agents" in final
+    assert _checagem(rel, "Ordem").status == CORRIGIDO
     assert not rel.tem_aviso
 
     md_duplicado = (
@@ -459,10 +448,10 @@ def test_enquete_bilingue_com_pergunta_em_bullet_nao_duplica_e_deduplica_extra()
     final_dup, rel_dup = aplicar_dupla_verificacao(
         md_duplicado, idioma="en", extrair_data=extrair_data_de_texto
     )
-    assert final_dup.count("## Daily Poll") == 1
-    assert "How do you prefer" not in final_dup
-    assert "Should a high school diploma actually be required to lead a country?" in final_dup
-    assert _checagem(rel_dup, "Daily Poll").status == CORRIGIDO
+    assert "Daily Poll" not in final_dup and "Enquete do Dia" not in final_dup
+    assert "Should a high school diploma actually be required to lead a country?" not in final_dup
+    assert _checagem(rel_dup, "Ordem").status == CORRIGIDO
+    assert not rel_dup.tem_aviso
 
 
 def test_remove_autopromocao_sorteio_merchan_sem_falso_positivo_integridade():
@@ -534,35 +523,6 @@ def test_remove_denius_games_e_extra_clickbait_puro():
     assert "## Economia em foco" in final
     assert _status(rel, "Ruído") == CORRIGIDO
     assert not rel.tem_aviso
-
-
-def test_enquete_contexto_abaixo_limite_divisao_e_bloco_nao_mistura_perguntas():
-    secoes = "\n\n".join(
-        f"## Notícia {i}\n\n" + ("Texto detalhado da pauta com acontecimentos relevantes. " * 25)
-        for i in range(1, 20)
-    )
-    md_grande = f"# 17 de novembro de 2026\n\n{secoes}\n"
-    ctx = _contexto_para_enquete(md_grande)
-    assert len(ctx) < MIN_CHARS_PARA_DIVIDIR
-
-    resposta_mista = (
-        "## Enquete do Dia\n\n"
-        "Você andaria no carro autônomo?\n\n"
-        "- Só se tiver volante de reserva\n"
-        "- Vou no banco de trás\n"
-        "- Prefiro dirigir\n"
-        "- Só depois que outros testarem\n\n"
-        "## Enquete do Dia\n\n"
-        "Você usaria pente elétrico contra calvície?\n\n"
-        "- Qualquer coisa é melhor do que aceitar a calvície\n"
-        "- Prefiro boné\n"
-    )
-    bloco = _montar_bloco_enquete(resposta_mista, "pt")
-    assert bloco is not None
-    assert "Você andaria no carro autônomo?" in bloco
-    assert "Você usaria pente elétrico" not in bloco
-    assert "calvície" not in bloco
-    assert bloco.count("\n- ") == 4
 
 
 def test_remove_minerva_cta_e_caixa_avaliacao_edicao():
@@ -997,12 +957,13 @@ def test_reorganizar_move_abertura_drops_para_topo_e_agenda_para_fim():
     )
     out, info = reorganizar_bloco_final(md, idioma="pt")
     assert info["mudou_ordem"] is True
+    assert info["enquetes_removidas"] == 1
+    assert "## Enquete do Dia" not in out
     assert (
         out.index("## Pensei no chuveiro")
         < out.index("## Matéria Principal")
         < out.index("## Segunda Matéria")
         < out.index("## Agenda da Semana")
-        < out.index("## Enquete do Dia")
     )
 
 

@@ -291,6 +291,8 @@ def test_reorganizar_bloco_final_ordem_padrao_com_giros_agenda_voz_e_ingles():
     )
     out, info = reorganizar_bloco_final(md_pt, idioma="pt")
     assert info["mudou_ordem"] is True
+    assert info["enquetes_removidas"] == 1
+    assert "## Enquete do Dia" not in out
     titulos = [l for l in out.splitlines() if l.startswith("## ")]
     assert titulos == [
         "## Hoje eu aprendi",
@@ -298,7 +300,6 @@ def test_reorganizar_bloco_final_ordem_padrao_com_giros_agenda_voz_e_ingles():
         "## Giro de Notícias",
         "## Agenda do Dia",
         "## Voz dos Ouvintes",
-        "## Enquete do Dia",
     ]
 
     md_sem_voz = (
@@ -309,10 +310,10 @@ def test_reorganizar_bloco_final_ordem_padrao_com_giros_agenda_voz_e_ingles():
     )
     out_sem_voz, _ = reorganizar_bloco_final(md_sem_voz, idioma="pt")
     assert "## Voz dos Ouvintes" not in out_sem_voz
+    assert "## Enquete do Dia" not in out_sem_voz
     assert [l for l in out_sem_voz.splitlines() if l.startswith("## ")] == [
         "## Matéria Principal",
         "## Tiros Rápidos",
-        "## Enquete do Dia",
     ]
 
     md_en = (
@@ -321,11 +322,12 @@ def test_reorganizar_bloco_final_ordem_padrao_com_giros_agenda_voz_e_ingles():
         "## Wealthsimple Story\n\nMain story body.\n\n"
         "## Daily Poll\n\nFair?\n\n- Yes\n- No\n- Maybe\n- Skip\n"
     )
-    out_en, _ = reorganizar_bloco_final(md_en, idioma="en")
+    out_en, info_en = reorganizar_bloco_final(md_en, idioma="en")
+    assert info_en["enquetes_removidas"] == 1
+    assert "## Daily Poll" not in out_en
     assert [l for l in out_en.splitlines() if l.startswith("## ")] == [
         "## Wealthsimple Story",
         "## Quick Picks",
-        "## Daily Poll",
     ]
 
 
@@ -689,7 +691,8 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
             assert "NEVER invent, simulate, or quote fake listener messages" in txt
             assert "kicked the bucket" in txt and "croaked" in txt and "bit the dust" in txt
             assert "defamation" in txt and "pedophilia" in txt and "rape" in txt and "Nazism" in txt and "murder" in txt and "sign-off" in txt
-            assert "[WOMAN]" in txt and "[MAN]" in txt and '"first"' in txt and '"I\'m out!"' in txt
+            assert "Daily Poll" not in txt
+            assert "[WOMAN]" in txt and "[MAN]" in txt and "leave a comment on the episode" in txt and '"I\'m out!"' in txt
         else:
             assert "VOZ MASCULINA = Homem; VOZ FEMININA = Mulher" in txt
             assert "ABERTURA (ATÉ 15s)" in txt and "pirulitinhos" in txt
@@ -699,7 +702,8 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
             assert "arrombado" in txt and "imbecil" in txt and "iludido" in txt
             assert "empacotou" in txt and "bateu as botas" in txt and "foi de arrasta" in txt
             assert "difamação" in txt and "pedofilia" in txt and "estupro" in txt and "nazismo" in txt and "assassinato" in txt and "fecho" in txt
-            assert "[MULHER]" in txt and "[HOMEM]" in txt and '"primeira"' in txt and '"Fui!"' in txt
+            assert "Enquete do Dia" not in txt
+            assert "[MULHER]" in txt and "[HOMEM]" in txt and "comentem no episódio" in txt and '"Fui!"' in txt
             if nome == "Gol Contra":
                 assert "Troféu Vexame da Rodada" in txt
             elif nome in ("Pipoca Vencida", "Controle Quebrado"):
@@ -929,91 +933,206 @@ def test_tickers_b3_expandidos_e_citacoes_parenteticas_sem_falsos_positivos():
     assert not any(a["codigo"] == "citacao_veiculo_parentese" for a in qa["alertas"])
 
 
-def test_validacao_factual_enquete_detecta_divergencia_e_evita_falso_positivo_nas_alternativas():
+def test_pilar1_eliminacao_enquete_e_alerta_residual():
     from espelho_magico.consolidacao import extrair_data_de_texto
-    from espelho_magico.validacao import (
-        CORRIGIDO,
-        aplicar_dupla_verificacao,
-        auditar_markdown_qa,
-        validar_fatos_enquete_detalhado,
-    )
+    from espelho_magico.validacao import aplicar_dupla_verificacao, auditar_markdown_qa
 
-    corpo_materias = (
+    chamadas = []
+
+    def fake_gerar(_ctx, _prompt):
+        chamadas.append(True)
+        return "## Enquete do Dia\n\nPergunta?\n\n- A\n- B\n- C\n- D"
+
+    md_pt = (
         "# 6 de dezembro de 2026\n\n"
-        "## Estúdio diz que atriz ficou velha para papel juvenil\n\n"
-        "Em entrevista sobre a escalação para o longa previsto para 2027, a atriz de 20 anos "
-        "contou que ouviu dos produtores que não tinha mais perfil juvenil.\n\n"
-        "## Nova série ganha data de estreia em dezembro\n\n"
-        "O drama policial chega ao streaming no dia 18 de dezembro com oito episódios.\n\n"
+        "## Economia fecha em alta\n\nIbovespa avançou 1,5% com fluxo estrangeiro.\n\n"
+        "## Enquete do Dia\n\nQual tema venceu?\n\n- Bolsa\n- Dólar\n- Juros\n- Nada\n"
+    )
+    out_pt, rel_pt = aplicar_dupla_verificacao(md_pt, idioma="pt", gerar=fake_gerar, extrair_data=extrair_data_de_texto)
+    assert not chamadas
+    assert "Enquete do Dia" not in out_pt
+    assert "Economia fecha em alta" in out_pt
+
+    md_en = (
+        "# December 6, 2026\n\n"
+        "## Markets Rally\n\nStocks climbed 1.5% on Friday.\n\n"
+        "## Daily Poll\n\nWho wins?\n\n- Bulls\n- Bears\n"
+    )
+    out_en, _ = aplicar_dupla_verificacao(md_en, idioma="en", gerar=fake_gerar, extrair_data=extrair_data_de_texto)
+    assert not chamadas
+    assert "Daily Poll" not in out_en
+    assert "Markets Rally" in out_en
+
+    qa_res = auditar_markdown_qa(md_pt, nome="Fechamento de Caixa #190")
+    codigos_res = {a["codigo"] for a in qa_res["alertas"]}
+    assert "enquete_residual" in codigos_res
+    assert "sem_enquete_final" not in codigos_res
+
+    qa_limpo = auditar_markdown_qa(out_pt, nome="Fechamento de Caixa #190")
+    assert "sem_enquete_final" not in {a["codigo"] for a in qa_limpo["alertas"]}
+
+
+def test_pilar2_filtro_quadros_visuais_newsletter_preserva_noticias_ia():
+    from espelho_magico.consolidacao import extrair_data_de_texto, remover_quadros_visuais_newsletter
+    from espelho_magico.validacao import aplicar_dupla_verificacao
+
+    md = (
+        "# 6 de dezembro de 2026\n\n"
+        "## OpenAI lança modelo gerador de imagens e vídeo em 4K\n\n"
+        "A nova ferramenta permite gerar imagens fotorrealistas e vídeo em 60 quadros por segundo.\n"
+        "O acesso começa para assinantes corporativos por US$ 30 mensais.\n\n"
+        "## Real ou IA?\n\n"
+        "Veja as fotos da semana e tente adivinhar qual imagem foi feita por IA e qual é real.\n"
+        "Clique na imagem para votar na sua resposta!\n\n"
+        "## Adivinhe qual imagem foi feita por IA\n\n"
+        "Compare a foto A com a foto B e clique na foto verdadeira antes de ver o gabarito.\n\n"
+        "## Giro de Notícias\n\n"
+        "- Startup brasileira levanta R$ 40 milhões para automação industrial.\n"
+        "### Spot the AI photo\n"
+        "Guess which photo is AI generated and click to vote.\n"
+        "Clique aqui para escolher a imagem real.\n"
+    )
+    sanitizado = remover_quadros_visuais_newsletter(md)
+    assert "## OpenAI lança modelo gerador de imagens e vídeo em 4K" in sanitizado
+    assert "gerar imagens fotorrealistas" in sanitizado
+    assert "Startup brasileira levanta R$ 40 milhões" in sanitizado
+    assert "Real ou IA?" not in sanitizado
+    assert "Adivinhe qual imagem foi feita por IA" not in sanitizado
+    assert "Spot the AI photo" not in sanitizado
+    assert "Clique na imagem para votar" not in sanitizado
+    assert "Clique aqui para escolher a imagem real" not in sanitizado
+
+    final, rel = aplicar_dupla_verificacao(md, entrada=md, idioma="pt", extrair_data=extrair_data_de_texto)
+    assert "## OpenAI lança modelo gerador de imagens e vídeo em 4K" in final
+    assert "Real ou IA?" not in final
+    assert "Spot the AI photo" not in final
+    assert any(c.regra.startswith("Ruído") for c in rel.checagens)
+
+
+def test_pilar3_roleta_anti_repeticao_mega_edicao_e_nao_mutacao_renderizar_prompts(tmp_path):
+    import random
+
+    from espelho_magico import config
+    from espelho_magico.prompt_renderer import (
+        carregar_historico_dinamicas,
+        salvar_prompt_edicao,
+        sortear_dinamicas_programa,
+        validar_todas_combinacoes_prompts,
     )
 
-    # 1) Erro factual na pergunta ('18 anos' vs. '20 anos' da matéria) -> detectado mesmo com '18 de dezembro' em outra matéria.
-    md_errado = (
-        corpo_materias
-        + "## Enquete do Dia\n\n"
-        + 'Atriz considerada "velha" aos 18 anos: qual o próximo passo da indústria?\n\n'
-        + "- Aposentadoria compulsória aos 15 anos\n"
-        + "- Escalar fetos no ultrassom\n"
-        + "- Pagar R$ 999 bilhões por elenco teen\n"
-        + "- Fazer remake com bonecos\n"
-    )
-    chk_err = validar_fatos_enquete_detalhado(md_errado, idioma="pt")
-    assert chk_err["ok"] is False
-    assert chk_err["divergencias"][0]["enquete"] == "aos 18 anos"
-    assert "20 anos" in " ".join(chk_err["divergencias"][0]["materia"])
-    qa_err = auditar_markdown_qa(md_errado, nome="Pipoca Vencida #299")
-    assert any(a["codigo"] == "enquete_divergencia_factual" for a in qa_err["alertas"])
-
-    # 2) Números cômicos apenas nas alternativas (ex.: '15 anos', 'R$ 999 bilhões') NÃO geram falso positivo se a pergunta está fiel.
-    md_fiel = (
-        corpo_materias
-        + "## Enquete do Dia\n\n"
-        + 'Atriz considerada "velha" aos 20 anos: qual o próximo passo da indústria?\n\n'
-        + "- Aposentadoria compulsória aos 15 anos\n"
-        + "- Escalar fetos no ultrassom\n"
-        + "- Pagar R$ 999 bilhões por elenco teen\n"
-        + "- Fazer remake com bonecos\n"
-    )
-    assert validar_fatos_enquete_detalhado(md_fiel, idioma="pt")["ok"] is True
-    qa_fiel = auditar_markdown_qa(md_fiel, nome="Pipoca Vencida #299")
-    assert not any(a["codigo"] == "enquete_divergencia_factual" for a in qa_fiel["alertas"])
-
-    # 3) Em aplicar_dupla_verificacao: se a IA gerar pergunta com dado errado ('18 anos'), revalida e regenera com '20 anos'.
-    prompts_chamados = []
-
-    def fake_gerar(ctx, prompt):
-        prompts_chamados.append(prompt)
-        if len(prompts_chamados) == 1:
-            return (
-                "## Enquete do Dia\n\n"
-                'Atriz considerada "velha" aos 18 anos: qual o próximo passo?\n\n'
-                "- Aposentadoria aos 15 anos\n- Bonecos de ventríloquo\n- Pagar caro\n- Mudar roteiro\n"
-            )
-        return (
-            "## Enquete do Dia\n\n"
-            'Atriz considerada "velha" aos 20 anos: qual o próximo passo?\n\n'
-            "- Aposentadoria aos 15 anos\n- Bonecos de ventríloquo\n- Pagar caro\n- Mudar roteiro\n"
+    hist_path = tmp_path / "hist_roleta.json"
+    rng = random.Random(42)
+    anteriores_pt = None
+    for n_ed in range(320, 324):
+        ids, _ = sortear_dinamicas_programa(
+            "Boletim Fora de Ordem",
+            idioma="pt",
+            caminho_historico=hist_path,
+            persistir=True,
+            rng=rng,
         )
+        if anteriores_pt is not None:
+            assert ids["abertura"] != anteriores_pt["abertura"]
+            assert ids["conducao"] != anteriores_pt["conducao"]
+            assert ids["saideira"] != anteriores_pt["saideira"]
+        anteriores_pt = ids
 
-    final_regen, rel_regen = aplicar_dupla_verificacao(
-        corpo_materias.strip(),
-        idioma="pt",
-        gerar=fake_gerar,
-        extrair_data=extrair_data_de_texto,
-    )
-    assert len(prompts_chamados) == 2
-    assert "CORREÇÃO OBRIGATÓRIA" in prompts_chamados[1]
-    assert "aos 20 anos" in final_regen
-    assert "aos 18 anos" not in final_regen
-    assert any(c.regra == "Enquete do Dia (fatos)" and c.status == CORRIGIDO for c in rel_regen.checagens)
+    hist_salvo = carregar_historico_dinamicas(hist_path)
+    assert "boletim fora de ordem" in hist_salvo
 
-    # 4) Sem função gerar (ou se retry persistir errado), substitui por fallback determinístico sem inventar números.
-    final_fb, rel_fb = aplicar_dupla_verificacao(
-        md_errado,
-        idioma="pt",
-        gerar=None,
-        extrair_data=extrair_data_de_texto,
+    anteriores_en = None
+    for n_ed in range(90, 94):
+        arq, prompt_txt = salvar_prompt_edicao(
+            "The Out of Order Dispatch",
+            tmp_path / "prompts_out",
+            f"The Out of Order Dispatch #{n_ed}.md",
+            rng=rng,
+        )
+        assert arq.exists()
+        assert len(prompt_txt) <= 4500
+        atual = carregar_historico_dinamicas(config.HISTORICO_DINAMICAS_PATH)["the out of order dispatch"]
+        if anteriores_en is not None:
+            assert atual["abertura"] != anteriores_en["abertura"]
+            assert atual["conducao"] != anteriores_en["conducao"]
+            assert atual["saideira"] != anteriores_en["saideira"]
+        anteriores_en = atual
+
+    # mega_edicao=True aumenta peso de saideira_do_bar quando elegivel
+    hist_mega = tmp_path / "hist_mega.json"
+    rng_mega = random.Random(123)
+    cont_saideira = 0
+    for i in range(200):
+        # Forca anterior = atrito_padrao antes de cada sorteio para saideira_do_bar ser sempre elegivel
+        hist_mega.write_text('{"gol contra": {"abertura": "ataque_duplo", "conducao": "atrito_padrao", "saideira": "aposta_de_boteco"}}\n', encoding="utf-8")
+        ids_m, _ = sortear_dinamicas_programa(
+            "Gol Contra",
+            idioma="pt",
+            caminho_historico=hist_mega,
+            persistir=False,
+            mega_edicao=True,
+            rng=rng_mega,
+        )
+        if ids_m["conducao"] == "saideira_do_bar":
+            cont_saideira += 1
+    assert cont_saideira > 110, f"saideira_do_bar esperado ~75% com peso 3x vs 1x, obteve {cont_saideira}/200"
+
+    # validar_todas_combinacoes_prompts nao cria nem altera HISTORICO_DINAMICAS_PATH
+    snapshot_antes = (
+        Path(config.HISTORICO_DINAMICAS_PATH).read_text(encoding="utf-8")
+        if Path(config.HISTORICO_DINAMICAS_PATH).exists()
+        else None
     )
-    assert "aos 18 anos" not in final_fb
-    assert "troféu de vergonha alheia" in final_fb
-    assert any(c.regra == "Enquete do Dia (fatos)" and c.status == CORRIGIDO for c in rel_fb.checagens)
+    resumo = validar_todas_combinacoes_prompts()
+    assert len(resumo) == 10
+    snapshot_depois = (
+        Path(config.HISTORICO_DINAMICAS_PATH).read_text(encoding="utf-8")
+        if Path(config.HISTORICO_DINAMICAS_PATH).exists()
+        else None
+    )
+    assert snapshot_antes == snapshot_depois
+
+
+def test_pilar3_pior_caso_todas_360_combinacoes_prompts_abaixo_4500():
+    from espelho_magico.prompt_renderer import (
+        carregar_config_programas,
+        listar_combinacoes_dinamicas,
+        renderizar_prompt_programa,
+        validar_todas_combinacoes_prompts,
+    )
+
+    resumo = validar_todas_combinacoes_prompts()
+    assert len(resumo) == 10
+    for nome, stats in resumo.items():
+        assert stats["combos"] == 36, f"{nome} deveria ter 36 combinacoes"
+        assert stats["max"] <= 4500, f"{nome} passou de 4500 chars: {stats['max']}"
+
+    cfg = carregar_config_programas()
+    combos_pt = listar_combinacoes_dinamicas("pt")
+    combos_en = listar_combinacoes_dinamicas("en")
+    assert len(combos_pt) == 36 and len(combos_en) == 36
+
+    todos_programas = [*cfg["programas"].keys(), *cfg["prompts_externos"].keys()]
+    assert len(todos_programas) == 10
+
+    for prog in todos_programas:
+        combos = combos_en if prog in cfg["prompts_externos"] else combos_pt
+        for _ids, textos in combos:
+            txt = renderizar_prompt_programa(prog, dinamicas_forcadas=textos, persistir_dinamicas=False)
+            assert len(txt) <= 4500, f"{prog} excedeu 4500 chars ({len(txt)})"
+            assert "{" not in txt and "}" not in txt
+            if prog == "The Out of Order Dispatch":
+                assert "GENDER-LOCKED" in txt
+                assert "Daily Poll" not in txt
+                assert "NEVER invent, simulate, or quote fake listener messages" in txt
+                assert "bit the dust" in txt
+                assert "pedophilia" in txt and "defamation" in txt
+                assert "Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos!" in txt
+                assert '[WOMAN]:' in txt and '[MAN]: "I\'m out!"' in txt
+            else:
+                assert "PERSONAS (TRAVADAS POR GÊNERO" in txt
+                assert "Enquete do Dia" not in txt
+                assert "PROIBIDO inventar, simular ou citar mensagens fictícias de ouvintes" in txt
+                assert "foi de arrasta" in txt
+                assert "difamação" in txt and "pedofilia" in txt
+                assert "Deixem 5 estrelas na porra do Spotify, comentem no episódio e sigam a Central do Caos!" in txt
+                assert '[MULHER]:' in txt and '[HOMEM]: "Fui!"' in txt

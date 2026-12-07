@@ -350,7 +350,7 @@ def test_pipeline_executar_com_dupla_verificacao(tmp_path):
     gerado = (tmp_path / "Fechamento de Caixa #170.md").read_text(encoding="utf-8")
     assert gerado.startswith("# Fechamento de Caixa #170 — sexta-feira, 13 de novembro de 2026")
     assert "- **Ibovespa:** Valor: 172.000" in gerado
-    assert "## Enquete do Dia" in gerado and "- A" in gerado
+    assert "## Enquete do Dia" not in gerado
     assert "|" not in gerado
 
 
@@ -780,7 +780,7 @@ def test_pipeline_segunda_passagem_reextrai_parte_rebaixada_e_audita_estrutura(t
     assert "## Galaxy S27 Ultra ganha modo de envio seguro" in gerado
     assert "\n### Detalhes do envio seguro no aparelho" in gerado
     assert "\n## Detalhes do envio seguro no aparelho" not in gerado
-    assert "## Enquete do Dia" in gerado
+    assert "## Enquete do Dia" not in gerado
     assert not resultados[0].tem_aviso
 
 

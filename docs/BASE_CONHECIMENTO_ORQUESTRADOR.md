@@ -80,22 +80,28 @@ Documento versionado de referência editorial e técnica construído a partir da
 - **Sobrenomes órfãos sem prévia do nome completo e marcas com `+`:** Sobrenomes isolados na abertura de nota já ganharam trava no prompt de extração (`espelho_magico/prompts/espelho_magico.md`), e sufixos como `Disney+` / `Paramount+` já são normalizados para `Plus` em `normalizar_tts`.
 - **Símbolos especiais e luto:** Regras recentes nos prompts de podcast travaram o tratamento respeitoso sem gírias em casos de morte real e bloquearam invenção de comentários/enquetes quando `Voz dos Ouvintes` estiver ausente.
 
-### 4.4 Teto de 5.000 Caracteres nos Prompts Renderizados (Resolvido em P0)
+### 4.4 Teto de 5.000 Caracteres nos Prompts Renderizados (Resolvido em P0 e Mantido na Evolução v3.0)
 
-O NotebookLM impõe limite rígido de **5.000 caracteres** no campo de instruções personalizadas. Após o enxugamento cirúrgico de `template_base.txt`, `programas.json` e `podcast_en_the_out_of_order_dispatch.md` (preservando 100% das travas editoriais), todos os 10 programas passaram a operar entre **3.988** e **4.261 caracteres**, com folga mínima de **739 caracteres**:
+O NotebookLM impõe limite rígido de **5.000 caracteres** no campo de instruções personalizadas. Após o enxugamento P0 e a posterior **Evolução Estrutural v3.0** (remoção completa de `Enquete do Dia` / `Daily Poll`, CTA para comentários no Spotify e sistema de roleta em [`prompts/dinamicas.json`](../prompts/dinamicas.json) com **36 combinações** por programa), todos os **360 prompts possíveis** passaram a operar entre **3.946** e **4.423 caracteres**, com folga mínima de **577 caracteres**:
 
-| Programa | Antes (v2.3) | Depois (P0) | Ganho | Folga até 5.000 | Status |
-| --- | ---: | ---: | ---: | ---: | --- |
-| **Fechamento de Caixa** | 4.956 | **4.244** | `-712` | 756 chars | Confortável |
-| **The Out of Order Dispatch** | 4.945 | **3.988** | `-957` | 1.012 chars | Confortável |
-| **Boletim Fora de Ordem** | 4.934 | **4.261** | `-673` | 739 chars | Confortável |
-| **Hackeando o Problema** | 4.914 | **4.184** | `-730` | 816 chars | Confortável |
-| **Diagnóstico Sincero** | 4.910 | **4.159** | `-751` | 841 chars | Confortável |
-| **Controle Quebrado** | 4.805 | **4.102** | `-703` | 898 chars | Confortável |
-| **Pipoca Vencida** | 4.776 | **4.063** | `-713` | 937 chars | Confortável |
-| **Ata de Reunião** | 4.727 | **4.025** | `-702` | 975 chars | Confortável |
-| **Alucinação Sintética** | 4.724 | **4.001** | `-723` | 999 chars | Confortável |
-| **Gol Contra** | 4.619 | **4.007** | `-612` | 993 chars | Confortável |
+| Programa | Antes (v2.3) | Depois (v3.0 · 36 combos) | Folga Mín. até 5.000 | Status |
+| --- | ---: | :---: | ---: | --- |
+| **Fechamento de Caixa** | 4.956 | **4.221–4.406** | 594 chars | Confortável |
+| **The Out of Order Dispatch** | 4.945 | **3.946–4.143** | 857 chars | Confortável |
+| **Boletim Fora de Ordem** | 4.934 | **4.238–4.423** | 577 chars | Confortável |
+| **Hackeando o Problema** | 4.914 | **4.161–4.346** | 654 chars | Confortável |
+| **Diagnóstico Sincero** | 4.910 | **4.136–4.321** | 679 chars | Confortável |
+| **Controle Quebrado** | 4.805 | **4.079–4.264** | 736 chars | Confortável |
+| **Pipoca Vencida** | 4.776 | **4.040–4.225** | 775 chars | Confortável |
+| **Ata de Reunião** | 4.727 | **4.002–4.187** | 813 chars | Confortável |
+| **Alucinação Sintética** | 4.724 | **3.978–4.163** | 837 chars | Confortável |
+| **Gol Contra** | 4.619 | **3.984–4.169** | 831 chars | Confortável |
+
+### 4.5 Evolução Estrutural v3.0 (Áudio-First + Roleta de Dinâmicas)
+
+- **Aposentadoria de `Enquete do Dia` / `Daily Poll`:** removida geração por IA, fallback determinístico, validação factual e requisito `sem_enquete_final` do QA (qualquer ocorrência residual é descartada automaticamente em `reorganizar_bloco_final`, emitindo apenas alerta `enquete_residual` caso apareça em `.md` bruto). Fecho unificado em PT (`[MULHER]`/`[HOMEM]`) e EN (`[WOMAN]`/`[MAN]`) com CTA para **comentários no episódio do Spotify**.
+- **Filtro genérico para quadros puramente visuais de newsletters:** `consolidacao.py` (`remover_quadros_visuais_newsletter`) + `espelho_magico.md` eliminam desafios visuais (*"Real ou IA?"*, *"Adivinhe qual imagem foi feita por IA"*, *"Spot the AI photo"*) sem afetar notícias reais sobre modelos geradores de imagem/vídeo.
+- **Roleta de dinâmicas anti-repetição (`prompts/dinamicas.json` + `historico_dinamicas.json`):** `3` módulos de abertura × `3` de condução (`mega_edicao` prioriza `saideira_do_bar`) × `4` de saideira, preservando `--renderizar-prompts` 100% determinístico/somente leitura sobre o estado persistente.
 
 ---
 
