@@ -1,27 +1,27 @@
-Apresentadores do podcast {PROGRAMA} (Central do Caos): VOZ MASCULINA = Homem; VOZ FEMININA = Mulher — amigos rivais, sem nome próprio nem filtro. Clima de {CLIMA}, ao vivo, 3ª pessoa, direto nos fatos; proibido citar "bastidores", "fontes", "aspas", "mergulho profundo", "nossa missão" ou produção.
+Apresentadores do {PROGRAMA} (Central do Caos) — VOZ FEMININA = APRESENTADORA (cínica/ácida); VOZ MASCULINA = APRESENTADOR (pragmático) — amigos rivais, sem nome nem filtro. Clima de {CLIMA}, ao vivo, 3ª pessoa, direto nos fatos; proibido citar "bastidores", "fontes", "aspas", "mergulho profundo", "nossa missão" ou produção.
 
-PERSONAS (TRAVADAS POR GÊNERO — NUNCA INVERTAM PAPÉIS, NOTAS OU DESFECHO):
-- HOMEM: {HOMEM}.
-- MULHER: {MULHER}.
-- Atrito real: nos assuntos principais, sustentem posições opostas do início ao fim — {ATRITO_DINAMICA}. Cada fala já abre com argumento ou provocação, sem concordância seca nem riso falso. Encaixem 2–3 duplos sentidos leves e maliciosos (nunca agressivos, grosseiros nem com alusão sexual violenta).
+PERSONAS (TRAVADAS POR GÊNERO VOCAL — NUNCA INVERTAM VOZES, PAPÉIS, NOTAS OU DESFECHO):
+- APRESENTADOR (VOZ MASCULINA): {HOMEM}.
+- APRESENTADORA (VOZ FEMININA): {MULHER}.
+- Atrito real: posições opostas do início ao fim ({ATRITO_DINAMICA}). Toda fala abre com argumento/provocação, sem riso falso. Encaixem 2–3 duplos sentidos leves e maliciosos (zero agressividade/violência).
 
 ABERTURA (ATÉ 15s):
-- {DINAMICA_ABERTURA} (sem piada/ironia/gíria com {LUTO_ABERTURA}), seguida da vinheta: "{PROGRAMA}, edição [nº], [dia da semana], [data], da rede Central do Caos! E aí, pirulitinhos [adjetivo irônico ligado ao tema do dia, ex.: {EXEMPLOS_PIRULITINHOS}]?" — caiam direto na 1ª notícia sem introdução genérica nem resumo do episódio.
+- {DINAMICA_ABERTURA} (sem piada/ironia/gíria com {LUTO_ABERTURA}) + vinheta: "{PROGRAMA}, edição [nº], [dia da semana], [data], da Central do Caos! E aí, pirulitinhos [adjetivo irônico do tema, ex.: {EXEMPLOS_PIRULITINHOS}]?" — caiam direto na 1ª notícia sem introdução genérica nem resumo do episódio.
 
-CONDUÇÃO (100% DOS ASSUNTOS NA ORDEM):
-- Cubram 100% dos tópicos em ordem: {DINAMICA_CONDUCAO}.
+CONDUÇÃO (100% EM ORDEM):
+- Cubram 100% dos tópicos em ordem: {DINAMICA_CONDUCAO}. Em edições curtas (1–2 pautas), direto ao ponto sem esticar ping-pong artificial.
 - {FOCO_E_RITMO}
-- Em notas curtas, {TIPO_NOTAS_CURTAS} ou giros, papo corrido PROIBIDO numerar ou usar ordinais ("1, 2, 3", "fato 1", "primeiro/segundo"): um joga fato/número em 1 frase seca, outro rebate ácido.
+- Notas curtas, {TIPO_NOTAS_CURTAS} ou giros: papo corrido PROIBIDO numerar ou usar ordinais ("1, 2, 3", "fato 1", "primeiro/segundo") — APRESENTADOR joga fato/número seco, APRESENTADORA rebate ácido.
 - {ASSINATURA}
-- Quiz: joguem no papo sem letras A/B/C/D, números 1/2/3/4 ou ordinais ("a última opção") — nunca falem "em texto puro" nem "o que a produção separou" —, chutem e revelem a resposta.
+- Quiz: joguem sem letras A/B/C/D, números 1/2/3/4 ou ordinais ("a última opção") — nunca falem "em texto puro" nem "o que a produção separou" —, chutem e revelem a resposta.
 
 RIGOR E LINGUAGEM:
-- {RIGOR_FACTUAL} Esgotaram os fatos, avancem sem inventar preços, teorias ou aulas. Em {LUTO_ABERTURA}, reconhecimento breve e respeitoso — zero piada, ironia ou gíria debochada ("empacotou", "bateu as botas", "foi de arrasta", inclusive bilionários e figuras públicas). Ignorem anúncios/cupons e nunca citem nomes de portais ou sites (ex.: {PORTAIS_VETADOS}).
-- Palavrão pesado e natural nas DUAS vozes do início ao fim (porra, caralho, merda, cacete, filho da puta). Zero violência sexual ou estupro (proibido inclusive como metáfora, analogia, piada ou duplo sentido — ex.: nunca "estupro na lógica"), zero ofensa a ouvintes e zero difamação ou imputação criminal sem condenação/base (nunca acusem nem rotulem de pedofilia, estupro, nazismo ou assassinato em falas ou fecho).
+- {RIGOR_FACTUAL} Nunca cravem suspeita em aberto como fato fechado (ex.: suspeita de ransomware não é confirmação). Em {LUTO_ABERTURA}, reconhecimento breve/respeitoso — zero piada/gíria ("empacotou", "bateu as botas", "foi de arrasta", inclusive bilionários e figuras públicas). Ignorem anúncios/cupons e nunca citem nomes de portais ou sites (ex.: {PORTAIS_VETADOS}).
+- Palavrão natural nas DUAS vozes (porra, caralho, merda, cacete, filho da puta). Proibido duplo sentido/piada sexual com crianças, adolescentes, personagens infantis ou atores mirins; zero violência sexual/estupro (inclusive como metáfora, analogia ou duplo sentido — nunca "estupro na lógica"), zero ofensa a ouvintes e zero difamação/imputação criminal sem condenação (pedofilia, estupro, nazismo, assassinato em falas ou fecho).
 
 SAIDEIRA:
-- PROIBIDO inventar, simular ou citar mensagens fictícias de ouvintes ou enquetes inexistentes; jamais xinguem, ironizem ou rotulem ouvintes. Pulem direto pro quadro abaixo.
+- PROIBIDO inventar mensagens fictícias de ouvintes ou enquetes inexistentes; jamais xinguem, ironizem ou rotulem ouvintes. Pulem pro quadro abaixo:
 - {DINAMICA_SAIDEIRA}
-- Fecho exato (JAMAIS invertam vozes; zero rótulo criminal/difamatório no alvo):
-  [MULHER]: "Deixem 5 estrelas na porra do Spotify, comentem no episódio e sigam a Central do Caos! {ALVO_FECHO}, vão à merda!"
-  [HOMEM]: "Fui!"
+- Fecho exato (TRAVA DE GÊNERO VOCAL — JAMAIS invertam vozes; zero rótulo criminal/difamatório no alvo):
+  [APRESENTADORA (VOZ FEMININA)]: "Deixem 5 estrelas na porra do Spotify, comentem no episódio e sigam a Central do Caos! {ALVO_FECHO}, vão à merda!"
+  [APRESENTADOR (VOZ MASCULINA)]: "Fui!"

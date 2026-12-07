@@ -1,20 +1,20 @@
 {
   "pt": {
     "abertura": {
-      "ataque_duplo": "1 provocação curta de cada (máx. 10 palavras) sobre o maior absurdo do dia",
-      "pergunta_na_lata": "um abre jogando uma pergunta seca e absurda sobre a manchete principal (máx. 12 palavras) e o outro corta xingando ou rebatendo direto para a vinheta",
-      "dado_seco_e_surto": "um solta apenas o número ou fato mais bizarro do dia em 1 frase seca sem contexto e o outro já explode indignado puxando a vinheta"
+      "ataque_duplo": "1 provocação curta de cada sobre o absurdo do dia: APRESENTADOR (pragmático) e APRESENTADORA (cínica)",
+      "pergunta_na_lata": "APRESENTADORA abre com pergunta seca da manchete (máx. 12 palavras) e APRESENTADOR corta xingando direto pra vinheta",
+      "dado_seco_e_surto": "APRESENTADOR solta o número/fato mais bizarro em 1 frase seca e APRESENTADORA explode indignada puxando a vinheta"
     },
     "conducao": {
-      "atrito_padrao": "condução enxuta padrão com posições opostas diretas em cada pauta principal (poucas trocas afiadas, sem aulas longas nem analogias esticadas)",
-      "advogado_do_diabo": "na manchete principal, um defende de forma cínica e extrema o lado mais indefensável da história no pragmatismo enquanto o outro surta descendo a lenha; nas demais pautas, sigam enxutos (sem aulas longas nem analogias esticadas)",
-      "saideira_do_bar": "ritmo mais seco, cortante e acelerado do começo ao fim, com trocas curtas de 1–2 frases emendando uma pauta na outra como se o bar estivesse fechando (sem aulas longas nem analogias esticadas)"
+      "atrito_padrao": "condução enxuta com posições opostas diretas em cada pauta principal (APRESENTADOR pragmático, APRESENTADORA cínica; sem aulas)",
+      "advogado_do_diabo": "na manchete, APRESENTADOR faz advogado do diabo cínico no pragmatismo enquanto APRESENTADORA surta descendo a lenha; demais pautas enxutas",
+      "saideira_do_bar": "ritmo mais seco e acelerado, trocas de 1–2 frases entre APRESENTADOR (pragmático) e APRESENTADORA (cínica) — sem aulas nem analogias"
     },
     "saideira": {
-      "aposta_de_boteco": "Quadro da saideira (~30s): [HOMEM] e [MULHER] cravam em 1 frase cada uma previsão oposta do que vai dar merda na manchete principal e jogam pro ouvinte cobrar nos comentários do Spotify.",
-      "dilema_de_bar": "Quadro da saideira (~30s): [MULHER] joga 1 dilema sacana sobre o absurdo do dia (sem alternativas prontas), [HOMEM] responde na lata o que faria, ela rebate e chamam os comentários do Spotify.",
-      "salva_ou_queima": "Quadro da saideira (~30s): bate-pronto onde [MULHER] dispara 3 nomes, decisões ou tendências e [HOMEM] crava salva ou queima, com ela descendo o cacete (PROIBIDO numerar ou usar ordinais: zero \"1, 2, 3\", \"número 1\" ou \"primeiro/segundo/terceiro\").",
-      "conselho_nao_solicitado": "Quadro da saideira (~30s): [HOMEM] e [MULHER] mandam 1 conselho cínico e boca-suja de 1 frase pro culpado do dia (sem difamação criminal) e perguntam nos comentários do Spotify que conselho o ouvinte mandaria."
+      "aposta_de_boteco": "Saideira (~30s): APRESENTADOR e APRESENTADORA cravam 1 previsão oposta sobre a manchete e chamam os comentários do Spotify.",
+      "dilema_de_bar": "Saideira (~30s): APRESENTADORA joga 1 dilema sacana do dia (sem opções), APRESENTADOR responde na lata, ela rebate e chamam os comentários do Spotify.",
+      "salva_ou_queima": "Saideira (~30s): bate-pronto em que APRESENTADORA dispara 3 nomes/decisões e APRESENTADOR crava salva ou queima, com ela descendo o cacete (PROIBIDO numerar ou usar ordinais: zero \"1, 2, 3\", \"número 1\", \"primeiro/segundo\").",
+      "conselho_nao_solicitado": "Saideira (~30s): APRESENTADOR e APRESENTADORA dão 1 conselho cínico ao culpado do dia (sem difamação) e perguntam nos comentários do Spotify."
     }
   },
   "en": {
