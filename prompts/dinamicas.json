@@ -13,26 +13,26 @@
     "saideira": {
       "aposta_de_boteco": "Quadro da saideira (~30s): [HOMEM] e [MULHER] cravam em 1 frase cada uma previsão oposta do que vai dar merda na manchete principal e jogam pro ouvinte cobrar nos comentários do Spotify.",
       "dilema_de_bar": "Quadro da saideira (~30s): [MULHER] joga 1 dilema sacana sobre o absurdo do dia (sem alternativas prontas), [HOMEM] responde na lata o que faria, ela rebate e chamam os comentários do Spotify.",
-      "salva_ou_queima": "Quadro da saideira (~30s): bate-pronto onde [MULHER] dispara 3 nomes, decisões ou tendências do episódio e [HOMEM] crava em poucas palavras se salva ou queima cada um, com ela descendo o cacete nas escolhas.",
+      "salva_ou_queima": "Quadro da saideira (~30s): bate-pronto onde [MULHER] dispara 3 nomes, decisões ou tendências e [HOMEM] crava salva ou queima, com ela descendo o cacete (PROIBIDO numerar ou usar ordinais: zero \"1, 2, 3\", \"número 1\" ou \"primeiro/segundo/terceiro\").",
       "conselho_nao_solicitado": "Quadro da saideira (~30s): [HOMEM] e [MULHER] mandam 1 conselho cínico e boca-suja de 1 frase pro culpado do dia (sem difamação criminal) e perguntam nos comentários do Spotify que conselho o ouvinte mandaria."
     }
   },
   "en": {
     "abertura": {
-      "ataque_duplo": "1 short jab each (max 10 words) on today's biggest absurdity",
-      "pergunta_na_lata": "one host opens with a blunt, absurd question tied to the main story (max 12 words) and the other cuts in cursing/pushing back straight into the intro",
-      "dado_seco_e_surto": "one drops only today's wildest number or fact in 1 dry sentence with zero context and the other erupts straight into the intro"
+      "ataque_duplo": "1 short jab each (max 10 words) on today's absurdity: MALE HOST snaps pragmatic, FEMALE HOST cuts cynical",
+      "pergunta_na_lata": "FEMALE HOST asks a blunt, absurd question on the lead story (max 12 words); MALE HOST cuts in cursing straight into the intro",
+      "dado_seco_e_surto": "MALE HOST drops today's wildest fact/number in 1 dry sentence; FEMALE HOST erupts straight into the intro"
     },
     "conducao": {
-      "atrito_padrao": "tight standard flow with direct opposing stances on every main story (crisp exchanges, zero long lectures or stretched analogies)",
-      "advogado_do_diabo": "on the main story, one cynically plays devil's advocate defending the indefensible pragmatic angle while the other loses it tearing it apart; keep the remaining stories tight (zero lectures or stretched analogies)",
-      "saideira_do_bar": "drier, sharper, faster last-call dive-bar pacing start to finish, with 1–2 sentence exchanges snapping straight from story to story (zero lectures or stretched analogies)"
+      "atrito_padrao": "tight standard flow with opposite stances on every lead story (MALE HOST = pragmatic pro-market, FEMALE HOST = sharp cynic; crisp turns, zero lectures)",
+      "advogado_do_diabo": "on lead story, MALE HOST plays cynical devil's advocate defending the pragmatic angle while FEMALE HOST tears it apart; keep remaining stories tight (zero lectures)",
+      "saideira_do_bar": "drier, sharper, faster last-call dive-bar pace start to finish, 1–2 sentence turns between MALE HOST (pragmatic) and FEMALE HOST (cynical) — zero lectures"
     },
     "saideira": {
-      "aposta_de_boteco": "Closing bit (~30s): [MAN] and [WOMAN] each lock in a 1-sentence opposite prediction of how the lead story blows up next and tell listeners to hold them to it in the Spotify comments.",
-      "dilema_de_bar": "Closing bit (~30s): [WOMAN] drops 1 cheeky dilemma tied to today's absurdity (no preset options), [MAN] answers blunt on the spot, she roasts his take, and they throw it to the Spotify comments.",
-      "salva_ou_queima": "Closing bit (~30s): rapid-fire round where [WOMAN] fires 3 names, decisions, or trends from the episode and [MAN] snaps whether to save or burn each one while she rips into his picks.",
-      "conselho_nao_solicitado": "Closing bit (~30s): [MAN] and [WOMAN] each give 1 cynical, foul-mouthed 1-sentence piece of advice to today's culprit (no criminal defamation) and ask what listeners would tell them in the Spotify comments."
+      "aposta_de_boteco": "Closing bit (~30s): MALE HOST and FEMALE HOST lock in 1-sentence opposite predictions on the lead story and challenge Spotify comments.",
+      "dilema_de_bar": "Closing bit (~30s): FEMALE HOST drops 1 cheeky dilemma on today's absurdity (no preset options), MALE HOST snaps his answer, FEMALE HOST roasts it, throw to Spotify comments.",
+      "salva_ou_queima": "Closing bit (~30s): rapid-fire where FEMALE HOST fires 3 names/decisions/trends and MALE HOST snaps save or burn while FEMALE HOST roasts his picks (NEVER number or use ordinals — zero \"1, 2, 3\", \"Number 1\").",
+      "conselho_nao_solicitado": "Closing bit (~30s): MALE HOST and FEMALE HOST give 1 cynical, foul-mouthed line of advice to today's culprit (no criminal defamation) and ask Spotify comments what they'd say."
     }
   }
 }
