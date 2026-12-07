@@ -1,0 +1,38 @@
+{
+  "pt": {
+    "abertura": {
+      "ataque_duplo": "1 provocação curta de cada (máx. 10 palavras) sobre o maior absurdo do dia",
+      "pergunta_na_lata": "um abre jogando uma pergunta seca e absurda sobre a manchete principal (máx. 12 palavras) e o outro corta xingando ou rebatendo direto para a vinheta",
+      "dado_seco_e_surto": "um solta apenas o número ou fato mais bizarro do dia em 1 frase seca sem contexto e o outro já explode indignado puxando a vinheta"
+    },
+    "conducao": {
+      "atrito_padrao": "condução enxuta padrão com posições opostas diretas em cada pauta principal (poucas trocas afiadas, sem aulas longas nem analogias esticadas)",
+      "advogado_do_diabo": "na manchete principal, um defende de forma cínica e extrema o lado mais indefensável da história no pragmatismo enquanto o outro surta descendo a lenha; nas demais pautas, sigam enxutos (sem aulas longas nem analogias esticadas)",
+      "saideira_do_bar": "ritmo mais seco, cortante e acelerado do começo ao fim, com trocas curtas de 1–2 frases emendando uma pauta na outra como se o bar estivesse fechando (sem aulas longas nem analogias esticadas)"
+    },
+    "saideira": {
+      "aposta_de_boteco": "Quadro da saideira (~30s): [HOMEM] e [MULHER] cravam em 1 frase cada uma previsão oposta do que vai dar merda na manchete principal e jogam pro ouvinte cobrar nos comentários do Spotify.",
+      "dilema_de_bar": "Quadro da saideira (~30s): [MULHER] joga 1 dilema sacana sobre o absurdo do dia (sem alternativas prontas), [HOMEM] responde na lata o que faria, ela rebate e chamam os comentários do Spotify.",
+      "salva_ou_queima": "Quadro da saideira (~30s): bate-pronto onde [MULHER] dispara 3 nomes, decisões ou tendências do episódio e [HOMEM] crava em poucas palavras se salva ou queima cada um, com ela descendo o cacete nas escolhas.",
+      "conselho_nao_solicitado": "Quadro da saideira (~30s): [HOMEM] e [MULHER] mandam 1 conselho cínico e boca-suja de 1 frase pro culpado do dia (sem difamação criminal) e perguntam nos comentários do Spotify que conselho o ouvinte mandaria."
+    }
+  },
+  "en": {
+    "abertura": {
+      "ataque_duplo": "1 short jab each (max 10 words) on today's biggest absurdity",
+      "pergunta_na_lata": "one host opens with a blunt, absurd question tied to the main story (max 12 words) and the other cuts in cursing/pushing back straight into the intro",
+      "dado_seco_e_surto": "one drops only today's wildest number or fact in 1 dry sentence with zero context and the other erupts straight into the intro"
+    },
+    "conducao": {
+      "atrito_padrao": "tight standard flow with direct opposing stances on every main story (crisp exchanges, zero long lectures or stretched analogies)",
+      "advogado_do_diabo": "on the main story, one cynically plays devil's advocate defending the indefensible pragmatic angle while the other loses it tearing it apart; keep the remaining stories tight (zero lectures or stretched analogies)",
+      "saideira_do_bar": "drier, sharper, faster last-call dive-bar pacing start to finish, with 1–2 sentence exchanges snapping straight from story to story (zero lectures or stretched analogies)"
+    },
+    "saideira": {
+      "aposta_de_boteco": "Closing bit (~30s): [MAN] and [WOMAN] each lock in a 1-sentence opposite prediction of how the lead story blows up next and tell listeners to hold them to it in the Spotify comments.",
+      "dilema_de_bar": "Closing bit (~30s): [WOMAN] drops 1 cheeky dilemma tied to today's absurdity (no preset options), [MAN] answers blunt on the spot, she roasts his take, and they throw it to the Spotify comments.",
+      "salva_ou_queima": "Closing bit (~30s): rapid-fire round where [WOMAN] fires 3 names, decisions, or trends from the episode and [MAN] snaps whether to save or burn each one while she rips into his picks.",
+      "conselho_nao_solicitado": "Closing bit (~30s): [MAN] and [WOMAN] each give 1 cynical, foul-mouthed 1-sentence piece of advice to today's culprit (no criminal defamation) and ask what listeners would tell them in the Spotify comments."
+    }
+  }
+}
