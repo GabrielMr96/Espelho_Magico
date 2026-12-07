@@ -21,7 +21,7 @@ GUIDELINES
 - HARD Limit: Max 80 chars TOTAL.
 
 2. DESCRIPTION (RAW PROSE — ZERO BULLETS AND ZERO EMOJIS):
-- Digits over words (CRITICAL): write ALL figures, currencies, percentages, and ranges in exact digits from sources (e.g., \$13.5B, 20%, 23/5) — FORBIDDEN to spell numbers out ("seven years", "thirteen million") or round them down.
+- Digits over words (CRITICAL): write ALL figures, currencies, percentages, and ranges in exact digits from sources (e.g., $13.5B, 20%, 23/5) — FORBIDDEN to spell numbers out ("seven years", "thirteen million") or round them down.
 - Paragraph 1 (up to 120 chars — Spotify preview): open directly with the sharpest, most concrete jab at today's main story.
 - Paragraph 2 (2–3 tight lines of flowing prose): weave the remaining 2–3 strongest stories together like natural dive-bar commentary, dropping searchable company, person, policy, or brand names organically without bullet lists or summary-speak. Match each story's tone without forcing Ottawa/taxes into light topics.
 - Paragraph 3 (1 dry, varied closing line): ask for 5 stars on Spotify, a comment on the episode (FORBIDDEN to mention polls or voting), and a follow (Central do Caos network — NEVER translate "Central do Caos") in casual, dry Canadian slang ("drop 5 stars", "vent in the comments") — FORBIDDEN to use corporate/stiff verbs ("Rate us", "Stay updated", "Engage", "Check out", "Tune in"), never insulting listeners or recycling the same joke.

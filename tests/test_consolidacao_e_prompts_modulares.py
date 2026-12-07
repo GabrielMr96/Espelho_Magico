@@ -696,18 +696,19 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
             assert "Daily Poll" not in txt
             assert "[FEMALE HOST]" in txt and "[MALE HOST]" in txt and "leave a comment on the episode" in txt and '"I\'m out!"' in txt
         else:
-            assert "VOZ MASCULINA = Homem; VOZ FEMININA = Mulher" in txt
+            assert "VOZ FEMININA = APRESENTADORA" in txt and "VOZ MASCULINA = APRESENTADOR" in txt
             assert "ABERTURA (ATÉ 15s)" in txt and "pirulitinhos" in txt
             assert "bastidores" in txt and "fontes" in txt and "mergulho profundo" in txt and "nossa missão" in txt
             assert "sem letras A/B/C/D, números 1/2/3/4 ou ordinais" in txt
             assert "o que a produção separou" in txt and "em texto puro" in txt
-            assert "PROIBIDO inventar, simular ou citar mensagens fictícias de ouvintes" in txt
+            assert "PROIBIDO inventar mensagens fictícias de ouvintes" in txt
             assert "jamais xinguem, ironizem ou rotulem ouvintes" in txt
-            assert "Zero violência sexual ou estupro (proibido inclusive como metáfora, analogia" in txt
+            assert "crianças, adolescentes, personagens infantis ou atores mirins" in txt
+            assert "zero violência sexual/estupro" in txt.lower()
             assert "empacotou" in txt and "bateu as botas" in txt and "foi de arrasta" in txt
             assert "difamação" in txt and "pedofilia" in txt and "estupro" in txt and "nazismo" in txt and "assassinato" in txt and "fecho" in txt
             assert "Enquete do Dia" not in txt
-            assert "[MULHER]" in txt and "[HOMEM]" in txt and "comentem no episódio" in txt and '"Fui!"' in txt
+            assert "[APRESENTADORA (VOZ FEMININA)]:" in txt and '[APRESENTADOR (VOZ MASCULINA)]: "Fui!"' in txt and "comentem no episódio" in txt
             if nome == "Gol Contra":
                 assert "Troféu Vexame da Rodada" in txt
             elif nome in ("Pipoca Vencida", "Controle Quebrado"):
@@ -1135,14 +1136,15 @@ def test_pilar3_pior_caso_todas_360_combinacoes_prompts_abaixo_4500():
                 assert "Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos!" in txt
                 assert '[FEMALE HOST]:' in txt and '[MALE HOST]: "I\'m out!"' in txt
             else:
-                assert "PERSONAS (TRAVADAS POR GÊNERO" in txt
+                assert "PERSONAS (TRAVADAS POR GÊNERO VOCAL" in txt
                 assert "Enquete do Dia" not in txt
-                assert "PROIBIDO inventar, simular ou citar mensagens fictícias de ouvintes" in txt
+                assert "PROIBIDO inventar mensagens fictícias de ouvintes" in txt
                 assert "foi de arrasta" in txt
-                assert "Zero violência sexual ou estupro (proibido inclusive como metáfora" in txt
+                assert "zero violência sexual/estupro" in txt.lower()
+                assert "atores mirins" in txt
                 assert "difamação" in txt and "pedofilia" in txt
                 assert "Deixem 5 estrelas na porra do Spotify, comentem no episódio e sigam a Central do Caos!" in txt
-                assert '[MULHER]:' in txt and '[HOMEM]: "Fui!"' in txt
+                assert '[APRESENTADORA (VOZ FEMININA)]:' in txt and '[APRESENTADOR (VOZ MASCULINA)]: "Fui!"' in txt
 
 
 def test_v31_bloqueia_enquetes_comentarios_leitores_e_preserva_pesquisas_reais():
@@ -1234,3 +1236,157 @@ def test_v31_dispatch_en_trava_genero_vocal_fontes_lollipops_e_regras_roleta():
         assert "PROIBIDO numerar ou usar ordinais" in txt_boletim
         assert "o que a produção separou" in txt_boletim
         assert "estupro na lógica" in txt_boletim
+
+
+def test_v32_blindagem_menores_trava_vocal_pt_e_rigor_pautas_curtas():
+    from espelho_magico.prompt_renderer import (
+        carregar_config_programas,
+        carregar_dinamicas,
+        renderizar_prompt_programa,
+        renderizar_todos_programas,
+    )
+
+    cfg = carregar_config_programas()
+    din = carregar_dinamicas()
+    for slot, mapa in din["pt"].items():
+        for mod_id, texto in mapa.items():
+            assert "APRESENTADORA" in texto and "APRESENTADOR" in texto, f"pt.{slot}.{mod_id} precisa citar ambos explicitamente"
+            assert "[MULHER]" not in texto and "[HOMEM]" not in texto
+
+    for prog, dados in cfg["programas"].items():
+        atrito = dados["ATRITO_DINAMICA"]
+        assert "APRESENTADOR" in atrito and "APRESENTADORA" in atrito, f"{prog} sem trava em ATRITO_DINAMICA"
+
+    assert "The Direct" in cfg["programas"]["Pipoca Vencida"]["PORTAIS_VETADOS"]
+
+    todos = renderizar_todos_programas(incluir_externos=True)
+    for nome, txt in todos.items():
+        assert len(txt) <= 4500, f"{nome} excedeu 4500 ({len(txt)})"
+        if nome == "The Out of Order Dispatch":
+            assert "child actors" in txt and "children" in txt
+        else:
+            assert "APRESENTADORA (VOZ FEMININA)" in txt and "APRESENTADOR (VOZ MASCULINA)" in txt
+            assert "crianças, adolescentes, personagens infantis ou atores mirins" in txt
+            assert "Edições curtas (1–2 pautas)".lower() in txt.lower()
+            assert "suspeita de ransomware não é confirmação" in txt
+
+
+def test_v32_prompts_divulgacao_spotify_e_reels_padrao_anti_ia():
+    import re
+
+    pasta = Path(__file__).resolve().parent.parent / "prompts"
+    sp_pt = (pasta / "spotify_pt_br_universal.md").read_text(encoding="utf-8")
+    sp_en = (pasta / "spotify_en_the_out_of_order_dispatch.md").read_text(encoding="utf-8")
+    vid = (pasta / "video_curto_pt_br_universal.md").read_text(encoding="utf-8")
+    leg = (pasta / "legenda_instagram_pt_br_universal.md").read_text(encoding="utf-8")
+
+    for nome_arq, raw in (("sp_pt", sp_pt), ("sp_en", sp_en), ("vid", vid), ("leg", leg)):
+        assert "\\$" not in raw, f"{nome_arq} não deve conter escape literal \\$"
+
+    # Prompts de texto puro (Spotify PT, Spotify EN e Legenda IG) sem emojis dentro do bloco copiavel
+    rx_emoji = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+    for nome_arq, raw in (("sp_pt", sp_pt), ("sp_en", sp_en), ("leg", leg)):
+        m = re.search(r"````?text\s*\n(.*?)\n````?", raw, re.S)
+        assert m is not None, f"{nome_arq} sem bloco text"
+        bloco = m.group(1)
+        assert not rx_emoji.search(bloco), f"{nome_arq} contém emoji proibido no bloco"
+        assert "centraldocaos" in bloco.lower().replace(" ", "")
+
+    assert "PROIBIDO citar enquete ou voto" in sp_pt
+    assert "barras `|` estilo spam" in sp_pt
+    assert "FORBIDDEN to mention polls or voting" in sp_en
+    assert "pipes at the end" in sp_en
+    assert "Central do Caos" in sp_en and "Canadian English" in sp_en
+
+    assert "PROIBIDO usar emojis" in leg
+    assert "PROIBIDO citar enquete ou voto" in leg
+    assert "#podcastbrasil" in leg
+
+    assert "35s–48s falados (LIMITE RÍGIDO: máx. 105 palavras" in vid
+    assert "ZERO palavrões pesados no áudio" in vid
+    assert "menores/crianças" in vid
+
+
+def test_v32_enxugamento_resumo_sinopses_e_premiacoes_sem_falsos_positivos():
+    from espelho_magico.consolidacao import (
+        condensar_premiacoes_extensas,
+        limpar_sinopses_repetidas_subsecoes,
+        remover_bullets_resumo_redundantes,
+        sanitizar_markdown_final,
+    )
+
+    # 1) Hackeando #224: remove bullets duplicados no topo quando corpo abaixo já detalha todos os números e fatos
+    md_hack = (
+        "# 7 de dezembro de 2026\n\n"
+        "## LG retoma produção de baterias após ataque hacker\n\n"
+        "- A LG Energy Solution desativou 15 fábricas em 6 de dezembro de 2026. Sete voltaram em 7 de dezembro.\n"
+        "- Fornece para General Motors, Hyundai e Tesla no Canadá, Coreia do Sul e China.\n"
+        "- Há suspeita de ransomware e receita de R$ 33 bilhões (30% do total em 2025).\n\n"
+        "Um ataque hacker forçou a LG Energy Solution a suspender a produção de suas 15 fábricas de baterias após invasão em 6 de dezembro de 2026. "
+        "Sete unidades já retomaram a operação e as demais devem voltar ao longo do dia.\n\n"
+        "A empresa fornece baterias para General Motors, Hyundai e Tesla, com fábricas no Canadá, Coreia do Sul e China. "
+        "Há suspeita de ransomware sem confirmação; as unidades geraram receita de R$ 33 bilhões em 2025, mais de 30% do total.\n"
+    )
+    sem_resumo = remover_bullets_resumo_redundantes(md_hack)
+    assert "- A LG Energy Solution desativou 15 fábricas" not in sem_resumo
+    assert "Um ataque hacker forçou a LG Energy Solution" in sem_resumo
+    assert "R$ 33 bilhões em 2025" in sem_resumo
+
+    # Bullets únicos (specs/preços ausentes do corpo) NÃO devem ser removidos
+    md_specs = (
+        "# 7 de dezembro de 2026\n\n"
+        "## Novos notebooks chegam ao mercado\n\n"
+        "- Modelo Base custa R$ 4.999 com 16 GB de RAM e tela de 14 polegadas.\n"
+        "- Versão Pro custa R$ 8.499 com 32 GB de RAM.\n\n"
+        "A fabricante apresentou a nova linha corporativa focada em autonomia de bateria e inteligência artificial local para empresas em todo o país.\n\n"
+        "As vendas começam ainda neste mês pelo site oficial com entrega para todo o território nacional.\n"
+    )
+    assert "Modelo Base custa R$ 4.999" in remover_bullets_resumo_redundantes(md_specs)
+
+    # 2) Pipoca #300: limpa repetição de sinopse e lembrete de data nas subseções ### preservando fatos inéditos
+    md_ving = (
+        "# 7 de dezembro de 2026\n\n"
+        "## Vingadores: Doutor Destino ganha detalhes\n\n"
+        "Os Vingadores, Thunderbolts, Wakandanos, Quarteto Fantástico e X-Men enfrentam o Doutor Destino (Robert Downey Jr.). "
+        "O filme estreia em 16 de dezembro nos cinemas brasileiros e até 18 de dezembro em outros mercados.\n\n"
+        "### Novo Teaser Destaca os X-Men\n\n"
+        "Ciclope e Magneto ganham novas cenas de ação no teaser divulgado hoje.\n\n"
+        "Para tentar conter a destruição e deter os planos de Victor Von Doom / Doutor Destino (Robert Downey Jr.), o grupo precisa unir forças com os Thunderbolts, Quarteto Fantástico, Wakandanos e os X-Men.\n\n"
+        "### Kevin Feige nega uso de IA\n\n"
+        "Em entrevista na Coreia do Sul, Kevin Feige garantiu que a Marvel não usa inteligência artificial em roteiros.\n\n"
+        "Dirigido pelos Irmãos Russo, de Ultimato (2019), a estreia de Vingadores: Doutor Destino está marcada para o próximo dia 16 de dezembro nos cinemas brasileiros e até 18 de dezembro fora.\n"
+    )
+    sem_sinopse_rep = limpar_sinopses_repetidas_subsecoes(md_ving)
+    assert "Ciclope e Magneto ganham novas cenas" in sem_sinopse_rep
+    assert "Kevin Feige garantiu que a Marvel não usa inteligência artificial" in sem_sinopse_rep
+    assert sem_sinopse_rep.count("Quarteto Fantástico") == 1
+    assert sem_sinopse_rep.count("16 de dezembro") == 1
+
+    # 3) Premiação extensa (> 10 categorias) condensa preservando destaques narrativos; <= 8 categorias fica intacta
+    cats = [f"### Categoria {i}\n\n- Filme {i}\n- Filme B{i}" for i in range(1, 14)]
+    cats[0] = "### Melhor Filme de Drama\n\n- A Odisseia\n- Fjord"
+    cats[1] = "### Melhor Série de Drama\n\n- The Pitt\n- Slow Horses"
+    md_prem = (
+        "# 7 de dezembro de 2026\n\n"
+        "## Globo de Ouro 2027: indicados\n\n"
+        "A cerimônia acontece em 10 de janeiro de 2027.\n\n"
+        + "\n\n".join(cats)
+        + "\n\n### Nicolas Cage é indicado\n\nNicolas Cage recebeu sua sexta indicação ao Globo de Ouro por Spider-Noir no Prime Video.\n"
+    )
+    cond = condensar_premiacoes_extensas(md_prem, max_categorias=8)
+    assert cond.count("\n### ") <= 9  # max 8 categorias + 1 subseção narrativa
+    assert "### Melhor Filme de Drama" in cond
+    assert "### Nicolas Cage é indicado" in cond
+    assert "Demais categorias (5):" in cond
+
+    md_prem_curta = (
+        "# 7 de dezembro de 2026\n\n"
+        "## Globo de Ouro 2027: principais indicados\n\n"
+        + "\n\n".join(cats[:6])
+    )
+    assert condensar_premiacoes_extensas(md_prem_curta, max_categorias=8).count("\n### ") == 6
+
+    # Sanitizar final executa os 3 higienizadores sem quebrar o documento
+    tudo_limpo = sanitizar_markdown_final(md_hack + "\n\n" + md_ving.split("\n\n", 1)[1], consolidar=False)
+    assert "- A LG Energy Solution desativou 15 fábricas" not in tudo_limpo
+    assert tudo_limpo.count("16 de dezembro") == 1

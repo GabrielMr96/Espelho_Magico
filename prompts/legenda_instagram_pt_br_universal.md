@@ -9,31 +9,33 @@
 | Elemento | Papel na legenda |
 | :--- | :--- |
 | Linha 1 (`# Programa #Edição — Data`) | Extrai automaticamente o nome do programa e formata como `Ep. X` (sem `#`, para não desperdiçar cota de hashtags) |
-| Bloco 1 (até ~110 caracteres) | Gancho seco pensado para aparecer inteiro antes do `...mais` no Reels |
-| Bloco 2 (polarização) | Gera comentários com embate de 2 extremos adaptado ao nicho do programa (economia/política vs. cultura pop/games/esporte/saúde/tech) |
-| Bloco 3 (CTA variado) | Leva para o episódio completo no Spotify via `@centraldocaos.pod` sem repetir o mesmo bordão todo dia |
+| Bloco 1 (até 100 caracteres) | Frase seca e concreta (pegada de tuíte ácido) antes do `...mais` no Reels — **zero emojis** |
+| Bloco 2 (1–2 linhas) | Provocação cínica ou pergunta natural com a linguagem nativa do programa (sem fórmula pronta) |
+| Bloco 3 (CTA casual) | Leva para o episódio completo no Spotify via `@centraldocaos.pod` sem abrir com *"Corte do..."* e sem citar enquete/voto |
 | Bloco 4 (4 hashtags) | 3 tags de busca do tema + `#podcastbrasil`, limpas e seguras contra shadowban |
 
 ## Prompt (Copiar e Colar)
 
 ```text
-Copywriter da rede Central do Caos (@centraldocaos.pod). Leia as fontes e entregue APENAS a legenda pronta para copiar e colar em um Reel do Instagram.
+Você escreve as legendas da rede Central do Caos (@centraldocaos.pod). Leia as fontes e entregue APENAS a legenda pronta para copiar e colar em um Reel, com cara de post real de gente ácida na internet — zero estética de social media ou texto de IA.
 
 REGRAS:
 1. EXTRAÇÃO: Pegue Nome do Programa e Edição na linha 1 (#). NUNCA use # no número (escreva "Ep. X").
-2. FOCO: Use o fato mais absurdo da fonte (ou o tema pedido no final). Só dados reais — zero invenção, anúncios ou nomes de newsletters ("the news", "The Peak", "MoneyDrops", "TechDrops", "AiDrops").
-3. ANTI-SHADOWBAN (META): Zero palavrões escritos (nem censurados como "p*rra"). Troque gatilhos de violência, crime, morte, drogas ou sangue por termos irônicos/indiretos. Nada de tags sensíveis (#policia, #crime, #morte).
-4. POLARIZAÇÃO COESA: Use a linguagem nativa do nicho do programa (esporte, games, cinema, escritório, mercado), criando embate ácido entre 2 extremos em tom de internet (sem jargão corporativo): em economia/política/trabalho/Big Tech, pró-mercado implacável vs. crítica cínica ao sistema; em cultura/games/esporte/saúde/tech, 2 lados opostos do próprio tema, sem forçar política.
-5. VARIEDADE: Varie a pergunta e o CTA a cada post (ex.: "o esculacho", "o surto", "a autópsia", "a treta" — não repita sempre "o massacre completo").
-6. HASHTAGS: Exatamente 4 na última linha, minúsculas e sem espaços: 3 termos fortes de busca do tema + #podcastbrasil (sem nome do podcast).
+2. FOCO ÚNICO: Use o MESMO fato principal/mais absurdo do corte (ou o tema pedido no final). Só dados reais — zero invenção, anúncios, enquetes de leitores ou nomes de newsletters ("the news", "The Peak", "MoneyDrops", "TechDrops", "AiDrops").
+3. ANTI-SHADOWBAN E RIGOR (META): Zero palavrões escritos (nem censurados como "p*rra") e zero imputação criminal/difamação sem condenação. Troque gatilhos de violência, crime, morte, drogas ou sangue por termos irônicos/indiretos — nunca use "massacre", "autópsia" ou "estupro" nem tags sensíveis (#policia, #crime, #morte). Se houver morte real na pauta, adote tom seco e respeitoso.
+4. ZERO RECEITA PRONTA: PROIBIDO usar emojis, PROIBIDO usar fórmula engessada tipo "Você é lado A ou lado B? Comenta aqui embaixo" e PROIBIDO abrir o rodapé com "Corte do...". Escreva curto, seco e imprevisível:
+- Linha 1 (até 100 chars): frase de impacto seca e concreta (pegada de tuíte ácido) jogando o absurdo na cara.
+- Bloco 2 (1 ou 2 linhas curtas): comentário cínico ou pergunta natural que cutuque quem discorde a responder nos comentários, usando a linguagem nativa do nicho do programa (sem jargão corporativo e sem forçar política fora de Boletim/Fechamento).
+- Bloco 3 (1 linha casual e variada): emende de forma natural que o resto da treta sem filtro tá no <Nome do Programa> (Ep. <Número>) no Spotify, link na bio de @centraldocaos.pod. PROIBIDO citar enquete ou voto.
+- Última linha: exatamente 4 hashtags minúsculas e sem espaços (3 termos fortes de busca do tema + #podcastbrasil).
 
-FORMATAÇÃO: SÓ o texto final começando DIRETO pelo gancho na linha 1 — PROIBIDO colocar título do programa/episódio acima do gancho (ex.: "Gol Contra Ep. 213"), introduções, colchetes [ ], negrito **, aspas externas ou citações do NotebookLM ([1], (1)). Escreva exatamente `@centraldocaos.pod` (sem erros de grafia). Pule 1 linha entre blocos:
+FORMATAÇÃO: SÓ o texto final começando DIRETO na linha 1 — PROIBIDO título acima do texto, emojis, introduções, colchetes [ ], negrito **, aspas externas ou citações do NotebookLM ([1], (1)). Escreva exatamente @centraldocaos.pod. Pule 1 linha entre blocos:
 
-<Gancho de até 110 caracteres com o absurdo concreto + 1 ou 2 emojis temáticos>
+<Linha 1: frase seca e afiada de até 100 chars sobre o fato principal>
 
-<Pergunta provocativa variada> <lado A afiado> ou <lado B ácido>? <Chamada curta pra comentar + emoji apontando pra baixo>
+<Bloco 2: 1–2 linhas de provocação natural pra puxar discussão nos comentários>
 
-🎧 Corte do <Nome do Programa> (Ep. <Número>). <Chamada variada pro episódio completo sem filtro> — cola no link da bio (@centraldocaos.pod) e ouve no Spotify!
+<Bloco 3: 1 linha casual mandando pro episódio completo no Spotify — <Nome do Programa> Ep. <Número>, link na bio (@centraldocaos.pod)>
 
 #<tag1> #<tag2> #<tag3> #podcastbrasil
 ```

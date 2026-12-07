@@ -21,7 +21,7 @@ REGRAS
 - Limite RÍGIDO: máx. 95 caracteres no total.
 
 2. DESCRIÇÃO (TEXTO CORRIDO AUTORAL — ZERO LISTAS E ZERO EMOJIS):
-- Números em algarismos (CRÍTICO): escreva TODOS os valores, prazos, faixas e percentuais em algarismos exatos das fontes (ex.: R\$ 13,3 milhões, 5 a 7 anos, 23h) — PROIBIDO escrever números por extenso ("sete anos", "treze milhões") ou arredondar pra baixo.
+- Números em algarismos (CRÍTICO): escreva TODOS os valores, prazos, faixas e percentuais em algarismos exatos das fontes (ex.: R$ 13,3 milhões, 5 a 7 anos, 23h) — PROIBIDO escrever números por extenso ("sete anos", "treze milhões") ou arredondar pra baixo.
 - Parágrafo 1 (até 120 caracteres — aparece no preview do Spotify): abra direto com a frase mais ácida e concreta sobre a manchete principal.
 - Parágrafo 2 (2 a 3 linhas curtas, texto corrido): amarre em prosa natural e sarcástica as outras 2 ou 3 pautas mais fortes da edição, encaixando nomes de empresas, pessoas, times, jogos ou obras de forma orgânica (SEO natural, sem bolinhas nem cara de resumo escolar). Adapte as gírias ao nicho do programa sem forçar política onde não existe.
 - Parágrafo 3 (1 linha seca e variada): cobre 5 estrelas no Spotify, comentário no episódio (PROIBIDO citar enquete ou voto) e para seguir @centraldocaos.pod no Instagram em tom falado e cínico ("larga 5 estrelas", "joga o veneno nos comentários", "cola no @...") — PROIBIDO usar verbos corporativos/engomadinhos ("Avalie", "Acompanhe", "Confira", "Participe", "Compartilhe"), sem xingar o ouvinte e sem repetir fórmula.

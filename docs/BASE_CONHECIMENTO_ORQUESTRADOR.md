@@ -80,29 +80,29 @@ Documento versionado de referência editorial e técnica construído a partir da
 - **Sobrenomes órfãos sem prévia do nome completo e marcas com `+`:** Sobrenomes isolados na abertura de nota já ganharam trava no prompt de extração (`espelho_magico/prompts/espelho_magico.md`), e sufixos como `Disney+` / `Paramount+` já são normalizados para `Plus` em `normalizar_tts`.
 - **Símbolos especiais e luto:** Regras recentes nos prompts de podcast travaram o tratamento respeitoso sem gírias em casos de morte real e bloquearam invenção de comentários/enquetes quando `Voz dos Ouvintes` estiver ausente.
 
-### 4.4 Teto de 5.000 Caracteres nos Prompts Renderizados (Resolvido em P0 e Mantido na Evolução v3.1)
+### 4.4 Teto de 5.000 Caracteres nos Prompts Renderizados (Resolvido em P0 e Mantido em v3.2)
 
-O NotebookLM impõe limite rígido de **5.000 caracteres** no campo de instruções personalizadas. Após o enxugamento P0 e os ajustes estruturais **v3.0/v3.1** (sistema de roleta em [`prompts/dinamicas.json`](../prompts/dinamicas.json) com **36 combinações** por programa, trava explícita de gênero vocal `FEMALE HOST` / `MALE HOST` no *Dispatch* EN e refinos anti-numeração/anti-metáfora sexual/anti-meta-linguagem), todos os **360 prompts possíveis** operam entre **3.857** e **4.364 caracteres**, com folga mínima de **636 caracteres**:
+O NotebookLM impõe limite rígido de **5.000 caracteres** no campo de instruções personalizadas. Após o enxugamento P0 e as evoluções **v3.0–v3.2** (roleta em [`prompts/dinamicas.json`](../prompts/dinamicas.json), trava de gênero vocal em PT e EN, proteção explícita contra insinuações envolvendo menores, rigor em pautas curtas e bloqueio de portais), todos os **360 prompts possíveis** operam entre **3.943** e **4.329 caracteres**, com folga mínima de **671 caracteres**:
 
-| Programa | Antes (v2.3) | Depois (v3.1 · 36 combos) | Folga Mín. até 5.000 | Status |
+| Programa | Antes (v2.3) | Depois (v3.2 · 36 combos) | Folga Mín. até 5.000 | Status |
 | --- | ---: | :---: | ---: | --- |
-| **Fechamento de Caixa** | 4.956 | **4.124–4.347** | 653 chars | Confortável |
-| **The Out of Order Dispatch** | 4.945 | **3.857–3.963** | 1.037 chars | Confortável |
-| **Boletim Fora de Ordem** | 4.934 | **4.141–4.364** | 636 chars | Confortável |
-| **Hackeando o Problema** | 4.914 | **4.064–4.287** | 713 chars | Confortável |
-| **Diagnóstico Sincero** | 4.910 | **4.039–4.262** | 738 chars | Confortável |
-| **Controle Quebrado** | 4.805 | **3.982–4.205** | 795 chars | Confortável |
-| **Pipoca Vencida** | 4.776 | **3.943–4.166** | 834 chars | Confortável |
-| **Ata de Reunião** | 4.727 | **3.905–4.128** | 872 chars | Confortável |
-| **Alucinação Sintética** | 4.724 | **3.881–4.104** | 896 chars | Confortável |
-| **Gol Contra** | 4.619 | **3.887–4.110** | 890 chars | Confortável |
+| **Fechamento de Caixa** | 4.956 | **4.186–4.312** | 688 chars | Confortável |
+| **The Out of Order Dispatch** | 4.945 | **4.041–4.147** | 853 chars | Confortável |
+| **Boletim Fora de Ordem** | 4.934 | **4.203–4.329** | 671 chars | Confortável |
+| **Hackeando o Problema** | 4.914 | **4.126–4.252** | 748 chars | Confortável |
+| **Diagnóstico Sincero** | 4.910 | **4.101–4.227** | 773 chars | Confortável |
+| **Controle Quebrado** | 4.805 | **4.044–4.170** | 830 chars | Confortável |
+| **Pipoca Vencida** | 4.776 | **4.017–4.143** | 857 chars | Confortável |
+| **Ata de Reunião** | 4.727 | **3.967–4.093** | 907 chars | Confortável |
+| **Alucinação Sintética** | 4.724 | **3.943–4.069** | 931 chars | Confortável |
+| **Gol Contra** | 4.619 | **3.949–4.075** | 925 chars | Confortável |
 
-### 4.5 Evolução Estrutural v3.0 & v3.1 (Áudio-First, Bloqueio de Audiência de Newsletter, Roleta & Trava Dispatch EN)
+### 4.5 Evolução Estrutural v3.0–v3.2 (Áudio-First, Bloqueio de Audiência, Trava Vocal PT/EN, Desduplicação & Prompts Anti-IA)
 
-- **Aposentadoria de `Enquete do Dia` / `Daily Poll` e bloqueio de vazamento de audiência das newsletters (v3.1):** como não há injeção real de comentários do Spotify no pipeline, `espelho_magico.md`, `unificacao.md`, `config.json`, `consolidacao.py` (`remover_enquetes_e_feedback_newsletter`) e `validacao.py` agora descartam 100% de enquetes internas, pesquisas de imparcialidade (`Esquerda`/`Direita`/`Imparcial`), votações de leitores e feedback sobre livro/produtos das newsletters, preservando integralmente notícias reais sobre pesquisas eleitorais e levantamentos de mercado (`Datafolha`, `Pew Research`, `IBGE`, etc.).
-- **Trava de gênero vocal e fontes no *Dispatch* EN (v3.1):** `prompts/podcast_en_the_out_of_order_dispatch.md` e o bloco EN de `prompts/dinamicas.json` travam `FEMALE HOST` (cínica + CTA final + *"go to hell!"*) vs. `MALE HOST` (pragmático pró-mercado + *"I'm out!"*), exigem `"lollipops"` na vinheta e vetam citação de veículos, bancos e consultorias (*Wall Street Journal, Semafor, UBS, Circana* etc.).
-- **Filtro genérico para quadros puramente visuais de newsletters:** `consolidacao.py` (`remover_quadros_visuais_newsletter`) + `espelho_magico.md` eliminam desafios visuais (*"Real ou IA?"*, *"Adivinhe qual imagem foi feita por IA"*, *"Spot the AI photo"*) sem afetar notícias reais sobre modelos geradores de imagem/vídeo.
-- **Roleta de dinâmicas anti-repetição (`prompts/dinamicas.json` + `historico_dinamicas.json`) e refinos editoriais:** `3` módulos de abertura × `3` de condução (`mega_edicao` prioriza `saideira_do_bar`) × `4` de saideira, com veto explícito a numeração/ordinais em `salva_ou_queima` e giros/rápidas, proibição de metáforas/analogias de violência sexual e anti-meta-linguagem em quizzes (`--renderizar-prompts` 100% não mutante).
+- **Aposentadoria de `Enquete do Dia` / `Daily Poll` e bloqueio de vazamento de audiência das newsletters (v3.1):** `espelho_magico.md`, `unificacao.md`, `config.json`, `consolidacao.py` (`remover_enquetes_e_feedback_newsletter`) e `validacao.py` descartam 100% de enquetes internas, pesquisas de imparcialidade e feedback de leitores/produtos das newsletters, preservando notícias reais sobre pesquisas (`Datafolha`, `Pew Research`, `IBGE`).
+- **Trava explícita de gênero vocal em PT e EN + tolerância zero com menores (v3.1–v3.2):** `[FEMALE HOST]`/`[MALE HOST]` no *Dispatch* EN e `[APRESENTADORA (VOZ FEMININA)]`/`[APRESENTADOR (VOZ MASCULINA)]` em `template_base.txt`, `programas.json` e `dinamicas.json`; veto explícito a duplos sentidos/piadas sexuais envolvendo crianças/adolescentes/atores mirins; rigor em pautas curtas (`1–2` pautas, sem cravar suspeitas) e veto ampliado de fontes (*The Direct*, *Wall Street Journal*, *Semafor*, *UBS*, *Circana*).
+- **Enxugamento e desduplicação determinística em `consolidacao.py` (v3.2):** `remover_bullets_resumo_redundantes` (remove bullets repetidos no topo como em *Hackeando #224*), `limpar_sinopses_repetidas_subsecoes` (limpa sinopses/lembretes de estreia repetidos em `###` como em *Vingadores* em *Pipoca #300*) e `condensar_premiacoes_extensas` (condensa cerimônias `>= 10` categorias como *Globo de Ouro 2027* nas `8` principais + resumo compacto mantendo subseções narrativas).
+- **Prompts de divulgação Spotify e Reels padrão anti-IA (v3.2):** atualizados [spotify_pt_br_universal.md](../prompts/spotify_pt_br_universal.md), [spotify_en_the_out_of_order_dispatch.md](../prompts/spotify_en_the_out_of_order_dispatch.md), [video_curto_pt_br_universal.md](../prompts/video_curto_pt_br_universal.md) (`35s–48s`, máx. `105` palavras, anti-shadowban) e [legenda_instagram_pt_br_universal.md](../prompts/legenda_instagram_pt_br_universal.md) (zero emojis, zero `"Corte do..."`, zero enquete/voto).
 
 ---
 

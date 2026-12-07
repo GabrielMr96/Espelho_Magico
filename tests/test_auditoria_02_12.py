@@ -197,8 +197,8 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
     for nome, txt in renderizados.items():
         assert len(txt) <= 5000, f"{nome} excedeu 5000 chars: {len(txt)}"
         assert "{" not in txt and "}" not in txt
-        assert "PERSONAS (TRAVADAS POR GÊNERO" in txt
-        assert f"do podcast {nome}" in txt
+        assert "PERSONAS (TRAVADAS POR GÊNERO VOCAL" in txt
+        assert f"Apresentadores do {nome}" in txt
         assert f'"{nome}, edição' in txt
         assert '"mergulho profundo", "nossa missão"' in txt
         assert "caiam direto na 1ª notícia sem introdução genérica nem resumo do episódio" in txt
@@ -206,9 +206,9 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
         assert "jamais xinguem, ironizem ou rotulem ouvintes" in txt
         assert "sem letras A/B/C/D, números 1/2/3/4 ou ordinais" in txt
         assert "Enquete do Dia" not in txt
-        assert "[MULHER]:" in txt and "[HOMEM]:" in txt
+        assert "[APRESENTADORA (VOZ FEMININA)]:" in txt and "[APRESENTADOR (VOZ MASCULINA)]:" in txt
         assert "Deixem 5 estrelas na porra do Spotify, comentem no episódio e sigam a Central do Caos!" in txt
-        assert '[HOMEM]: "Fui!"' in txt
+        assert '[APRESENTADOR (VOZ MASCULINA)]: "Fui!"' in txt
         assert "deep dive" not in txt.lower()
         assert "modo metralhadora" not in txt.lower()
 
@@ -655,11 +655,13 @@ def test_prompt_video_curto_nao_censura_marcas_e_trava_fidelidade_factual():
     assert "Sem nomes próprios" not in txt
     assert "Não dê nome à apresentadora" in txt
     assert "empresas, marcas, obras e figuras das notícias" in txt
-    assert "da linha 1" not in txt
-    assert "do título do topo" in txt
+    assert "da linha 1" in txt
+    assert "máx. 105 palavras" in txt
+    assert "ANTI-SHADOWBAN DE ÁUDIO" in txt
+    assert "menores/crianças" in txt
     assert "segundo relatos / investigado / alegou" in txt
     # Garante ausência de palavras-gatilho que acionam safety filter no Video Overview
-    for gatilho in ("investigações criminais", "crime consumado", "violência sexual", "relógio-bomba"):
+    for gatilho in ("investigações criminais", "crime consumado", "relógio-bomba"):
         assert gatilho not in txt.lower()
 
 

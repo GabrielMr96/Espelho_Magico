@@ -6,7 +6,7 @@ Guia prático de referência para manter consistência editorial, alta voltagem 
 
 ## 1. Arquitetura Modular de Prompts & Roleta de Dinâmicas (PT + EN)
 
-O campo de personalização do **Google NotebookLM (Gemini Notebook)** tem limite rígido de **5.000 caracteres**. Todos os **10 programas** operam hoje com **36 combinações de roleta por programa (`360` prompts totais)** entre **3.857** e **4.364 caracteres** (`<= 4.500`, folga mínima de **636 caracteres** até o teto).
+O campo de personalização do **Google NotebookLM (Gemini Notebook)** tem limite rígido de **5.000 caracteres**. Todos os **10 programas** operam hoje com **36 combinações de roleta por programa (`360` prompts totais)** entre **3.943** e **4.329 caracteres** (`<= 4.500`, folga mínima de **671 caracteres** até o teto).
 - Os **9 programas em português** compartilham um único molde estrutural ([`template_base.txt`](./template_base.txt)) preenchido automaticamente com **13 chaves fixas** declaradas em [`programas.json`](./programas.json) + **3 chaves sorteadas por episódio** vindas de [`dinamicas.json`](./dinamicas.json), sem nenhum texto hardcoded no código Python:
   - Identidade & Personas: `{PROGRAMA}`, `{CLIMA}`, `{HOMEM}`, `{MULHER}`, `{ATRITO_DINAMICA}`
   - Abertura & Pirulitinhos: `{LUTO_ABERTURA}`, `{EXEMPLOS_PIRULITINHOS}` + roleta `{DINAMICA_ABERTURA}`
@@ -25,16 +25,16 @@ python orquestrador.py --renderizar-prompts
 
 | Programa | Arquivo / Origem | Faixa `(36 combos)` | Folga Mín. | Observação rápida |
 | :--- | :--- | :---: | :---: | :--- |
-| **Gol Contra** | `template_base.txt` + `programas.json` + `dinamicas.json` | 3.887–4.110 | 890 | Corneta pós-rodada, *Troféu Vexame da Rodada* |
-| **Pipoca Vencida** | `template_base.txt` + `programas.json` + `dinamicas.json` | 3.943–4.166 | 834 | Roteiro/bilheteria, *Hype ou Golpe?* (`>= 4` pts) |
-| **Controle Quebrado** | `template_base.txt` + `programas.json` + `dinamicas.json` | 3.982–4.205 | 795 | Gameplay/monetização, Game Pass, *Hype ou Golpe?* |
-| **Hackeando o Problema** | `template_base.txt` + `programas.json` + `dinamicas.json` | 4.064–4.287 | 713 | Veto a aula de PCI/RSA/criptografia, *Bullshit Seal* |
-| **Alucinação Sintética** | `template_base.txt` + `programas.json` + `dinamicas.json` | 3.881–4.104 | 896 | Ganho real vs. hype de IA, *Selo Detector de Bullshit* |
-| **Ata de Reunião** | `template_base.txt` + `programas.json` + `dinamicas.json` | 3.905–4.128 | 872 | Gestão e teatro corporativo, *Selo Detector de Bullshit* |
-| **Diagnóstico Sincero** | `template_base.txt` + `programas.json` + `dinamicas.json` | 4.039–4.262 | 738 | Saúde sem jaleco e ressalvas, *Selo Detector de Bullshit* |
-| **Fechamento de Caixa** | `template_base.txt` + `programas.json` + `dinamicas.json` | 4.124–4.347 | 653 | Bolso/mercado sem recomendação, *Selo Detector de Bullshit* |
-| **Boletim Fora de Ordem** | `template_base.txt` + `programas.json` + `dinamicas.json` | 4.141–4.364 | 636 | Brasil/mundo sem panfletagem, *Selo Detector de Bullshit* |
-| **The Out of Order Dispatch (EN)** | `podcast_en_the_out_of_order_dispatch.md` + `dinamicas.json` | 3.857–3.963 | 1.037 | Trava `FEMALE HOST`/`MALE HOST`, `lollipops`, sem *Daily Poll* |
+| **Gol Contra** | `template_base.txt` + `programas.json` + `dinamicas.json` | 3.949–4.075 | 925 | Corneta pós-rodada, *Troféu Vexame da Rodada* |
+| **Pipoca Vencida** | `template_base.txt` + `programas.json` + `dinamicas.json` | 4.017–4.143 | 857 | Roteiro/bilheteria, veto *The Direct*, *Hype ou Golpe?* |
+| **Controle Quebrado** | `template_base.txt` + `programas.json` + `dinamicas.json` | 4.044–4.170 | 830 | Gameplay/monetização, Game Pass, *Hype ou Golpe?* |
+| **Hackeando o Problema** | `template_base.txt` + `programas.json` + `dinamicas.json` | 4.126–4.252 | 748 | Veto a aula de PCI/RSA/criptografia, *Bullshit Seal* |
+| **Alucinação Sintética** | `template_base.txt` + `programas.json` + `dinamicas.json` | 3.943–4.069 | 931 | Ganho real vs. hype de IA, *Selo Detector de Bullshit* |
+| **Ata de Reunião** | `template_base.txt` + `programas.json` + `dinamicas.json` | 3.967–4.093 | 907 | Gestão e teatro corporativo, *Selo Detector de Bullshit* |
+| **Diagnóstico Sincero** | `template_base.txt` + `programas.json` + `dinamicas.json` | 4.101–4.227 | 773 | Saúde sem jaleco e ressalvas, *Selo Detector de Bullshit* |
+| **Fechamento de Caixa** | `template_base.txt` + `programas.json` + `dinamicas.json` | 4.186–4.312 | 688 | Bolso/mercado sem recomendação, *Selo Detector de Bullshit* |
+| **Boletim Fora de Ordem** | `template_base.txt` + `programas.json` + `dinamicas.json` | 4.203–4.329 | 671 | Brasil/mundo sem panfletagem, *Selo Detector de Bullshit* |
+| **The Out of Order Dispatch (EN)** | `podcast_en_the_out_of_order_dispatch.md` + `dinamicas.json` | 4.041–4.147 | 853 | Trava `FEMALE HOST`/`MALE HOST`, `lollipops`, sem *Daily Poll* |
 
 - O pipeline salva automaticamente o `<Edição>.prompt.txt` renderizado em `temp_prompts/` (configurável via `config.json` e ignorada pelo Git), limpando tudo antes de execuções em lote ou removendo dias anteriores e substituindo apenas o programa atual em execuções avulsas.
 
@@ -58,27 +58,28 @@ python orquestrador.py --renderizar-prompts
 
 1. **Abertura, Queda Direta & Ritmo Enxuto:**
    - **Abertura (até 15s):** dinâmica sorteada no slot `{DINAMICA_ABERTURA}` (`ataque_duplo`, `pergunta_na_lata` ou `dado_seco_e_surto`; sem piada com morte real) + vinheta oficial + `"pirulitinhos"` com adjetivo irônico ligado ao tema do dia (exemplos específicos em PT; no Dispatch em EN, **`lollipops` obrigatório** e proibido reciclar *"digital hostages"*).
-   - **Queda direta na 1ª notícia:** terminou a vinheta, começa direto a 1ª matéria — **zero resumo do episódio**, zero menção a *"mergulho profundo"*, *"nossa missão"*, *"bastidores"*, *"fontes"* ou *"aspas"*. Condução segue a dinâmica sorteada (`{DINAMICA_CONDUCAO}`).
-   - **Giros, Listas, `salva_ou_queima` & Quizzes (sem Enquete do Dia):** papo corrido **PROIBIDO numerar ou usar ordinais** (`"1, 2, 3"`, `"Number 1"`, `"fato 1"`, `"primeiro/segundo"`), sem letras A/B/C/D nem meta-linguagem (*"em texto puro"*, *"o que a produção separou"*); notas opostas nos quadros de 0–10 com **pelo menos 4 pontos de diferença** (nunca iguais nem coladas como 8 e 10 ou 9 e 10). O `.md` final também descarta automaticamente **quadros visuais de newsletter** (*"Real ou IA?"*, *"Spot the AI photo"*) e **enquetes/comentários de leitores das próprias newsletters** (imparcialidade, livro, votações internas), preservando notícias jornalísticas reais sobre pesquisas eleitorais/mercado (`Datafolha`, `Pew Research`, `IBGE`).
-2. **Rigor, Respeito em Morte Real & Palavrão Bilateral:**
-   - Fidelidade absoluta a números, datas, meses, profissões/cargos/modalidades, moedas (`US$` vs. `R$` / `€`) e ressalvas; **nunca citar nomes de portais, sites, bancos ou consultorias como fonte** (*Wall Street Journal, Bloomberg, Reuters, NYT, Semafor, UBS, Circana* etc.).
+   - **Queda direta na 1ª notícia & edições curtas:** terminou a vinheta, começa direto a 1ª matéria — **zero resumo do episódio**, zero menção a *"mergulho profundo"*, *"nossa missão"*, *"bastidores"*, *"fontes"* ou *"aspas"*. Condução segue a dinâmica sorteada (`{DINAMICA_CONDUCAO}`); em edições curtas (1–2 pautas), ir direto ao ponto sem esticar ping-pong artificial nem cravar suspeita em aberto como fato fechado (ex.: suspeita de ransomware não é confirmação).
+   - **Giros, Listas, `salva_ou_queima` & Quizzes (sem Enquete do Dia):** papo corrido **PROIBIDO numerar ou usar ordinais** (`"1, 2, 3"`, `"Number 1"`, `"fato 1"`, `"primeiro/segundo"`), sem letras A/B/C/D nem meta-linguagem (*"em texto puro"*, *"o que a produção separou"*); notas opostas nos quadros de 0–10 com **pelo menos 4 pontos de diferença** (nunca iguais nem coladas como 8 e 10 ou 9 e 10). O `.md` final também descarta automaticamente **quadros visuais de newsletter** (*"Real ou IA?"*, *"Spot the AI photo"*), **enquetes/comentários de leitores das próprias newsletters**, **bullets de resumo duplicados no topo**, **sinopses/datas repetidas em `###`** e **premiações gigantes** (`>= 10` categorias condensadas para até `8` principais), preservando notícias reais sobre pesquisas eleitorais/mercado (`Datafolha`, `Pew Research`, `IBGE`).
+2. **Rigor, Tolerância Zero com Menores & Palavrão Bilateral:**
+   - Fidelidade absoluta a números, datas, meses, profissões/cargos/modalidades, moedas (`US$` vs. `R$` / `€`) e ressalvas; **nunca citar nomes de portais, sites, bancos ou consultorias como fonte** (*The Direct, Wall Street Journal, Bloomberg, Reuters, NYT, Semafor, UBS, Circana* etc.).
    - **Morte real:** apenas reconhecimento breve e respeitoso — **zero piada, ironia ou gíria debochada** (nunca `"empacotou"`, `"bateu as botas"`, `"foi de arrasta"` / *"kicked the bucket"*, *"croaked"*, *"bit the dust"*), inclusive para bilionários ou figuras públicas.
-   - Palavrão pesado e natural nas **DUAS vozes** na 1ª e na 2ª metade; duplos sentidos devem ser **leves e maliciosos** (nunca agressivos nem grosseiros). **Zero violência sexual ou estupro (proibido inclusive como metáfora, analogia, piada ou duplo sentido)**, **zero ofensa a ouvintes** e **zero difamação ou imputação criminal sem condenação/base no texto** (nunca acusar nem rotular ninguém de *pedofilia*, *estupro*, *nazismo* ou *assassinato* em falas ou fecho).
-3. **Saideira Travada por Gênero Vocal (`[MULHER]`/`[HOMEM]` e `[FEMALE HOST]`/`[MALE HOST]`):**
+   - Palavrão pesado e natural nas **DUAS vozes**; duplos sentidos devem ser **leves e maliciosos** (nunca agressivos nem grosseiros). **Tolerância zero com menores:** proibido terminantemente qualquer duplo sentido, insinuação ou piada sexual envolvendo crianças, adolescentes, personagens infantis ou atores mirins. **Zero violência sexual ou estupro (inclusive como metáfora, analogia, piada ou duplo sentido)**, **zero ofensa a ouvintes** e **zero difamação ou imputação criminal sem condenação/base no texto**.
+3. **Saideira Travada por Gênero Vocal (`[APRESENTADORA (VOZ FEMININA)]`/`[APRESENTADOR (VOZ MASCULINA)]` e `[FEMALE HOST]`/`[MALE HOST]`):**
    - **Zero `Enquete do Dia`, `Daily Poll` ou `Voz dos Ouvintes` vinda de newsletter:** extrator (`espelho_magico.md`), `config.json`, `consolidacao.py` e `validacao.py` bloqueiam e removem enquetes/votações internas e feedback de leitores/produtos das newsletters, enquanto o prompt proíbe inventar mensagens fictícias de ouvintes.
    - **Dinâmica da Saideira (`~30s`, `{DINAMICA_SAIDEIRA}`):** executa o quadro sorteado (`aposta_de_boteco`, `dilema_de_bar`, `salva_ou_queima` sem numeração, ou `conselho_nao_solicitado`) chamando participação nos **comentários do Spotify**.
    - **Fecho exato (trava explícita por gênero vocal — jamais inverter vozes):**
-     - PT `[MULHER]`: `"Deixem 5 estrelas na porra do Spotify, comentem no episódio e sigam a Central do Caos! {ALVO_FECHO}, vão à merda!"` → `[HOMEM]: "Fui!"`
+     - PT `[APRESENTADORA (VOZ FEMININA)]` *(cínica/ácida)*: `"Deixem 5 estrelas na porra do Spotify, comentem no episódio e sigam a Central do Caos! {ALVO_FECHO}, vão à merda!"` → `[APRESENTADOR (VOZ MASCULINA)]` *(pragmático)*: `"Fui!"`
      - EN `[FEMALE HOST]` *(woman's voice = sharp cynic)*: `"Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos! [culprit of the day in 3rd person], go to hell!"` → `[MALE HOST]` *(man's voice = pragmatic pro-market)*: `"I'm out!"`
 
 ---
 
-## 4. Copys no Chat do Gemini Notebook (Spotify & Reels)
+## 4. Copys no Chat do Gemini Notebook (Spotify & Reels · Padrão Anti-IA)
 
-As copys (Título + Descrição Spotify e Legenda Reels) são geradas diretamente no **chat do Google NotebookLM / Gemini Notebook**, usando os templates prontos desta pasta:
-- **Spotify (PT):** [`spotify_pt_br_universal.md`](./spotify_pt_br_universal.md)
-- **Spotify (EN):** [`spotify_en_the_out_of_order_dispatch.md`](./spotify_en_the_out_of_order_dispatch.md)
-- **Instagram Reels (PT):** [`legenda_instagram_pt_br_universal.md`](./legenda_instagram_pt_br_universal.md)
+As copys (Título + Descrição Spotify, Vídeo Curto 9:16 e Legenda Reels) seguem padrão seco/autoral **sem emojis nos textos, sem enquete/voto e sem estética de IA**:
+- **Spotify (PT):** [`spotify_pt_br_universal.md`](./spotify_pt_br_universal.md) — máx. `95` chars no título (`<Manchete> — <Cast> #<N>`, proibido começar com o nome do cast ou usar `|`), algarismos exatos, prose fluida sem listas.
+- **Spotify (EN):** [`spotify_en_the_out_of_order_dispatch.md`](./spotify_en_the_out_of_order_dispatch.md) — **Canadian English**, máx. `80` chars no título (`<Headline> (#<N>)`, sem `|`), algarismos exatos, sem mencionar enquete/voto.
+- **Reels Vídeo Curto (PT):** [`video_curto_pt_br_universal.md`](./video_curto_pt_br_universal.md) — corte vertical `35s–48s` (máx. `105` palavras), foco em 1 pauta, **anti-shadowban de áudio** (zero palavrão pesado), proteção a menores, arte final 9:16 escura nos últimos `2–3s`.
+- **Instagram Reels Legenda (PT):** [`legenda_instagram_pt_br_universal.md`](./legenda_instagram_pt_br_universal.md) — zero emojis, zero `"Corte do..."`, zero enquete, linha 1 até `100` chars, `4` hashtags limpas.
 
 ---
 
@@ -90,5 +91,5 @@ As copys (Título + Descrição Spotify e Legenda Reels) são geradas diretament
    - Zero vazamento de enquete/imparcialidade/comentário de leitores das newsletters e zero mensagens fictícias inventadas?
    - Em morte real: reconhecimento breve e respeitoso sem piada ou gírias debochadas?
    - Na `Saideira`: executou o quadro sorteado (~30s, sem numeração no `salva_ou_queima`) chamando comentários no Spotify?
-   - No `Fecho`: `[MULHER]` / `[FEMALE HOST]` soltou o fecho oficial pedindo 5 estrelas + comentário no episódio (sem imputação criminal/difamatória no alvo) e `[HOMEM]` / `[MALE HOST]` encerrou apenas com `"Fui!"` (ou `"I'm out!"`) sem inversão de vozes?
-4. **Vídeo Curto (Stories/Reels):** cortou os 3s finais do logo `Gemini Notebook`? Sem rostos de políticos? Arte Final no topo com legendas livres embaixo?
+   - No `Fecho`: `[APRESENTADORA (VOZ FEMININA)]` / `[FEMALE HOST]` soltou o fecho oficial pedindo 5 estrelas + comentário no episódio (sem imputação criminal/difamatória no alvo) e `[APRESENTADOR (VOZ MASCULINA)]` / `[MALE HOST]` encerrou apenas com `"Fui!"` (ou `"I'm out!"`) sem inversão de vozes?
+4. **Vídeo Curto (Reels/Stories):** máx. `105` palavras (`35s–48s`), zero palavrão pesado, zero insinuação sexual com menores, 1 única pauta, arte final `2–3s` em fundo escuro?
