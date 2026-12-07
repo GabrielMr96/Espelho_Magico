@@ -103,7 +103,7 @@ def test_deduplicar_secoes_unifica_dois_giros_e_remove_kim_jong_un_repetido():
     assert "corredores humanitários" in out
 
 
-def test_voz_dos_ouvintes_calcula_imparcial_multilinha_e_explicita_tags():
+def test_voz_dos_ouvintes_da_newsletter_eh_descartada_na_limpeza():
     md = (
         "# 1 de dezembro de 2026\n\n"
         "## Notícia Principal\n\nFato do dia.\n\n"
@@ -118,14 +118,12 @@ def test_voz_dos_ouvintes_calcula_imparcial_multilinha_e_explicita_tags():
         "- \"Queria que fossem mais parciais só pra agradar meu olhar.\" (Imparcial)\n\n"
         "## Enquete do Dia\n\nQual lado exagerou?\n\n- A\n- B\n- C\n- D\n"
     )
-    out, _ = reorganizar_bloco_final(md, idioma="pt")
-    assert "90%" in out
-    assert "não informado" not in out.lower()
-    assert "1.924" in out
-    assert "**Crítica anti-esquerda (ouvinte reclamou que o programa puxou sardinha para a esquerda):**" in out
-    assert "**Crítica anti-direita (ouvinte reclamou que o programa puxou sardinha para a direita):**" in out
-    assert "**Elogio de ouvinte que votou Imparcial:**" in out
-    assert "(Esquerda)" not in out and "(Direita)" not in out and "(Imparcial)" not in out
+    out, info = reorganizar_bloco_final(md, idioma="pt")
+    assert "## Notícia Principal" in out
+    assert "Voz dos Ouvintes" not in out
+    assert "1.924" not in out
+    assert "Enquete do Dia" not in out
+    assert info["voz_removidas"] == 1 and info["enquetes_removidas"] == 1
 
 
 def test_filtro_anti_teaser_bilingue_pt_e_en_preserva_fatos_reais():
@@ -356,8 +354,9 @@ def test_pre_auditoria_qa_detecta_alertas_dica_notebooklm_e_cli():
     )
     qa = auditar_markdown_qa(md_problemas, nome="Boletim #999")
     codigos = {a["codigo"] for a in qa["alertas"]}
-    assert {"modo_curto", "h2_duplicado", "h2_vazio", "lista_longa", "titulo_en_em_pt", "imparcial_faltante"} <= codigos
+    assert {"modo_curto", "h2_duplicado", "h2_vazio", "lista_longa", "titulo_en_em_pt", "audiencia_newsletter_residual"} <= codigos
     assert "sem_enquete_final" not in codigos
+    assert "imparcial_faltante" not in codigos
 
     qa_res = auditar_markdown_qa(md_problemas + "\n## Enquete do Dia\n\nQual?\n\n- A\n- B\n", nome="Boletim #999")
     assert "enquete_residual" in {a["codigo"] for a in qa_res["alertas"]}

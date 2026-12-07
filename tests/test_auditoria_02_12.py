@@ -98,7 +98,7 @@ def test_absorver_bullet_boulos_repetido_em_subtitulo_movimentacoes():
     assert "PSOL confirmou a saída de Guilherme Boulos" not in consolidado
 
 
-def test_voz_dos_ouvintes_upgrade_legado_e_prefixo_anti_inversao():
+def test_voz_dos_ouvintes_legada_e_enquete_sao_removidas_em_bloco():
     md = (
         "# 2 de dezembro de 2026\n\n"
         "## Notícia\n\nTexto da notícia.\n\n"
@@ -111,11 +111,12 @@ def test_voz_dos_ouvintes_upgrade_legado_e_prefixo_anti_inversao():
         "- **Ouvinte que votou Imparcial comentou:** \"Excelente equilíbrio.\"\n\n"
         "## Enquete do Dia\n\nQuem ganhou?\n\n- A\n- B\n- C\n- D\n"
     )
-    out, _ = reorganizar_bloco_final(md, idioma="pt")
-    assert "**Crítica anti-esquerda (ouvinte reclamou que o programa puxou sardinha para a esquerda):**" in out
-    assert "**Crítica anti-direita (ouvinte reclamou que o programa puxou sardinha para a direita):**" in out
-    assert "**Elogio de ouvinte que votou Imparcial:**" in out
-    assert "enviesado à esquerda" not in out
+    out, info = reorganizar_bloco_final(md, idioma="pt")
+    assert "## Notícia" in out
+    assert "Voz dos Ouvintes" not in out
+    assert "Excelente equilíbrio" not in out
+    assert "Enquete do Dia" not in out
+    assert info["voz_removidas"] == 1 and info["enquetes_removidas"] == 1
 
 
 def test_mesclar_secoes_recuperadas_nao_duplica_paragrafo_caixa_e_preserva_todos_numeros():
@@ -202,8 +203,8 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
         assert '"mergulho profundo", "nossa missão"' in txt
         assert "caiam direto na 1ª notícia sem introdução genérica nem resumo do episódio" in txt
         assert "nunca citem nomes de portais ou sites" in txt
-        assert "jamais xinguem, ironizem ou rotulem quem comentou" in txt
-        assert "sem letras A/B/C/D nem números 1/2/3/4" in txt
+        assert "jamais xinguem, ironizem ou rotulem ouvintes" in txt
+        assert "sem letras A/B/C/D, números 1/2/3/4 ou ordinais" in txt
         assert "Enquete do Dia" not in txt
         assert "[MULHER]:" in txt and "[HOMEM]:" in txt
         assert "Deixem 5 estrelas na porra do Spotify, comentem no episódio e sigam a Central do Caos!" in txt
@@ -243,14 +244,14 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
     assert len(txt_en) <= 4500
     assert "{" not in txt_en and "}" not in txt_en
     assert "The Out of Order Dispatch" in txt_en
-    assert "GENDER-LOCKED" in txt_en
-    assert "digital hostages" in txt_en
+    assert "VOCAL-GENDER LOCK" in txt_en
+    assert "lollipops" in txt_en and "digital hostages" in txt_en
     assert "Bullshit Detector Seal" in txt_en
     assert "at least 4 points apart" in txt_en
     assert "Daily Poll" not in txt_en
-    assert "[WOMAN]:" in txt_en and "[MAN]:" in txt_en
+    assert "[FEMALE HOST]:" in txt_en and "[MALE HOST]:" in txt_en
     assert "Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos!" in txt_en
-    assert '[MAN]: "I\'m out!"' in txt_en
+    assert '[MALE HOST]: "I\'m out!"' in txt_en
 
     txt_vid = _ler_bloco_prompt("video_curto_pt_br_universal.md", pasta_prompts=pasta)
     assert len(txt_vid) <= 5000
@@ -496,12 +497,13 @@ def test_compactar_mega_edicao_preserva_todas_pautas_h3_e_numeros_e_rejeita_perd
     assert "2028" in out_ok and "250" in out_ok and "42" in out_ok
 
 
-def test_config_json_sincronizado_com_prefixo_anti_inversao_e_dica_entretenimento():
+def test_config_json_sincronizado_com_descarte_audiencia_e_dica_entretenimento():
     cfg = json.loads(Path("config.json").read_text(encoding="utf-8"))
     dica_tn = cfg["dicas_por_prefixo"]["the news"]
-    assert "Crítica anti-esquerda (ouvinte reclamou que o programa puxou sardinha para a esquerda):" in dica_tn
-    assert "Crítica anti-direita (ouvinte reclamou que o programa puxou sardinha para a direita):" in dica_tn
-    assert "Elogio de ouvinte que votou Imparcial:" in dica_tn
+    assert "Descarte integralmente" in dica_tn
+    assert "Esquerda/Direita/Imparcial" in dica_tn
+    assert "Voz dos Ouvintes" in dica_tn and "Enquete do Dia" in dica_tn
+    assert "Datafolha" in dica_tn
     dica_ent = cfg["dicas_por_prefixo"]["notícias de entretenimento"]
     assert "Universo DC" in dica_ent
     assert "prosa jornalística" in dica_ent
@@ -554,9 +556,9 @@ def test_prompts_pt_nao_vazam_linha_1_e_prompt_en_trava_anti_palestra():
     assert len(txt_en) <= 4500
     assert "{" not in txt_en and "}" not in txt_en
     assert 'Never mention "deep dive", "sources", "stack", "our mission"' in txt_en
-    assert "zero long lectures or stretched analogies" in txt_en or "zero lectures or stretched analogies" in txt_en
-    assert "never name outlets or websites" in txt_en
-    assert "no A/B/C/D or 1/2/3/4" in txt_en
+    assert "zero lectures" in txt_en
+    assert "Wall Street Journal" in txt_en and "Semafor" in txt_en and "UBS" in txt_en and "Circana" in txt_en
+    assert "without A/B/C/D, 1/2/3/4, or ordinals" in txt_en
 
 
 def test_revisao_estrutural_protege_pensei_no_chuveiro_e_hoje_eu_aprendi():
@@ -686,7 +688,7 @@ def test_reforcos_ata_133_e_pipoca_296_na_raiz():
     qa_antes = auditar_markdown_qa(md, nome="Ata de Reunião #133", idioma="pt")
     codigos_antes = {a["codigo"] for a in qa_antes["alertas"]}
     assert "citacao_veiculo_parentese" in codigos_antes
-    assert "descricao_imagem_voz" in codigos_antes
+    assert "audiencia_newsletter_residual" in codigos_antes
 
     limpo = sanitizar_markdown_final(md, consolidar=False, idioma="pt")
     limpo, _ = reorganizar_bloco_final(limpo, idioma="pt")
@@ -696,7 +698,8 @@ def test_reforcos_ata_133_e_pipoca_296_na_raiz():
     assert "Opção A" not in limpo and "Opção D" not in limpo
     assert "A quarta frase é a falsa." in limpo
     assert "[Descrição da Imagem:" not in limpo
-    assert "Excelente equilíbrio." in limpo
+    assert "Excelente equilíbrio." not in limpo
+    assert "Voz dos Ouvintes" not in limpo
 
     # 1b) Remove [Descrição da Imagem: ...] decorativa ('Fotografia...') ou citando portal ('Sherwood Media')
     md_img = (

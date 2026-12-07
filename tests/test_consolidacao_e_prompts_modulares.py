@@ -292,14 +292,15 @@ def test_reorganizar_bloco_final_ordem_padrao_com_giros_agenda_voz_e_ingles():
     out, info = reorganizar_bloco_final(md_pt, idioma="pt")
     assert info["mudou_ordem"] is True
     assert info["enquetes_removidas"] == 1
+    assert info["voz_removidas"] == 1
     assert "## Enquete do Dia" not in out
+    assert "## Voz dos Ouvintes" not in out
     titulos = [l for l in out.splitlines() if l.startswith("## ")]
     assert titulos == [
         "## Hoje eu aprendi",
         "## Matéria Principal",
         "## Giro de Notícias",
         "## Agenda do Dia",
-        "## Voz dos Ouvintes",
     ]
 
     md_sem_voz = (
@@ -682,24 +683,27 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
         assert len(txt) <= 4500, f"{nome} excedeu 4500 chars ({len(txt)})"
         assert "{" not in txt and "}" not in txt
         if nome == "The Out of Order Dispatch":
-            assert "MALE VOICE = Man; FEMALE VOICE = Woman" in txt
-            assert "COLD OPEN (UP TO 15s)" in txt and "digital hostages" in txt
+            assert "FEMALE HOST" in txt and "MALE HOST" in txt and "VOCAL-GENDER LOCK" in txt
+            assert "COLD OPEN (UP TO 15s)" in txt and "lollipops" in txt and "digital hostages" in txt
             assert "deep dive" in txt and "sources" in txt and "our mission" in txt
             assert "Bullshit Detector Seal" in txt and "at least 4 points apart" in txt
-            assert "no A/B/C/D or 1/2/3/4" in txt
-            assert "Bloomberg, Reuters, NYT" in txt
+            assert "without A/B/C/D, 1/2/3/4, or ordinals" in txt
+            assert "Wall Street Journal" in txt and "Semafor" in txt and "UBS" in txt and "Circana" in txt
             assert "NEVER invent, simulate, or quote fake listener messages" in txt
             assert "kicked the bucket" in txt and "croaked" in txt and "bit the dust" in txt
+            assert "Zero sexual violence/rape (even as metaphors, analogies" in txt
             assert "defamation" in txt and "pedophilia" in txt and "rape" in txt and "Nazism" in txt and "murder" in txt and "sign-off" in txt
             assert "Daily Poll" not in txt
-            assert "[WOMAN]" in txt and "[MAN]" in txt and "leave a comment on the episode" in txt and '"I\'m out!"' in txt
+            assert "[FEMALE HOST]" in txt and "[MALE HOST]" in txt and "leave a comment on the episode" in txt and '"I\'m out!"' in txt
         else:
             assert "VOZ MASCULINA = Homem; VOZ FEMININA = Mulher" in txt
             assert "ABERTURA (ATÉ 15s)" in txt and "pirulitinhos" in txt
             assert "bastidores" in txt and "fontes" in txt and "mergulho profundo" in txt and "nossa missão" in txt
-            assert "sem letras A/B/C/D nem números 1/2/3/4" in txt
+            assert "sem letras A/B/C/D, números 1/2/3/4 ou ordinais" in txt
+            assert "o que a produção separou" in txt and "em texto puro" in txt
             assert "PROIBIDO inventar, simular ou citar mensagens fictícias de ouvintes" in txt
-            assert "arrombado" in txt and "imbecil" in txt and "iludido" in txt
+            assert "jamais xinguem, ironizem ou rotulem ouvintes" in txt
+            assert "Zero violência sexual ou estupro (proibido inclusive como metáfora, analogia" in txt
             assert "empacotou" in txt and "bateu as botas" in txt and "foi de arrasta" in txt
             assert "difamação" in txt and "pedofilia" in txt and "estupro" in txt and "nazismo" in txt and "assassinato" in txt and "fecho" in txt
             assert "Enquete do Dia" not in txt
@@ -1121,18 +1125,112 @@ def test_pilar3_pior_caso_todas_360_combinacoes_prompts_abaixo_4500():
             assert len(txt) <= 4500, f"{prog} excedeu 4500 chars ({len(txt)})"
             assert "{" not in txt and "}" not in txt
             if prog == "The Out of Order Dispatch":
-                assert "GENDER-LOCKED" in txt
+                assert "VOCAL-GENDER LOCK" in txt
                 assert "Daily Poll" not in txt
                 assert "NEVER invent, simulate, or quote fake listener messages" in txt
-                assert "bit the dust" in txt
+                assert "lollipops" in txt and "bit the dust" in txt
+                assert "Wall Street Journal" in txt and "Semafor" in txt and "UBS" in txt and "Circana" in txt
+                assert "Zero sexual violence/rape (even as metaphors" in txt
                 assert "pedophilia" in txt and "defamation" in txt
                 assert "Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos!" in txt
-                assert '[WOMAN]:' in txt and '[MAN]: "I\'m out!"' in txt
+                assert '[FEMALE HOST]:' in txt and '[MALE HOST]: "I\'m out!"' in txt
             else:
                 assert "PERSONAS (TRAVADAS POR GÊNERO" in txt
                 assert "Enquete do Dia" not in txt
                 assert "PROIBIDO inventar, simular ou citar mensagens fictícias de ouvintes" in txt
                 assert "foi de arrasta" in txt
+                assert "Zero violência sexual ou estupro (proibido inclusive como metáfora" in txt
                 assert "difamação" in txt and "pedofilia" in txt
                 assert "Deixem 5 estrelas na porra do Spotify, comentem no episódio e sigam a Central do Caos!" in txt
                 assert '[MULHER]:' in txt and '[HOMEM]: "Fui!"' in txt
+
+
+def test_v31_bloqueia_enquetes_comentarios_leitores_e_preserva_pesquisas_reais():
+    from espelho_magico.consolidacao import (
+        extrair_data_de_texto,
+        remover_enquetes_e_feedback_newsletter,
+    )
+    from espelho_magico.validacao import aplicar_dupla_verificacao, auditar_markdown_qa
+
+    md = (
+        "# 7 de dezembro de 2026\n\n"
+        "## Pesquisa Datafolha aponta empate técnico na eleição presidencial\n\n"
+        "Levantamento do Datafolha entrevistou 2.500 eleitores em 140 municípios com margem de erro de 2 pontos.\n\n"
+        "## Pew Research survey finds 62% of remote workers resist office mandates\n\n"
+        "A Pew Research poll of 4,100 US workers measured workplace flexibility across sectors.\n\n"
+        "## Levantamento do IBGE mostra queda no desemprego no terceiro trimestre\n\n"
+        "A taxa recuou para 6,4% segundo pesquisa nacional divulgada pelo IBGE.\n\n"
+        "## Voz dos Ouvintes\n\n"
+        "Pesquisa de imparcialidade com 1.475 votos: Esquerda 8%, Direita 7%, Imparcial 85%.\n"
+        "- Comentário de leitor: \"Comprei o livro da newsletter por R$ 80 e gostei muito.\"\n\n"
+        "## Pesquisa interna sobre a edição\n\n"
+        "Em enquete sobre quem foi o melhor treinador do ano, os leitores votaram assim:\n"
+        "- Abel Ferreira (47% dos votos): \"O melhor!\"\n"
+        "- Artur Jorge (23% dos votos): \"Craque da distribuição de coletes!\"\n\n"
+        "## Giro de Notícias\n\n"
+        "- BC manteve taxa básica sem alterações na reunião de ontem.\n"
+        "### Avaliação da Edição\n"
+        "Os leitores avaliaram a edição anterior e comentaram sobre o livro de R$ 80.\n"
+    )
+
+    limpo = remover_enquetes_e_feedback_newsletter(md)
+    assert "## Pesquisa Datafolha aponta empate técnico na eleição presidencial" in limpo
+    assert "## Pew Research survey finds 62% of remote workers resist office mandates" in limpo
+    assert "## Levantamento do IBGE mostra queda no desemprego no terceiro trimestre" in limpo
+    assert "BC manteve taxa básica" in limpo
+    assert "1.475 votos" not in limpo
+    assert "livro da newsletter por R$ 80" not in limpo
+    assert "melhor treinador do ano" not in limpo
+    assert "Avaliação da Edição" not in limpo
+
+    final, _rel = aplicar_dupla_verificacao(md, entrada=md, idioma="pt", extrair_data=extrair_data_de_texto)
+    assert "Datafolha" in final and "Pew Research" in final and "IBGE" in final
+    assert "Voz dos Ouvintes" not in final
+    assert "1.475" not in final
+    assert "R$ 80" not in final
+    assert "Abel Ferreira (47% dos votos)" not in final
+
+    qa = auditar_markdown_qa(md, nome="Boletim Fora de Ordem #342")
+    assert "audiencia_newsletter_residual" in {a["codigo"] for a in qa["alertas"]}
+
+
+def test_v31_dispatch_en_trava_genero_vocal_fontes_lollipops_e_regras_roleta():
+    from espelho_magico.prompt_renderer import (
+        carregar_dinamicas,
+        listar_combinacoes_dinamicas,
+        renderizar_prompt_programa,
+        validar_todas_combinacoes_prompts,
+    )
+
+    din = carregar_dinamicas()
+    for slot, mapa in din["en"].items():
+        for mod_id, texto in mapa.items():
+            assert "FEMALE HOST" in texto and "MALE HOST" in texto, f"en.{slot}.{mod_id} precisa citar ambos por genero"
+            assert "[WOMAN]" not in texto and "[MAN]" not in texto and "one host" not in texto.lower()
+
+    assert "NEVER number or use ordinals" in din["en"]["saideira"]["salva_ou_queima"]
+    assert "PROIBIDO numerar ou usar ordinais" in din["pt"]["saideira"]["salva_ou_queima"]
+
+    txt_en = renderizar_prompt_programa("The Out of Order Dispatch", persistir_dinamicas=False)
+    assert "VOCAL-GENDER LOCK" in txt_en
+    assert "MALE HOST (man's voice)" in txt_en
+    assert "FEMALE HOST (woman's voice)" in txt_en
+    assert "lollipops" in txt_en
+    for fonte in ("Wall Street Journal", "Bloomberg", "Reuters", "NYT", "Semafor", "UBS", "Circana"):
+        assert fonte in txt_en
+    assert 'never say "pure text" or "what production picked"' in txt_en
+
+    resumo = validar_todas_combinacoes_prompts()
+    for prog, stats in resumo.items():
+        assert stats["max"] <= 4500, f"{prog} acima de 4500: {stats['max']}"
+
+    for _, textos_pt in listar_combinacoes_dinamicas("pt"):
+        txt_boletim = renderizar_prompt_programa(
+            "Boletim Fora de Ordem",
+            dinamicas_forcadas=textos_pt,
+            persistir_dinamicas=False,
+        )
+        assert len(txt_boletim) <= 4500
+        assert "PROIBIDO numerar ou usar ordinais" in txt_boletim
+        assert "o que a produção separou" in txt_boletim
+        assert "estupro na lógica" in txt_boletim

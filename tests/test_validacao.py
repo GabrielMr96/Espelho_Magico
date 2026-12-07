@@ -58,7 +58,7 @@ def test_remove_links_e_imagens():
     assert "Veja o trailer aqui." in saida
 
 
-def test_reorganiza_voz_para_o_final_remove_enquete_e_adapta_leitores():
+def test_reorganiza_descarta_enquete_e_voz_dos_ouvintes_da_newsletter():
     md = (
         "# 10 de novembro de 2026\n\n"
         "## Enquete do Dia\n\nO futebol ficou chato?\n\n- Sim\n- Não\n\n"
@@ -68,12 +68,11 @@ def test_reorganiza_voz_para_o_final_remove_enquete_e_adapta_leitores():
     )
     saida, info = reorganizar_bloco_final(md, "pt")
     titulos = [l for l in saida.split("\n") if l.startswith("## ")]
-    assert titulos == ["## Notícia Principal", "## Voz dos Ouvintes"]
+    assert titulos == ["## Notícia Principal"]
     assert "## Enquete do Dia" not in saida
-    assert "### Resultado da Enquete de Ontem" in saida and "### Opinião do Ouvinte" in saida
-    assert "2.230 ouvintes" in saida and "comentário de ouvinte no programa" in saida
-    assert "sobre a edição." in saida
-    assert info["mudou_ordem"] and info["enquetes_removidas"] == 1
+    assert "Resultado da Enquete de Ontem" not in saida and "Opinião do Leitor" not in saida
+    assert "Voz dos Ouvintes" not in saida
+    assert info["enquetes_removidas"] == 1 and info["voz_removidas"] == 2 and info["voz"] == 0
 
 
 def test_dupla_verificacao_nao_cria_enquete_e_preserva_noticias():
@@ -113,8 +112,7 @@ def test_ruido_e_code_switching_evitam_falsos_positivos():
     md_limpo = (
         "# 13 de novembro de 2026\n\n"
         "## Projeto no Congresso\n\n"
-        "O projeto apresentado por deputados prevê que o serviço é streaming e o mercado é marketing puro.\n\n"
-        "## Enquete do Dia\n\nQual sua opinião?\n\n- A\n- B\n- C\n"
+        "O projeto apresentado por deputados prevê que o serviço é streaming e o mercado é marketing puro.\n"
     )
     _, rel_limpo = aplicar_dupla_verificacao(md_limpo, idioma="pt", extrair_data=extrair_data_de_texto)
     assert _status(rel_limpo, "Ruído") == OK
@@ -212,7 +210,7 @@ def test_corrige_cabecalho_h1_multiplo_e_remove_enquete_residual():
     assert "## Título sobrando" in final
     assert "Enquete do Dia" not in final
     assert _status(rel, "Notícias") == OK
-    assert _status(rel, "Ordem") == CORRIGIDO
+    assert _status(rel, "Ruído") == CORRIGIDO
     assert not rel.tem_aviso
 
 
@@ -243,7 +241,7 @@ def test_remove_bloco_enquete_com_multiplas_perguntas():
     assert "Enquete do Dia" not in final
     assert "Primeira pergunta?" not in final
     assert "Segunda pergunta?" not in final
-    assert _status(rel, "Ordem") == CORRIGIDO
+    assert _status(rel, "Ruído") == CORRIGIDO
     assert not rel.tem_aviso
 
 
@@ -285,7 +283,7 @@ def test_relatorio_detalha_encontrado_e_corrigido_e_notifica_em_tempo_real():
     def gerar(_conteudo, _prompt):
         return "## Enquete do Dia\n\nO mercado exagerou?\n\n- Sim\n- Não\n- Talvez\n- Depende"
 
-    _, rel = aplicar_dupla_verificacao(
+    final_rel, rel = aplicar_dupla_verificacao(
         md,
         entrada="Data do e-mail: 13 de novembro de 2026\n\n" + entrada,
         idioma="pt",
@@ -308,7 +306,8 @@ def test_relatorio_detalha_encontrado_e_corrigido_e_notifica_em_tempo_real():
     assert "Ibovespa, Dólar" in c_tab.encontrado and "2 tópico(s) narrativo(s)" in c_tab.corrigido
 
     c_ruido = _checagem(rel, "Ruído")
-    assert "Oferecimento: Patrocinador X" in c_ruido.encontrado and "removido(s)" in c_ruido.corrigido
+    assert "Oferecimento" not in final_rel
+    assert "audiência/enquete interna" in c_ruido.encontrado and "removido(s)" in c_ruido.corrigido
 
     c_id = _checagem(rel, "Idioma")
     assert "'é directed'" in c_id.encontrado and "'directed' → 'dirigido'" in c_id.corrigido
@@ -319,14 +318,9 @@ def test_relatorio_detalha_encontrado_e_corrigido_e_notifica_em_tempo_real():
     assert "100%" in c_int.corrigido and "+5 número(s) restaurado(s)" in c_int.corrigido
     assert "completada(s): 'Resultados financeiros'" in c_int.corrigido
 
-    c_voz = _checagem(rel, "Voz dos Ouvintes")
-    assert c_voz.status == CORRIGIDO
-    assert "2 bloco(s)" in c_voz.encontrado and "'leitores' → 'ouvintes'" in c_voz.encontrado
-    assert "unificado(s) em '## Voz dos Ouvintes'" in c_voz.corrigido
-
     c_ord = _checagem(rel, "Ordem")
-    assert c_ord.status == CORRIGIDO
-    assert "enquete(s) residual(is)" in c_ord.encontrado and "enquetes descartadas" in c_ord.corrigido
+    assert c_ord.status == OK
+    assert "notícias" in c_ord.detalhe
 
     # Eventos em tempo real têm ia_inicio + corrigido para reparos com IA e determinísticos
     ia_inicios = [(r, d) for ev, r, d in eventos if ev == "ia_inicio"]
@@ -433,7 +427,7 @@ def test_enquete_bilingue_e_duplicada_sao_removidas_sem_chamar_ia():
     assert "Daily Poll" not in final and "Enquete do Dia" not in final
     assert "How do you prefer to book your vacations?" not in final
     assert "## Travel Agents" in final
-    assert _checagem(rel, "Ordem").status == CORRIGIDO
+    assert CORRIGIDO in (_checagem(rel, "Ordem").status, _checagem(rel, "Ruído").status)
     assert not rel.tem_aviso
 
     md_duplicado = (
@@ -450,7 +444,7 @@ def test_enquete_bilingue_e_duplicada_sao_removidas_sem_chamar_ia():
     )
     assert "Daily Poll" not in final_dup and "Enquete do Dia" not in final_dup
     assert "Should a high school diploma actually be required to lead a country?" not in final_dup
-    assert _checagem(rel_dup, "Ordem").status == CORRIGIDO
+    assert CORRIGIDO in (_checagem(rel_dup, "Ordem").status, _checagem(rel_dup, "Ruído").status)
     assert not rel_dup.tem_aviso
 
 
@@ -494,7 +488,8 @@ def test_remove_autopromocao_sorteio_merchan_sem_falso_positivo_integridade():
     assert "Última chamada" not in final
     assert "## Peak Picks" not in final
     assert "## Quick Picks\n" in final
-    assert "Sou ouvinte desde o início do programa." in final
+    assert "Voz dos Ouvintes" not in final
+    assert "Sou assinante desde o início" not in final
     # Notícia legítima com número da Apple permanece intacta
     assert "A Apple anunciou o iPhone 18 Pro por US$ 1.199" in final
     assert _status(rel, "Ruído") == CORRIGIDO
@@ -545,7 +540,8 @@ def test_remove_minerva_cta_e_caixa_avaliacao_edicao():
     assert "O que você achou da edição de hoje" not in final
     assert "Gostei" not in final
     assert "Proteínas" in final or "proteínas" in final
-    assert "Excelente resumo!" in final
+    assert "Voz dos Ouvintes" not in final
+    assert "Excelente resumo!" not in final
     assert _status(rel, "Ruído") == CORRIGIDO
     assert not rel.tem_aviso
 
@@ -618,8 +614,8 @@ def test_completa_imparcial_voz_remove_ovicio_form_e_higieniza_risos_moeda():
     assert "O texto mostra como" not in sanitizado and "A análise mostra como" in sanitizado
 
     final, rel = aplicar_dupla_verificacao(sanitizado, idioma="pt", extrair_data=extrair_data_de_texto)
-    assert "Imparcial: 90% | **Esquerda:** 5% | **Direita:** 5%" in final
-    assert "(não informado)" not in final
+    assert "Voz dos Ouvintes" not in final
+    assert "votada por 2.128" not in final
     assert "Veja a carta na íntegra aqui" not in final
     assert "Veja mais nesta entrevista do the news" not in final
     assert "O Vício" not in final
@@ -628,7 +624,6 @@ def test_completa_imparcial_voz_remove_ovicio_form_e_higieniza_risos_moeda():
     assert "não consta nesta parte da edição" not in final
     assert "Premia um profissional por atuação de voz." in final
     assert _status(rel, "Ruído") == CORRIGIDO
-    assert _status(rel, "Voz dos Ouvintes") == CORRIGIDO
     assert not rel.tem_aviso
 
     from espelho_magico.prompt_renderer import renderizar_todos_programas
