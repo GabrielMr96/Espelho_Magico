@@ -1740,7 +1740,7 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto, titulos_protegidos=None):
         if nums_esperados - set(_numeros(reconstruido)):
             logger.warning("[yellow]⚠ Consolidação abortada para preservar 100% dos números originais.[/yellow]")
             return texto, {"secoes_concatenadas": [], "bullets_absorvidos": []}
-        return reconstruido, info
+        return limpar_sinopses_repetidas_subsecoes(reconstruido), info
     except Exception as exc:
         logger.warning(f"[yellow]⚠ Erro ao consolidar seções do mesmo assunto ({escape(str(exc))}); mantendo texto original.[/yellow]")
         return texto, {"secoes_concatenadas": [], "bullets_absorvidos": []}
@@ -2085,6 +2085,299 @@ def colapsar_dupla_introducao(texto):
         if sobrepos_tit >= 0.45 and not (nums_intro - nums_apos) and sobrepos_intro >= 0.50:
             s = {"titulo": tit, "linhas": [linhas[0], ""] + linhas[idx_h3 + 1:]}
         alteradas.append(s)
+    return re.sub(r"\n{3,}", "\n\n", "\n\n".join("\n".join(s["linhas"]).strip() for s in alteradas if s["linhas"])).strip()
+
+
+_NUMS_EXTENSO_RESUMO = {
+    "um": "1", "uma": "1", "dois": "2", "duas": "2", "três": "3", "tres": "3",
+    "quatro": "4", "cinco": "5", "seis": "6", "sete": "7", "oito": "8", "nove": "9",
+    "dez": "10", "onze": "11", "doze": "12", "treze": "13", "catorze": "14",
+    "quatorze": "14", "quinze": "15", "dezesseis": "16", "dezessete": "17",
+    "dezoito": "18", "dezenove": "19", "vinte": "20",
+    "one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
+    "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10",
+}
+_RE_BOILERPLATE_ESTREIA_SUB = re.compile(
+    r"\b(?:estreia(?:\s+d[eo]\s+[^.!?\n]{2,70})?\s+(?:est[aá]\s+marcad[ao]|marcad[ao]|agendad[ao]|nos\s+cinemas|em\s+\d+|no\s+pr[oó]ximo|segue\s+(?:agendad[ao]|marcad[ao]))|"
+    r"chegar[aá]\s+aos\s+cinemas|chega\s+aos\s+cinemas|tem\s+estreia\s+agendada|segue\s+agendad[ao]\s+para|"
+    r"estreando\s+nos\s+cinemas|mercados\s+internacionais|hits\s+theaters|release\s+date)\b",
+    re.I,
+)
+_RE_BOILERPLATE_SINOPSE_SUB = re.compile(
+    r"\b(?:unir\s+for[çc]as|unem?\s+for[çc]as|unindo\s+for[çc]as|juntar(?:em)?\s+for[çc]as|"
+    r"rota\s+de\s+colis[aã]o|colapso\s+do\s+multiverso|entrar\s+em\s+uma\s+nova\s+era|"
+    r"se\s+prepara\s+para\s+(?:lan[çc]ar|entrar)|dirigido\s+pel[oa]s?|sob\s+(?:a\s+)?dire[cç][aã]o\s+d[eo]s?|"
+    r"no\s+centro\s+de\s+seu\s+novo\s+desafio)\b",
+    re.I,
+)
+_RE_TITULO_PREMIACAO_EXT = re.compile(
+    r"\b(?:globo\s+de\s+ouro|golden\s+globes?|oscar|academy\s+awards|emmy|bafta|grammy|"
+    r"sag\s+awards|critics['’]?\s+choice|game\s+awards|tga\s+20\d{2}|"
+    r"indicad[oa]s|vencedores|nominees|winners|premia[cç][aã]o)\b",
+    re.I,
+)
+
+
+def _numeros_com_extenso(txt):
+    nums = set(_numeros(txt))
+    for w in re.findall(r"\b[a-záéíóúâêôãõç]+\b", (txt or "").lower()):
+        mapped = _NUMS_EXTENSO_RESUMO.get(w)
+        if mapped:
+            nums.add(mapped)
+    return nums
+
+
+def _numeros_fato_sem_credito(bloco):
+    limpo = re.sub(r"(?<=[A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç])\s*\((?:19|20)\d{2}\)", "", bloco or "")
+    return set(_numeros(limpo))
+
+
+def remover_bullets_resumo_redundantes(texto):
+    """Remove bloco de bullets de resumo no topo da matéria quando os parágrafos abaixo já trazem os mesmos fatos."""
+    if not texto or not texto.strip():
+        return texto
+
+    secoes = _dividir_h2(texto)
+    h1_nums = set()
+    if secoes and not secoes[0]["titulo"]:
+        h1_nums = set(_numeros("\n".join(secoes[0]["linhas"])))
+
+    alteradas = []
+    for s in secoes:
+        tit = s["titulo"]
+        if (
+            not tit
+            or _eh_secao_especial_nao_fundir(tit, linhas=s["linhas"])
+            or _eh_secao_giro(tit)
+            or re.search(r"\b(?:agenda|mercado|markets|quiz|curiosidade)\b", tit, re.I)
+        ):
+            alteradas.append(s)
+            continue
+
+        linhas = s["linhas"]
+        i = 1
+        while i < len(linhas) and not linhas[i].strip():
+            i += 1
+        if i >= len(linhas) or not re.match(r"^\s*[-*•]\s+\S", linhas[i]):
+            alteradas.append(s)
+            continue
+
+        j = i
+        bullets = []
+        while j < len(linhas) and (re.match(r"^\s*[-*•]\s+\S", linhas[j]) or not linhas[j].strip()):
+            if re.match(r"^\s*[-*•]\s+\S", linhas[j]):
+                bullets.append(re.sub(r"^\s*[-*•]\s+", "", linhas[j]).strip())
+            j += 1
+
+        if not (1 <= len(bullets) <= 5) or j >= len(linhas):
+            alteradas.append(s)
+            continue
+
+        resto_linhas = linhas[j:]
+        resto_texto = "\n".join(resto_linhas).strip()
+        prosa_abaixo = [
+            l.strip()
+            for l in resto_linhas
+            if l.strip() and not l.lstrip().startswith("#") and not re.match(r"^\s*[-*•]\s+", l) and l.strip() != "---"
+        ]
+        if len(" ".join(prosa_abaixo)) < 200:
+            alteradas.append(s)
+            continue
+
+        nums_bullets = set()
+        for b in bullets:
+            nums_bullets.update(set(_numeros(b)))
+        nums_resto = _numeros_com_extenso(resto_texto) | h1_nums
+        if nums_bullets - nums_resto:
+            alteradas.append(s)
+            continue
+
+        pal_resto = _palavras_topico(resto_texto) | _entidades_paragrafo(resto_texto)
+        todos_cobertos = True
+        total_b = set()
+        for b in bullets:
+            pal_b = _palavras_topico(b) | _entidades_paragrafo(b)
+            total_b.update(pal_b)
+            if len(pal_b) >= 3 and len(pal_b & pal_resto) / len(pal_b) < 0.58:
+                todos_cobertos = False
+                break
+        if todos_cobertos and total_b and (len(total_b & pal_resto) / len(total_b) >= 0.68):
+            s = {"titulo": tit, "linhas": [linhas[0], ""] + resto_linhas}
+        alteradas.append(s)
+
+    return re.sub(r"\n{3,}", "\n\n", "\n\n".join("\n".join(s["linhas"]).strip() for s in alteradas if s["linhas"])).strip()
+
+
+def limpar_sinopses_repetidas_subsecoes(texto):
+    """Elimina repetições de sinopse e lembretes de data em subseções `###` quando já informados no `##`."""
+    if not texto or not texto.strip():
+        return texto
+
+    secoes = _dividir_h2(texto)
+    alteradas = []
+    for s in secoes:
+        tit = s["titulo"]
+        if not tit or _eh_secao_especial_nao_fundir(tit, linhas=s["linhas"]):
+            alteradas.append(s)
+            continue
+
+        conteudo, rabo = _separar_rabo(s["linhas"][1:])
+        intro_txt, subs = _dividir_blocos_com_h3("\n".join(conteudo))
+        if not subs:
+            alteradas.append(s)
+            continue
+
+        vistos = []
+        vistos_ents = set()
+        vistos_nums = set()
+        viu_estreia = False
+
+        def _registrar(bloco):
+            nonlocal viu_estreia
+            nb = _norm_paragrafo(bloco)
+            if len(nb) >= 55 or _eh_rodape_seo_curto(nb) or _eh_rodape_sinopse_seo(nb):
+                vistos.append((nb, _tokens_paragrafo(nb)))
+            ents = _entidades_paragrafo(bloco)
+            if ents:
+                vistos_ents.update(ents)
+            vistos_nums.update(set(_numeros(bloco)))
+            if _RE_BOILERPLATE_ESTREIA_SUB.search(bloco):
+                viu_estreia = True
+
+        for b_intro in re.split(r"\n{2,}", intro_txt):
+            if b_intro.strip():
+                _registrar(b_intro.strip())
+
+        novas_subs = []
+        for sub in subs:
+            blocos_sub = [b.strip() for b in re.split(r"\n{2,}", "\n".join(sub["linhas"])) if b.strip()]
+            mantidos = []
+            for b in blocos_sub:
+                eh_prosa = not b.startswith("#") and not re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", b) and b != "---"
+                if not eh_prosa:
+                    mantidos.append(b)
+                    continue
+                nb = _norm_paragrafo(b)
+                tb = _tokens_paragrafo(nb)
+                ents_b = _entidades_paragrafo(b)
+                novos_nums = _numeros_fato_sem_credito(b) - vistos_nums
+                coberto_ents = (len(ents_b & vistos_ents) / len(ents_b)) if ents_b else 0.0
+
+                eh_estreia_rep = (
+                    viu_estreia
+                    and len(b) <= 340
+                    and bool(_RE_BOILERPLATE_ESTREIA_SUB.search(b))
+                    and not novos_nums
+                    and (not ents_b or bool(ents_b & vistos_ents))
+                )
+                eh_sinopse_rep = (
+                    bool(vistos)
+                    and len(b) <= 520
+                    and bool(_RE_BOILERPLATE_SINOPSE_SUB.search(b))
+                    and not novos_nums
+                    and len(ents_b) >= 2
+                    and coberto_ents >= 0.70
+                )
+                eh_dup_literal = bool(vistos) and not novos_nums and _paragrafo_ja_visto(nb, tb, vistos)
+
+                if (eh_estreia_rep or eh_sinopse_rep or eh_dup_literal) and (mantidos or len(blocos_sub) > 1):
+                    continue
+                mantidos.append(b)
+                _registrar(b)
+
+            if not mantidos and blocos_sub:
+                mantidos = [blocos_sub[0]]
+                _registrar(blocos_sub[0])
+            novas_subs.append({"titulo": sub["titulo"], "linhas": "\n\n".join(mantidos).splitlines()})
+
+        novas_linhas = [f"## {tit}"]
+        if intro_txt:
+            novas_linhas.extend(["", intro_txt])
+        for sub_out in novas_subs:
+            novas_linhas.extend(["", f"### {sub_out['titulo']}", ""] + sub_out["linhas"])
+        novas_linhas.extend(rabo)
+        alteradas.append({"titulo": tit, "linhas": novas_linhas})
+
+    return re.sub(r"\n{3,}", "\n\n", "\n\n".join("\n".join(s["linhas"]).strip() for s in alteradas if s["linhas"])).strip()
+
+
+def _prioridade_categoria_premiacao(titulo_cat):
+    t = (titulo_cat or "").strip().lower()
+    regras = (
+        (10, r"\b(?:melhor\s+filme(?:\s+de\s+(?:drama|com[eé]dia))?|best\s+(?:motion\s+)?picture|jogo\s+do\s+ano|game\s+of\s+the\s+year)\b"),
+        (9, r"\b(?:melhor\s+s[eé]rie|best\s+(?:drama|comedy|television)\s+series|miniss[eé]rie|limited\s+series)\b"),
+        (8, r"\b(?:melhor\s+dire[cç][aã]o|best\s+director|melhor\s+roteiro|best\s+screenplay)\b"),
+        (7, r"\b(?:melhor\s+at(?:or|riz)\s+em\s+filme|best\s+act(?:or|ress)\s+in\s+a\s+motion\s+picture|melhor\s+anima[cç][aã]o|best\s+animated)\b"),
+        (6, r"\b(?:bilheteria|box\s+office|l[íi]ngua\s+n[aã]o-inglesa|international\s+feature|melhor\s+at(?:or|riz))\b"),
+    )
+    for peso, rx in regras:
+        if re.search(rx, t):
+            return peso
+    return 1
+
+
+def condensar_premiacoes_extensas(texto, max_categorias=8):
+    """Condensa listas gigantes de categorias de premiação (>= 10 subseções de bullets) preservando destaques narrativos."""
+    if not texto or not texto.strip() or max_categorias < 1:
+        return texto
+
+    secoes = _dividir_h2(texto)
+    alteradas = []
+    for s in secoes:
+        tit = s["titulo"]
+        if not tit or not _RE_TITULO_PREMIACAO_EXT.search(tit):
+            alteradas.append(s)
+            continue
+
+        conteudo, rabo = _separar_rabo(s["linhas"][1:])
+        intro_txt, subs = _dividir_blocos_com_h3("\n".join(conteudo))
+        cat_indices = []
+        for idx_sub, sub in enumerate(subs):
+            nao_vazias = [l.strip() for l in sub["linhas"] if l.strip()]
+            if nao_vazias and all(re.match(r"^[-*•]\s+", l) for l in nao_vazias):
+                cat_indices.append(idx_sub)
+
+        if len(cat_indices) < 10:
+            alteradas.append(s)
+            continue
+
+        rankeadas = sorted(
+            cat_indices,
+            key=lambda idx: (-_prioridade_categoria_premiacao(subs[idx]["titulo"]), idx),
+        )
+        manter_set = set(rankeadas[:max_categorias])
+
+        novas_linhas = [f"## {tit}"]
+        if intro_txt:
+            novas_linhas.extend(["", intro_txt])
+
+        omitidas = []
+        inseriu_resumo_omitidas = False
+        for idx_sub, sub in enumerate(subs):
+            if idx_sub in cat_indices:
+                if idx_sub in manter_set:
+                    novas_linhas.extend(["", f"### {sub['titulo']}", ""] + sub["linhas"])
+                else:
+                    primeiro_item = next(
+                        (re.sub(r"^\s*[-*•]\s+", "", l).strip() for l in sub["linhas"] if l.strip()),
+                        "",
+                    )
+                    primeiro_item = re.sub(r"\*\*([^*]+)\*\*", r"\1", primeiro_item)
+                    if len(primeiro_item) > 45:
+                        primeiro_item = primeiro_item[:42].rstrip() + "..."
+                    omitidas.append(f"{sub['titulo']} ({primeiro_item})" if primeiro_item else sub["titulo"])
+            else:
+                if omitidas and not inseriu_resumo_omitidas:
+                    novas_linhas.extend(["", f"- **Demais categorias ({len(omitidas)}):** " + "; ".join(omitidas[:6]) + ("." if len(omitidas) <= 6 else ", entre outras.")])
+                    inseriu_resumo_omitidas = True
+                novas_linhas.extend(["", f"### {sub['titulo']}", ""] + sub["linhas"])
+
+        if omitidas and not inseriu_resumo_omitidas:
+            novas_linhas.extend(["", f"- **Demais categorias ({len(omitidas)}):** " + "; ".join(omitidas[:6]) + ("." if len(omitidas) <= 6 else ", entre outras.")])
+
+        novas_linhas.extend(rabo)
+        alteradas.append({"titulo": tit, "linhas": novas_linhas})
+
     return re.sub(r"\n{3,}", "\n\n", "\n\n".join("\n".join(s["linhas"]).strip() for s in alteradas if s["linhas"])).strip()
 
 
@@ -2648,6 +2941,9 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = remover_stubs_orfaos(limpo)
     limpo = normalizar_rankings_h3_em_bullets(limpo)
     limpo = colapsar_dupla_introducao(limpo)
+    limpo = remover_bullets_resumo_redundantes(limpo)
+    limpo = limpar_sinopses_repetidas_subsecoes(limpo)
+    limpo = condensar_premiacoes_extensas(limpo)
     limpo = remover_quadros_visuais_newsletter(limpo)
     limpo = remover_enquetes_e_feedback_newsletter(limpo)
     limpo = deduplicar_secoes(limpo, consolidar=consolidar)
