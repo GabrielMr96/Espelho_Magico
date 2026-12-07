@@ -235,6 +235,35 @@ _RE_SUBTITULO_CONVERSACIONAL_RUIDO = re.compile(
 _RE_RANKING_H3 = re.compile(r"^###\s+((?:\d+[º°.)\-]?|#\d+)\s+.+?)\s*$")
 _RE_CONECTOR_ORFAO_SECAO = re.compile(r"(^#{2,3}\s+[^\n]+\n+)Pelo\s+contr[aá]rio,\s+([^\s])", re.M)
 _RE_TEXTO_MOSTRA = re.compile(r"\b(O|o)\s+texto\s+mostra\s+como\b")
+_RE_QUADRO_VISUAL_TITULO = re.compile(
+    r"^(?:"
+    r"qual\s+(?:imagem|foto|dessas?|das\s+duas)\s+(?:[ée]|foi)\s+(?:ia|ai|real|falsa|gerada)\b.*|"
+    r"adivinhe\s+(?:qual|a)\s+(?:imagem|foto)\b.*|"
+    r"(?:(?:imagem|foto)\s+)?real\s+(?:ou|vs\.?)\s+(?:ia|ai|intelig[êe]ncia\s+artificial)\b.*|"
+    r"(?:ia|ai)\s+(?:ou|or|vs\.?)\s+real\b.*|"
+    r"real\s+(?:or|vs\.?)\s+ai\b.*|"
+    r"(?:spot|guess)\s+(?:the|which)\s+(?:ai|real|fake)\s+(?:image|photo|picture)\b.*|"
+    r"clique\s+na\s+(?:imagem|foto)\s+para\s+(?:votar|responder|descobrir)\b.*|"
+    r"(?:desafio\s+visual|jogo\s+das?\s+(?:imagens?|fotos?)|(?:teste|quiz)\s+(?:visual|de\s+imagens?))\b.*"
+    r")$",
+    re.I,
+)
+_RE_QUADRO_VISUAL_CORPO = re.compile(
+    r"(?:"
+    r"(?:olhe|observe|veja|compare)\s+as?\s+(?:duas\s+)?(?:imagens?|fotos?)\b[^\n]{0,120}(?:ia|real|adivinhe|descubra|vote)|"
+    r"clique\s+na\s+(?:imagem|foto)\s+(?:para\s+(?:votar|responder|descobrir)|que\s+voc[êe]\s+acha)|"
+    r"(?:qual|adivinhe\s+qual)\s+das?\s+(?:duas\s+)?(?:imagens?|fotos?)\s+(?:foi\s+(?:feita|gerada)|[ée]\s+(?:ia|ai|real|falsa|verdadeira))|"
+    r"(?:look|check)\s+at\s+(?:the|these)\s+(?:two\s+)?(?:images?|photos?|pictures?)\b[^\n]{0,120}(?:guess|vote|ai|real|fake)|"
+    r"click\s+(?:on\s+)?the\s+(?:image|photo|picture)\s+to\s+(?:vote|guess|see)|"
+    r"which\s+(?:of\s+these\s+)?(?:images?|photos?|pictures?)\s+(?:is|was)\s+(?:ai|real|generated|fake)"
+    r")",
+    re.I,
+)
+_RE_LINHA_CTA_VISUAL = re.compile(
+    r"^\s*(?:[-*•]\s+)?(?:clique\s+na\s+(?:imagem|foto)\s+para\s+(?:votar|responder|descobrir)|"
+    r"click\s+(?:on\s+)?the\s+(?:image|photo|picture)\s+to\s+(?:vote|guess|see))\b[^\n]*$",
+    re.I,
+)
 _RE_QUIZ_OPCAO_BULLET = re.compile(
     r"^(\s*[-*•]\s+)\*{0,2}Op[cç][aã]o\s+[A-E]\s*:?\*{0,2}[ \t]*",
     re.I | re.M,
@@ -1713,6 +1742,83 @@ def _mesclar_bullets_sem_duplicar(linhas_base, linhas_novas):
     return filtradas
 
 
+def _bloco_eh_quadro_visual(titulo, corpo):
+    """Identifica jogos/desafios puramente visuais dependentes de imagem sem confundir notícias sobre IA."""
+    tit_limpo = re.sub(r"[*_`?!.:]+", " ", (titulo or "")).strip()
+    tit_limpo = re.sub(r"\s+", " ", tit_limpo)
+    if _RE_QUADRO_VISUAL_TITULO.match(tit_limpo):
+        return True
+    corpo_str = (corpo or "").strip()
+    if len(corpo_str) < 1100 and _RE_QUADRO_VISUAL_CORPO.search(corpo_str):
+        # Garante que não descarte notícia jornalística longa caso apareça expressão parecida por acaso.
+        eh_noticia_modelo = bool(
+            re.search(
+                r"\b(?:lan[çc]a(?:mento|r)?|anunci(?:a|ou)|pesquisa|estudo|universidade|benchmark|faturamento|bilh[õo]es|milh[õo]es)\b",
+                corpo_str,
+                re.I,
+            )
+            and not re.search(r"clique\s+na\s+(?:imagem|foto)|click\s+(?:on\s+)?the\s+(?:image|photo)", corpo_str, re.I)
+        )
+        if not eh_noticia_modelo:
+            return True
+    return False
+
+
+def remover_quadros_visuais_newsletter(texto):
+    """Remove seções `##` e subseções `###` que sejam desafios puramente visuais (impróprios para podcast)."""
+    if not texto or not texto.strip():
+        return texto
+
+    partes_h2 = re.split(r"(?m)^(?=##\s+)", texto.strip())
+    blocos_saida = []
+    for bloco in partes_h2:
+        bloco_limpo = bloco.strip()
+        if not bloco_limpo:
+            continue
+        if not bloco_limpo.startswith("## "):
+            linhas_pre = [l for l in bloco_limpo.splitlines() if not _RE_LINHA_CTA_VISUAL.match(l)]
+            if linhas_pre:
+                blocos_saida.append("\n".join(linhas_pre).strip())
+            continue
+
+        linhas_b = bloco_limpo.splitlines()
+        tit_h2 = linhas_b[0][3:].strip()
+        corpo_b = "\n".join(linhas_b[1:]).strip()
+        if _bloco_eh_quadro_visual(tit_h2, corpo_b):
+            continue
+
+        # Também filtra subseções ### puramente visuais aninhadas dentro de uma seção maior
+        partes_h3 = re.split(r"(?m)^(?=###\s+)", corpo_b) if corpo_b else []
+        sub_mantidas = []
+        for sub in partes_h3:
+            sub_str = sub.strip()
+            if not sub_str:
+                continue
+            if sub_str.startswith("### "):
+                linhas_s = sub_str.splitlines()
+                tit_h3 = linhas_s[0][4:].strip()
+                corpo_s = "\n".join(linhas_s[1:]).strip()
+                if _bloco_eh_quadro_visual(tit_h3, corpo_s):
+                    continue
+                linhas_s_filtradas = [l for l in linhas_s if not _RE_LINHA_CTA_VISUAL.match(l)]
+                sub_mantidas.append("\n".join(linhas_s_filtradas).strip())
+            else:
+                linhas_s_filtradas = [l for l in sub_str.splitlines() if not _RE_LINHA_CTA_VISUAL.match(l)]
+                txt_sub = "\n".join(linhas_s_filtradas).strip()
+                if txt_sub:
+                    sub_mantidas.append(txt_sub)
+
+        if partes_h3 and not sub_mantidas:
+            continue
+        novo_corpo = "\n\n".join(sub_mantidas).strip()
+        if novo_corpo:
+            blocos_saida.append(f"## {tit_h2}\n\n{novo_corpo}")
+        elif corpo_b == "":
+            blocos_saida.append(f"## {tit_h2}")
+
+    return re.sub(r"\n{3,}", "\n\n", "\n\n".join(blocos_saida)).strip()
+
+
 def deduplicar_secoes(texto, consolidar=True):
     """Remove seções com título repetido (mesclando conteúdo único e deduplicando bullets) sem perder fatos."""
     blocos = [{"nivel": 0, "titulo": None, "escopo_h2": None, "linhas": []}]
@@ -2436,6 +2542,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = remover_stubs_orfaos(limpo)
     limpo = normalizar_rankings_h3_em_bullets(limpo)
     limpo = colapsar_dupla_introducao(limpo)
+    limpo = remover_quadros_visuais_newsletter(limpo)
     limpo = deduplicar_secoes(limpo, consolidar=consolidar)
     limpo = realocar_em_alta_em_baixa(limpo)
     limpo = deduplicar_fechamento_mercado(limpo)

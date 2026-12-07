@@ -59,6 +59,7 @@ from .prompt_renderer import (
     renderizar_prompt_programa,
     renderizar_todos_programas,
     salvar_prompt_edicao,
+    validar_todas_combinacoes_prompts,
 )
 from .telemetry import painel_metricas, registrar_metrica
 from .ui import (
@@ -84,7 +85,6 @@ from .validacao import (
     contar_noticias,
     renderizar_relatorio,
     reorganizar_bloco_final,
-    validar_fatos_enquete_detalhado,
 )
 from .web_sources import (
     _ALIASES_PREFIXO,
@@ -118,9 +118,8 @@ _CACHE_EXPIRACAO_HORAS = 48
 _INSTRUCAO_PARTE = (
     "<modo_parte>\n"
     "Este conteúdo é a PARTE {i} de {n} de uma mesma edição, fatiada por tamanho para caber no limite da IA. "
-    "Extraia normalmente TODAS as notícias desta parte seguindo as regras acima, mas NÃO invente "
-    "`## Enquete do Dia` / `## Daily Poll`: inclua enquete apenas se ela existir de fato nesta parte da fonte "
-    "(a enquete final é garantida depois, na dupla verificação). "
+    "Extraia normalmente TODAS as notícias desta parte seguindo as regras acima, mas NÃO crie nem extraia nenhuma "
+    "seção de enquete (`## Enquete do Dia` / `## Daily Poll`). "
     "NUNCA escreva avisos meta como 'A resposta oficial não consta nesta parte da edição' em quizzes/curiosidades: "
     "se o gabarito não estiver nesta parte, preencha `**Resposta:** ...` diretamente com a resposta factual.\n"
     "</modo_parte>"
@@ -282,6 +281,8 @@ class Pipeline:
         self.caminho_historico_pautas = config.HISTORICO_PAUTAS_PATH
         self.caminho_template_prompt = config.PROMPT_TEMPLATE_BASE_PATH
         self.caminho_programas_prompt = config.PROMPT_PROGRAMAS_PATH
+        self.caminho_dinamicas_prompt = config.PROMPT_DINAMICAS_PATH
+        self.caminho_historico_dinamicas = config.HISTORICO_DINAMICAS_PATH
         self.salvar_prompt = config.SALVAR_PROMPT_RENDERIZADO
         self.sufixo_prompt = config.PROMPT_SAIDA_SUFIXO
         self.pares_fontes = config.PARES_FONTES
@@ -673,7 +674,7 @@ class Pipeline:
                 return self.extrator.extrair(conteudo, prompt)
 
     def _extrair_auxiliar(self, conteudo, prompt, apenas_tier_principal=False, timeout_override=None):
-        """Chamada leve auxiliar (enquete / revisão estrutural / compactação) sem auto-split (preserva JSON/seção)."""
+        """Chamada leve auxiliar (revisão estrutural / compactação) sem auto-split (preserva JSON/seção)."""
         timeout_aux = timeout_override if timeout_override is not None else config.GEMINI_TIMEOUT_AUX
         if apenas_tier_principal:
             return self._extrair_tier_principal(
@@ -1072,7 +1073,7 @@ class Pipeline:
 
         self._etapa(cfg, "🔎 dupla verificação (regras e cobertura)", 3)
         self._tls_extracao.prefixo_etapa = "🔎 verificação"
-        log_detalhe.info("[cyan]🔎 Dupla verificação: conferindo estrutura, cobertura das pautas, idioma e enquete...[/cyan]")
+        log_detalhe.info("[cyan]🔎 Dupla verificação: conferindo estrutura, cobertura das pautas e idioma...[/cyan]")
 
         def notificar_verificacao(evento, regra, **dados):
             rotulo = escape(f"[{regra}]")
@@ -1095,9 +1096,6 @@ class Pipeline:
                 enc = escape(dados.get("encontrado", ""))
                 logger.warning(f"[yellow]⚠ Dupla verificação {rotulo}:[/yellow] encontrado {enc}")
 
-        def gerar_enquete(conteudo, prompt):
-            return self._extrair_auxiliar(conteudo, prompt, apenas_tier_principal=False)
-
         def reparar_com_ia(conteudo, prompt):
             return self.extrator.extrair(conteudo, prompt)
 
@@ -1114,7 +1112,6 @@ class Pipeline:
 
         final, relatorio = aplicar_dupla_verificacao(
             final, "\n\n".join(entradas), idioma,
-            gerar=gerar_enquete if self.extrator else None,
             extrair_data=extrair_data_de_texto,
             reparar=reparar_com_ia if self.extrator else None,
             notificar=notificar_verificacao,
@@ -1183,20 +1180,13 @@ class Pipeline:
                     f"[cyan]✂️ Compactação factual (mega-edição): {len(info_comp['secoes_compactadas'])} seção(ões) "
                     f"enxugada(s) ({kb_a:.1f} KB → {kb_d:.1f} KB, 100% das pautas e números preservados)[/cyan]"
                 )
-        # Reaplica normalização TTS e ordem padronizada após compactação/reparo (pautas -> giros/agenda -> Voz -> Enquete)
+        # Reaplica normalização TTS e ordem padronizada após compactação/reparo (pautas -> giros/agenda -> Voz dos Ouvintes)
         final = normalizar_tts(final, idioma=idioma)
         try:
             final, _ = reorganizar_bloco_final(final, idioma=idioma)
         except Exception as exc_ord:
             logger.warning(f"[yellow]⚠ Erro ao garantir ordem final do Markdown ({escape(str(exc_ord))}).[/yellow]")
         final = aplicar_cabecalho_edicao(final, cfg.nome_final, idioma=idioma)
-        chk_enq_final = validar_fatos_enquete_detalhado(final, idioma=idioma)
-        if not chk_enq_final["ok"]:
-            divs_log = "; ".join(
-                f"{d['enquete']} (matéria '{d['secao']}': {', '.join(d['materia']) or 'ausente'})"
-                for d in chk_enq_final["divergencias"][:2]
-            )
-            logger.warning(f"[yellow]⚠ Divergência factual detectada na pergunta da enquete: {escape(divs_log)}[/yellow]")
 
         tabela_verif = renderizar_verificacao_se_preciso(relatorio, nome, verbose=self.opcoes.verbose)
         if tabela_verif is not None:
@@ -1229,6 +1219,10 @@ class Pipeline:
                     caminho_template=self.caminho_template_prompt,
                     caminho_programas=self.caminho_programas_prompt,
                     sufixo=self.sufixo_prompt,
+                    caminho_dinamicas=self.caminho_dinamicas_prompt,
+                    caminho_historico_dinamicas=self.caminho_historico_dinamicas,
+                    persistir_dinamicas=not self.opcoes.dry_run,
+                    mega_edicao=len(final.encode("utf-8")) > config.COMPACTAR_MEGA_EDICAO_BYTES,
                 )
                 if arq_prompt:
                     caminho_prompt_str = str(arq_prompt)
@@ -1481,25 +1475,15 @@ def executar_auditar(alvos=None, pasta_resultados=None):
     return 2 if tem_erro else 0
 
 
-def executar_renderizar_prompts(alvos=None, caminho_template=None, caminho_programas=None):
-    """Valida e exibe a renderização dos prompts modulares (todos os 9 programas ou filtros informados)."""
+def executar_renderizar_prompts(alvos=None, caminho_template=None, caminho_programas=None, caminho_dinamicas=None):
+    """Valida todas as combinações das roletas para os prompts modulares sem alterar o estado de produção."""
     try:
-        if alvos:
-            renderizados = {
-                alvo: renderizar_prompt_programa(
-                    alvo,
-                    caminho_template=caminho_template,
-                    caminho_programas=caminho_programas,
-                    obrigar_cadastro=True,
-                )
-                for alvo in alvos
-            }
-        else:
-            renderizados = renderizar_todos_programas(
-                caminho_template=caminho_template,
-                caminho_programas=caminho_programas,
-                incluir_externos=True,
-            )
+        resumo = validar_todas_combinacoes_prompts(
+            alvos=alvos,
+            caminho_template=caminho_template,
+            caminho_programas=caminho_programas,
+            caminho_dinamicas=caminho_dinamicas,
+        )
     except ErroRenderizacaoPrompt as exc:
         console.print(Panel(f"[bold red]{escape(str(exc))}[/bold red]", title="✖ Prompts modulares", border_style="red", expand=False))
         return 1
@@ -1509,11 +1493,11 @@ def executar_renderizar_prompts(alvos=None, caminho_template=None, caminho_progr
         return 1
 
     linhas = [
-        f"✔ [bold]{escape(nome)}[/bold]: {len(txt):,} chars · 0 chaves pendentes"
-        for nome, txt in renderizados.items()
+        f"✔ [bold]{escape(nome)}[/bold]: {info['min']:,}–{info['max']:,} chars ({info['combos']} combos) · 0 chaves pendentes"
+        for nome, info in resumo.items()
     ]
     console.print()
-    console.print(Panel("\n".join(linhas), title="🎙 Prompts modulares validados", border_style="green", expand=False))
+    console.print(Panel("\n".join(linhas), title="🎙 Prompts modulares & roleta validados", border_style="green", expand=False))
     return 0
 
 

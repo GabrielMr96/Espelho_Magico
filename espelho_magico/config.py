@@ -49,6 +49,8 @@ PROMPTS_DIR = PACKAGE_DIR / "prompts"
 PROMPTS_PODCAST_DIR = Path(os.environ.get("PROMPTS_PODCAST_DIR") or (BASE_DIR / "prompts"))
 PROMPT_TEMPLATE_BASE_PATH = Path(os.environ.get("PROMPT_TEMPLATE_BASE_PATH") or (PROMPTS_PODCAST_DIR / "template_base.txt"))
 PROMPT_PROGRAMAS_PATH = Path(os.environ.get("PROMPT_PROGRAMAS_PATH") or (PROMPTS_PODCAST_DIR / "programas.json"))
+PROMPT_DINAMICAS_PATH = Path(os.environ.get("PROMPT_DINAMICAS_PATH") or (PROMPTS_PODCAST_DIR / "dinamicas.json"))
+HISTORICO_DINAMICAS_PATH = BASE_DIR / "historico_dinamicas.json"
 CONFIG_JSON_PATH = BASE_DIR / "config.json"
 
 # --- config.json -------------------------------------------------------------
@@ -110,7 +112,7 @@ FALLBACK_ALT = _env_bool("FALLBACK_ALT", False)
 
 # Timeout por requisição ao Gemini (s). Evita ficar minutos pendurado esperando um 503/504.
 GEMINI_TIMEOUT = _env_int("GEMINI_TIMEOUT", 90)
-# Timeout reduzido para chamadas leves auxiliares (ex.: geração de enquete, auditoria estrutural).
+# Timeout reduzido para chamadas leves auxiliares (ex.: auditoria estrutural, compactação).
 GEMINI_TIMEOUT_AUX = _env_int("GEMINI_TIMEOUT_AUX", 35)
 # Circuit breaker: cooldown (s) ao receber 429 (por chave+modelo) ou 503/504 consecutivo (por modelo).
 COOLDOWN_429_SEG = _env_int("COOLDOWN_429_SEG", 60)

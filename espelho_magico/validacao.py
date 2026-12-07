@@ -14,8 +14,8 @@ Regras verificadas:
   6. Sem ruído residual (publicidade, paywall, sumários)
   7. Idioma consistente (code-switching em PT / títulos em PT num documento EN)
   8. Voz dos Ouvintes unificada e adaptada ("leitores" → "ouvintes")
-  9. Enquete do Dia presente com opções (gera com IA se faltar; fallback determinístico)
- 10. Bloco final na ordem: notícias → Voz dos Ouvintes → Enquete do Dia
+  9. Remoção de enquetes residuais e quadros puramente visuais
+ 10. Bloco final na ordem: notícias → Voz dos Ouvintes (opcional)
 """
 import json
 import re
@@ -33,7 +33,6 @@ OK, CORRIGIDO, AVISO, FALHA = "ok", "corrigido", "aviso", "falha"
 ICONES = {OK: "✔", CORRIGIDO: "🔧", AVISO: "⚠", FALHA: "✖"}
 CORES = {OK: "green", CORRIGIDO: "cyan", AVISO: "yellow", FALHA: "red"}
 
-TITULO_ENQUETE = {"pt": "Enquete do Dia", "en": "Daily Poll"}
 TITULO_VOZ = {"pt": "Voz dos Ouvintes", "en": "Listener Feedback"}
 
 _RE_H2 = re.compile(r"^##\s+(.+?)\s*$")
@@ -687,11 +686,7 @@ _RE_AGENDA = re.compile(
 
 
 def reorganizar_bloco_final(md, idioma="pt"):
-    """Garante a ordem padrão (# → principais agrupadas → notas curtas/giros/agenda → Voz dos Ouvintes → Enquete).
-
-    Devolve (md, info) com: mudou_ordem, voz (qtde de seções unificadas), trocas_ouvintes,
-    enquete_renomeada, opcoes_enquete, perguntas_enquete e detalhes para o relatório.
-    """
+    """Garante a ordem padrão (# → principais agrupadas → notas curtas/giros/agenda → Voz dos Ouvintes) e descarta enquetes residuais."""
     preambulo, secoes = dividir_secoes(md)
     voz = [s for s in secoes if _eh_voz(s)]
     enquetes = [s for s in secoes if _eh_enquete(s)]
@@ -704,13 +699,12 @@ def reorganizar_bloco_final(md, idioma="pt"):
     principais = [s for s in corpo_bruto if id(s) not in especiais_ids]
     # Ordem padronizada: placares/abertura Drops → pautas principais → giros/notas curtas → agenda.
     corpo = resultados + aberturas + principais + giros + agendas
-    idx_ultima_noticia = max((i for i, s in enumerate(secoes) if _eh_secao_noticia(s)), default=-1)
-    primeiro_voz = next((i for i, s in enumerate(secoes) if _eh_voz(s)), len(secoes))
+    secoes_sem_enquete = [s for s in secoes if not _eh_enquete(s)]
+    idx_ultima_noticia = max((i for i, s in enumerate(secoes_sem_enquete) if _eh_secao_noticia(s)), default=-1)
     fora_de_ordem = [
         s["titulo"]
-        for i, s in enumerate(secoes)
-        if (not _eh_secao_noticia(s))
-        and (i < idx_ultima_noticia or (_eh_enquete(s) and voz and i < primeiro_voz))
+        for i, s in enumerate(secoes_sem_enquete)
+        if (not _eh_secao_noticia(s)) and (i < idx_ultima_noticia)
     ]
     if aberturas and corpo_bruto:
         esperado_ini = resultados[-1] if resultados else None
@@ -728,17 +722,12 @@ def reorganizar_bloco_final(md, idioma="pt"):
         "titulos_voz": [s["titulo"] for s in voz],
         "trocas_ouvintes": 0,
         "exemplos_trocas": [],
-        "enquete_renomeada": False,
-        "enquete_duplicada": len(enquetes) > 1,
-        "titulo_enquete_original": enquetes[0]["titulo"] if enquetes else "",
-        "opcoes_enquete": 0,
-        "perguntas_enquete": 0,
-        "tem_enquete": bool(enquetes),
+        "enquetes_removidas": len(enquetes),
         "fora_de_ordem": list(dict.fromkeys(fora_de_ordem)),
     }
 
-    nova_ordem = corpo + voz + enquetes
-    info["mudou_ordem"] = [id(s) for s in nova_ordem] != [id(s) for s in secoes]
+    nova_ordem = corpo + voz
+    info["mudou_ordem"] = [id(s) for s in nova_ordem] != [id(s) for s in secoes_sem_enquete]
 
     bloco_voz = []
     if voz:
@@ -752,197 +741,9 @@ def reorganizar_bloco_final(md, idioma="pt"):
         linhas_voz, info["trocas_ouvintes"], info["exemplos_trocas"] = _adaptar_ouvintes(linhas_voz, idioma)
         bloco_voz = [{"titulo": canon, "linhas": _sem_rabo(linhas_voz)}]
 
-    bloco_enquete = []
-    if enquetes:
-        canon = TITULO_ENQUETE[idioma]
-        principal = enquetes[0]
-        info["enquete_renomeada"] = principal["titulo"].lower() != canon.lower()
-        linhas_combinadas = []
-        for idx_e, s in enumerate(enquetes):
-            norm = _sem_rabo(_normalizar_linhas_enquete(s["linhas"][1:]))
-            if idx_e > 0:
-                linhas_combinadas.append("")
-            linhas_combinadas.extend(norm)
-        if len(enquetes) > 1:
-            escolhido = _escolher_bloco_enquete(_extrair_blocos_enquete(linhas_combinadas))
-            if escolhido and escolhido[1]:
-                p_txt, ops_txt = escolhido
-                linhas = [f"## {canon}"] + ([""] + p_txt if p_txt else []) + ["", *ops_txt]
-            else:
-                linhas = [f"## {canon}"] + linhas_combinadas
-        else:
-            linhas = [f"## {canon}"] + linhas_combinadas
-        linhas = _sem_rabo(linhas)
-        info["opcoes_enquete"] = sum(1 for l in linhas[1:] if _RE_BULLET.match(l))
-        info["perguntas_enquete"] = _contar_blocos_de_opcoes(linhas[1:])
-        info["pergunta_enquete"] = _extrair_pergunta_enquete("\n".join(linhas))
-        bloco_enquete = [{"titulo": canon, "linhas": linhas}]
-
-    if corpo and (voz or enquetes):
+    if corpo and voz:
         corpo[-1]["linhas"] = _sem_rabo(corpo[-1]["linhas"])
-    return juntar_secoes(preambulo, corpo + bloco_voz + bloco_enquete), info
-
-
-def _indent_len(espacos):
-    return len(espacos.expandtabs(4))
-
-
-def _normalizar_linhas_enquete(linhas):
-    """Converte pergunta em bullet seguida de sub-bullets indentados em parágrafo normal + opções nível 0."""
-    saida, i, total = [], 0, len(linhas)
-    while i < total:
-        linha = linhas[i]
-        m = _RE_BULLET_CAPTURA.match(linha)
-        if m:
-            ind_pai = _indent_len(m.group(1))
-            j = i + 1
-            while j < total and not linhas[j].strip():
-                j += 1
-            m_sub = _RE_BULLET_CAPTURA.match(linhas[j]) if j < total else None
-            if m_sub and _indent_len(m_sub.group(1)) > ind_pai:
-                saida.append(m.group(2).strip())
-                if i + 1 < total and linhas[i + 1].strip():
-                    saida.append("")
-                k = i + 1
-                while k < total:
-                    lk = linhas[k]
-                    if not lk.strip():
-                        p = k + 1
-                        while p < total and not linhas[p].strip():
-                            p += 1
-                        mp = _RE_BULLET_CAPTURA.match(linhas[p]) if p < total else None
-                        if mp and _indent_len(mp.group(1)) > ind_pai:
-                            saida.append("")
-                            k += 1
-                            continue
-                        break
-                    mk = _RE_BULLET_CAPTURA.match(lk)
-                    if mk and _indent_len(mk.group(1)) > ind_pai:
-                        saida.append(re.sub(r"^[ \t]+", "", lk).rstrip())
-                        k += 1
-                        continue
-                    break
-                i = k
-                continue
-        saida.append(linha)
-        i += 1
-    return saida
-
-
-def _extrair_blocos_enquete(linhas):
-    """Separa pares `(linhas_pergunta, linhas_opcoes)` dentro de uma seção de enquete."""
-    blocos, pergunta, opcoes = [], [], []
-    for linha in linhas:
-        if _RE_BULLET.match(linha):
-            opcoes.append(linha)
-        elif opcoes:
-            blocos.append((pergunta, opcoes))
-            pergunta = [linha] if linha.strip() else []
-            opcoes = []
-        elif linha.strip():
-            pergunta.append(linha)
-    if opcoes or pergunta:
-        blocos.append((pergunta, opcoes))
-    return blocos
-
-
-def _escolher_bloco_enquete(blocos):
-    """Prefere enquete com 4+ opções quando houver alternativa menor (<= 3), senão a 1ª completa (>= 2)."""
-    validos = [b for b in blocos if len(b[1]) >= 2]
-    if not validos:
-        return blocos[0] if blocos else None
-    completos4 = [b for b in validos if len(b[1]) >= 4]
-    return completos4[0] if completos4 else validos[0]
-
-
-def _contar_blocos_de_opcoes(linhas):
-    blocos, dentro = 0, False
-    for linha in linhas:
-        if _RE_BULLET.match(linha):
-            if not dentro:
-                blocos += 1
-            dentro = True
-        elif linha.strip():
-            dentro = False
-    return blocos
-
-
-# --- Enquete -----------------------------------------------------------------
-
-PROMPT_ENQUETE = {
-    "pt": (
-        "Você é roteirista do podcast ácido, escrachado e bem-humorado da rede Central do Caos. Com base na pauta "
-        "fornecida, crie UMA enquete provocativa, criativa e engraçada sobre a notícia mais absurda, hipócrita ou "
-        "polêmica da edição, feita para render zoação e debate rápido entre os apresentadores no encerramento.\n"
-        "Responda SOMENTE neste formato, sem nenhum texto antes ou depois:\n\n"
-        "## Enquete do Dia\n\n<pergunta curta, irônica e direta terminando com ?>\n\n- <opção 1>\n- <opção 2>\n- <opção 3>\n- <opção 4>\n\n"
-        "REGRAS: 4 opções curtas (até 10 palavras), com humor ácido e linguagem falada de internet (fuja de frases "
-        "sérias, genéricas ou burocráticas estilo prova de múltipla escolha); cada opção deve representar um ângulo "
-        "bem distinto e divertido (ex.: cinismo de mercado, revolta popular, teoria sarcástica e resposta absurda), sem palavrões.\n"
-        "RIGOR FACTUAL NA PERGUNTA: qualquer idade, ano, data, valor, placar ou estatística citado na pergunta/premissa "
-        "DEVE reproduzir com exatidão o dado explícito na pauta (NUNCA chute, deduza ou altere um número da matéria; "
-        "na dúvida, omita o número da pergunta). Números fictícios ou exagerados só são permitidos quando claramente "
-        "absurdos/cômicos dentro de uma alternativa."
-    ),
-    "en": (
-        "You are a writer for an unhinged, sharp, funny podcast on the Central do Caos network. Based on the rundown "
-        "provided, create ONE provocative, witty, genuinely funny poll about the most absurd, hypocritical or "
-        "controversial story of the edition, built to spark snappy banter between the hosts at the end.\n"
-        "Reply ONLY in this format, with no text before or after:\n\n"
-        "## Daily Poll\n\n<short, punchy, ironic question ending with ?>\n\n- <option 1>\n- <option 2>\n- <option 3>\n- <option 4>\n\n"
-        "RULES: 4 punchy options (up to 10 words), conversational and darkly funny (never stiff, corporate or "
-        "multiple-choice-exam phrasing); each option must take a sharply different, funny angle, with no profanity.\n"
-        "FACTUAL ACCURACY IN THE QUESTION: any age, year, date, monetary figure, score, or statistic cited in the "
-        "question/premise MUST exactly match the figure stated in the rundown (NEVER guess or alter numbers from the "
-        "story; when in doubt, omit the number from the question). Fictional or exaggerated numbers are allowed ONLY "
-        "as clearly comedic jokes inside an answer choice."
-    ),
-}
-
-
-def _contexto_para_enquete(md, limite=3500):
-    _, secoes = dividir_secoes(md)
-    partes = []
-    for s in secoes:
-        if not _eh_secao_noticia(s):
-            continue
-        corpo = " ".join(l.strip() for l in s["linhas"][1:] if l.strip())
-        partes.append(f"## {s['titulo']}\n{corpo[:800]}")
-    texto = "\n\n".join(partes)
-    return texto[:limite] or md[:limite]
-
-
-def _montar_bloco_enquete(resposta, idioma):
-    """Valida a resposta da IA e devolve o bloco canônico da enquete (ou None se vier fora do formato)."""
-    if not resposta:
-        return None
-    linhas_raw = [l.rstrip() for l in resposta.strip().strip("`").split("\n")]
-    linhas = [l.strip() for l in _normalizar_linhas_enquete(linhas_raw) if l.strip()]
-    blocos_validos = []
-    for p_linhas, op_linhas in _extrair_blocos_enquete(linhas):
-        pergunta = next((l for l in p_linhas if l and not l.startswith("#") and "?" in l), None)
-        opcoes = [re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", l) for l in op_linhas]
-        if pergunta and len(opcoes) >= 3:
-            blocos_validos.append((pergunta, opcoes[:4]))
-    if not blocos_validos:
-        return None
-    escolhido = next((b for b in blocos_validos if len(b[1]) >= 4), blocos_validos[0])
-    pergunta, opcoes = escolhido
-    return "\n".join([f"## {TITULO_ENQUETE[idioma]}", "", pergunta, ""] + [f"- {o}" for o in opcoes])
-
-
-def enquete_de_fallback(md, idioma="pt"):
-    """Enquete determinística com as manchetes do dia (usada se a IA não responder)."""
-    _, secoes = dividir_secoes(md)
-    titulos = [s["titulo"] for s in secoes if _eh_secao_noticia(s) and not s["titulo"].upper().startswith("RESULTADOS")]
-    opcoes = titulos[:4]
-    if len(opcoes) < 2:
-        return None
-    if idioma == "en":
-        pergunta = "Which story from today's rundown deserves the biggest facepalm?"
-    else:
-        pergunta = "Qual notícia de hoje mais merecia um troféu de vergonha alheia?"
-    return "\n".join([f"## {TITULO_ENQUETE[idioma]}", "", pergunta, ""] + [f"- {o}" for o in opcoes])
+    return juntar_secoes(preambulo, corpo + bloco_voz), info
 
 
 _RE_ENQ_IDADE_LISTA = (
@@ -1557,8 +1358,21 @@ def _corrigir_cabecalho(md, entrada="", idioma="pt", extrair_data=None):
 
 def _remover_ruido_detalhado(md):
     """Remove seções comerciais, sufixos de patrocinador, linhas de CTA/sorteio e trechos embutidos seguros."""
+    from .consolidacao import remover_quadros_visuais_newsletter
+
+    texto_sem_visuais = remover_quadros_visuais_newsletter(md)
     removidos = 0
     amostras = []
+    if texto_sem_visuais != (md or "").strip():
+        _, secs_antes = dividir_secoes(md)
+        _, secs_depois = dividir_secoes(texto_sem_visuais)
+        tits_depois = {s["titulo"].lower() for s in secs_depois}
+        for s in secs_antes:
+            if s["titulo"].lower() not in tits_depois:
+                removidos += 1
+                amostras.append(f"quadro visual '{s['titulo'][:45]}'")
+        md = texto_sem_visuais
+
     linhas_filtradas = []
     nivel_ignorado = None
 
@@ -2783,9 +2597,9 @@ def aplicar_dupla_verificacao(
         else:
             registrar("Integridade (números)", OK, det_int)
 
-    # 8. Bloco final: Voz dos Ouvintes + Enquete (reordena e padroniza)
+    # 8. Bloco final: Voz dos Ouvintes (reordena, padroniza e remove enquetes residuais)
     md, info = reorganizar_bloco_final(md, idioma)
-    titulo_voz, titulo_enq = TITULO_VOZ[idioma], TITULO_ENQUETE[idioma]
+    titulo_voz = TITULO_VOZ[idioma]
     if info["voz"]:
         houve_renome_voz = any(t.lower() != titulo_voz.lower() for t in info["titulos_voz"])
         if info["voz"] > 1 or info["trocas_ouvintes"] or houve_renome_voz:
@@ -2805,131 +2619,8 @@ def aplicar_dupla_verificacao(
     else:
         registrar(titulo_voz, OK, "fonte sem comentários/resultados anteriores (opcional)")
 
-    # 9. Enquete do Dia (obrigatória; recria se faltar ou vier quebrada, unifica se múltipla)
-    if info["tem_enquete"]:
-        if info["opcoes_enquete"] < 2:
-            enc_enq = f"enquete '{info['titulo_enquete_original']}' com apenas {info['opcoes_enquete']} opção(ões)"
-            if gerar:
-                _emitir(
-                    notificar, "ia_inicio", titulo_enq,
-                    encontrado=enc_enq,
-                    acao=f"recriando {titulo_enq} com IA...",
-                    etapa=f"🗳 recriando {titulo_enq} com IA",
-                )
-            md_novo, bloco, origem, usou_ia_enq = _substituir_enquete_incompleta(md, idioma, gerar)
-            if bloco:
-                md = md_novo
-                n_op = sum(1 for l in bloco.split("\n") if _RE_BULLET.match(l))
-                perg = _extrair_pergunta_enquete(bloco)
-                corr_enq = f"{origem} ({n_op} opções" + (f": '{perg}'" if perg else "") + ")"
-                registrar(titulo_enq, CORRIGIDO, encontrado=enc_enq, corrigido=corr_enq, usou_ia=usou_ia_enq)
-            else:
-                registrar(titulo_enq, AVISO, encontrado=enc_enq + " e não foi possível recriar")
-        elif info["perguntas_enquete"] > 1:
-            enc_enq = (
-                f"{info['perguntas_enquete']} enquetes no bloco '{info['titulo_enquete_original']}' "
-                f"({info['opcoes_enquete']} opções no total)"
-            )
-            md, unificada, perg = _limpar_enquete_multipla(md, idioma)
-            if unificada:
-                _, info_pos = reorganizar_bloco_final(md, idioma)
-                corr_enq = (
-                    f"mantida apenas uma enquete em '## {titulo_enq}' ({info_pos['opcoes_enquete']} opções"
-                    + (f": '{perg}'" if perg else "") + ")"
-                )
-                registrar(titulo_enq, CORRIGIDO, encontrado=enc_enq, corrigido=corr_enq)
-            else:
-                registrar(titulo_enq, AVISO, encontrado=enc_enq)
-        elif info["enquete_renomeada"] or info["enquete_duplicada"]:
-            enc_parts = []
-            if info["enquete_renomeada"]:
-                enc_parts.append(f"título fora do padrão ('{info['titulo_enquete_original']}')")
-            if info["enquete_duplicada"]:
-                enc_parts.append("mais de uma seção de enquete separada")
-            perg = info.get("pergunta_enquete") or ""
-            corr_enq = (
-                f"mantida apenas uma enquete em '## {titulo_enq}' ({info['opcoes_enquete']} opções"
-                + (f": '{perg}'" if perg else "") + ")"
-                if info["enquete_duplicada"]
-                else f"padronizado para '## {titulo_enq}' ({info['opcoes_enquete']} opções)"
-            )
-            registrar(
-                titulo_enq, CORRIGIDO,
-                encontrado="; ".join(enc_parts),
-                corrigido=corr_enq,
-            )
-        else:
-            registrar(titulo_enq, OK, f"presente com {info['opcoes_enquete']} opções")
-    else:
-        enc_enq = "edição sem seção de enquete"
-        bloco, origem, usou_ia_enq = None, "", False
-        if gerar:
-            _emitir(
-                notificar, "ia_inicio", titulo_enq,
-                encontrado=enc_enq,
-                acao=f"criando {titulo_enq} com IA a partir da pauta...",
-                etapa=f"🗳 criando {titulo_enq} com IA",
-            )
-            try:
-                bloco = _montar_bloco_enquete(gerar(_contexto_para_enquete(md), PROMPT_ENQUETE[idioma]), idioma)
-                if bloco:
-                    origem = "criada pela IA a partir da pauta"
-                    usou_ia_enq = True
-            except Exception:
-                bloco = None
-        if not bloco:
-            bloco = enquete_de_fallback(md, idioma)
-            origem = "criada com as manchetes do dia (IA indisponível)"
-        if bloco:
-            md = md.rstrip() + "\n\n" + bloco
-            n_op = sum(1 for l in bloco.split("\n") if _RE_BULLET.match(l))
-            perg = _extrair_pergunta_enquete(bloco)
-            corr_enq = f"{origem} ({n_op} opções" + (f": '{perg}'" if perg else "") + ")"
-            registrar(titulo_enq, CORRIGIDO, encontrado=enc_enq, corrigido=corr_enq, usou_ia=usou_ia_enq)
-        else:
-            registrar(titulo_enq, AVISO, encontrado="edição sem enquete e pauta muito curta para criar uma")
-
-    # 9b. Validação factual/numérica da pergunta da Enquete do Dia contra a matéria correspondente
-    chk_enq = validar_fatos_enquete_detalhado(md, idioma=idioma)
-    if not chk_enq["ok"]:
-        enc_div = "; ".join(
-            f"'{d['enquete']}' vs. matéria '{d['secao']}' ({', '.join(d['materia']) or 'ausente'})"
-            for d in chk_enq["divergencias"][:2]
-        )
-        if gerar:
-            _emitir(
-                notificar, "ia_inicio", f"{titulo_enq} (fatos)",
-                encontrado=f"divergência factual na pergunta: {enc_div}",
-                acao=f"corrigindo {titulo_enq} para alinhar dado factual...",
-                etapa=f"🗳 corrigindo fatos em {titulo_enq}",
-            )
-        md_corr, bloco_corr, orig_corr, usou_ia_corr = _corrigir_enquete_divergente(
-            md, idioma, chk_enq, gerar=gerar,
-        )
-        if bloco_corr:
-            md = md_corr
-            perg_corr = _extrair_pergunta_enquete(bloco_corr)
-            corr_txt = orig_corr + (f" ('{perg_corr}')" if perg_corr else "")
-            registrar(
-                f"{titulo_enq} (fatos)",
-                CORRIGIDO,
-                encontrado=f"divergência factual na pergunta: {enc_div}",
-                corrigido=corr_txt,
-                usou_ia=usou_ia_corr,
-            )
-        else:
-            registrar(
-                f"{titulo_enq} (fatos)",
-                AVISO,
-                encontrado=f"divergência factual na pergunta: {enc_div}",
-            )
-
-    # 10. Notícias extraídas + Ordem final (garante reordenação caso alguma etapa anterior tenha mexido no fim)
+    # 9. Notícias extraídas + Ordem final (notícias → Voz dos Ouvintes, sem enquete)
     _, secoes = dividir_secoes(md)
-    if secoes and not _RE_ENQUETE.match(secoes[-1]["titulo"]) and any(_eh_enquete(s) for s in secoes):
-        md, info_re = reorganizar_bloco_final(md, idioma)
-        info["mudou_ordem"] = info["mudou_ordem"] or info_re["mudou_ordem"]
-        _, secoes = dividir_secoes(md)
     n_noticias = sum(1 for s in secoes if _eh_secao_noticia(s))
     if n_noticias:
         if titulos_promovidos:
@@ -2943,26 +2634,28 @@ def aplicar_dupla_verificacao(
     else:
         registrar("Notícias extraídas", FALHA, encontrado="nenhuma seção ## de notícia encontrada")
 
-    ultima = secoes[-1]["titulo"] if secoes else ""
-    if _RE_ENQUETE.match(ultima):
+    enq_rem = int(info.get("enquetes_removidas", 0) or 0)
+    sufixo_voz = f" → {titulo_voz}" if info["voz"] else ""
+    if info["mudou_ordem"] or enq_rem:
+        enc_parts = []
+        if enq_rem:
+            enc_parts.append(f"{enq_rem} enquete(s) residual(is)")
         if info["mudou_ordem"]:
             fora = _amostra(info.get("fora_de_ordem") or [], 3)
-            enc_ord = (
+            enc_parts.append(
                 f"seção(ões) fora de posição ({fora}) antes do fim das notícias"
                 if fora else "seções finais fora da ordem esperada"
             )
-            registrar(
-                "Ordem do bloco final", CORRIGIDO,
-                encontrado=enc_ord,
-                corrigido=f"reordenado para notícias → {titulo_voz if info['voz'] else '…'} → {titulo_enq}",
-            )
-        else:
-            registrar("Ordem do bloco final", OK, f"notícias → {titulo_voz if info['voz'] else '…'} → {titulo_enq}")
+        registrar(
+            "Ordem do bloco final", CORRIGIDO,
+            encontrado="; ".join(enc_parts),
+            corrigido=f"notícias{sufixo_voz} (enquetes descartadas)" if enq_rem else f"reordenado para notícias{sufixo_voz}",
+        )
     else:
-        registrar("Ordem do bloco final", AVISO, encontrado=f"última seção é '{ultima}' (esperado: {titulo_enq})")
+        registrar("Ordem do bloco final", OK, f"notícias{sufixo_voz}")
 
     ordem = ["Cabeçalho", "Notícias", "Integridade", "Tabelas", "Links", "Ruído", "Revisão", "Idioma",
-             titulo_voz, titulo_enq, "Ordem"]
+             titulo_voz, "Ordem"]
     rel.checagens.sort(key=lambda c: next((i for i, p in enumerate(ordem) if c.regra.startswith(p)), len(ordem)))
     return re.sub(r"\n{3,}", "\n\n", md).strip(), rel
 
@@ -2984,7 +2677,11 @@ def auditar_markdown_qa(md, nome="", idioma=None):
     bytes_tam = len(texto.encode("utf-8"))
     kb = round(bytes_tam / 1024, 1)
     if idioma is None:
-        idioma = "en" if ("dispatch" in (nome or "").lower() or "## Daily Poll" in texto) else "pt"
+        idioma = (
+            "en"
+            if ("dispatch" in (nome or "").lower() or "## Daily Poll" in texto or "## Listener Feedback" in texto or _detectar_idioma_texto(texto) == "en")
+            else "pt"
+        )
 
     _, secoes = dividir_secoes(texto)
     noticias = sum(1 for s in secoes if _eh_secao_noticia(s))
@@ -3085,20 +2782,8 @@ def auditar_markdown_qa(md, nome="", idioma=None):
                 "msg": f"Giro/Agenda antes de pauta principal: {', '.join(fora_miolo[:3])}",
             })
 
-    if not secoes or not _RE_ENQUETE.match(secoes[-1]["titulo"]):
-        alertas.append({"nivel": "erro", "codigo": "sem_enquete_final", "msg": "Última seção não é Enquete do Dia / Daily Poll"})
-    else:
-        chk_enq_qa = validar_fatos_enquete_detalhado(texto, idioma=idioma)
-        if not chk_enq_qa["ok"]:
-            det_div = "; ".join(
-                f"{d['enquete']} (matéria '{d['secao']}': {', '.join(d['materia']) or 'ausente'})"
-                for d in chk_enq_qa["divergencias"][:2]
-            )
-            alertas.append({
-                "nivel": "aviso",
-                "codigo": "enquete_divergencia_factual",
-                "msg": f"Divergência factual na pergunta da enquete: {det_div}",
-            })
+    if any(_eh_enquete(s) for s in secoes):
+        alertas.append({"nivel": "aviso", "codigo": "enquete_residual", "msg": "Seção residual de enquete encontrada (enquetes foram desativadas)"})
 
     return {
         "nome": nome,
