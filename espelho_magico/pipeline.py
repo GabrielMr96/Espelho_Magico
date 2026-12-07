@@ -84,6 +84,7 @@ from .validacao import (
     contar_noticias,
     renderizar_relatorio,
     reorganizar_bloco_final,
+    validar_fatos_enquete_detalhado,
 )
 from .web_sources import (
     _ALIASES_PREFIXO,
@@ -1189,6 +1190,13 @@ class Pipeline:
         except Exception as exc_ord:
             logger.warning(f"[yellow]⚠ Erro ao garantir ordem final do Markdown ({escape(str(exc_ord))}).[/yellow]")
         final = aplicar_cabecalho_edicao(final, cfg.nome_final, idioma=idioma)
+        chk_enq_final = validar_fatos_enquete_detalhado(final, idioma=idioma)
+        if not chk_enq_final["ok"]:
+            divs_log = "; ".join(
+                f"{d['enquete']} (matéria '{d['secao']}': {', '.join(d['materia']) or 'ausente'})"
+                for d in chk_enq_final["divergencias"][:2]
+            )
+            logger.warning(f"[yellow]⚠ Divergência factual detectada na pergunta da enquete: {escape(divs_log)}[/yellow]")
 
         tabela_verif = renderizar_verificacao_se_preciso(relatorio, nome, verbose=self.opcoes.verbose)
         if tabela_verif is not None:

@@ -37,7 +37,7 @@ def test_renderizar_todos_os_9_programas_sem_sobrar_chaves():
     assert list(prompts.keys()) == PROGRAMAS_ESPERADOS
     for nome, texto in prompts.items():
         assert len(texto) > 1500
-        assert len(texto) <= 4600, f"{nome} excedeu 4600 chars ({len(texto)})"
+        assert len(texto) <= 4500, f"{nome} excedeu 4500 chars ({len(texto)})"
         assert nome in texto
         assert "{" not in texto and "}" not in texto
         assert not re.search(r"\{[^{}]*\}", texto)
@@ -677,7 +677,7 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
     renderizados = renderizar_todos_programas(incluir_externos=True)
     assert len(renderizados) == 10
     for nome, txt in renderizados.items():
-        assert len(txt) <= 4600, f"{nome} excedeu 4600 chars ({len(txt)})"
+        assert len(txt) <= 4500, f"{nome} excedeu 4500 chars ({len(txt)})"
         assert "{" not in txt and "}" not in txt
         if nome == "The Out of Order Dispatch":
             assert "MALE VOICE = Man; FEMALE VOICE = Woman" in txt
@@ -688,6 +688,7 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
             assert "Bloomberg, Reuters, NYT" in txt
             assert "NEVER invent, simulate, or quote fake listener messages" in txt
             assert "kicked the bucket" in txt and "croaked" in txt and "bit the dust" in txt
+            assert "defamation" in txt and "pedophilia" in txt and "rape" in txt and "Nazism" in txt and "murder" in txt and "sign-off" in txt
             assert "[WOMAN]" in txt and "[MAN]" in txt and '"first"' in txt and '"I\'m out!"' in txt
         else:
             assert "VOZ MASCULINA = Homem; VOZ FEMININA = Mulher" in txt
@@ -697,6 +698,7 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
             assert "PROIBIDO inventar, simular ou citar mensagens fictícias de ouvintes" in txt
             assert "arrombado" in txt and "imbecil" in txt and "iludido" in txt
             assert "empacotou" in txt and "bateu as botas" in txt and "foi de arrasta" in txt
+            assert "difamação" in txt and "pedofilia" in txt and "estupro" in txt and "nazismo" in txt and "assassinato" in txt and "fecho" in txt
             assert "[MULHER]" in txt and "[HOMEM]" in txt and '"primeira"' in txt and '"Fui!"' in txt
             if nome == "Gol Contra":
                 assert "Troféu Vexame da Rodada" in txt
@@ -925,3 +927,93 @@ def test_tickers_b3_expandidos_e_citacoes_parenteticas_sem_falsos_positivos():
 
     qa = auditar_markdown_qa(out, nome="Fechamento de Caixa #188")
     assert not any(a["codigo"] == "citacao_veiculo_parentese" for a in qa["alertas"])
+
+
+def test_validacao_factual_enquete_detecta_divergencia_e_evita_falso_positivo_nas_alternativas():
+    from espelho_magico.consolidacao import extrair_data_de_texto
+    from espelho_magico.validacao import (
+        CORRIGIDO,
+        aplicar_dupla_verificacao,
+        auditar_markdown_qa,
+        validar_fatos_enquete_detalhado,
+    )
+
+    corpo_materias = (
+        "# 6 de dezembro de 2026\n\n"
+        "## Estúdio diz que atriz ficou velha para papel juvenil\n\n"
+        "Em entrevista sobre a escalação para o longa previsto para 2027, a atriz de 20 anos "
+        "contou que ouviu dos produtores que não tinha mais perfil juvenil.\n\n"
+        "## Nova série ganha data de estreia em dezembro\n\n"
+        "O drama policial chega ao streaming no dia 18 de dezembro com oito episódios.\n\n"
+    )
+
+    # 1) Erro factual na pergunta ('18 anos' vs. '20 anos' da matéria) -> detectado mesmo com '18 de dezembro' em outra matéria.
+    md_errado = (
+        corpo_materias
+        + "## Enquete do Dia\n\n"
+        + 'Atriz considerada "velha" aos 18 anos: qual o próximo passo da indústria?\n\n'
+        + "- Aposentadoria compulsória aos 15 anos\n"
+        + "- Escalar fetos no ultrassom\n"
+        + "- Pagar R$ 999 bilhões por elenco teen\n"
+        + "- Fazer remake com bonecos\n"
+    )
+    chk_err = validar_fatos_enquete_detalhado(md_errado, idioma="pt")
+    assert chk_err["ok"] is False
+    assert chk_err["divergencias"][0]["enquete"] == "aos 18 anos"
+    assert "20 anos" in " ".join(chk_err["divergencias"][0]["materia"])
+    qa_err = auditar_markdown_qa(md_errado, nome="Pipoca Vencida #299")
+    assert any(a["codigo"] == "enquete_divergencia_factual" for a in qa_err["alertas"])
+
+    # 2) Números cômicos apenas nas alternativas (ex.: '15 anos', 'R$ 999 bilhões') NÃO geram falso positivo se a pergunta está fiel.
+    md_fiel = (
+        corpo_materias
+        + "## Enquete do Dia\n\n"
+        + 'Atriz considerada "velha" aos 20 anos: qual o próximo passo da indústria?\n\n'
+        + "- Aposentadoria compulsória aos 15 anos\n"
+        + "- Escalar fetos no ultrassom\n"
+        + "- Pagar R$ 999 bilhões por elenco teen\n"
+        + "- Fazer remake com bonecos\n"
+    )
+    assert validar_fatos_enquete_detalhado(md_fiel, idioma="pt")["ok"] is True
+    qa_fiel = auditar_markdown_qa(md_fiel, nome="Pipoca Vencida #299")
+    assert not any(a["codigo"] == "enquete_divergencia_factual" for a in qa_fiel["alertas"])
+
+    # 3) Em aplicar_dupla_verificacao: se a IA gerar pergunta com dado errado ('18 anos'), revalida e regenera com '20 anos'.
+    prompts_chamados = []
+
+    def fake_gerar(ctx, prompt):
+        prompts_chamados.append(prompt)
+        if len(prompts_chamados) == 1:
+            return (
+                "## Enquete do Dia\n\n"
+                'Atriz considerada "velha" aos 18 anos: qual o próximo passo?\n\n'
+                "- Aposentadoria aos 15 anos\n- Bonecos de ventríloquo\n- Pagar caro\n- Mudar roteiro\n"
+            )
+        return (
+            "## Enquete do Dia\n\n"
+            'Atriz considerada "velha" aos 20 anos: qual o próximo passo?\n\n'
+            "- Aposentadoria aos 15 anos\n- Bonecos de ventríloquo\n- Pagar caro\n- Mudar roteiro\n"
+        )
+
+    final_regen, rel_regen = aplicar_dupla_verificacao(
+        corpo_materias.strip(),
+        idioma="pt",
+        gerar=fake_gerar,
+        extrair_data=extrair_data_de_texto,
+    )
+    assert len(prompts_chamados) == 2
+    assert "CORREÇÃO OBRIGATÓRIA" in prompts_chamados[1]
+    assert "aos 20 anos" in final_regen
+    assert "aos 18 anos" not in final_regen
+    assert any(c.regra == "Enquete do Dia (fatos)" and c.status == CORRIGIDO for c in rel_regen.checagens)
+
+    # 4) Sem função gerar (ou se retry persistir errado), substitui por fallback determinístico sem inventar números.
+    final_fb, rel_fb = aplicar_dupla_verificacao(
+        md_errado,
+        idioma="pt",
+        gerar=None,
+        extrair_data=extrair_data_de_texto,
+    )
+    assert "aos 18 anos" not in final_fb
+    assert "troféu de vergonha alheia" in final_fb
+    assert any(c.regra == "Enquete do Dia (fatos)" and c.status == CORRIGIDO for c in rel_fb.checagens)

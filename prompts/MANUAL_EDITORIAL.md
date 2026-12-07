@@ -6,7 +6,7 @@ Guia prático de referência para manter consistência editorial, alta voltagem 
 
 ## 1. Arquitetura Modular de Prompts (PT + EN)
 
-O campo de personalização do **Google NotebookLM (Gemini Notebook)** tem limite rígido de **5.000 caracteres**. Todos os 10 prompts renderizados operam hoje entre **3.988** e **4.261 caracteres** (`<= 4.500`, com folga mínima de **739 caracteres** até o teto).
+O campo de personalização do **Google NotebookLM (Gemini Notebook)** tem limite rígido de **5.000 caracteres**. Todos os 10 prompts renderizados operam hoje entre **4.231** e **4.491 caracteres** (`<= 4.500`, com folga mínima de **509 caracteres** até o teto).
 - Os **9 programas em português** compartilham um único molde estrutural ([`template_base.txt`](./template_base.txt)) preenchido automaticamente com **13 chaves** declaradas na configuração externa [`programas.json`](./programas.json), sem nenhum texto hardcoded no código Python:
   - Identidade & Personas: `{PROGRAMA}`, `{CLIMA}`, `{HOMEM}`, `{MULHER}`, `{ATRITO_DINAMICA}`
   - Abertura & Pirulitinhos: `{LUTO_ABERTURA}`, `{EXEMPLOS_PIRULITINHOS}`
@@ -56,7 +56,7 @@ python orquestrador.py --renderizar-prompts
 2. **Rigor, Respeito em Morte Real & Palavrão Bilateral:**
    - Fidelidade absoluta a números, datas, meses, profissões/cargos/modalidades, moedas (`US$` vs. `R$` / `€`) e ressalvas; **nunca citar nomes de portais ou sites**.
    - **Morte real:** apenas reconhecimento breve e respeitoso — **zero piada, ironia ou gíria debochada** (nunca `"empacotou"`, `"bateu as botas"`, `"foi de arrasta"` / *"kicked the bucket"*, *"croaked"*, *"bit the dust"*), mesmo para bilionários, executivos ou figuras públicas.
-   - Palavrão pesado e natural nas **DUAS vozes** na 1ª e na 2ª metade; **zero violência sexual** e **zero ofensa a ouvintes**.
+   - Palavrão pesado e natural nas **DUAS vozes** na 1ª e na 2ª metade; **zero violência sexual**, **zero ofensa a ouvintes** e **zero difamação ou imputação criminal sem condenação/base no texto** (nunca acusar nem rotular ninguém de *pedofilia*, *estupro*, *nazismo* ou *assassinato* em provocações, comentários ou no fecho `"vão à merda!"` / `"go to hell!"`).
 3. **Saideira Travada por Voz (`[MULHER]`/`[HOMEM]` e `[WOMAN]`/`[MAN]`):**
    - **`Voz dos Ouvintes`:** rebater apenas o argumento com respeito — **jamais xingar, ironizar ou rotular quem comentou** (zero *"arrombado"*, *"imbecil"* ou *"iludido"*). Se **NÃO** houver seção/comentários de ouvintes no roteiro, é **PROIBIDO inventar ou simular mensagens fictícias** — pular direto para a enquete.
    - **Enquete:** apenas a Mulher lê a pergunta inteira e comenta a escolha inicial; alternam lendo só o texto puro das alternativas (**proibido usar números ou ordinais**: *"opção 1/2/3/4"*, *"primeira"*, *"segunda"*, *"terceira"*, *"quarta"*, *"a próxima"*, *"a última"*); votos diferentes em **1 frase curta cada**.
@@ -81,5 +81,5 @@ As copys (Título + Descrição Spotify e Legenda Reels) são geradas diretament
    - Na `Voz dos Ouvintes`: sem xingar/rotular ouvintes — e sem inventar mensagens fictícias caso a seção não exista no `.md`?
    - Em morte real: reconhecimento breve e respeitoso sem piada ou gírias debochadas?
    - Na `Enquete`: Mulher leu a pergunta, zero números/ordinais nas 4 alternativas, dois votos diferentes de 1 frase?
-   - No `Fecho`: `[MULHER]` soltou o fecho oficial e `[HOMEM]` encerrou apenas com `"Fui!"` (ou `"I'm out!"`)?
+   - No `Fecho`: `[MULHER]` soltou o fecho oficial sem imputação criminal/difamatória no alvo e `[HOMEM]` encerrou apenas com `"Fui!"` (ou `"I'm out!"`)?
 4. **Vídeo Curto (Stories/Reels):** cortou os 3s finais do logo `Gemini Notebook`? Sem rostos de políticos? Arte Final no topo com legendas livres embaixo?

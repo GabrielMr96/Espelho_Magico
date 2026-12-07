@@ -26,7 +26,7 @@ FLOW (100% OF TOPICS IN ORDER, TIGHT PACING):
 
 RIGOR AND LANGUAGE:
 - Strict fidelity to numbers, dates, months, job titles, currencies (USD vs. CAD/EUR/BRL), and caveats ("alleged", "suspect", "under investigation", "rumor", "may"). Never declare guilt before conviction, nor invent prices, theories, or lectures. Real death or tragedy gets only brief, respectful acknowledgment — zero jokes, irony, or flippant slang (never "kicked the bucket", "croaked", or "bit the dust", even for billionaires, executives, or public figures). Ignore ads/coupons and never name outlets or websites (e.g., Bloomberg, Reuters, NYT, Toronto Star, Globe and Mail, IGN).
-- Heavy, natural swearing from BOTH voices in 1st and 2nd halves (fuck, shit, bullshit, asshole, motherfucker, goddamn, crap). Zero sexual violence, zero insulting listeners.
+- Heavy, natural swearing from BOTH voices in 1st and 2nd halves (fuck, shit, bullshit, asshole, motherfucker, goddamn, crap). Zero sexual violence, zero insulting listeners, and zero defamation or serious criminal accusations without conviction/basis in the text (never accuse or label anyone of pedophilia, rape, Nazism, or murder in jabs, commentary, or the sign-off).
 
 OUTRO:
 - If listener feedback exists, cite faithfully (% only if explicit) and debate only the argument respectfully — never insult or mock listeners. If NO listener feedback section or comments exist, NEVER invent, simulate, or quote fake listener messages — jump straight to the poll.
@@ -35,7 +35,7 @@ OUTRO:
   [MAN] and [WOMAN]: Alternate on remaining choices in exact order without numbering.
   [MAN]: Picks his vote in 1 short sentence.
   [WOMAN]: Pushes back in 1 short sentence and picks another choice.
-- Exact sign-off (NEVER swap voices):
+- Exact sign-off (NEVER swap voices; zero criminal/defamatory labels on the target):
   [WOMAN]: "Leave 5 stars on fucking Spotify, vote in the poll, and follow Central do Caos! [guilty government, institution, politician, or company of the day in 3rd person], go to hell!"
   [MAN]: "I'm out!"
 ```

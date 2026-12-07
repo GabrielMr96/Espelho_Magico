@@ -878,7 +878,11 @@ PROMPT_ENQUETE = {
         "## Enquete do Dia\n\n<pergunta curta, irônica e direta terminando com ?>\n\n- <opção 1>\n- <opção 2>\n- <opção 3>\n- <opção 4>\n\n"
         "REGRAS: 4 opções curtas (até 10 palavras), com humor ácido e linguagem falada de internet (fuja de frases "
         "sérias, genéricas ou burocráticas estilo prova de múltipla escolha); cada opção deve representar um ângulo "
-        "bem distinto e divertido (ex.: cinismo de mercado, revolta popular, teoria sarcástica e resposta absurda), sem palavrões."
+        "bem distinto e divertido (ex.: cinismo de mercado, revolta popular, teoria sarcástica e resposta absurda), sem palavrões.\n"
+        "RIGOR FACTUAL NA PERGUNTA: qualquer idade, ano, data, valor, placar ou estatística citado na pergunta/premissa "
+        "DEVE reproduzir com exatidão o dado explícito na pauta (NUNCA chute, deduza ou altere um número da matéria; "
+        "na dúvida, omita o número da pergunta). Números fictícios ou exagerados só são permitidos quando claramente "
+        "absurdos/cômicos dentro de uma alternativa."
     ),
     "en": (
         "You are a writer for an unhinged, sharp, funny podcast on the Central do Caos network. Based on the rundown "
@@ -887,7 +891,11 @@ PROMPT_ENQUETE = {
         "Reply ONLY in this format, with no text before or after:\n\n"
         "## Daily Poll\n\n<short, punchy, ironic question ending with ?>\n\n- <option 1>\n- <option 2>\n- <option 3>\n- <option 4>\n\n"
         "RULES: 4 punchy options (up to 10 words), conversational and darkly funny (never stiff, corporate or "
-        "multiple-choice-exam phrasing); each option must take a sharply different, funny angle, with no profanity."
+        "multiple-choice-exam phrasing); each option must take a sharply different, funny angle, with no profanity.\n"
+        "FACTUAL ACCURACY IN THE QUESTION: any age, year, date, monetary figure, score, or statistic cited in the "
+        "question/premise MUST exactly match the figure stated in the rundown (NEVER guess or alter numbers from the "
+        "story; when in doubt, omit the number from the question). Fictional or exaggerated numbers are allowed ONLY "
+        "as clearly comedic jokes inside an answer choice."
     ),
 }
 
@@ -899,7 +907,7 @@ def _contexto_para_enquete(md, limite=3500):
         if not _eh_secao_noticia(s):
             continue
         corpo = " ".join(l.strip() for l in s["linhas"][1:] if l.strip())
-        partes.append(f"## {s['titulo']}\n{corpo[:400]}")
+        partes.append(f"## {s['titulo']}\n{corpo[:800]}")
     texto = "\n\n".join(partes)
     return texto[:limite] or md[:limite]
 
@@ -935,6 +943,267 @@ def enquete_de_fallback(md, idioma="pt"):
     else:
         pergunta = "Qual notícia de hoje mais merecia um troféu de vergonha alheia?"
     return "\n".join([f"## {TITULO_ENQUETE[idioma]}", "", pergunta, ""] + [f"- {o}" for o in opcoes])
+
+
+_RE_ENQ_IDADE_LISTA = (
+    re.compile(r"\b(?:aos?|com|de)\s+(\d{1,3})\s+anos?(?:\s+de\s+idade)?\b", re.I),
+    re.compile(r"\b(\d{1,3})\s+anos?\s+de\s+idade\b", re.I),
+    re.compile(r"\b(?:at|aged?)\s+(\d{1,3})(?:\s+years?\s+old)?\b", re.I),
+    re.compile(r"\b(\d{1,3})(?:-|\s+)years?[- ]old\b", re.I),
+)
+_RE_ENQ_ANO = re.compile(r"\b(19\d{2}|20\d{2})\b")
+_RE_ENQ_MOEDA = re.compile(
+    r"(?:US\$|R\$|€|£|\$)\s*(\d+(?:[.,]\d+)?)"
+    r"(?:\s*(?:milh[õo]es|bilh[õo]es|trilh[õo]es|mil|mi|bi|tri|million|billion|trillion|M|B|K)\b)?",
+    re.I,
+)
+_RE_ENQ_PCT = re.compile(r"\b(\d+(?:[.,]\d+)?)\s*%")
+_RE_ENQ_DATA_PT = re.compile(
+    r"\b(\d{1,2})\s+de\s+(?:janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b",
+    re.I,
+)
+_RE_ENQ_DATA_EN = re.compile(
+    r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
+    r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})\b",
+    re.I,
+)
+_RE_ENQ_PLACAR = re.compile(r"\b(\d{1,2})\s*[x×]\s*(\d{1,2})\b", re.I)
+_STOPWORDS_ENQ_ENT = {
+    "qual", "quais", "quem", "como", "onde", "quando", "quanto", "quantos", "porque",
+    "qualquer", "você", "voce", "entre", "sobre", "após", "apos", "para", "pela", "pelo",
+    "which", "what", "who", "whom", "whose", "where", "when", "how", "why", "this", "that",
+}
+
+
+def _normalizar_variantes_num(num_str):
+    s = (num_str or "").strip()
+    if not s:
+        return set()
+    vars_set = {s}
+    sem_ponto = s.replace(".", "")
+    vars_set.add(sem_ponto)
+    vars_set.add(s.replace(",", "."))
+    vars_set.add(s.replace(".", ","))
+    if "," in s:
+        vars_set.add(s.split(",")[0].replace(".", ""))
+    return {v for v in vars_set if v}
+
+
+def _extrair_mencoes_factuais_enquete(texto, ano_edicao=None):
+    """Extrai menções numéricas factuais tipadas da pergunta/premissa da enquete (nunca das alternativas)."""
+    if not texto:
+        return []
+    achados = []
+    spans_usados = []
+
+    def _sobrepoe(s, e):
+        return any(not (e <= us or s >= ue) for us, ue in spans_usados)
+
+    def _registrar(tipo, valor, m, grupo=1):
+        s, e = m.start(), m.end()
+        if _sobrepoe(s, e):
+            return
+        spans_usados.append((s, e))
+        achados.append({"tipo": tipo, "valor": valor, "trecho": m.group(0).strip()})
+
+    for rx in _RE_ENQ_IDADE_LISTA:
+        for m in rx.finditer(texto):
+            idade = int(m.group(1))
+            if 0 < idade <= 120:
+                _registrar("idade_anos", str(idade), m)
+
+    for m in _RE_ENQ_PLACAR.finditer(texto):
+        _registrar("placar", f"{m.group(1)}x{m.group(2)}", m)
+
+    for m in _RE_ENQ_MOEDA.finditer(texto):
+        _registrar("moeda", m.group(1), m)
+
+    for m in _RE_ENQ_PCT.finditer(texto):
+        _registrar("percentual", m.group(1), m)
+
+    for rx_d in (_RE_ENQ_DATA_PT, _RE_ENQ_DATA_EN):
+        for m in rx_d.finditer(texto):
+            _registrar("data", str(int(m.group(1))), m)
+
+    for m in _RE_ENQ_ANO.finditer(texto):
+        ano_val = m.group(1)
+        if ano_edicao and ano_val == str(ano_edicao):
+            continue
+        _registrar("ano", ano_val, m)
+
+    return achados
+
+
+def _selecionar_secao_alvo_enquete(pergunta, secoes_noticias):
+    """Identifica genericamente a seção `##` do `.md` correspondente à entidade/assunto citado na pergunta."""
+    if not pergunta or not secoes_noticias:
+        return None
+    stems_q, ents_q = _ancoras_pauta(pergunta)
+    ents_q = set(ents_q)
+    for m in re.finditer(r"\b[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-zA-ZÀ-ÿ0-9_-]{2,}\b", _limpar_md_pauta(pergunta)):
+        norm = _sem_acento(m.group(0))
+        if norm not in _STOPWORDS_PAUTA and norm not in _STOPWORDS_ENQ_ENT:
+            ents_q.add(norm[:5] if len(norm) >= 6 else norm)
+
+    melhor_sec, melhor_score = None, 0
+    for sec in secoes_noticias:
+        tit_norm = _sem_acento(sec["titulo"])
+        corpo_norm = _sem_acento("\n".join(sec["linhas"][1:]))
+        score = 0
+        for e in ents_q:
+            if len(e) < 3 or e.isdigit():
+                continue
+            if re.search(rf"\b{re.escape(e)}", tit_norm):
+                score += 5
+            elif re.search(rf"\b{re.escape(e)}", corpo_norm):
+                score += 3
+        for st in stems_q:
+            if len(st) < 4:
+                continue
+            if st in tit_norm:
+                score += 2
+            elif st in corpo_norm:
+                score += 1
+        if score > melhor_score:
+            melhor_score = score
+            melhor_sec = sec
+    return melhor_sec if melhor_score >= 4 else None
+
+
+def validar_fatos_enquete_detalhado(md, idioma="pt"):
+    """Confere genericamente se números/idades/datas/valores na pergunta da enquete batem com a matéria correspondente.
+
+    Ignora números hipotéticos/cômicos dentro das alternativas (`- ...`) para evitar falsos positivos.
+    """
+    pre, secoes = dividir_secoes(md or "")
+    sec_enq = next((s for s in reversed(secoes) if _eh_enquete(s)), None)
+    if not sec_enq:
+        return {"ok": True, "pergunta": "", "secao_alvo": "", "divergencias": []}
+
+    linhas_pergunta = []
+    for l in sec_enq["linhas"][1:]:
+        if _RE_BULLET.match(l):
+            break
+        if l.strip():
+            linhas_pergunta.append(l.strip())
+    pergunta = " ".join(linhas_pergunta).strip()
+    if not pergunta:
+        return {"ok": True, "pergunta": "", "secao_alvo": "", "divergencias": []}
+
+    h1_txt = " ".join(pre)
+    m_ano_h1 = _RE_ENQ_ANO.search(h1_txt)
+    ano_edicao = m_ano_h1.group(1) if m_ano_h1 else None
+
+    mencoes_q = _extrair_mencoes_factuais_enquete(pergunta, ano_edicao=ano_edicao)
+    if not mencoes_q:
+        return {"ok": True, "pergunta": pergunta, "secao_alvo": "", "divergencias": []}
+
+    secoes_noticias = [s for s in secoes if _eh_secao_noticia(s)]
+    alvo = _selecionar_secao_alvo_enquete(pergunta, secoes_noticias)
+    if not alvo:
+        return {"ok": True, "pergunta": pergunta, "secao_alvo": "", "divergencias": []}
+
+    texto_alvo = "\n".join(alvo["linhas"])
+    nums_alvo = set()
+    brutos_alvo = list(_numeros(texto_alvo).keys()) + re.findall(r"\d+(?:[.,]\d+)?", texto_alvo) + list(_extensos_no_texto(texto_alvo))
+    for n in brutos_alvo:
+        nums_alvo.update(_normalizar_variantes_num(n))
+
+    idades_alvo_mencoes = []
+    idades_alvo_nums = set()
+    for rx in _RE_ENQ_IDADE_LISTA:
+        for m in rx.finditer(texto_alvo):
+            idades_alvo_mencoes.append(m.group(0).strip())
+            idades_alvo_nums.add(str(int(m.group(1))))
+
+    mencoes_sec = _extrair_mencoes_factuais_enquete(texto_alvo, ano_edicao=None)
+    por_tipo_sec = {}
+    for item in mencoes_sec:
+        por_tipo_sec.setdefault(item["tipo"], []).append(item["trecho"])
+
+    divergencias = []
+    for m_q in mencoes_q:
+        tipo = m_q["tipo"]
+        val = m_q["valor"]
+        if tipo == "placar":
+            a, b = val.split("x", 1)
+            rx_placar = re.compile(rf"\b(?:{a}\s*[x×a]\s*{b}|{b}\s*[x×a]\s*{a})\b", re.I)
+            if not rx_placar.search(texto_alvo):
+                divergencias.append({
+                    "tipo": tipo,
+                    "enquete": m_q["trecho"],
+                    "secao": alvo["titulo"],
+                    "materia": por_tipo_sec.get(tipo, [])[:4],
+                })
+            continue
+
+        if tipo == "idade_anos" and idades_alvo_nums:
+            if val not in idades_alvo_nums:
+                divergencias.append({
+                    "tipo": tipo,
+                    "enquete": m_q["trecho"],
+                    "secao": alvo["titulo"],
+                    "materia": list(dict.fromkeys(idades_alvo_mencoes))[:4],
+                })
+            continue
+
+        variantes_q = _normalizar_variantes_num(val)
+        if not (variantes_q & nums_alvo):
+            ref_lista = por_tipo_sec.get(tipo, [])
+            if not ref_lista and tipo == "idade_anos":
+                ref_lista = list(dict.fromkeys(idades_alvo_mencoes))
+            divergencias.append({
+                "tipo": tipo,
+                "enquete": m_q["trecho"],
+                "secao": alvo["titulo"],
+                "materia": list(dict.fromkeys(ref_lista))[:4],
+            })
+
+    return {
+        "ok": len(divergencias) == 0,
+        "pergunta": pergunta,
+        "secao_alvo": alvo["titulo"],
+        "divergencias": divergencias,
+    }
+
+
+def _corrigir_enquete_divergente(md, idioma, chk_enq, gerar=None):
+    """Regenera a enquete com correção explícita do dado factual divergente (ou usa fallback determinístico)."""
+    pre, secoes = dividir_secoes(md)
+    sem_enq = juntar_secoes(pre, [s for s in secoes if not _eh_enquete(s)])
+    bloco, origem, usou_ia = None, "", False
+    if gerar:
+        divs_txt = "; ".join(
+            f"enquete citou '{d['enquete']}', mas a seção '{d['secao']}' traz {', '.join(d['materia']) or 'outro número'}"
+            for d in (chk_enq.get("divergencias") or [])
+        )
+        aviso_en = (
+            f"CORRECTION REQUIRED: Previous draft had factual error(s) in the question ({divs_txt}). "
+            "Rewrite the poll with 100% exact figures from the rundown (or omit the number in the question)."
+        )
+        aviso_pt = (
+            f"CORREÇÃO OBRIGATÓRIA: A tentativa anterior errou dado factual na pergunta ({divs_txt}). "
+            "Reescreva a enquete respeitando 100% os números exatos da pauta (ou omita o número da pergunta)."
+        )
+        adendo = aviso_en if idioma == "en" else aviso_pt
+        try:
+            bloco = _montar_bloco_enquete(
+                gerar(_contexto_para_enquete(sem_enq), PROMPT_ENQUETE[idioma] + "\n\n" + adendo),
+                idioma,
+            )
+            if bloco:
+                md_cand = (sem_enq.rstrip() + "\n\n" + bloco).strip()
+                if validar_fatos_enquete_detalhado(md_cand, idioma=idioma)["ok"]:
+                    return md_cand, bloco, "regenerada pela IA com dado factual corrigido", True
+                bloco = None
+        except Exception:
+            bloco = None
+
+    bloco = enquete_de_fallback(sem_enq, idioma)
+    if bloco:
+        origem = "substituída por fallback factual (divergência na pergunta da IA)"
+        return (sem_enq.rstrip() + "\n\n" + bloco).strip(), bloco, origem, usou_ia
+    return md, None, "", False
 
 
 # --- Verificações e correção automática --------------------------------------
@@ -2620,6 +2889,41 @@ def aplicar_dupla_verificacao(
         else:
             registrar(titulo_enq, AVISO, encontrado="edição sem enquete e pauta muito curta para criar uma")
 
+    # 9b. Validação factual/numérica da pergunta da Enquete do Dia contra a matéria correspondente
+    chk_enq = validar_fatos_enquete_detalhado(md, idioma=idioma)
+    if not chk_enq["ok"]:
+        enc_div = "; ".join(
+            f"'{d['enquete']}' vs. matéria '{d['secao']}' ({', '.join(d['materia']) or 'ausente'})"
+            for d in chk_enq["divergencias"][:2]
+        )
+        if gerar:
+            _emitir(
+                notificar, "ia_inicio", f"{titulo_enq} (fatos)",
+                encontrado=f"divergência factual na pergunta: {enc_div}",
+                acao=f"corrigindo {titulo_enq} para alinhar dado factual...",
+                etapa=f"🗳 corrigindo fatos em {titulo_enq}",
+            )
+        md_corr, bloco_corr, orig_corr, usou_ia_corr = _corrigir_enquete_divergente(
+            md, idioma, chk_enq, gerar=gerar,
+        )
+        if bloco_corr:
+            md = md_corr
+            perg_corr = _extrair_pergunta_enquete(bloco_corr)
+            corr_txt = orig_corr + (f" ('{perg_corr}')" if perg_corr else "")
+            registrar(
+                f"{titulo_enq} (fatos)",
+                CORRIGIDO,
+                encontrado=f"divergência factual na pergunta: {enc_div}",
+                corrigido=corr_txt,
+                usou_ia=usou_ia_corr,
+            )
+        else:
+            registrar(
+                f"{titulo_enq} (fatos)",
+                AVISO,
+                encontrado=f"divergência factual na pergunta: {enc_div}",
+            )
+
     # 10. Notícias extraídas + Ordem final (garante reordenação caso alguma etapa anterior tenha mexido no fim)
     _, secoes = dividir_secoes(md)
     if secoes and not _RE_ENQUETE.match(secoes[-1]["titulo"]) and any(_eh_enquete(s) for s in secoes):
@@ -2783,6 +3087,18 @@ def auditar_markdown_qa(md, nome="", idioma=None):
 
     if not secoes or not _RE_ENQUETE.match(secoes[-1]["titulo"]):
         alertas.append({"nivel": "erro", "codigo": "sem_enquete_final", "msg": "Última seção não é Enquete do Dia / Daily Poll"})
+    else:
+        chk_enq_qa = validar_fatos_enquete_detalhado(texto, idioma=idioma)
+        if not chk_enq_qa["ok"]:
+            det_div = "; ".join(
+                f"{d['enquete']} (matéria '{d['secao']}': {', '.join(d['materia']) or 'ausente'})"
+                for d in chk_enq_qa["divergencias"][:2]
+            )
+            alertas.append({
+                "nivel": "aviso",
+                "codigo": "enquete_divergencia_factual",
+                "msg": f"Divergência factual na pergunta da enquete: {det_div}",
+            })
 
     return {
         "nome": nome,
