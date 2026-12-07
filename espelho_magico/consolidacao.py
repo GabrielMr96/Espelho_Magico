@@ -264,6 +264,48 @@ _RE_LINHA_CTA_VISUAL = re.compile(
     r"click\s+(?:on\s+)?the\s+(?:image|photo|picture)\s+to\s+(?:vote|guess|see))\b[^\n]*$",
     re.I,
 )
+_RE_PESQUISA_JORNALISTICA_REAL = re.compile(
+    r"\b(?:"
+    r"datafolha|quaest|ipec|atlas\s?intel|paran[aá]\s+pesquisas|cnt\s*/?\s*mda|real\s+time\s+big\s+data|"
+    r"pew\s+research|gallup|yougov|ipsos|morning\s+consult|reuters\s*/\s*ipsos|ibge|fgv|"
+    r"pesquisa\s+(?:eleitoral|de\s+opini[aã]o\s+p[úu]blica|de\s+mercado)|inten[cç][aã]o\s+de\s+voto|"
+    r"avalia[cç][aã]o\s+do\s+governo|aprova[cç][aã]o\s+(?:presidencial|do\s+presidente)|"
+    r"margem\s+de\s+erro|entrevist(?:ou|aram)\s+[\d.]+\s+(?:eleitores|pessoas|brasileiros|americanos|consumidores)|"
+    r"consumidores\s+entrevistados"
+    r")\b",
+    re.I,
+)
+_RE_AUDIENCIA_NEWSLETTER_TITULO = re.compile(
+    r"^(?:"
+    r"voz\s+d[oe]s?\s+(?:leitor|leitores|ouvinte|ouvintes)|"
+    r"opini[aã]o\s+d[oe]s?\s+(?:leitor|leitores|ouvinte|ouvintes)|"
+    r"coment[aá]rios\s+d[oe]s?\s+(?:leitor|leitores|ouvinte|ouvintes)|"
+    r"feedback\s+d[oe]s?\s+(?:leitor|leitores|ouvinte|ouvintes)|"
+    r"resultado(?:s)?\s+da\s+enquete.*|"
+    r"enquete(?:\s+(?:d[oe]\s+dia|de\s+hoje|de\s+ontem|anterior))?|"
+    r"daily\s+poll|poll(?:\s+of\s+the\s+day)?|today'?s\s+poll|the\s+poll|poll\s+results.*|"
+    r"listener\s+feedback|reader\s+(?:feedback|comments)|"
+    r"pesquisa\s+(?:de\s+imparcialidade|interna)|avalia[cç][aã]o\s+da\s+edi[cç][aã]o|term[ôo]metro\s+da\s+edi[cç][aã]o"
+    r")\s*$",
+    re.I,
+)
+_RE_AUDIENCIA_NEWSLETTER_CORPO = re.compile(
+    r"(?:"
+    r"cr[íi]tica\s+anti-(?:esquerda|direita)|elogio\s+de\s+ouvinte\s+que\s+votou\s+imparcial|"
+    r"edi[cç][aã]o\s+de\s+(?:hoje|ontem)\s+foi\s+imparcial|"
+    r"(?:\b(?:esquerda|imparcial)\b[\s\S]{0,40}\d+\s*%|\d+\s*%[\s\S]{0,40}\b(?:esquerda|imparcial)\b)[\s\S]{0,180}\bdireita\b|"
+    r"\bdireita\b[\s\S]{0,180}(?:\b(?:esquerda|imparcial)\b[\s\S]{0,40}\d+\s*%|\d+\s*%[\s\S]{0,40}\b(?:esquerda|imparcial)\b)|"
+    r"em\s+enquete\s+sobre\b[^\n]{0,140}(?:os\s+(?:leitores|ouvintes)\s+votaram|votos?\)|%\s+dos\s+votos)|"
+    r"enquete\s+(?:da\s+edi[cç][aã]o|de\s+ontem|anterior)[^\n]{0,100}(?:votada\s+por|votos|imparcial)|"
+    r"votada\s+por\s+[\d.]+\s+(?:leitores|ouvintes)|"
+    r"\b(?:os\s+)?(?:leitores|ouvintes)\s+(?:votaram|comentaram|avaliaram|opinaram)\s+(?:sobre|da\s+seguinte\s+forma|nesta\s+enquete)|"
+    r"readers\s+voted\b[^\n]{0,100}(?:poll|survey|comments?)|"
+    r"coment[aá]rio(?:s)?\s+de\s+(?:leitor|leitores|assinante)|"
+    r"(?:leitores|ouvintes|assinantes)[^\n]{0,140}\blivro\b[^\n]{0,80}(?:r\$\s*\d+|edi[cç][aã]o|newsletter)|"
+    r"\blivro\b[^\n]{0,100}(?:leitores|ouvintes|newsletter|edi[cç][aã]o)"
+    r")",
+    re.I,
+)
 _RE_QUIZ_OPCAO_BULLET = re.compile(
     r"^(\s*[-*•]\s+)\*{0,2}Op[cç][aã]o\s+[A-E]\s*:?\*{0,2}[ \t]*",
     re.I | re.M,
@@ -1819,6 +1861,70 @@ def remover_quadros_visuais_newsletter(texto):
     return re.sub(r"\n{3,}", "\n\n", "\n\n".join(blocos_saida)).strip()
 
 
+def _bloco_eh_audiencia_newsletter(titulo, corpo):
+    """Detecta enquetes internas e feedback de leitores/produtos da newsletter sem atingir pesquisas reais."""
+    tit_limpo = re.sub(r"[*_`?!.:]+", " ", (titulo or "")).strip()
+    tit_limpo = re.sub(r"\s+", " ", tit_limpo)
+    if _RE_AUDIENCIA_NEWSLETTER_TITULO.match(tit_limpo):
+        return True
+    corpo_str = (corpo or "").strip()
+    if not corpo_str:
+        return False
+    texto_bloco = f"{tit_limpo}\n{corpo_str}"
+    if _RE_PESQUISA_JORNALISTICA_REAL.search(texto_bloco):
+        return False
+    return bool(_RE_AUDIENCIA_NEWSLETTER_CORPO.search(corpo_str))
+
+
+def remover_enquetes_e_feedback_newsletter(texto):
+    """Remove seções `##` e `###` de enquetes internas, votações de leitores e comentários sobre a newsletter."""
+    if not texto or not texto.strip():
+        return texto
+
+    partes_h2 = re.split(r"(?m)^(?=##\s+)", texto.strip())
+    blocos_saida = []
+    for bloco in partes_h2:
+        bloco_limpo = bloco.strip()
+        if not bloco_limpo:
+            continue
+        if not bloco_limpo.startswith("## "):
+            blocos_saida.append(bloco_limpo)
+            continue
+
+        linhas_b = bloco_limpo.splitlines()
+        tit_h2 = linhas_b[0][3:].strip()
+        corpo_b = "\n".join(linhas_b[1:]).strip()
+        partes_h3 = re.split(r"(?m)^(?=###\s+)", corpo_b) if corpo_b else []
+        intro_h2 = partes_h3[0].strip() if (partes_h3 and not partes_h3[0].strip().startswith("### ")) else ("" if partes_h3 else corpo_b)
+        if _bloco_eh_audiencia_newsletter(tit_h2, intro_h2):
+            continue
+
+        sub_mantidas = []
+        for sub in partes_h3:
+            sub_str = sub.strip()
+            if not sub_str:
+                continue
+            if sub_str.startswith("### "):
+                linhas_s = sub_str.splitlines()
+                tit_h3 = linhas_s[0][4:].strip()
+                corpo_s = "\n".join(linhas_s[1:]).strip()
+                if _bloco_eh_audiencia_newsletter(tit_h3, corpo_s):
+                    continue
+                sub_mantidas.append(sub_str)
+            else:
+                sub_mantidas.append(sub_str)
+
+        if partes_h3 and not sub_mantidas:
+            continue
+        novo_corpo = "\n\n".join(sub_mantidas).strip()
+        if novo_corpo:
+            blocos_saida.append(f"## {tit_h2}\n\n{novo_corpo}")
+        elif corpo_b == "":
+            blocos_saida.append(f"## {tit_h2}")
+
+    return re.sub(r"\n{3,}", "\n\n", "\n\n".join(blocos_saida)).strip()
+
+
 def deduplicar_secoes(texto, consolidar=True):
     """Remove seções com título repetido (mesclando conteúdo único e deduplicando bullets) sem perder fatos."""
     blocos = [{"nivel": 0, "titulo": None, "escopo_h2": None, "linhas": []}]
@@ -2543,6 +2649,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = normalizar_rankings_h3_em_bullets(limpo)
     limpo = colapsar_dupla_introducao(limpo)
     limpo = remover_quadros_visuais_newsletter(limpo)
+    limpo = remover_enquetes_e_feedback_newsletter(limpo)
     limpo = deduplicar_secoes(limpo, consolidar=consolidar)
     limpo = realocar_em_alta_em_baixa(limpo)
     limpo = deduplicar_fechamento_mercado(limpo)

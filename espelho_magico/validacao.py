@@ -46,8 +46,9 @@ _RE_ENQUETE = re.compile(
 )
 _RE_VOZ = re.compile(
     r"^(voz\s+d[oe]s?\s+(leitor|leitores|ouvinte|ouvintes)|opini[aã]o\s+d[oe]s?\s+(leitor|leitores|ouvinte|ouvintes)|"
-    r"coment[aá]rios\s+d[oe]s?\s+(leitores|ouvintes)|resultado\s+da\s+enquete.*|"
-    r"listener\s+feedback|reader\s+(feedback|comments)|poll\s+results.*)$",
+    r"coment[aá]rios\s+d[oe]s?\s+(leitores|ouvintes)|feedback\s+d[oe]s?\s+(leitores|ouvintes)|resultado(?:s)?\s+da\s+enquete.*|"
+    r"listener\s+feedback|reader\s+(feedback|comments)|poll\s+results.*|"
+    r"pesquisa\s+de\s+imparcialidade|avalia[cç][aã]o\s+da\s+edi[cç][aã]o|term[ôo]metro\s+da\s+edi[cç][aã]o)$",
     re.I,
 )
 _RE_BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+\S")
@@ -686,7 +687,7 @@ _RE_AGENDA = re.compile(
 
 
 def reorganizar_bloco_final(md, idioma="pt"):
-    """Garante a ordem padrão (# → principais agrupadas → notas curtas/giros/agenda → Voz dos Ouvintes) e descarta enquetes residuais."""
+    """Garante a ordem padrão (# → principais agrupadas → notas curtas/giros/agenda) e descarta enquetes/audiência de newsletter."""
     preambulo, secoes = dividir_secoes(md)
     voz = [s for s in secoes if _eh_voz(s)]
     enquetes = [s for s in secoes if _eh_enquete(s)]
@@ -699,13 +700,8 @@ def reorganizar_bloco_final(md, idioma="pt"):
     principais = [s for s in corpo_bruto if id(s) not in especiais_ids]
     # Ordem padronizada: placares/abertura Drops → pautas principais → giros/notas curtas → agenda.
     corpo = resultados + aberturas + principais + giros + agendas
-    secoes_sem_enquete = [s for s in secoes if not _eh_enquete(s)]
-    idx_ultima_noticia = max((i for i, s in enumerate(secoes_sem_enquete) if _eh_secao_noticia(s)), default=-1)
-    fora_de_ordem = [
-        s["titulo"]
-        for i, s in enumerate(secoes_sem_enquete)
-        if (not _eh_secao_noticia(s)) and (i < idx_ultima_noticia)
-    ]
+    secoes_sem_descarte = [s for s in secoes if _eh_secao_noticia(s)]
+    fora_de_ordem = []
     if aberturas and corpo_bruto:
         esperado_ini = resultados[-1] if resultados else None
         idx_esp = (corpo_bruto.index(esperado_ini) + 1) if esperado_ini in corpo_bruto else 0
@@ -718,7 +714,8 @@ def reorganizar_bloco_final(md, idioma="pt"):
         fora_de_ordem.extend(s["titulo"] for s in agendas)
     info = {
         "mudou_ordem": False,
-        "voz": len(voz),
+        "voz": 0,
+        "voz_removidas": len(voz),
         "titulos_voz": [s["titulo"] for s in voz],
         "trocas_ouvintes": 0,
         "exemplos_trocas": [],
@@ -726,24 +723,10 @@ def reorganizar_bloco_final(md, idioma="pt"):
         "fora_de_ordem": list(dict.fromkeys(fora_de_ordem)),
     }
 
-    nova_ordem = corpo + voz
-    info["mudou_ordem"] = [id(s) for s in nova_ordem] != [id(s) for s in secoes_sem_enquete]
-
-    bloco_voz = []
-    if voz:
-        canon = TITULO_VOZ[idioma]
-        linhas_voz = [f"## {canon}", ""]
-        for s in voz:
-            corpo_s = _sem_rabo(s["linhas"][1:]) if len(s["linhas"]) > 1 else []
-            if s["titulo"].lower() != canon.lower():
-                linhas_voz += [f"### {s['titulo']}", ""]
-            linhas_voz += [l for l in corpo_s] + [""]
-        linhas_voz, info["trocas_ouvintes"], info["exemplos_trocas"] = _adaptar_ouvintes(linhas_voz, idioma)
-        bloco_voz = [{"titulo": canon, "linhas": _sem_rabo(linhas_voz)}]
-
-    if corpo and voz:
+    info["mudou_ordem"] = [id(s) for s in corpo] != [id(s) for s in secoes_sem_descarte]
+    if corpo:
         corpo[-1]["linhas"] = _sem_rabo(corpo[-1]["linhas"])
-    return juntar_secoes(preambulo, corpo + bloco_voz), info
+    return juntar_secoes(preambulo, corpo), info
 
 
 _RE_ENQ_IDADE_LISTA = (
@@ -1357,12 +1340,13 @@ def _corrigir_cabecalho(md, entrada="", idioma="pt", extrair_data=None):
 
 
 def _remover_ruido_detalhado(md):
-    """Remove seções comerciais, sufixos de patrocinador, linhas de CTA/sorteio e trechos embutidos seguros."""
-    from .consolidacao import remover_quadros_visuais_newsletter
+    """Remove seções comerciais, quadros visuais, enquetes/comentários de leitores de newsletter e trechos de CTA."""
+    from .consolidacao import remover_enquetes_e_feedback_newsletter, remover_quadros_visuais_newsletter
 
-    texto_sem_visuais = remover_quadros_visuais_newsletter(md)
     removidos = 0
     amostras = []
+
+    texto_sem_visuais = remover_quadros_visuais_newsletter(md)
     if texto_sem_visuais != (md or "").strip():
         _, secs_antes = dividir_secoes(md)
         _, secs_depois = dividir_secoes(texto_sem_visuais)
@@ -1372,6 +1356,17 @@ def _remover_ruido_detalhado(md):
                 removidos += 1
                 amostras.append(f"quadro visual '{s['titulo'][:45]}'")
         md = texto_sem_visuais
+
+    texto_sem_aud = remover_enquetes_e_feedback_newsletter(md)
+    if texto_sem_aud != (md or "").strip():
+        _, secs_antes = dividir_secoes(md)
+        _, secs_depois = dividir_secoes(texto_sem_aud)
+        tits_depois = {s["titulo"].lower() for s in secs_depois}
+        for s in secs_antes:
+            if s["titulo"].lower() not in tits_depois:
+                removidos += 1
+                amostras.append(f"audiência/enquete interna '{s['titulo'][:45]}'")
+        md = texto_sem_aud
 
     linhas_filtradas = []
     nivel_ignorado = None
@@ -2597,29 +2592,10 @@ def aplicar_dupla_verificacao(
         else:
             registrar("Integridade (números)", OK, det_int)
 
-    # 8. Bloco final: Voz dos Ouvintes (reordena, padroniza e remove enquetes residuais)
+    # 8. Bloco final: descarta enquetes residuais e seções de audiência de newsletter
     md, info = reorganizar_bloco_final(md, idioma)
-    titulo_voz = TITULO_VOZ[idioma]
-    if info["voz"]:
-        houve_renome_voz = any(t.lower() != titulo_voz.lower() for t in info["titulos_voz"])
-        if info["voz"] > 1 or info["trocas_ouvintes"] or houve_renome_voz:
-            partes_enc, partes_corr = [], []
-            if info["voz"] > 1 or houve_renome_voz:
-                partes_enc.append(f"{info['voz']} bloco(s) ({_amostra(info['titulos_voz'], 3)})")
-                partes_corr.append(
-                    f"unificado(s) em '## {titulo_voz}'" if info["voz"] > 1 else f"padronizado em '## {titulo_voz}'"
-                )
-            if info["trocas_ouvintes"]:
-                ex_tr = _amostra(info["exemplos_trocas"], 3, aspas=False)
-                partes_enc.append(f"{info['trocas_ouvintes']} termo(s) de newsletter ({ex_tr})")
-                partes_corr.append("adaptado para linguagem de áudio")
-            registrar(titulo_voz, CORRIGIDO, encontrado="; ".join(partes_enc), corrigido="; ".join(partes_corr))
-        else:
-            registrar(titulo_voz, OK, f"1 bloco em '## {titulo_voz}' (já adaptado para áudio)")
-    else:
-        registrar(titulo_voz, OK, "fonte sem comentários/resultados anteriores (opcional)")
 
-    # 9. Notícias extraídas + Ordem final (notícias → Voz dos Ouvintes, sem enquete)
+    # 9. Notícias extraídas + Ordem final (apenas pautas, giros e agendas)
     _, secoes = dividir_secoes(md)
     n_noticias = sum(1 for s in secoes if _eh_secao_noticia(s))
     if n_noticias:
@@ -2635,11 +2611,13 @@ def aplicar_dupla_verificacao(
         registrar("Notícias extraídas", FALHA, encontrado="nenhuma seção ## de notícia encontrada")
 
     enq_rem = int(info.get("enquetes_removidas", 0) or 0)
-    sufixo_voz = f" → {titulo_voz}" if info["voz"] else ""
-    if info["mudou_ordem"] or enq_rem:
+    voz_rem = int(info.get("voz_removidas", 0) or 0)
+    if info["mudou_ordem"] or enq_rem or voz_rem:
         enc_parts = []
         if enq_rem:
             enc_parts.append(f"{enq_rem} enquete(s) residual(is)")
+        if voz_rem:
+            enc_parts.append(f"{voz_rem} bloco(s) de audiência de newsletter ({_amostra(info.get('titulos_voz') or [], 2)})")
         if info["mudou_ordem"]:
             fora = _amostra(info.get("fora_de_ordem") or [], 3)
             enc_parts.append(
@@ -2649,13 +2627,12 @@ def aplicar_dupla_verificacao(
         registrar(
             "Ordem do bloco final", CORRIGIDO,
             encontrado="; ".join(enc_parts),
-            corrigido=f"notícias{sufixo_voz} (enquetes descartadas)" if enq_rem else f"reordenado para notícias{sufixo_voz}",
+            corrigido="notícias (enquetes/audiência de newsletter descartadas)" if (enq_rem or voz_rem) else "reordenado para notícias",
         )
     else:
-        registrar("Ordem do bloco final", OK, f"notícias{sufixo_voz}")
+        registrar("Ordem do bloco final", OK, "notícias")
 
-    ordem = ["Cabeçalho", "Notícias", "Integridade", "Tabelas", "Links", "Ruído", "Revisão", "Idioma",
-             titulo_voz, "Ordem"]
+    ordem = ["Cabeçalho", "Notícias", "Integridade", "Tabelas", "Links", "Ruído", "Revisão", "Idioma", "Ordem"]
     rel.checagens.sort(key=lambda c: next((i for i, p in enumerate(ordem) if c.regra.startswith(p)), len(ordem)))
     return re.sub(r"\n{3,}", "\n\n", md).strip(), rel
 
@@ -2744,14 +2721,14 @@ def auditar_markdown_qa(md, nome="", idioma=None):
         if tits_en:
             alertas.append({"nivel": "aviso", "codigo": "titulo_en_em_pt", "msg": f"Cabeçalho(s) em inglês em MD PT: {', '.join(tits_en)}"})
 
-    # 6) Imparcial faltante ou descrição de imagem sem % em Voz dos Ouvintes
+    # 6) Audiência/enquete interna de newsletter residual (Voz dos Ouvintes / Listener Feedback / imparcialidade)
     for s in secoes:
         if _eh_voz(s):
-            bloco_v = "\n".join(s["linhas"])
-            if re.search(r"não\s+informado", bloco_v, re.I):
-                alertas.append({"nivel": "erro", "codigo": "imparcial_faltante", "msg": "Voz dos Ouvintes contém '(não informado)' sem cálculo de %"})
-            if re.search(r"\[(?:Descri[cç][aã]o\s+da\s+Imagem|Image\s+Description)\s*:", bloco_v, re.I):
-                alertas.append({"nivel": "aviso", "codigo": "descricao_imagem_voz", "msg": "Voz dos Ouvintes contém [Descrição da Imagem: ...] sem números (risco de alucinação de %)"})
+            alertas.append({
+                "nivel": "aviso",
+                "codigo": "audiencia_newsletter_residual",
+                "msg": f"Seção residual de audiência/enquete interna da newsletter ('{s['titulo']}')",
+            })
 
     # 6b) Citações isoladas de veículos entre parênteses no fim de frase/parágrafo: (The Guardian), (Exame), (NeoFeed), (InfoMoney).
     rx_cit_veic = compilar_regex_citacao_veiculo()
