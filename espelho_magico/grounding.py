@@ -13,6 +13,8 @@ import unicodedata
 from google import genai
 from google.genai import types
 
+import requests
+
 from . import config
 from .log import escape, log_detalhe, logger
 
@@ -25,17 +27,17 @@ _RE_CARGO_ESPORTIVO = re.compile(
     r"\b(?:goleir[oa]|zagueir[oa]|atacante|meia(?:-atacante)?|volante|lateral|"
     r"artilheir[oa]|t[ée]cnic[oa]|treinador(?:a)?|executivo\s+de\s+futebol|"
     r"coordenador(?:\s+ofensivo|\s+defensivo)?|jogador(?:a)?|atleta|piloto)\s+"
-    r"(?:\*\*|\*)?([A-ZÀ-Ý][a-zà-ÿ']{2,}(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][a-zà-ÿ']+|\s+[A-ZÀ-Ý][a-zà-ÿ']+)?)",
+    r"(?:\*\*|\*)?([A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,})?)",
     re.U,
 )
 _RE_NOME_COMPOSTO = re.compile(
-    r"(?<![A-Za-zÀ-ÿ0-9_/.-])"
-    r"([A-ZÀ-Ý][a-zà-ÿ']{2,}(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][a-zà-ÿ']{2,}|\s+[A-ZÀ-Ý][a-zà-ÿ']{2,})+)"
-    r"(?![A-Za-zÀ-ÿ0-9_/.-])",
+    r"(?<![A-Za-zÀ-ÿ0-9_])"
+    r"([A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,})+)"
+    r"(?![A-Za-zÀ-ÿ0-9_])",
     re.U,
 )
 _RE_NOME_DESTAQUE = re.compile(
-    r"(?:\*\*|\*)([A-ZÀ-Ý][a-zà-ÿ']{2,})(?:\*\*|\*)",
+    r"(?:\*\*|\*)([A-ZÀ-Ý][A-Za-zÀ-ÿ']{2,})(?:\*\*|\*)",
     re.U,
 )
 
@@ -63,7 +65,9 @@ _ENTIDADES_NAO_PESSOA = {
     "brasilia", "brasília", "brasil", "mexico", "méxico", "doha", "globo", "sbt", "tnt",
     "hbo max", "sportv", "espn", "cazetv", "prime video", "youtube", "facebook", "instagram",
     "verdao", "verdão", "timao", "timão", "tia leila", "tour de manchetes", "agenda do dia",
-    "aspas do dia", "resultados recentes", "central do caos", "gol contra",
+    "aspas do dia", "resultados recentes", "central do caos", "gol contra", "datafut", "catar",
+    "vila belmiro", "maracana", "maracanã", "morumbi", "allianz parque", "neo quimica arena", "beira rio",
+    "sao paulo futebol clube", "são paulo futebol clube",
     "nota editorial", "janeiro", "fevereiro", "marco", "março", "abril", "maio", "junho",
     "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
 }
@@ -76,11 +80,11 @@ _PROMPT_SISTEMA_GROUNDING = (
     "1. Responda EXCLUSIVAMENTE um objeto JSON válido neste formato exato:\n"
     '{"entidades": [{"nome": "...", "vinculo": "...", "confianca": "alta|media|baixa"}]}\n'
     "2. NÃO reescreva texto, NÃO resuma notícias e NÃO adicione fatos extras.\n"
-    "3. Use confianca='alta' SOMENTE quando a busca confirmar sem ambiguidade o vínculo na data; "
-    "caso haja dúvida, aposentadoria sem clube ou transferência não concluída, use 'media' ou 'baixa' "
-    "ou deixe 'vinculo' vazio.\n"
+    "3. Sempre que a busca confirmar o clube/equipe atual do atleta ou técnico na data da edição "
+    "(inclusive em janela recente ou pré-contrato vigente), retorne confianca='alta' e 'vinculo' preenchido; "
+    "só use 'media' ou 'baixa' se houver dúvida real, aposentadoria sem clube ou fontes contraditórias.\n"
     "4. O campo 'nome' deve reproduzir exatamente o nome solicitado e 'vinculo' deve ser apenas o nome curto "
-    "do clube/organização (ex.: 'Grêmio', 'Palmeiras', 'Vasco', 'Botafogo')."
+    "do clube/organização (ex.: 'Grêmio', 'Palmeiras', 'Vasco', 'Botafogo', 'Athletico', 'Chelsea')."
 )
 
 
@@ -119,6 +123,8 @@ def _eh_candidato_pessoa_valido(nome):
         return False
     if tokens[0] in _STOPWORDS_INICIO or tokens[-1] in _STOPWORDS_INICIO:
         return False
+    if re.search(r"\b(?:futebol clube|esporte clube|sport club|estadio|arena|vila|clube)\b", norm):
+        return False
     if any(t.isdigit() for t in tokens):
         return False
     if len(tokens) == 1 and len(tokens[0]) < 4:
@@ -127,21 +133,10 @@ def _eh_candidato_pessoa_valido(nome):
 
 
 def _tem_vinculo_explicito_proximo(texto, fim_pos):
-    """Detecta `(Clube)` ou `, do Clube` / `do Clube` logo após a menção."""
+    """Detecta vínculo parentético explícito `(Clube)` imediatamente após a menção."""
     trecho_pos = texto[fim_pos:]
     trecho_pos_sem_enfase = re.sub(r"^(?:\*\*|\*)+", "", trecho_pos)
-    if re.match(r"^\s*\([^)\n]{2,40}\)", trecho_pos_sem_enfase):
-        return True
-    m_prep = re.match(
-        r"^\s*(?:,\s*(?:hoje\s+|atualmente\s+|agora\s+)?|(?:hoje|atualmente|agora)\s+)?"
-        r"(?:do|da|dos|das|no|na|nos|nas|pelo|pela)\s+"
-        r"(?!(?:clube|time|advers[aá]rio|elenco|gol|segundo|primeiro|campeonato)\b)"
-        r"([A-ZÀ-Ý][a-zà-ÿA-ZÀ-Ý'-]{2,})",
-        trecho_pos_sem_enfase,
-    )
-    if m_prep and _norm(m_prep.group(1)) not in _STOPWORDS_INICIO:
-        return True
-    return False
+    return bool(re.match(r"^\s*\([^)\n]{2,40}\)", trecho_pos_sem_enfase))
 
 
 def _limpar_links_para_varredura(linha):
@@ -152,7 +147,7 @@ def _limpar_links_para_varredura(linha):
 
 def extrair_entidades_ambiguas(markdown, max_entidades=None):
     """Extrai até `max_entidades` nomes próprios esportivos sem vínculo explícito por perto."""
-    limite = int(max_entidades or config.GROUNDING_ENTIDADES_MAX_ENTIDADES or 15)
+    limite = int(max_entidades or config.GROUNDING_ENTIDADES_MAX_ENTIDADES or 25)
     if not markdown or limite <= 0:
         return []
 
@@ -247,9 +242,11 @@ def _selecionar_modelos_grounding(modelos=None):
         flash = [m for m in base if m and "gemma" not in m.lower()]
     if preferido:
         flash = [preferido] + [m for m in flash if m != preferido]
+    if "gemini-flash-latest" not in flash and modelos is None:
+        flash.append("gemini-flash-latest")
     if not flash:
         flash = ["gemini-flash-latest"]
-    return flash[:2]
+    return list(dict.fromkeys(flash))
 
 
 def consultar_vinculos_gemini_search(
@@ -294,6 +291,7 @@ def consultar_vinculos_gemini_search(
         temperature=0.0,
     )
 
+    erros = []
     for modelo in modelos_cand:
         for chave in chaves:
             try:
@@ -306,11 +304,43 @@ def consultar_vinculos_gemini_search(
                 itens = parsear_resposta_grounding_json(getattr(resp, "text", ""))
                 if itens:
                     return itens
+                erros.append(f"{modelo}: JSON vazio/inválido")
             except Exception as exc:
+                erros.append(f"{modelo}: {str(exc)[:80]}")
                 log_detalhe.warning(
                     f"[yellow]  ⚠ Grounding Google Search ({escape(modelo)}) falhou: {escape(str(exc)[:120])}[/yellow]"
                 )
                 continue
+
+    if modelos is None and api_keys is None and config.PERPLEXITY_API_KEY:
+        try:
+            resp_pplx = requests.post(
+                "https://api.perplexity.ai/chat/completions",
+                json={
+                    "model": config.PERPLEXITY_MODEL,
+                    "messages": [
+                        {"role": "system", "content": _PROMPT_SISTEMA_GROUNDING},
+                        {"role": "user", "content": conteudo_user},
+                    ],
+                    "temperature": 0.0,
+                    "disable_search": False,
+                },
+                headers={"Authorization": f"Bearer {config.PERPLEXITY_API_KEY}", "Content-Type": "application/json"},
+                timeout=timeout_seg,
+            )
+            if resp_pplx.status_code == 200:
+                txt_pplx = resp_pplx.json()["choices"][0]["message"]["content"]
+                itens = parsear_resposta_grounding_json(txt_pplx)
+                if itens:
+                    log_detalhe.info("[cyan]🔎 Grounding de entidades concluído via fallback Perplexity.[/cyan]")
+                    return itens
+        except Exception as exc_p:
+            erros.append(f"perplexity: {str(exc_p)[:80]}")
+
+    if erros:
+        log_detalhe.info(
+            f"[dim]  ℹ Grounding sem resposta útil após {len(erros)} tentativa(s) ({escape(erros[-1])}).[/dim]"
+        )
     return []
 
 
@@ -472,10 +502,25 @@ def enriquecer_vinculos_entidades_detalhado(
                 f"[cyan]🔎 Grounding de entidades ({escape(programa)}): "
                 f"{escape(', '.join(detalhes['injetados']))}[/cyan]"
             )
+        else:
+            motivo_vazio = (
+                "sem retorno da busca web/fallback"
+                if not confirmadas
+                else "nenhuma entidade atingiu confiança alta ou alterou vínculo"
+            )
+            log_detalhe.info(
+                f"[dim]  ℹ Grounding ({escape(programa)}): {len(candidatos)} candidato(s) consultado(s), "
+                f"0 vínculo(s) injetado(s) ({motivo_vazio}).[/dim]"
+            )
         if detalhes["ignorados_confianca"]:
             log_detalhe.info(
                 f"[dim]  ℹ Grounding ignorado (baixa/média confiança): "
                 f"{escape(', '.join(detalhes['ignorados_confianca']))}[/dim]"
+            )
+        if detalhes["ignorados_ja_explicitos"]:
+            log_detalhe.info(
+                f"[dim]  ℹ Grounding já explícito no texto: "
+                f"{escape(', '.join(detalhes['ignorados_ja_explicitos']))}[/dim]"
             )
         return novo_md, info
     except Exception as exc:

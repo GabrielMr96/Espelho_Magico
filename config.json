@@ -487,7 +487,7 @@
     "ativo": true,
     "programas": ["Gol Contra"],
     "timeout_segundos": 25,
-    "max_entidades": 15,
+    "max_entidades": 25,
     "modelo": ""
   }
 }
