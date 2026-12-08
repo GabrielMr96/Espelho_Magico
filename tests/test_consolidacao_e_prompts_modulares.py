@@ -1544,6 +1544,9 @@ def test_v34_frente1_e_frente2_vinculo_soberania_quiz_gravidade_e_sem_quarta_par
     for doc in (extracao_md, unificacao_md):
         assert "(Time A)" in doc and "(Time B)" in doc
         assert "NUNCA chute" in doc
+        assert "citar literalmente" in doc
+        assert "PROIBIDO" in doc
+        assert "consequência causal ou tática" in doc
         assert "rigor factual absoluto em denúncias" in doc
 
     todos = renderizar_todos_programas(incluir_externos=True)
