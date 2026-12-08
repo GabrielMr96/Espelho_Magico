@@ -561,7 +561,7 @@ def test_ui_standby_unificado_verificacao_compacta_e_status(tmp_path):
     assert "fallbacks)" in cfg_normal
     cfg_verb = _render_rich(painel_configuracao(Opcoes(verbose=True)))
     assert "[VERBOSE]" in cfg_verb
-    assert "gemma" in cfg_verb
+    assert "gemini-flash-lite-latest" in cfg_verb
 
     # Painel --status
     (tmp_path / "Boletim Fora de Ordem #333.md").write_text(
@@ -708,5 +708,38 @@ def test_gemini_aplica_thinking_level_low_e_fallback_automatico_em_400():
     assert g.gerar("a", "p", "gemini-legado") == "ok"
     assert "gemini-legado" in g._modelos_sem_thinking
     assert configs_recebidas[-1][1] is None
+
+
+def test_log_path_isolado_no_pytest_e_script_diagnostico_execucao(tmp_path):
+    import importlib.util
+    from espelho_magico import config
+
+    # Fixture de conftest garante isolamento de LOG_PATH fora da raiz
+    assert config.LOG_PATH.resolve() != (config.BASE_DIR / "espelho_magico.log").resolve()
+
+    # Verifica funcionamento do script pronto da skill diagnosticar-execucao
+    script_path = config.BASE_DIR / ".agents/skills/diagnosticar-execucao/scripts/diagnosticar_execucao.py"
+    assert script_path.exists()
+    spec = importlib.util.spec_from_file_location("diagnosticar_execucao", script_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    (tmp_path / "espelho_magico.log").write_text(
+        "2026-12-08 11:26:21,399 - INFO - grupo_0 - ┃ Gol Contra #217 › ▶ Iniciando Gol Contra #217.md (1 e-mail(s))\n"
+        "2026-12-08 11:26:21,403 - INFO - grupo_0 - ┃ Gol Contra #217 › ➜ Processando com gemini-3-flash-preview (Chave 1/3)...\n"
+        "2026-12-08 11:26:35,000 - INFO - grupo_0 - ┃ Gol Contra #217 › 🔎 Grounding de entidades (Gol Contra, rss_gemini:gemini-3.5-flash-lite): Flaco López -> (Palmeiras)\n"
+        "2026-12-08 11:26:36,000 - INFO - grupo_0 - ┃ Gol Contra #217 › 💾 Salvo: Gol Contra #217.md (9,000 caracteres)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "metricas_execucao.jsonl").write_text(
+        '{"data":"2026-12-08","programa":"Gol Contra","status":"ok","segundos":42.5,"caracteres":9000,"modelo":"3-flash","verificacao":"8 ✔"}\n',
+        encoding="utf-8",
+    )
+    execs = mod.coletar_execucoes_log(tmp_path)
+    assert len(execs) == 1
+    assert execs[0]["ctx"] == "Gol Contra #217"
+    assert execs[0]["chamadas"] == 1
+    assert execs[0]["provedor_grounding"] == "rss_gemini:gemini-3.5-flash-lite"
+    assert mod.main(["--raiz", str(tmp_path), "--limite", "5"]) == 0
 
 

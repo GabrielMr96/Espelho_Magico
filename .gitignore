@@ -40,6 +40,7 @@ token.json
 resultados_markdown/
 temp_prompts/
 .cache_partes/
+.cache_modelos_404.json
 metricas_execucao.jsonl
 espn_page.json
 controle_gol.json
@@ -56,7 +57,8 @@ crus/
 # Configurações de IDE e Agentes
 .vscode/
 .idea/
-.agents/
+.agents/*
+!.agents/skills/
 .agent/
 
 # Mídia local (evita commit acidental de áudios/vídeos do NotebookLM)
