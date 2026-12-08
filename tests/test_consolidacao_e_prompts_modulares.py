@@ -689,12 +689,12 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
             assert "Bullshit Detector Seal" in txt and "at least 4 points apart" in txt
             assert "without A/B/C/D, 1/2/3/4, or ordinals" in txt
             assert "Wall Street Journal" in txt and "Semafor" in txt and "UBS" in txt and "Circana" in txt
-            assert "NEVER invent, simulate, or quote fake listener messages" in txt
+            assert "NEVER invent/quote fake listener messages" in txt
             assert "kicked the bucket" in txt and "croaked" in txt and "bit the dust" in txt
-            assert "Zero sexual violence/rape (even as metaphors, analogies" in txt
+            assert "Zero sexual violence/rape (even metaphors/analogies" in txt
             assert "defamation" in txt and "pedophilia" in txt and "rape" in txt and "Nazism" in txt and "murder" in txt and "sign-off" in txt
             assert "Daily Poll" not in txt
-            assert "[FEMALE HOST]" in txt and "[MALE HOST]" in txt and "leave a comment on the episode" in txt and '"I\'m out!"' in txt
+            assert '[MALE HOST]: "Drop 5 stars' in txt and '[FEMALE HOST]: "I\'m out!"' in txt and "leave a comment on the episode" in txt
         else:
             assert "VOZ FEMININA = APRESENTADORA" in txt and "VOZ MASCULINA = APRESENTADOR" in txt
             assert "ABERTURA (ATÉ 15s)" in txt and "pirulitinhos" in txt
@@ -1128,13 +1128,13 @@ def test_pilar3_pior_caso_todas_360_combinacoes_prompts_abaixo_4500():
             if prog == "The Out of Order Dispatch":
                 assert "VOCAL-GENDER LOCK" in txt
                 assert "Daily Poll" not in txt
-                assert "NEVER invent, simulate, or quote fake listener messages" in txt
+                assert "NEVER invent/quote fake listener messages" in txt
                 assert "lollipops" in txt and "bit the dust" in txt
                 assert "Wall Street Journal" in txt and "Semafor" in txt and "UBS" in txt and "Circana" in txt
-                assert "Zero sexual violence/rape (even as metaphors" in txt
+                assert "Zero sexual violence/rape (even metaphors" in txt
                 assert "pedophilia" in txt and "defamation" in txt
                 assert "Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos!" in txt
-                assert '[FEMALE HOST]:' in txt and '[MALE HOST]: "I\'m out!"' in txt
+                assert '[MALE HOST]:' in txt and '[FEMALE HOST]: "I\'m out!"' in txt
             else:
                 assert "PERSONAS (TRAVADAS POR GÊNERO VOCAL" in txt
                 assert "Enquete do Dia" not in txt
@@ -1210,7 +1210,7 @@ def test_v31_dispatch_en_trava_genero_vocal_fontes_lollipops_e_regras_roleta():
             assert "FEMALE HOST" in texto and "MALE HOST" in texto, f"en.{slot}.{mod_id} precisa citar ambos por genero"
             assert "[WOMAN]" not in texto and "[MAN]" not in texto and "one host" not in texto.lower()
 
-    assert "NEVER number or use ordinals" in din["en"]["saideira"]["salva_ou_queima"]
+    assert "NEVER number/ordinals" in din["en"]["saideira"]["salva_ou_queima"]
     assert "PROIBIDO numerar ou usar ordinais" in din["pt"]["saideira"]["salva_ou_queima"]
 
     txt_en = renderizar_prompt_programa("The Out of Order Dispatch", persistir_dinamicas=False)
@@ -1390,3 +1390,101 @@ def test_v32_enxugamento_resumo_sinopses_e_premiacoes_sem_falsos_positivos():
     tudo_limpo = sanitizar_markdown_final(md_hack + "\n\n" + md_ving.split("\n\n", 1)[1], consolidar=False)
     assert "- A LG Energy Solution desativou 15 fábricas" not in tudo_limpo
     assert tudo_limpo.count("16 de dezembro") == 1
+
+
+def test_v33_tom_descontraido_blacklist_jargao_cacoetes_e_veiculo_assunto():
+    from espelho_magico.prompt_renderer import renderizar_prompt_programa, renderizar_todos_programas
+
+    todos = renderizar_todos_programas(incluir_externos=True)
+    for nome, txt in todos.items():
+        assert len(txt) <= 4500, f"{nome} excedeu 4500 ({len(txt)})"
+        assert "{" not in txt and "}" not in txt
+
+    boletim = todos["Boletim Fora de Ordem"]
+    assert "amigos zoando notícias na mesa de bar" in boletim
+    assert "Fale como gente" in boletim
+    for jargao in (
+        "obrigação fiduciária",
+        "hipocrisia endêmica",
+        "risco soberano",
+        "pragmatismo calculista",
+        "eficiência operacional",
+        "alocação de capital",
+        "causalidade",
+        "ecossistema",
+        "relação sobrevivencialista",
+        "mitigar",
+        "precificar",
+    ):
+        assert jargao in boletim
+    for cacoete in ("Roda vinheta", "Roda a vinheta", "Solta a vinheta", "Tá valendo", "Gravando"):
+        assert cacoete in boletim
+    assert "MAS CITEM quando for o assunto (ex.: NYT comprando Letterboxd)" in boletim
+    # Tom duro antigo removido de instrucao ativa
+    assert "pragmático implacável" not in boletim
+    assert "humor sarcástico cortante e ceticismo" not in boletim
+
+    en = renderizar_prompt_programa("The Out of Order Dispatch", persistir_dinamicas=False)
+    assert "friends roasting news at a pub" in en
+    assert "Talk like humans" in en
+    for jargao_en in (
+        "fiduciary duty",
+        "regulatory capture",
+        "cost-benefit analysis",
+        "return on invested capital",
+        "resource allocation",
+        "systemic fragility",
+        "market efficiency",
+        "deploying capital",
+    ):
+        assert jargao_en in en
+    for cacoete_en in ("Roll the intro", "Hit the jingle", "Cue the music", "We're live", "Recording"):
+        assert cacoete_en in en
+    assert "EXCEPT when the outlet IS the news subject (e.g., New York Times buying Letterboxd)" in en
+
+
+def test_v33_dispatch_en_alinhamento_male_cinico_e_female_pratica():
+    from espelho_magico.prompt_renderer import carregar_dinamicas, renderizar_prompt_programa
+
+    en = renderizar_prompt_programa("The Out of Order Dispatch", persistir_dinamicas=False)
+    assert "MALE HOST (man's voice) = cynical pub friend; FEMALE HOST (woman's voice) = grounded practical friend" in en
+    assert "MALE HOST (man's voice): cynical, sarcastic pub friend" in en
+    assert 'ALWAYS drops the final Spotify CTA + "go to hell!"' in en
+    assert "FEMALE HOST (woman's voice): grounded, practical, no-drama friend" in en
+    assert 'ALWAYS closes ONLY with "I\'m out!"' in en
+    assert "FEMALE HOST drops fact/number in 1 dry line, MALE HOST lands 1 punchline" in en
+    assert '[MALE HOST]: "Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos!' in en
+    assert '[FEMALE HOST]: "I\'m out!"' in en
+
+    din = carregar_dinamicas()
+    assert "FEMALE HOST grounded, MALE HOST cynical" in din["en"]["abertura"]["ataque_duplo"]
+    assert "MALE HOST fires 1 blunt question" in din["en"]["abertura"]["pergunta_na_lata"]
+    assert "FEMALE HOST playfully defends" in din["en"]["conducao"]["advogado_do_diabo"]
+    assert "MALE HOST roasts picks" in din["en"]["saideira"]["salva_ou_queima"]
+
+
+def test_v33_reconciliacao_nao_gera_falso_positivo_em_detalhamentos_multi_item():
+    # Regressao Boletim Fora de Ordem #343: detalhamento fiscal com varios itens na mesma sentenca e contexto tributario
+    md_fiscal = (
+        "# 8 de dezembro de 2026\n\n"
+        "## Haddad anuncia ajuste de R$ 22 bi sem mexer em benefícios\n\n"
+        "**Do lado da arrecadação:** A conta fica com as BIG TECHs (R$ 7 bi), com grandes produtores rurais, "
+        "que passam a pagar IR mínimo de 10% sobre renda acima de R$ 600 mil por ano (R$ 6 bi), e com os bancos, "
+        "que veem a CSLL, imposto sobre o lucro, subir de **20% para 25%** (R$ 5 bi).\n\n"
+        "- Já o IOF sobre ativos virtuais e bets deve render R$ 4 bi.\n"
+    )
+    reconc_fiscal, info_fiscal = reconciliar_conflitos_factuais_detalhado(md_fiscal, idioma="pt")
+    assert info_fiscal["conflitos_detectados"] == []
+    assert "Nota editorial sobre estimativas" not in reconc_fiscal
+
+    # Conflito real entre subsecoes ### distintas continua sendo detectado normalmente
+    md_conflito_real = (
+        "# 8 de dezembro de 2026\n\n"
+        "## Superprodução muda de orçamento\n\n"
+        "O orçamento do longa ficou em US$ 120 milhões segundo os dados iniciais.\n\n"
+        "### Custos extras\n\n"
+        "Após refilmagens, o orçamento do longa subiu para US$ 210 milhões.\n"
+    )
+    reconc_real, info_real = reconciliar_conflitos_factuais_detalhado(md_conflito_real, idioma="pt")
+    assert any(c["tipo"] == "estimativa_numero" for c in info_real["conflitos_detectados"])
+    assert "Nota editorial sobre estimativas" in reconc_real

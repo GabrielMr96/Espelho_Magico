@@ -249,9 +249,9 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
     assert "Bullshit Detector Seal" in txt_en
     assert "at least 4 points apart" in txt_en
     assert "Daily Poll" not in txt_en
-    assert "[FEMALE HOST]:" in txt_en and "[MALE HOST]:" in txt_en
+    assert '[MALE HOST]:' in txt_en
     assert "Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos!" in txt_en
-    assert '[MALE HOST]: "I\'m out!"' in txt_en
+    assert '[FEMALE HOST]: "I\'m out!"' in txt_en
 
     txt_vid = _ler_bloco_prompt("video_curto_pt_br_universal.md", pasta_prompts=pasta)
     assert len(txt_vid) <= 5000
@@ -555,8 +555,8 @@ def test_prompts_pt_nao_vazam_linha_1_e_prompt_en_trava_anti_palestra():
     txt_en = renderizar_prompt_programa("The Out of Order Dispatch")
     assert len(txt_en) <= 4500
     assert "{" not in txt_en and "}" not in txt_en
-    assert 'Never mention "deep dive", "sources", "stack", "our mission"' in txt_en
-    assert "zero lectures" in txt_en
+    assert 'Never say "deep dive", "sources", "stack", "our mission"' in txt_en
+    assert "zero 20s+ monologues" in txt_en
     assert "Wall Street Journal" in txt_en and "Semafor" in txt_en and "UBS" in txt_en and "Circana" in txt_en
     assert "without A/B/C/D, 1/2/3/4, or ordinals" in txt_en
 
