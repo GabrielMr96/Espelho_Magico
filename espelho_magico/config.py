@@ -159,7 +159,36 @@ GROUNDING_ENTIDADES_ATIVO = _env_bool(
     bool(GROUNDING_ENTIDADES_CFG.get("ativo", True)),
 )
 GROUNDING_ENTIDADES_PROGRAMAS = _env_lista("GROUNDING_ENTIDADES_PROGRAMAS") or list(
-    GROUNDING_ENTIDADES_CFG.get("programas", ["Gol Contra"])
+    GROUNDING_ENTIDADES_CFG.get(
+        "programas",
+        [
+            "Gol Contra",
+            "Boletim Fora de Ordem",
+            "The Out of Order Dispatch",
+            "Fechamento de Caixa",
+            "Ata de Reunião",
+            "Alucinação Sintética",
+        ],
+    )
+)
+GROUNDING_ENTIDADES_PERFIS = dict(
+    GROUNDING_ENTIDADES_CFG.get(
+        "perfis",
+        {
+            "Gol Contra": "esportes",
+            "Boletim Fora de Ordem": "politica_macro",
+            "The Out of Order Dispatch": "politica_macro",
+            "Fechamento de Caixa": "corporativo_tech",
+            "Ata de Reunião": "corporativo_tech",
+            "Alucinação Sintética": "corporativo_tech",
+        },
+    )
+)
+GROUNDING_ENTIDADES_MAX_POR_PERFIL = dict(
+    GROUNDING_ENTIDADES_CFG.get(
+        "max_entidades_por_perfil",
+        {"esportes": 25, "politica_macro": 15, "corporativo_tech": 15},
+    )
 )
 GROUNDING_ENTIDADES_TIMEOUT = _env_int(
     "GROUNDING_ENTIDADES_TIMEOUT",

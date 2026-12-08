@@ -479,7 +479,27 @@
 
   "grounding_entidades": {
     "ativo": true,
-    "programas": ["Gol Contra"],
+    "programas": [
+      "Gol Contra",
+      "Boletim Fora de Ordem",
+      "The Out of Order Dispatch",
+      "Fechamento de Caixa",
+      "Ata de Reunião",
+      "Alucinação Sintética"
+    ],
+    "perfis": {
+      "Gol Contra": "esportes",
+      "Boletim Fora de Ordem": "politica_macro",
+      "The Out of Order Dispatch": "politica_macro",
+      "Fechamento de Caixa": "corporativo_tech",
+      "Ata de Reunião": "corporativo_tech",
+      "Alucinação Sintética": "corporativo_tech"
+    },
+    "max_entidades_por_perfil": {
+      "esportes": 25,
+      "politica_macro": 15,
+      "corporativo_tech": 15
+    },
     "timeout_segundos": 25,
     "max_entidades": 25,
     "modelo": ""

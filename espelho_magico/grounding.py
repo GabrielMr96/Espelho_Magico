@@ -49,6 +49,40 @@ _RE_NOME_COM_VINCULO = re.compile(
     r"(?=(?:\*\*|\*)?\s*\([^)\n]{2,40}\))",
     re.U,
 )
+_NOME_PESSOA_COMPOSTO = (
+    r"[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}"
+    r"(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,})+"
+)
+_RE_NOME_COMPOSTO_COM_VINCULO = re.compile(
+    rf"(?<![A-Za-zÀ-ÿ0-9_])({_NOME_PESSOA_COMPOSTO})(?=(?:\*\*|\*)?\s*\([^)\n]{{2,40}}\))",
+    re.U,
+)
+_RE_GATILHO_POLITICA = re.compile(
+    r"\b(?:[Mm]inistr[oa]s?|[Ss]ecret[áa]ri[oa]s?|[Gg]overnador(?:a)?|[Pp]refeit[oa]|[Pp]remi[êe]|"
+    r"[Pp]rimeir[oa]-[Mm]inistr[oa]|"
+    r"[Pp]residente\s+d[oa]\s+(?:[Bb]anco\s+[Cc]entral|BC|[Cc][âa]mara|[Ss]enado|STF|[Rr]ep[úu]blica)|"
+    r"[Ll][íi]der\s+d[oa]\s+(?:[Gg]overno|[Oo]posi[cç][ãa]o|PL|PT|MDB|PSD|Uni[ãa]o|PP)|"
+    r"[Cc]hanceler|[Pp]rocurador(?:-geral)?|"
+    r"[Tt]reasury\s+[Ss]ecretary|[Ss]ecretary\s+of\s+(?:[Ss]tate|[Tt]reasury|[Dd]efense)|"
+    r"[Pp]rime\s+[Mm]inister|[Gg]overnor|[Ss]peaker|[Ff]ed\s+[Cc]hair(?:man)?|[Ff]ederal\s+[Rr]eserve\s+[Cc]hair)\b"
+    r"(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{2,}(?:\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{2,})?)?"
+    rf"(?:\s*,|\s*:)?\s+(?:\*\*|\*)?({_NOME_PESSOA_COMPOSTO})",
+    re.U,
+)
+_RE_GATILHO_CORPORATIVO = re.compile(
+    r"\b(?:CEO|CFO|CTO|COO|[Cc]hief\s+[Ee]xecutive(?:\s+[Oo]fficer)?|"
+    r"[Pp]residente\s+d[ao]\s+[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9&.\-]{1,}(?:\s+[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9&.\-]{1,}){0,2}|"
+    r"[Dd]iretor(?:-executivo|a-executiva)?\s+d[ao]\s+[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9&.\-]{1,}|"
+    r"[Cc]ofundador(?:a)?(?:\s+d[ao]\s+[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9&.\-]{1,})?|"
+    r"[Ff]undador(?:a)?(?:\s+d[ao]\s+[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9&.\-]{1,})?|"
+    r"[Cc]omandad[oa]\s+por|[Cc]ontrolad[oa]\s+por|[Ll]iderad[oa]\s+por|"
+    r"[Ff]ounder(?:\s+of\s+[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9&.\-]{1,})?|"
+    r"[Cc]ofounder(?:\s+of\s+[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9&.\-]{1,})?|"
+    r"[Ll]ed\s+by|[Hh]eaded\s+by)\b"
+    r"(?:\s+(?:da|de|do|das|dos)\s+[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9&.\-]{1,}(?:\s+[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9&.\-]{1,}){0,2})?"
+    rf"(?:\s*,|\s*:)?\s+(?:\*\*|\*)?({_NOME_PESSOA_COMPOSTO})",
+    re.U,
+)
 
 _STOPWORDS_INICIO = {
     "a", "as", "o", "os", "um", "uma", "no", "na", "nos", "nas", "em", "de", "do", "da", "dos", "das",
@@ -79,6 +113,12 @@ _ENTIDADES_NAO_PESSOA = {
     "sao paulo futebol clube", "são paulo futebol clube",
     "nota editorial", "janeiro", "fevereiro", "marco", "março", "abril", "maio", "junho",
     "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+    "banco central", "estados unidos", "reino unido", "uniao europeia", "união europeia",
+    "ministerio da fazenda", "ministério da fazenda", "camara dos deputados", "senado federal",
+    "supremo tribunal federal", "wall street", "silicon valley", "vale do silicio",
+    "banco do brasil", "mercado livre", "casa branca", "white house",
+    "openai", "anthropic", "google", "microsoft", "apple", "meta", "amazon", "nvidia", "tesla", "netflix",
+    "petrobras", "vale", "itau", "itaú", "bradesco", "nubank", "btg", "btg pactual",
 }
 
 _PROMPT_SISTEMA_GROUNDING = (
@@ -118,6 +158,22 @@ def programa_habilitado_grounding(programa, programas_habilitados=None):
         return False
     lista = programas_habilitados if programas_habilitados is not None else config.GROUNDING_ENTIDADES_PROGRAMAS
     return any(_norm(p) == alvo for p in (lista or []))
+
+
+def obter_perfil_grounding(programa, perfis=None):
+    """Retorna o perfil de gatilhos (`esportes`, `politica_macro` ou `corporativo_tech`) do programa."""
+    alvo = _norm(programa)
+    mapa = perfis if perfis is not None else getattr(config, "GROUNDING_ENTIDADES_PERFIS", {})
+    for k, v in (mapa or {}).items():
+        if _norm(k) == alvo and v in ("esportes", "politica_macro", "corporativo_tech"):
+            return v
+    if "gol contra" in alvo or "sport" in alvo:
+        return "esportes"
+    if "boletim" in alvo or "dispatch" in alvo:
+        return "politica_macro"
+    if any(x in alvo for x in ("fechamento", "ata de reuni", "alucin")):
+        return "corporativo_tech"
+    return "esportes"
 
 
 def _eh_candidato_pessoa_valido(nome):
@@ -165,9 +221,23 @@ def _limpar_links_para_varredura(linha):
     return limpa
 
 
-def extrair_entidades_ambiguas(markdown, max_entidades=None, auditar_vinculos_existentes=True):
-    """Extrai até `max_entidades` nomes próprios esportivos (inclusive com `(Clube)` para auditoria zero-trust)."""
-    limite = int(max_entidades or config.GROUNDING_ENTIDADES_MAX_ENTIDADES or 25)
+def _vinculo_parentetico_nao_organizacao(vinculo):
+    """Ignora parênteses numéricos/siglas monetárias/datas que não representam cargo/partido/empresa."""
+    v = (vinculo or "").strip()
+    if not v:
+        return True
+    if re.fullmatch(r"[\d.,/%+\-–\s]+", v) or re.match(r"^(?:US\$|R\$|€|£|\$|20\d{2})\b", v, re.I):
+        return True
+    return False
+
+
+def extrair_entidades_ambiguas(markdown, max_entidades=None, auditar_vinculos_existentes=True, perfil="esportes"):
+    """Extrai até `max_entidades` nomes próprios compatíveis com o perfil do programa (com auditoria zero-trust)."""
+    if max_entidades is not None:
+        limite = int(max_entidades)
+    else:
+        limites_perfil = getattr(config, "GROUNDING_ENTIDADES_MAX_POR_PERFIL", {}) or {}
+        limite = int(limites_perfil.get(perfil) or config.GROUNDING_ENTIDADES_MAX_ENTIDADES or 25)
     if not markdown or limite <= 0:
         return []
 
@@ -195,9 +265,18 @@ def extrair_entidades_ambiguas(markdown, max_entidades=None, auditar_vinculos_ex
             continue
 
         achados_linha = []
-        regexes_busca = [(_RE_CARGO_ESPORTIVO, 1), (_RE_NOME_COMPOSTO, 1), (_RE_NOME_DESTAQUE, 1)]
-        if auditar_vinculos_existentes:
-            regexes_busca.append((_RE_NOME_COM_VINCULO, 1))
+        if perfil == "politica_macro":
+            regexes_busca = [(_RE_GATILHO_POLITICA, 1)]
+            if auditar_vinculos_existentes:
+                regexes_busca.append((_RE_NOME_COMPOSTO_COM_VINCULO, 1))
+        elif perfil == "corporativo_tech":
+            regexes_busca = [(_RE_GATILHO_CORPORATIVO, 1)]
+            if auditar_vinculos_existentes:
+                regexes_busca.append((_RE_NOME_COMPOSTO_COM_VINCULO, 1))
+        else:
+            regexes_busca = [(_RE_CARGO_ESPORTIVO, 1), (_RE_NOME_COMPOSTO, 1), (_RE_NOME_DESTAQUE, 1)]
+            if auditar_vinculos_existentes:
+                regexes_busca.append((_RE_NOME_COM_VINCULO, 1))
         for rx, grp in regexes_busca:
             for m in rx.finditer(varredura):
                 achados_linha.append((m.start(grp), m.end(grp), m.group(grp).strip()))
@@ -214,6 +293,8 @@ def extrair_entidades_ambiguas(markdown, max_entidades=None, auditar_vinculos_ex
             vinculo_atual = _extrair_vinculo_parentetico_atual(varredura, fim)
             if vinculo_atual and not auditar_vinculos_existentes:
                 continue
+            if vinculo_atual and perfil != "esportes" and _vinculo_parentetico_nao_organizacao(vinculo_atual):
+                vinculo_atual = ""
             vistas.add(chave)
             item_entidade = {"nome": nome, "trecho": varredura[:160]}
             if vinculo_atual:
@@ -284,18 +365,28 @@ def _selecionar_modelos_leve_primeiro(modelos=None):
     return lites + principais
 
 
-_PROMPT_SISTEMA_RSS = (
-    "Você é um verificador factual de vínculo atual de entidades esportivas baseado nas manchetes recentes "
-    "do Google News RSS fornecidas pelo usuário. Para cada nome listado, analise as manchetes recentes e "
-    "identifique o clube/seleção/equipe atual na data de referência.\n"
-    "Regras:\n"
-    "- Baseie-se prioritariamente nas manchetes recentes fornecidas para não errar após transferências recentes.\n"
-    "- Responda EXCLUSIVAMENTE em JSON válido no formato:\n"
-    '{"entidades": [{"nome": "Nome exato consultado", "vinculo": "Clube/Organização", "confianca": "alta|media|baixa"}]}\n'
-    "- Use `confianca: \"alta\"` somente quando as manchetes confirmarem sem ambiguidade o vínculo atual.\n"
-    "- Se as manchetes forem ausentes, conflitantes ou de homônimo duvidoso, use `confianca: \"baixa\"` e `vinculo: \"\"`.\n"
-    "- Nunca invente fatos; use nomes curtos e usuais de clubes (ex.: \"Palmeiras\", \"Grêmio\", \"Chelsea\", \"Real Madrid\")."
-)
+def _prompt_sistema_rss_por_perfil(perfil="esportes", idioma="pt"):
+    if perfil == "politica_macro":
+        alvo_desc = "o cargo público, ministério, banco central ou partido ATUAL"
+        exemplos = '"Ministro da Fazenda", "Presidente do BC", "Governador de SP", "Treasury Secretary"'
+    elif perfil == "corporativo_tech":
+        alvo_desc = "a empresa ou cargo executivo ATUAL (ex.: CEO, fundador, empresa controlada)"
+        exemplos = '"CEO da Anthropic", "CEO da Google", "Fundador da xAI", "OpenAI"'
+    else:
+        alvo_desc = "o clube/seleção/equipe ATUAL"
+        exemplos = '"Palmeiras", "Grêmio", "Chelsea", "Real Madrid"'
+    return (
+        f"Você é um verificador factual do vínculo atual de entidades baseado nas manchetes recentes "
+        f"do Google News RSS fornecidas pelo usuário. Para cada nome listado, analise as manchetes recentes e "
+        f"identifique {alvo_desc} na data de referência.\n"
+        "Regras:\n"
+        "- Baseie-se prioritariamente nas manchetes recentes fornecidas para não usar cargo/empresa/clube antigo.\n"
+        "- Responda EXCLUSIVAMENTE em JSON válido no formato:\n"
+        '{"entidades": [{"nome": "Nome exato consultado", "vinculo": "Vínculo curto", "confianca": "alta|media|baixa"}]}\n'
+        "- Use `confianca: \"alta\"` somente quando as manchetes confirmarem sem ambiguidade o vínculo atual.\n"
+        "- Se as manchetes forem ausentes, conflitantes ou de homônimo duvidoso, use `confianca: \"baixa\"` e `vinculo: \"\"`.\n"
+        f"- Nunca invente fatos; use vínculos curtos e usuais (ex.: {exemplos})."
+    )
 
 
 def _eh_erro_quota_429(msg):
@@ -306,22 +397,38 @@ def _eh_erro_quota_429(msg):
     )
 
 
-def buscar_manchetes_google_news_rss(nomes, timeout=8, max_por_nome=3, fetcher=None):
-    """Consulta o feed gratuito do Google News RSS para obter manchetes recentes por atleta/técnico."""
+def buscar_manchetes_google_news_rss(
+    nomes,
+    timeout=8,
+    max_por_nome=3,
+    fetcher=None,
+    perfil="esportes",
+    idioma="pt",
+):
+    """Consulta o feed gratuito do Google News RSS para obter manchetes recentes por perfil de entidade."""
     if not nomes:
         return {}
     timeout_rss = max(3, min(12, int(timeout or 8)))
 
+    if perfil == "politica_macro":
+        sufixo = "minister OR role OR party" if idioma == "en" else "ministro OR cargo OR partido"
+    elif perfil == "corporativo_tech":
+        sufixo = "CEO OR company" if idioma == "en" else "CEO OR empresa"
+    else:
+        sufixo = "soccer OR coach" if idioma == "en" else "futebol"
+
+    hl, gl, ceid = ("en-US", "US", "US:en") if idioma == "en" else ("pt-BR", "BR", "BR:pt-419")
+
     def _fetch_um(nome):
-        q = quote_plus(f"{nome} futebol")
-        url = f"https://news.google.com/rss/search?q={q}&hl=pt-BR&gl=BR&ceid=BR:pt-419"
+        q = quote_plus(f'"{nome}" {sufixo}') if perfil != "esportes" else quote_plus(f"{nome} {sufixo}")
+        url = f"https://news.google.com/rss/search?q={q}&hl={hl}&gl={gl}&ceid={ceid}"
         try:
             if fetcher is not None:
                 resp = fetcher(nome, url, timeout_rss)
             else:
                 resp = requests.get(
                     url,
-                    headers={"User-Agent": "Mozilla/5.0 (compatible; EspelhoMagico/3.5)"},
+                    headers={"User-Agent": "Mozilla/5.0 (compatible; EspelhoMagico/3.7)"},
                     timeout=timeout_rss,
                 )
             if isinstance(resp, str):
@@ -386,8 +493,10 @@ def consultar_vinculos_rss_e_gemini(
     timeout=None,
     client_factory=None,
     rss_fetcher=None,
+    perfil="esportes",
+    idioma="pt",
 ):
-    """Camada primária sem search-tool pago: Google News RSS ao vivo + Gemini Flash JSON regular."""
+    """Camada primária sem search-tool pago: Google News RSS ao vivo + Gemini Flash-Lite JSON regular."""
     if not entidades:
         return [], ""
     chaves = list(api_keys if api_keys is not None else (config.GEMINI_API_KEYS or []))
@@ -400,6 +509,8 @@ def consultar_vinculos_rss_e_gemini(
         lista_nomes,
         timeout=min(10, timeout_seg),
         fetcher=rss_fetcher,
+        perfil=perfil,
+        idioma=idioma,
     )
     com_manchete = sum(1 for v in manchetes_rss.values() if v)
     if com_manchete == 0:
@@ -418,7 +529,7 @@ def consultar_vinculos_rss_e_gemini(
         manchetes_rss=manchetes_rss,
     )
     cfg_rss = types.GenerateContentConfig(
-        system_instruction=_PROMPT_SISTEMA_RSS,
+        system_instruction=_prompt_sistema_rss_por_perfil(perfil=perfil, idioma=idioma),
         response_mime_type="application/json",
         temperature=0.0,
     )
@@ -460,6 +571,8 @@ def consultar_vinculos_gemini_search(
     retornar_meta=False,
     usar_google_search_nativo=None,
     usar_fallback_perplexity=None,
+    perfil="esportes",
+    idioma="pt",
 ):
     """Consulta vínculos atuais (Camada A gratuita: RSS + Gemini JSON; Camadas B/C pagas só via opt-in)."""
     def _retornar(itens, provedor=""):
@@ -495,6 +608,8 @@ def consultar_vinculos_gemini_search(
             timeout=timeout_seg,
             client_factory=client_factory,
             rss_fetcher=rss_fetcher,
+            perfil=perfil,
+            idioma=idioma,
         )
         if itens_rss:
             return _retornar(itens_rss, prov_rss)
@@ -818,11 +933,15 @@ def enriquecer_vinculos_entidades_detalhado(
     ativo=None,
     timeout=None,
     max_entidades=None,
+    perfil=None,
+    rss_fetcher=None,
 ):
-    """Etapa seletiva e fail-open de verificação e auditoria zero-trust de vínculos de entidades."""
+    """Etapa seletiva e fail-open de verificação e auditoria zero-trust de vínculos por perfil de programa."""
+    perfil_efetivo = perfil or obter_perfil_grounding(programa)
     info = {
         "acionado": False,
         "motivo_skip": "",
+        "perfil": perfil_efetivo,
         "provedor_usado": "",
         "entidades_consultadas": [],
         "injetados": [],
@@ -848,7 +967,11 @@ def enriquecer_vinculos_entidades_detalhado(
             info["motivo_skip"] = "programa_nao_habilitado"
             return markdown, info
 
-        candidatos = extrair_entidades_ambiguas(markdown, max_entidades=max_entidades)
+        candidatos = extrair_entidades_ambiguas(
+            markdown,
+            max_entidades=max_entidades,
+            perfil=perfil_efetivo,
+        )
         if not candidatos:
             info["motivo_skip"] = "nenhuma_entidade_ambigua"
             return markdown, info
@@ -865,6 +988,9 @@ def enriquecer_vinculos_entidades_detalhado(
                 data_edicao=data_referencia,
                 timeout=timeout,
                 retornar_meta=True,
+                perfil=perfil_efetivo,
+                idioma=idioma,
+                rss_fetcher=rss_fetcher,
             )
             info["provedor_usado"] = provedor_usado or "nenhum"
 

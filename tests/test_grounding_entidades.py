@@ -94,11 +94,11 @@ def test_grounding_skip_quando_vinculo_explicito_ou_programa_desabilitado(monkey
     assert info_exp["motivo_skip"] == "nenhuma_entidade_ambigua"
     assert chamou is False
 
-    # Outro programa não habilitado por padrão (ex.: Boletim Fora de Ordem) também dá skip
-    md_outro = "# 8 de dezembro de 2026\n\n## Brasília\n\n**Weverton** apareceu na notícia.\n"
+    # Outro programa não habilitado por padrão (ex.: Pipoca Vencida) também dá skip
+    md_outro = "# 8 de dezembro de 2026\n\n## Estreias\n\n**Weverton** apareceu na notícia.\n"
     out_prog, info_prog = enriquecer_vinculos_entidades_detalhado(
         md_outro,
-        programa="Boletim Fora de Ordem",
+        programa="Pipoca Vencida",
         consultor=consultor_proibido,
         ativo=True,
     )
@@ -410,3 +410,71 @@ def test_auditoria_qa_sinaliza_vinculo_corrigido_revisar_causalidade_e_ancora_to
     codigos = [a["codigo"] for a in qa["alertas"]]
     assert "vinculo_corrigido_revisar_causalidade" in codigos
     assert "> **Vínculos confirmados (08/12/2026):** Vitor Roque (Palmeiras)." in out
+
+
+def test_grounding_perfis_politica_macro_e_corporativo_tech_com_zero_trust(monkeypatch):
+    monkeypatch.delenv("DESATIVAR_GROUNDING_ENTIDADES", raising=False)
+
+    # 1) Sem gatilho político/corporativo -> 0 chamadas LLM
+    chamou = False
+
+    def proibido(*_a, **_kw):
+        nonlocal chamou
+        chamou = True
+        return []
+
+    md_sem_gatilho_pol = "# 8 de dezembro de 2026\n\n## Economia\n\nO mercado acompanhou dados do IBGE com otimismo.\n"
+    out_sem, info_sem = enriquecer_vinculos_entidades_detalhado(
+        md_sem_gatilho_pol,
+        programa="Boletim Fora de Ordem",
+        consultor=proibido,
+        ativo=True,
+    )
+    assert out_sem == md_sem_gatilho_pol
+    assert info_sem["perfil"] == "politica_macro"
+    assert info_sem["motivo_skip"] == "nenhuma_entidade_ambigua"
+    assert chamou is False
+
+    # 2) Perfil política_macro: extrai nomes ancorados em cargos e corrige cargo antigo
+    md_pol = (
+        "# 8 de dezembro de 2026\n\n"
+        "## Política Monetária\n\n"
+        "O ministro da Fazenda, Fernando Haddad (MDB), e o presidente do BC, Gabriel Galípolo, comentaram o orçamento.\n"
+    )
+    out_pol, info_pol = enriquecer_vinculos_entidades_detalhado(
+        md_pol,
+        programa="Boletim Fora de Ordem",
+        data_referencia="8 de dezembro de 2026",
+        consultor=lambda ents, **_kw: [
+            {"nome": "Fernando Haddad", "vinculo": "Ministro da Fazenda", "confianca": "alta"},
+            {"nome": "Gabriel Galípolo", "vinculo": "Presidente do BC", "confianca": "alta"},
+        ],
+        ativo=True,
+    )
+    assert info_pol["perfil"] == "politica_macro"
+    assert "Fernando Haddad (Ministro da Fazenda)" in out_pol
+    assert "Fernando Haddad (MDB)" not in out_pol
+    assert "Gabriel Galípolo (Presidente do BC)" in out_pol
+    assert "> **Vínculos confirmados (08/12/2026):** Fernando Haddad (Ministro da Fazenda) · Gabriel Galípolo (Presidente do BC)." in out_pol
+
+    # 3) Perfil corporativo_tech: extrai nomes ancorados em CEO/fundador e corrige empresa errada
+    md_corp = (
+        "# 8 de dezembro de 2026\n\n"
+        "## Mercado de IA\n\n"
+        "O CEO da Anthropic, Dario Amodei (Google), anunciou parceria com a startup liderada por Sam Altman.\n"
+    )
+    out_corp, info_corp = enriquecer_vinculos_entidades_detalhado(
+        md_corp,
+        programa="Alucinação Sintética",
+        data_referencia="8 de dezembro de 2026",
+        consultor=lambda ents, **_kw: [
+            {"nome": "Dario Amodei", "vinculo": "CEO da Anthropic", "confianca": "alta"},
+            {"nome": "Sam Altman", "vinculo": "CEO da OpenAI", "confianca": "alta"},
+        ],
+        ativo=True,
+    )
+    assert info_corp["perfil"] == "corporativo_tech"
+    assert "Dario Amodei (CEO da Anthropic)" in out_corp
+    assert "Dario Amodei (Google)" not in out_corp
+    assert "Sam Altman (CEO da OpenAI)" in out_corp
+    assert "> **Vínculos confirmados (08/12/2026):** Dario Amodei (CEO da Anthropic) · Sam Altman (CEO da OpenAI)." in out_corp
