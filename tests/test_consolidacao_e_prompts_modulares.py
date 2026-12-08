@@ -256,7 +256,7 @@ def test_reconciliar_conflitos_datas_placares_e_estimativas_preservando_aproxima
         "O filme registrou quase 15 milhões de visualizações no catálogo.\n\n"
         "## Enquete do Dia\n\nQual tema venceu?\n\n- Duna\n- GTA\n- Clássico\n- Netflix\n"
     )
-    reconc, info = reconciliar_conflitos_factuais_detalhado(md, idioma="pt")
+    reconc, info = reconciliar_conflitos_factuais_detalhado(md, idioma="pt", num_fontes=2)
     tipos = {(c["secao"], c["tipo"]) for c in info["conflitos_detectados"]}
     assert ("Duna 3 nos cinemas", "data_estreia") in tipos
     assert ("Clássico carioca", "placar") in tipos
@@ -273,6 +273,7 @@ def test_reconciliar_conflitos_datas_placares_e_estimativas_preservando_aproxima
         "## Duna 3 nos cinemas\n\nEstreia em 17 de dezembro.\n\n### Pré-venda\n\nEstreia no dia 15 de dezembro.",
         idioma="pt",
         reconciliar_ia=lambda _t, _p: "## Duna 3 nos cinemas\n\nSem datas definidas.\n\n### Pré-venda\n\nEm breve.",
+        num_fontes=2,
     )
     assert info_ia["reconciliados_ia"] == []
     assert info_ia["reconciliados_deterministico"] == ["Duna 3 nos cinemas"]
@@ -284,6 +285,7 @@ def test_reconciliar_conflitos_datas_placares_e_estimativas_preservando_aproxima
         "## Duna 3 nos cinemas\n\nEstreia em 17 de dezembro.\n\n### Pré-venda\n\nEstreia no dia 15 de dezembro.",
         idioma="pt",
         reconciliar_ia=lambda t, _p: chamadas_ia.append(t) or t,
+        num_fontes=2,
     )
     assert chamadas_ia == []
     assert info_det["reconciliados_deterministico"] == ["Duna 3 nos cinemas"]
@@ -391,7 +393,12 @@ def test_consolidacao_nao_funde_premiacao_generica_e_usa_aliases_de_config():
         "## Clássico mineiro\n\n"
         "Fontes citaram vitória de Atlético-MG 1 x 0 Cruzeiro FC no clássico.\n"
     )
-    _, info_pl = reconciliar_conflitos_factuais_detalhado(md_placar, idioma="pt")
+    _, info_pl = reconciliar_conflitos_factuais_detalhado(
+        md_placar,
+        idioma="pt",
+        num_fontes=1,
+        permitir_placar_resultados_externos=True,
+    )
     assert any(c["tipo"] == "placar" for c in info_pl["conflitos_detectados"])
 
 
@@ -1485,19 +1492,18 @@ def test_v33_reconciliacao_nao_gera_falso_positivo_em_detalhamentos_multi_item()
         "que veem a CSLL, imposto sobre o lucro, subir de **20% para 25%** (R$ 5 bi).\n\n"
         "- Já o IOF sobre ativos virtuais e bets deve render R$ 4 bi.\n"
     )
-    reconc_fiscal, info_fiscal = reconciliar_conflitos_factuais_detalhado(md_fiscal, idioma="pt")
+    reconc_fiscal, info_fiscal = reconciliar_conflitos_factuais_detalhado(md_fiscal, idioma="pt", num_fontes=2)
     assert info_fiscal["conflitos_detectados"] == []
     assert "Nota editorial sobre estimativas" not in reconc_fiscal
 
-    # Conflito real entre subsecoes ### distintas continua sendo detectado normalmente
+    # Conflito real em lote multi-fonte sobre o mesmo sujeito/métrica dentro do mesmo bloco continua detectado
     md_conflito_real = (
         "# 8 de dezembro de 2026\n\n"
         "## Superprodução muda de orçamento\n\n"
         "O orçamento do longa ficou em US$ 120 milhões segundo os dados iniciais.\n\n"
-        "### Custos extras\n\n"
         "Após refilmagens, o orçamento do longa subiu para US$ 210 milhões.\n"
     )
-    reconc_real, info_real = reconciliar_conflitos_factuais_detalhado(md_conflito_real, idioma="pt")
+    reconc_real, info_real = reconciliar_conflitos_factuais_detalhado(md_conflito_real, idioma="pt", num_fontes=2)
     assert any(c["tipo"] == "estimativa_numero" for c in info_real["conflitos_detectados"])
     assert "Nota editorial sobre estimativas" in reconc_real
 
@@ -1665,3 +1671,108 @@ def test_v351_deduplica_tour_de_manchetes_contra_h2_preservando_fatos_novos():
     assert "### Mudanças no Corinthians" not in san
     assert "Mike McDaniel" in san
     assert "Seattle Seahawks venceu o Dallas Cowboys por 36 a 10" not in san
+
+
+def test_v371_reconciliacao_nao_compara_orcamentos_de_obras_distintas_nem_fonte_unica():
+    from espelho_magico.consolidacao import (
+        identificar_secoes_multifonte,
+        reconciliar_conflitos_factuais_detalhado,
+    )
+
+    md_a24_subsecoes = (
+        "# Ata de Reunião #135 — terça-feira, 8 de dezembro de 2026\n\n"
+        "## A24\n\n"
+        "### Trajetória e estratégia de mercado\n\n"
+        "*Moonlight*, por exemplo, contou com estimativas de orçamento de US$ 1.5 milhão para o estúdio A24.\n\n"
+        "### Ambições e novos investimentos\n\n"
+        "A adaptação do videogame *Elden Ring*, da A24, tem orçamento próximo de US$ 200 milhões.\n"
+    )
+    # Em fonte única (default num_fontes=1) e em multi-fonte sem sobreposição de sujeito, retorna 0 conflitos
+    res_def, info_def = reconciliar_conflitos_factuais_detalhado(md_a24_subsecoes, idioma="pt")
+    res_mf, info_mf = reconciliar_conflitos_factuais_detalhado(md_a24_subsecoes, idioma="pt", num_fontes=2)
+    assert info_def["conflitos_detectados"] == []
+    assert info_mf["conflitos_detectados"] == []
+    assert "Nota editorial" not in res_def and "Nota editorial" not in res_mf
+
+    # Mesmo dentro da mesma subseção (sem ###), obras distintas na janela imediata NÃO viram conflito
+    md_a24_mesmo_bloco = (
+        "# 8 de dezembro de 2026\n\n"
+        "## A24\n\n"
+        "*Moonlight*, por exemplo, contou com estimativas de orçamento de US$ 1,5 milhão para o estúdio A24.\n\n"
+        "Já a adaptação de *Elden Ring* feita pela A24 tem orçamento próximo de US$ 200 milhões.\n"
+    )
+    res_blk, info_blk = reconciliar_conflitos_factuais_detalhado(md_a24_mesmo_bloco, idioma="pt", num_fontes=2)
+    assert info_blk["conflitos_detectados"] == []
+    assert "Nota editorial" not in res_blk
+
+    # Conflito real entre 2 fontes sobre o MESMO sujeito/métrica dispara apenas em num_fontes >= 2
+    md_mesmo_sujeito = (
+        "# 8 de dezembro de 2026\n\n"
+        "## Adaptação nos cinemas\n\n"
+        "A adaptação do jogo *Elden Ring* teve orçamento inicial estimado em US$ 120 milhões.\n\n"
+        "Segundo relatório paralelo, a produção de *Elden Ring* exige orçamento de US$ 200 milhões.\n"
+    )
+    _, info_uma_fonte = reconciliar_conflitos_factuais_detalhado(md_mesmo_sujeito, idioma="pt", num_fontes=1)
+    assert info_uma_fonte["conflitos_detectados"] == []
+
+    res_duas, info_duas = reconciliar_conflitos_factuais_detalhado(md_mesmo_sujeito, idioma="pt", num_fontes=2)
+    assert len(info_duas["conflitos_detectados"]) == 1
+    assert info_duas["conflitos_detectados"][0]["tipo"] == "estimativa_numero"
+    assert "Nota editorial sobre estimativas" in res_duas
+
+    # identificar_secoes_multifonte restringe reconciliação apenas ao tema que realmente cruza >= 2 fontes
+    md_misto = (
+        "# 8 de dezembro de 2026\n\n"
+        "## A24\n\n"
+        "Conteúdo exclusivo da fonte 1 sobre A24.\n\n"
+        "## OpenAI\n\n"
+        "OpenAI anunciou contrato de US$ 10 bilhões.\n"
+    )
+    fontes = [
+        "Especial A24 com Moonlight e Elden Ring. Parceria da OpenAI com bancos.",
+        "OpenAI fecha acordo bilionário e detalha metas corporativas.",
+    ]
+    secoes_multi = identificar_secoes_multifonte(md_misto, fontes)
+    assert "openai" in secoes_multi
+    assert "a24" not in secoes_multi
+
+
+def test_v371_escapar_cifroes_moeda_idempotente_preserva_codigo_e_auditoria_qa():
+    from espelho_magico.consolidacao import escapar_cifroes_moeda_markdown
+    from espelho_magico.validacao import _analisar_integridade, _numeros, auditar_markdown_qa
+
+    md_original = (
+        "# Ata de Reunião #135 — terça-feira, 8 de dezembro de 2026\n\n"
+        "## Mercado e Orçamentos\n\n"
+        "A empresa enfrenta multa de R$ 1 milhão, podendo subir para R$ 10 milhões. "
+        "*Moonlight* custou US$ 1.5 milhão enquanto *Elden Ring* chega a US$ 200 milhões, "
+        "com ingresso básico a $100 (ou desconto de ($50)) e taxa canadense de CA$ 20.\n\n"
+        "Trecho inline: `R$ 50 e US$ 99` e fórmula $$x + y$$ preservados.\n\n"
+        "```python\n"
+        "preco = 'US$ 100 e R$ 250'\n"
+        "```\n"
+    )
+
+    escapado = escapar_cifroes_moeda_markdown(md_original)
+    assert r"R\$ 1 milhão" in escapado
+    assert r"R\$ 10 milhões" in escapado
+    assert r"US\$ 1.5 milhão" in escapado
+    assert r"US\$ 200 milhões" in escapado
+    assert r"\$100" in escapado
+    assert r"(\$50)" in escapado
+    assert r"CA\$ 20" in escapado
+    assert "`R$ 50 e US$ 99`" in escapado
+    assert "preco = 'US$ 100 e R$ 250'" in escapado
+    assert "$$x + y$$" in escapado
+    assert "\\\\$" not in escapado
+
+    # Idempotência estrita: segunda passada é no-op
+    assert escapar_cifroes_moeda_markdown(escapado) == escapado
+
+    # Integridade numérica e QA continuam 100% funcionais sobre o Markdown escapado
+    assert _numeros(escapado) == _numeros(md_original)
+    pct, _, faltantes, _, _ = _analisar_integridade(md_original, escapado)
+    assert pct == 100 and not faltantes
+
+    qa = auditar_markdown_qa(escapado, nome="Ata de Reunião #135")
+    assert all(a["nivel"] not in ("erro", "aviso") for a in qa["alertas"])

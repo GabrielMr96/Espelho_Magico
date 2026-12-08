@@ -33,9 +33,11 @@ from .consolidacao import (
     deduplicar_paragrafos_intra_secao,
     deduplicar_secoes,
     eh_extracao_vazia_ou_invalida,
+    escapar_cifroes_moeda_markdown,
     extrair_data_de_texto,
     formatar_data_com_dia_semana,
     formatar_data_email,
+    identificar_secoes_multifonte,
     inserir_apos_h1,
     normalizar_tts,
     realocar_em_alta_em_baixa,
@@ -1008,16 +1010,20 @@ class Pipeline:
                     time.time() - inicio,
                 )
 
-        textos, emails_ok, entradas, itens_extraidos_ok = [], [], [], []
+        textos, emails_ok, entradas, itens_extraidos_ok, fontes_preparadas = [], [], [], [], []
         chaves_fontes = cfg.chaves_fontes or [cfg.chave]
         if cfg.unificar and len(emails_para_extrair) >= 2:
             def _rotulo_edicao(idx, item):
                 fk = (item.get("fonte_chave") or "").strip()
                 return f"--- INÍCIO DA EDIÇÃO {idx} ({fk}) ---" if fk and len(chaves_fontes) > 1 else f"--- INÍCIO DA EDIÇÃO {idx} ---"
 
+            prep_lote = [
+                self._preparar(e, idioma=idioma, envolver_documento=False)
+                for e, _ in emails_para_extrair
+            ]
             partes_edicoes = "".join(
-                f"\n\n{_rotulo_edicao(i + 1, e)}\n\n{self._preparar(e, idioma=idioma, envolver_documento=False)}"
-                for i, (e, _) in enumerate(emails_para_extrair)
+                f"\n\n{_rotulo_edicao(i + 1, e)}\n\n{prep}"
+                for i, ((e, _), prep) in enumerate(zip(emails_para_extrair, prep_lote))
             ).strip()
             combinado = f"<documento_entrada>\n{partes_edicoes}\n</documento_entrada>"
             entradas.append(combinado)
@@ -1034,9 +1040,10 @@ class Pipeline:
             texto = self._extrair(combinado, prompt_grupo, cfg.titulo_base, cfg)
             if texto:
                 textos.append(texto)
-                for e, mantidas in emails_para_extrair:
+                for (e, mantidas), prep in zip(emails_para_extrair, prep_lote):
                     emails_ok.append(e)
                     itens_extraidos_ok.extend(mantidas)
+                    fontes_preparadas.append(prep)
         else:
             prompt_grupo = self._montar_prompt(
                 cfg.chave,
@@ -1057,6 +1064,7 @@ class Pipeline:
                     textos.append(texto)
                     emails_ok.append(email_item)
                     itens_extraidos_ok.extend(mantidas)
+                    fontes_preparadas.append(conteudo)
                 if i < n_ext - 1:
                     time.sleep(2)
 
@@ -1177,10 +1185,21 @@ class Pipeline:
             def reconciliar_ia_aux(conteudo, prompt):
                 return self._extrair_auxiliar(conteudo, prompt, apenas_tier_principal=False, preferir_leve=True)
 
+            tem_resultados_externos = bool(resultados_futebol and "## RESULTADOS RECENTES" in resultados_futebol)
+            num_fontes_unificadas = len(emails_ok) if (len(emails_ok) >= 2 and (cfg.unificar or subsecoes_consol > 0)) else 1
+            titulos_concat = list(info_consol["secoes_concatenadas"]) + list(info_consol2["secoes_concatenadas"])
+            secoes_multi = (
+                identificar_secoes_multifonte(final, fontes_preparadas, titulos_concatenados=titulos_concat)
+                if num_fontes_unificadas >= 2
+                else None
+            )
             final, info_reconc = reconciliar_conflitos_factuais_detalhado(
                 final,
                 idioma=idioma,
                 reconciliar_ia=reconciliar_ia_aux if self.extrator else None,
+                num_fontes=num_fontes_unificadas,
+                secoes_multifonte=secoes_multi,
+                permitir_placar_resultados_externos=tem_resultados_externos,
             )
             if info_reconc["conflitos_detectados"]:
                 log_detalhe.info(
@@ -1254,6 +1273,7 @@ class Pipeline:
         except Exception as exc_ord:
             logger.warning(f"[yellow]⚠ Erro ao garantir ordem final do Markdown ({escape(str(exc_ord))}).[/yellow]")
         final = aplicar_cabecalho_edicao(final, cfg.nome_final, idioma=idioma)
+        final = escapar_cifroes_moeda_markdown(final)
 
         tabela_verif = renderizar_verificacao_se_preciso(relatorio, nome, verbose=self.opcoes.verbose)
         if tabela_verif is not None:

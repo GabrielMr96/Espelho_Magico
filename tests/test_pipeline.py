@@ -1171,6 +1171,70 @@ def test_consolidacao_nao_funde_franquias_distintas_por_nome_de_ator():
     assert "## Robert Pattinson surge em novas imagens do set de Batman: Parte II" in consolidado
 
 
+def test_v371_pipeline_fonte_unica_sem_reconciliacao_e_com_cifroes_escapados(tmp_path):
+    from espelho_magico.llm import Extrator
+
+    chamadas_ia = []
+
+    class GeminiMock:
+        def __init__(self):
+            self._usados = []
+
+        def definir_callback_evento(self, cb):
+            pass
+
+        def resetar_modelos_usados(self):
+            self._usados = []
+
+        def obter_modelos_usados(self):
+            return list(self._usados)
+
+        def extrair(self, conteudo, prompt, **kw):
+            chamadas_ia.append(kw)
+            self._usados.append("gemini-3.5-flash")
+            return (
+                "# 8 de dezembro de 2026\n\n"
+                "## A24\n\n"
+                "*Moonlight* teve orçamento de US$ 1.5 milhão e venceu prêmios relevantes. "
+                "Já a multa regulatória no setor pode atingir R$ 1 milhão antes dos novos aportes.\n\n"
+                "### Ambições e novos investimentos\n\n"
+                "Agora o estúdio prepara *Elden Ring*, com orçamento próximo de US$ 200 milhões.\n"
+            )
+
+    ext = Extrator(gemini=GeminiMock(), alternativo=None, ia_padrao="gemini")
+    pipe = Pipeline(Opcoes(dry_run=True, max_workers=1), extrator=ext, drive_service=None, gmail_service=None)
+    pipe.pasta_saida = tmp_path
+    cfg = ConfigGrupo(
+        chave="techdrops",
+        emails=[{
+            "id": None,
+            "assunto": "techdrops: A24",
+            "remetente": "techdrops",
+            "data": "Tue, 08 Dec 2026 09:00:00 +0000",
+            "conteudo_html": (
+                "<p>A24 fez Moonlight com US$ 1.5 milhão e prepara Elden Ring com US$ 200 milhões, "
+                "além de regra com multa de R$ 1 milhão no mercado.</p>"
+            ),
+            "eh_html": True,
+        }],
+        titulo_base="Ata de Reunião",
+        nome_final="Ata de Reunião #135.md",
+        unificar=False,
+    )
+
+    res = pipe.executar([cfg])
+    assert res[0].status == "dry"
+    # Apenas 1 chamada (extração principal): zero reconciliação IA em fonte única
+    assert len(chamadas_ia) == 1
+
+    salvo = (tmp_path / "Ata de Reunião #135.md").read_text(encoding="utf-8")
+    assert "Nota editorial" not in salvo
+    assert r"R\$ 1 milhão" in salvo
+    assert r"US\$ 1.5 milhão" in salvo
+    assert r"US\$ 200 milhões" in salvo
+    assert "\\\\$" not in salvo
+
+
 
 
 

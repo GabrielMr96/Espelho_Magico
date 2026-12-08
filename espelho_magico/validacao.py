@@ -783,7 +783,8 @@ def _extensos_no_texto(texto):
 
 
 def _numeros(texto):
-    texto = _RE_URL_TEXTO.sub(" ", texto or "")
+    texto = re.sub(r"\\\$", "$", texto or "")
+    texto = _RE_URL_TEXTO.sub(" ", texto)
     mapa = {}
     for bruto in _RE_NUMERO.findall(texto):
         normal = re.sub(r"[.,\u00a0\u202f]", "", bruto).lstrip("0")

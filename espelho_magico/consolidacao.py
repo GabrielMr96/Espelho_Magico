@@ -3218,6 +3218,28 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     return re.sub(r"\n{3,}", "\n\n", limpo).strip()
 
 
+_RE_BLOCOS_CODIGO_MD = re.compile(r"(```[\s\S]*?```|`[^`\n]+`)")
+_RE_CIFRAO_MOEDA_PREFIXO = re.compile(r"(?<!\w)(US|R|CA|AU|NZ|HK|MX)\$(?!\$)(?=\s|\d|$|[^\w$])")
+_RE_CIFRAO_MOEDA_CURTO = re.compile(r"(?<!\w)(C|A|S)\$(?!\$)(?=\s*\d)")
+_RE_CIFRAO_MOEDA_SOLTO = re.compile(r"(?<!\\)(?<!\$)\$(?!\$)(?=\s*\d)")
+
+
+def escapar_cifroes_moeda_markdown(texto):
+    """Escapa cifrões de moeda (`R$`, `US$`, `$100`) fora de blocos de código, sem duplo escape."""
+    if not texto or "$" not in texto:
+        return texto
+    partes = _RE_BLOCOS_CODIGO_MD.split(texto)
+    for i in range(0, len(partes), 2):
+        seg = partes[i]
+        if "$" not in seg:
+            continue
+        seg = _RE_CIFRAO_MOEDA_PREFIXO.sub(r"\1\$", seg)
+        seg = _RE_CIFRAO_MOEDA_CURTO.sub(r"\1\$", seg)
+        seg = _RE_CIFRAO_MOEDA_SOLTO.sub(r"\$", seg)
+        partes[i] = seg
+    return "".join(partes)
+
+
 def eh_extracao_vazia_ou_invalida(texto):
     """Detecta quando o e-mail era puramente promocional/administrativo e não gerou pauta real."""
     if not texto:
@@ -3373,20 +3395,58 @@ def _dividir_frases_com_subsecao(texto):
     return frases
 
 
-def _parse_valor_metrica(frase):
-    """Extrai `(valor_float, escala_normalizada, texto_bruto, eh_aprox)` de valores numéricos relevantes."""
-    out = []
-    rx = re.compile(
-        r"((?:quase|cerca\s+de|aproximadamente|perto\s+de|nearly|almost|about|around)?\s*)"
-        r"((?:US\$|R\$|€|£)?\s*\d+(?:[.,]\d+)?\s*(?:milh[õo]es|milh[ãa]o|bilh[õo]es|bilh[ãa]o|mil|million|billion|mi\b|bi\b|%)?)",
-        re.I,
+_SUJEITOS_CONCRETOS_RECONC = {
+    "longa", "filme", "filmes", "serie", "series", "jogo", "jogos",
+    "contrato", "contratos", "acordo", "rodada", "livro", "album",
+}
+_STOPWORDS_SUJEITO_RECONC = {
+    _sem_acento_consolidacao(w)
+    for w in (
+        list(_STOPWORDS_ENTIDADE_SEO)
+        + list(_STOPWORDS_TOPICO)
+        + list(_ROTULOS_NAO_PERSONAGEM)
+        + [
+            "a", "o", "as", "os", "e", "de", "da", "do", "das", "dos", "em", "na", "no", "nas", "nos",
+            "um", "uma", "uns", "umas", "ao", "aos", "que", "se", "por", "para", "com", "sem",
+            "sobre", "entre", "apos", "antes", "durante", "desde", "segundo", "conforme", "enquanto", "mas",
+            "porem", "contudo", "todavia", "ja", "agora", "hoje", "ontem", "amanha", "the", "and", "for",
+            "with", "from", "into", "onto", "that", "this", "these", "those", "its", "their", "his", "her",
+            "orcamento", "custou", "custa", "custar", "budget", "bilheteria", "arrecadou", "arrecadacao",
+            "box", "office", "visualizacoes", "views", "demissoes", "layoffs", "cortes", "vagas",
+            "milhoes", "milhao", "bilhoes", "bilhao", "mil", "million", "billion", "dolares", "reais",
+            "estimativa", "estimativas", "estima", "estimam", "estimado", "estimada", "estimados", "estimadas",
+            "valor", "valores", "total", "totais", "cerca", "quase", "proximo", "proxima", "proximos",
+            "dados", "iniciais", "finais", "refilmagens", "subiu", "caiu", "ficou", "teve", "tem", "tinha",
+            "contou", "registrou", "atingiu", "alcancou", "superou", "somou", "chegou", "ficando", "passou",
+            "exemplo", "novo", "nova", "novos", "novas", "grande", "grandes", "escala", "setor", "mercado",
+            "analise", "analises", "analistas", "especialistas", "criticos", "fontes", "fonte", "patamar",
+            "patamares", "adaptacao", "videogame", "empresa", "empresas", "estudio", "estudios", "produtora",
+            "projeto", "projetos", "obra", "obras", "producao", "producoes", "levantamento", "levantamentos",
+            "relatorio", "relatorios", "pesquisa", "numeros", "cifras", "abertura", "estreia", "semana",
+            "dias", "mes", "ano", "anos", "comparativos", "investimentos", "ordem", "deve", "podem", "pode",
+            "aponta", "apontam", "apontou", "indica", "indicam", "mostra", "mostram",
+        ]
     )
-    for m in rx.finditer(frase):
+} - _SUJEITOS_CONCRETOS_RECONC
+_STOPWORDS_CURTAS_TITULO = {"de", "da", "do", "das", "dos", "e", "em", "na", "no", "the", "of", "in", "and", "to", "a"}
+_RE_VALOR_METRICA = re.compile(
+    r"((?:quase|cerca\s+de|aproximadamente|perto\s+de|nearly|almost|about|around)?\s*)"
+    r"((?:US\\?\$|R\\?\$|€|£)?\s*\d+(?:[.,]\d+)?\s*(?:milh[õo]es|milh[ãa]o|bilh[õo]es|bilh[ãa]o|mil|million|billion|mi\b|bi\b|%)?)",
+    re.I,
+)
+_RE_ITALICO_ENTIDADE = re.compile(r"(?<!\*)\*([^*\n]{2,60})\*(?!\*)|(?<!_)_([^_\n]{2,60})_(?!_)")
+_RE_CAP_PROPRIO = re.compile(r"\b([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç0-9.-]{1,})\b")
+
+
+def _parse_valor_metrica_com_spans(frase):
+    """Extrai `(valor_float, escala_normalizada, texto_bruto, eh_aprox, start, end)` de valores relevantes."""
+    out = []
+    for m in _RE_VALOR_METRICA.finditer(frase):
         bruto_num = re.search(r"(\d+(?:[.,]\d+)?)", m.group(2))
         if not bruto_num:
             continue
         num_str = bruto_num.group(1)
-        low_m = m.group(2).lower()
+        low_m = m.group(2).lower().replace("\\$", "$")
         # Ignora anos civis isolados (1900..2099) sem moeda ou unidade para não confundir época histórica com estimativa.
         if re.fullmatch(r"(?:19|20)\d{2}", num_str) and not any(
             k in low_m for k in ("us$", "r$", "€", "£", "mil", "bilh", " mi", " bi", "%")
@@ -3410,11 +3470,56 @@ def _parse_valor_metrica(frase):
         elif "r$" in low_m:
             escala = "brl_" + escala
         eh_aprox = bool(_RE_APROX.search(m.group(1)))
-        out.append((val, escala, m.group(0).strip(), eh_aprox))
+        out.append((val, escala, m.group(0).strip(), eh_aprox, m.start(), m.end()))
     return out
 
 
-def _detectar_conflitos_secao(secao, placares_resultados_globais=None):
+def _parse_valor_metrica(frase):
+    """Extrai `(valor_float, escala_normalizada, texto_bruto, eh_aprox)` de valores numéricos relevantes."""
+    return [(val, escala, txt_v, eh_aprox) for val, escala, txt_v, eh_aprox, _, _ in _parse_valor_metrica_com_spans(frase)]
+
+
+def _extrair_sujeito_janela_numero(frase, start, end):
+    """Extrai entidades nomeadas e substantivos-chave na janela imediata de um valor numérico."""
+    janela = (frase or "")[max(0, start - 90) : min(len(frase or ""), end + 90)]
+    entidades = set()
+    for m_it in _RE_ITALICO_ENTIDADE.finditer(janela):
+        trecho = m_it.group(1) or m_it.group(2) or ""
+        for tok in re.findall(r"[a-z0-9]+", _sem_acento_consolidacao(trecho)):
+            if len(tok) >= 3 and tok not in _STOPWORDS_CURTAS_TITULO and tok not in _STOPWORDS_SUJEITO_RECONC and not tok.isdigit():
+                entidades.add(tok)
+    for m_cap in _RE_CAP_PROPRIO.finditer(janela):
+        bruto = m_cap.group(1)
+        tok = _sem_acento_consolidacao(bruto).strip(".-")
+        if tok in {"us", "u", "r", "ca", "au", "nz", "hk", "mx"}:
+            continue
+        if len(tok) >= 3 and tok not in _STOPWORDS_SUJEITO_RECONC and not tok.isdigit():
+            entidades.add(tok)
+
+    tokens_sujeito = {
+        tok
+        for tok in re.findall(r"[a-z0-9]+", _sem_acento_consolidacao(janela))
+        if len(tok) >= 3 and tok not in _STOPWORDS_SUJEITO_RECONC and not tok.isdigit()
+    }
+    return entidades, tokens_sujeito
+
+
+def _mesmo_sujeito_janela(ent_a, toks_a, ent_b, toks_b, titulo_toks):
+    """Confirma sobreposição real de entidade/sujeito entre duas menções numéricas."""
+    spec_a = ent_a - titulo_toks
+    spec_b = ent_b - titulo_toks
+    if spec_a and spec_b:
+        return bool(spec_a & spec_b)
+    if spec_a:
+        return bool(spec_a & toks_b)
+    if spec_b:
+        return bool(spec_b & toks_a)
+    if ent_a and ent_b:
+        return bool(ent_a & ent_b)
+    return bool(toks_a & toks_b)
+
+
+def _detectar_conflitos_secao(secao, placares_resultados_globais=None, apenas_placares_externos=False):
     """Detecta conflitos internos (datas de estreia, janelas/estimativas) ou divergência de placar na seção."""
     tit = secao.get("titulo") or ""
     if not tit or _RE_SECAO_IGNORAR_RECONCILIACAO.match(tit):
@@ -3424,6 +3529,24 @@ def _detectar_conflitos_secao(secao, placares_resultados_globais=None):
         return []
 
     conflitos = []
+    if apenas_placares_externos:
+        placares_sec = _extrair_placares_texto(corpo)
+        por_par = {}
+        for p in list(placares_resultados_globais or []) + placares_sec:
+            chave_par = p["par"]
+            assinatura = (p["mandante"], p["g1"], p["g2"])
+            por_par.setdefault(chave_par, []).append((assinatura, p["bruto"]))
+        for chave_par, lista_p in por_par.items():
+            if not any(p["par"] == chave_par for p in placares_sec):
+                continue
+            assinaturas = {}
+            for ass, br in lista_p:
+                assinaturas.setdefault(ass, br)
+            if len(assinaturas) >= 2:
+                conflitos.append({"tipo": "placar", "valores": list(assinaturas.values())[:2]})
+                break
+        return conflitos
+
     frases = _dividir_frases_reconciliacao(corpo)
 
     # 1) Datas conflitantes para estreia/lançamento no mesmo mês
@@ -3490,17 +3613,22 @@ def _detectar_conflitos_secao(secao, placares_resultados_globais=None):
             })
             break
 
-    # 4) Estimativas conflitantes na mesma métrica/escala fora de tolerância de arredondamento (15% com "quase/cerca de")
+    # 4) Estimativas conflitantes na mesma métrica, escala, subseção ### e sobreposição real de sujeito.
     # Ignora bullets rotulados ('- **Item:** ...'), detalhamentos multi-item na mesma frase, contexto fiscal/tributário
-    # em 'bilheteria/arrecadação' e valores dentro da mesma subseção (comparação exige fontes/subseções distintas).
+    # e números de obras/entidades distintas ou de subseções ### diferentes.
     if not any(c["tipo"] == "estimativa_numero" for c in conflitos):
+        titulo_toks = {
+            tok
+            for tok in re.findall(r"[a-z0-9]+", _sem_acento_consolidacao(tit))
+            if len(tok) >= 3 and tok not in _STOPWORDS_SUJEITO_RECONC and not tok.isdigit()
+        }
         por_metrica = {}
-        for sub_idx, frase in _dividir_frases_com_subsecao(corpo):
+        for frase_idx, (sub_idx, frase) in enumerate(_dividir_frases_com_subsecao(corpo)):
             if re.match(r"^\s*[-*•]\s+\*{0,2}[^:*\n]{2,40}:\*{0,2}\s+", frase):
                 continue
             vals_frase = [
-                (val, escala, txt_v, eh_aprox)
-                for val, escala, txt_v, eh_aprox in _parse_valor_metrica(frase)
+                (val, escala, txt_v, eh_aprox, st, en)
+                for val, escala, txt_v, eh_aprox, st, en in _parse_valor_metrica_com_spans(frase)
                 if escala != "unidade" or val >= 100
             ]
             if not vals_frase:
@@ -3511,25 +3639,41 @@ def _detectar_conflitos_secao(secao, placares_resultados_globais=None):
                 if m_nome == "bilheteria" and _RE_CTX_FISCAL_TRIBUTARIO.search(frase):
                     continue
                 por_escala_frase = {}
-                for val, escala, txt_v, eh_aprox in vals_frase:
-                    por_escala_frase.setdefault(escala, []).append((val, txt_v, eh_aprox))
+                for val, escala, txt_v, eh_aprox, st, en in vals_frase:
+                    por_escala_frase.setdefault(escala, []).append((val, txt_v, eh_aprox, st, en))
                 for escala, itens_e in por_escala_frase.items():
-                    if len({round(v, 6) for v, _, _ in itens_e}) >= 2:
+                    if len({round(v, 6) for v, _, _, _, _ in itens_e}) >= 2:
                         continue
-                    for val, txt_v, eh_aprox in itens_e:
-                        por_metrica.setdefault((m_nome, escala), []).append((val, txt_v, eh_aprox, sub_idx))
+                    for val, txt_v, eh_aprox, st, en in itens_e:
+                        ent_w, toks_w = _extrair_sujeito_janela_numero(frase, st, en)
+                        por_metrica.setdefault((m_nome, escala, sub_idx), []).append(
+                            (val, txt_v, eh_aprox, frase_idx, ent_w, toks_w)
+                        )
+        achou_estimativa = False
         for _, ocorrs in por_metrica.items():
-            distintos = []
-            for v, t, ap, sub_idx in ocorrs:
-                if not any(abs(v - v0) < 1e-6 for v0, _, _, _ in distintos):
-                    distintos.append((v, t, ap, sub_idx))
-            if len(distintos) >= 2 and len({sub for _, _, _, sub in distintos}) >= 2:
-                v_min, t_min, _, _ = min(distintos, key=lambda x: x[0])
-                v_max, t_max, ap_max, _ = max(distintos, key=lambda x: x[0])
-                # Arredondamento aproximado ('quase 15 milhões' vs '13,7 milhões') dentro de 15% é coerente, não conflito.
-                if ap_max and v_min > 0 and ((v_max - v_min) / v_min) <= 0.15:
-                    continue
-                conflitos.append({"tipo": "estimativa_numero", "valores": [t_min, t_max]})
+            for i in range(len(ocorrs)):
+                v1, t1, ap1, f1, ent1, toks1 = ocorrs[i]
+                for j in range(i + 1, len(ocorrs)):
+                    v2, t2, ap2, f2, ent2, toks2 = ocorrs[j]
+                    if f1 == f2 or abs(v1 - v2) < 1e-6:
+                        continue
+                    if not _mesmo_sujeito_janela(ent1, toks1, ent2, toks2, titulo_toks):
+                        continue
+                    if v1 <= v2:
+                        v_min, t_min = v1, t1
+                        v_max, t_max, ap_max = v2, t2, ap2
+                    else:
+                        v_min, t_min = v2, t2
+                        v_max, t_max, ap_max = v1, t1, ap1
+                    # Arredondamento aproximado ('quase 15 milhões' vs '13,7 milhões') dentro de 15% é coerente, não conflito.
+                    if ap_max and v_min > 0 and ((v_max - v_min) / v_min) <= 0.15:
+                        continue
+                    conflitos.append({"tipo": "estimativa_numero", "valores": [t_min, t_max]})
+                    achou_estimativa = True
+                    break
+                if achou_estimativa:
+                    break
+            if achou_estimativa:
                 break
 
     return conflitos
@@ -3622,19 +3766,65 @@ def _conflito_eh_severo(conflito):
     return False
 
 
+def identificar_secoes_multifonte(texto, fontes_preparadas, titulos_concatenados=None):
+    """Identifica títulos `##` normalizados (lowercase) que combinam conteúdo de >= 2 fontes distintas."""
+    multifonte = set()
+    for item in titulos_concatenados or []:
+        if not item:
+            continue
+        alvo = item.split("→")[-1].strip().lower()
+        if alvo:
+            multifonte.add(alvo)
+
+    fontes_norm = [_sem_acento_consolidacao(f).lower() for f in (fontes_preparadas or []) if f and f.strip()]
+    if len(fontes_norm) < 2 or not texto:
+        return multifonte
+
+    for s in _dividir_h2(texto):
+        tit = (s.get("titulo") or "").strip()
+        if not tit:
+            continue
+        chave_tit = tit.lower()
+        if chave_tit in multifonte:
+            continue
+        toks_tit = [
+            tok
+            for tok in re.findall(r"[a-z0-9]+", _sem_acento_consolidacao(tit))
+            if len(tok) >= 3 and tok not in _STOPWORDS_SUJEITO_RECONC and not tok.isdigit()
+        ]
+        if not toks_tit:
+            continue
+        min_hits = 1 if len(toks_tit) == 1 else max(2, (len(toks_tit) + 1) // 2)
+        fontes_com_tema = 0
+        for f_txt in fontes_norm:
+            hits = sum(1 for tok in toks_tit if re.search(rf"\b{re.escape(tok)}\b", f_txt))
+            if hits >= min_hits:
+                fontes_com_tema += 1
+        if fontes_com_tema >= 2:
+            multifonte.add(chave_tit)
+
+    return multifonte
+
+
 def reconciliar_conflitos_factuais_detalhado(
     texto,
     idioma="pt",
     reconciliar_ia=None,
     somente_conflitos_severos=True,
+    num_fontes=1,
+    secoes_multifonte=None,
+    permitir_placar_resultados_externos=False,
 ):
     """Detecta e reconcilia datas, placares e estimativas conflitantes dentro das seções agrupadas.
 
-    Usa nota determinística em Python por padrão (0 tokens LLM), acionando IA apenas para placar ou
-    divergência numérica severa (>= 50%), a menos que `somente_conflitos_severos=False`.
+    Nunca dispara em edição/seção de fonte única (`num_fontes < 2`), exceto para confrontar placares com
+    `## RESULTADOS RECENTES` quando `permitir_placar_resultados_externos=True`. Usa nota determinística
+    em Python por padrão (0 tokens LLM), acionando IA apenas para placar ou divergência numérica severa (>= 50%).
     """
     info = {"conflitos_detectados": [], "reconciliados_ia": [], "reconciliados_deterministico": []}
     if not texto or not texto.strip():
+        return texto, info
+    if (num_fontes or 1) < 2 and not permitir_placar_resultados_externos:
         return texto, info
 
     try:
@@ -3645,12 +3835,31 @@ def reconciliar_conflitos_factuais_detalhado(
             if tit_low.startswith("resultados"):
                 placares_globais.extend(_extrair_placares_texto("\n".join(s["linhas"])))
 
+        if (num_fontes or 1) < 2 and not placares_globais:
+            return texto, info
+
+        permitidas = (
+            {t.strip().lower() for t in secoes_multifonte if t and str(t).strip()}
+            if secoes_multifonte is not None
+            else None
+        )
         alteradas = []
         houve_mudanca = False
         prompt_base = PROMPT_RECONCILIACAO_CONFLITOS.get(idioma, PROMPT_RECONCILIACAO_CONFLITOS["pt"])
 
         for s in secoes:
-            conflitos = _detectar_conflitos_secao(s, placares_resultados_globais=placares_globais)
+            tit_sec = (s.get("titulo") or "").strip().lower()
+            somente_placares_ext = (num_fontes or 1) < 2 or (
+                permitidas is not None and tit_sec not in permitidas
+            )
+            if somente_placares_ext and not (permitir_placar_resultados_externos and placares_globais):
+                alteradas.append(s)
+                continue
+            conflitos = _detectar_conflitos_secao(
+                s,
+                placares_resultados_globais=placares_globais,
+                apenas_placares_externos=somente_placares_ext,
+            )
             if not conflitos:
                 alteradas.append(s)
                 continue
@@ -3710,7 +3919,23 @@ def reconciliar_conflitos_factuais_detalhado(
         return texto, info
 
 
-def reconciliar_conflitos_factuais(texto, idioma="pt", reconciliar_ia=None):
+def reconciliar_conflitos_factuais(
+    texto,
+    idioma="pt",
+    reconciliar_ia=None,
+    somente_conflitos_severos=True,
+    num_fontes=1,
+    secoes_multifonte=None,
+    permitir_placar_resultados_externos=False,
+):
     """Wrapper simplificado de `reconciliar_conflitos_factuais_detalhado`: retorna apenas o Markdown."""
-    novo, _ = reconciliar_conflitos_factuais_detalhado(texto, idioma=idioma, reconciliar_ia=reconciliar_ia)
+    novo, _ = reconciliar_conflitos_factuais_detalhado(
+        texto,
+        idioma=idioma,
+        reconciliar_ia=reconciliar_ia,
+        somente_conflitos_severos=somente_conflitos_severos,
+        num_fontes=num_fontes,
+        secoes_multifonte=secoes_multifonte,
+        permitir_placar_resultados_externos=permitir_placar_resultados_externos,
+    )
     return novo
