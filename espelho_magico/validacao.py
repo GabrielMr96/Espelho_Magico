@@ -62,7 +62,14 @@ _RE_URL_TEXTO = re.compile(r"https?://\S+|www\.\S+|\]\([^)]*\)")
 _RE_NUMERO = re.compile(r"\d+(?:[.,]\d+|[\u00a0\u202f]\d{3})*")
 _RE_META_BLOCO = re.compile(r"<metadados>.*?</metadados>", re.S | re.I)
 _RE_TAGS_DOC = re.compile(r"</?(?:documento_entrada|metadados)>", re.I)
-_RE_IMG_DESC = re.compile(r"\[(?:Descrição de Imagem|Imagem):[^\]]*\]", re.I)
+_RE_IMG_DESC = re.compile(
+    r"[ \t]*\[\s*(?:"
+    r"descri[cç][aã]o\s+d[ae]\s+(?:imagem|foto|ilustra[cç][aã]o|figura)|"
+    r"image\s+description|photo\s+description|alt(?:\s+text)?|"
+    r"imagem|image|foto|photo|ilustra[cç][aã]o|illustration|figura|figure|legenda(?:\s+da\s+imagem)?"
+    r")\s*:\s*[^\]]*\][ \t]*",
+    re.I,
+)
 _RE_GERADO_EM = re.compile(r"^\s*(?:Gerado|Generated)\s+(?:em|on|at)\b.*$", re.I | re.M)
 _RE_TEMPO_LEITURA = re.compile(
     r"^\s*\d+(?:\s*[–-]\s*\d+)?\s*(?:min|minutos?|minutes?)(?:\s+de\s+leitura)?\s*$",
@@ -1816,7 +1823,72 @@ def _sec_eh_lista_bullets_giro(sec):
     return bullets >= 2 and prosa_longa == 0
 
 
-def _anexacao_faz_sentido(sec_prev, sec_cur):
+_RE_EVENTO_PREMIACAO_INDEPENDENTE = re.compile(
+    r"\b(?:bafta|oscar|globo\s+de\s+ouro|golden\s+globe|emmy|grammy|the\s+game\s+awards|comic[\s-]?con|cannes|sundance)\b",
+    re.I,
+)
+_STOPWORDS_TITULO_ANEXACAO = {
+    "filme", "filmes", "serie", "series", "parte", "novo", "nova", "novos", "novas",
+    "universo", "mundo", "jogo", "jogos", "games", "sobre", "para", "como", "com", "sem",
+    "mais", "apos", "entre", "contra", "oficial", "trailer", "teaser", "versao",
+    "primeira", "primeiro", "segunda", "terceira", "temporada", "producao", "orcamento",
+    "atualizacao", "detalhes", "bastidores", "rumores", "trilha", "sonora", "tema",
+    "principal", "papel", "vilao", "marca", "unidades", "vendidas", "correcoes",
+    "missoes", "graficos", "participacoes", "especiais", "lancamento", "estreia",
+    "cinemas", "brasileiros", "way", "sword", "the", "and", "for", "of",
+    "mockbuster", "pega", "carona", "marvel", "studios", "netflix", "disney", "prime",
+    "warner", "paramount", "sony", "hbo", "capcom", "rockstar", "blizzard",
+    "indicados", "awards", "anunciados",
+}
+_RE_FRANQUIA_CURTA_ANEX = re.compile(
+    r"\b(gta(?:\s+vi|\s+5|\s+6)?|a24|007|x-?men|f1|nba|nfl|ufc|ps5|xbox|mcu)\b",
+    re.I,
+)
+
+
+def _ancoras_entidade_titulo(titulo):
+    """Extrai âncoras normalizadas de obra/franquia a partir de um título `##`."""
+    if not titulo:
+        return set()
+    norm = _sem_acento(_limpar_md_pauta(titulo))
+    ancoras = set()
+    for m_hif in re.finditer(r"\b[a-z0-9]+(?:-[a-z0-9]+)+\b", norm):
+        termo = m_hif.group(0)
+        if len(termo) >= 4:
+            ancoras.add(termo)
+            sem_hif = termo.replace("-", "")
+            if len(sem_hif) >= 4:
+                ancoras.add(sem_hif)
+    for m_fr in _RE_FRANQUIA_CURTA_ANEX.finditer(norm):
+        fr = re.sub(r"\s+", " ", m_fr.group(1).strip())
+        if fr:
+            ancoras.add(fr)
+            if fr.startswith("gta "):
+                ancoras.add("gta")
+            if "-" in fr:
+                ancoras.add(fr.replace("-", ""))
+    for tok in re.findall(r"[a-z0-9]+", norm):
+        if len(tok) < 4 or tok.isdigit():
+            continue
+        if tok in _STOPWORDS_TITULO_ANEXACAO or tok in _STOPWORDS_PAUTA:
+            continue
+        ancoras.add(tok)
+    return ancoras
+
+
+def _texto_contem_ancora(texto_norm, ancoras):
+    """Verifica se `texto_norm` (já sem acento e minúsculo) cita alguma âncora forte."""
+    if not texto_norm or not ancoras:
+        return False
+    for a in ancoras:
+        if re.search(rf"\b{re.escape(a)}\b", texto_norm):
+            return True
+        if "-" in a and re.search(rf"\b{re.escape(a.replace('-', ''))}\b", texto_norm):
+            return True
+    return False
+
+
+def _anexacao_faz_sentido(sec_prev, sec_cur, todas_secoes=None):
     """Guarda determinística contra alucinação em `anexar_ao_anterior` (ex.: Jensen Huang sob Strava)."""
     tit_cur = (sec_cur.get("titulo") or "").strip()
     tit_prev = (sec_prev.get("titulo") or "").strip()
@@ -1824,6 +1896,31 @@ def _anexacao_faz_sentido(sec_prev, sec_cur):
         return False
     if _RE_QUADRO_INDEPENDENTE.match(tit_prev) or _RE_QUADRO_INDEPENDENTE.match(tit_cur):
         return False
+    if _RE_EVENTO_PREMIACAO_INDEPENDENTE.search(tit_cur) and not _RE_EVENTO_PREMIACAO_INDEPENDENTE.search(tit_prev):
+        return False
+
+    txt_cur = "\n".join(sec_cur.get("linhas") or [])
+    txt_cur_norm = _sem_acento(_limpar_md_pauta(txt_cur))
+    anc_prev = _ancoras_entidade_titulo(tit_prev)
+
+    # Se a subseção/seção candidata não menciona o pai e cita claramente obra rival presente como ## no documento, bloqueia.
+    if todas_secoes and anc_prev and not _texto_contem_ancora(txt_cur_norm, anc_prev):
+        for sec_outro in todas_secoes:
+            if sec_outro is sec_prev or sec_outro is sec_cur:
+                continue
+            tit_outro = (sec_outro.get("titulo") or "").strip()
+            if not tit_outro or (
+                _RE_ABERTURA_CURIOSIDADE.match(tit_outro)
+                or _RE_QUADRO_INDEPENDENTE.match(tit_outro)
+                or _RE_CONTAINER_PAI.match(tit_outro)
+                or _RE_SECAO_GIRO_TEASER.match(tit_outro)
+                or _RE_AGENDA.match(tit_outro)
+            ):
+                continue
+            anc_outro = _ancoras_entidade_titulo(tit_outro)
+            if anc_outro and anc_outro.isdisjoint(anc_prev) and _texto_contem_ancora(txt_cur_norm, anc_outro):
+                return False
+
     if _RE_TITULO_CONTINUACAO.match(tit_cur):
         return True
     if _RE_CONTAINER_PAI.match(tit_prev):
@@ -1832,7 +1929,6 @@ def _anexacao_faz_sentido(sec_prev, sec_cur):
         return _sec_eh_lista_bullets_giro(sec_cur)
 
     txt_prev = "\n".join(sec_prev.get("linhas") or [])
-    txt_cur = "\n".join(sec_cur.get("linhas") or [])
     stems_prev, ents_prev = _ancoras_pauta(txt_prev)
     stems_cur, ents_cur = _ancoras_pauta(txt_cur)
     # Impede anexar uma notícia própria só porque a seção anterior mencionou seu tema de passagem no corpo.
@@ -1848,6 +1944,8 @@ def _anexacao_faz_sentido(sec_prev, sec_cur):
 
     stems_comuns = (stems_prev & stems_cur) - _ANCORAS_GENERICAS_ANEXACAO
     ents_comuns = {e for e in (ents_prev & ents_cur) if e not in _ANCORAS_GENERICAS_ANEXACAO and not e.isdigit()}
+    if anc_prev and not _texto_contem_ancora(txt_cur_norm, anc_prev):
+        return len(ents_comuns) >= 2 and not ents_tit_cur_relev
     return len(ents_comuns) >= 1 or len(stems_comuns) >= 3
 
 
@@ -1975,7 +2073,7 @@ def auditar_estrutura_com_ia_detalhado(md, idioma="pt", revisar=None):
             continue
         sec_cur = novas_secoes[pos_cur]
         sec_prev = novas_secoes[pos_prev]
-        if not _anexacao_faz_sentido(sec_prev, sec_cur):
+        if not _anexacao_faz_sentido(sec_prev, sec_cur, todas_secoes=novas_secoes):
             continue
         corpo_cur = _sem_rabo(sec_cur["linhas"][1:])
         sec_prev["linhas"] = _sem_rabo(sec_prev["linhas"]) + ["", f"### {sec_cur['titulo']}", ""] + corpo_cur
@@ -2021,7 +2119,7 @@ def auditar_estrutura_com_ia_detalhado(md, idioma="pt", revisar=None):
                     or _RE_AGENDA.match(tit_sub)
                 ):
                     continue
-                if not _anexacao_faz_sentido(sec_princ, sec_sub):
+                if not _anexacao_faz_sentido(sec_princ, sec_sub, todas_secoes=novas_secoes):
                     continue
                 corpo_sub = _sem_rabo(sec_sub["linhas"][1:])
                 sec_princ["linhas"] = _sem_rabo(sec_princ["linhas"]) + ["", f"### {sec_sub['titulo']}", ""] + corpo_sub
@@ -2434,6 +2532,16 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None):
     cits_veic = [m.group(0).strip() for m in rx_cit_veic.finditer(texto)]
     if cits_veic:
         alertas.append({"nivel": "aviso", "codigo": "citacao_veiculo_parentese", "msg": f"Crédito(s) de veículo no fim de parágrafo: {', '.join(cits_veic[:3])}"})
+
+    # 6c) Marcadores residuais de descrição de imagem / alt-text ('[Descrição da Imagem: ...]', '[Imagem: ...]', '[Foto: ...]').
+    imgs_res = [m.group(0).strip() for m in _RE_IMG_DESC.finditer(texto)]
+    if imgs_res:
+        amostra_img = imgs_res[0][:60] + ("..." if len(imgs_res[0]) > 60 else "")
+        alertas.append({
+            "nivel": "aviso",
+            "codigo": "descricao_imagem_residual",
+            "msg": f"{len(imgs_res)} marcador(es) de descrição de imagem residual(is) ({amostra_img})",
+        })
 
     # 7) Enquete ausente no final e ordem padronizada do miolo (principais -> giros/notas -> agenda)
     idxs_principais = [

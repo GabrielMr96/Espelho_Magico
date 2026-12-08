@@ -132,9 +132,10 @@ def test_sanitizar_markdown_final():
     assert "Source: FanDuel" not in out
     assert "pic.twitter.com" not in out
     assert "https://t.co" not in out
-    # Imagem de crédito descartada, imagem com descrição informativa preservada
+    # Todas as descrições/créditos de imagem são descartados na sanitização final
     assert "Fortune | Getty Images" not in out
-    assert "[Descrição da Imagem: Gráfico detalhado de vendas de veículos elétricos]" in out
+    assert "[Descrição da Imagem:" not in out
+    assert "Gráfico detalhado de vendas de veículos elétricos" not in out
 
 
 def test_formatar_data_e_preparar_metadados():

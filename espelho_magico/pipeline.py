@@ -40,6 +40,7 @@ from .consolidacao import (
     identificar_secoes_multifonte,
     inserir_apos_h1,
     normalizar_tts,
+    realinhar_subsecoes_desalinhadas_detalhado,
     realocar_em_alta_em_baixa,
     reconciliar_conflitos_factuais_detalhado,
     remover_secoes_vazias,
@@ -1181,6 +1182,14 @@ class Pipeline:
         subsecoes_consol += len(info_consol2["secoes_concatenadas"])
         final = deduplicar_giros_contra_manchetes(final)
         final = deduplicar_paragrafos_intra_secao(final)
+        final, info_realin = realinhar_subsecoes_desalinhadas_detalhado(final)
+        if info_realin["redirecionadas"] or info_realin["promovidas"]:
+            partes_r = []
+            if info_realin["redirecionadas"]:
+                partes_r.append(f"{len(info_realin['redirecionadas'])} subseção(ões) redirecionada(s)")
+            if info_realin["promovidas"]:
+                partes_r.append(f"{len(info_realin['promovidas'])} promovida(s) para '##'")
+            log_detalhe.info(f"[cyan]🧭 Realinhamento de subseções: {', '.join(partes_r)}[/cyan]")
         try:
             def reconciliar_ia_aux(conteudo, prompt):
                 return self._extrair_auxiliar(conteudo, prompt, apenas_tier_principal=False, preferir_leve=True)

@@ -342,6 +342,14 @@ _RE_DESC_IMG_DECORATIVA_OU_PORTAL = re.compile(
     r"\][ \t]*(?:\r?\n)?",
     re.I,
 )
+_RE_MARCADOR_DESCRICAO_IMAGEM = re.compile(
+    r"[ \t]*\[\s*(?:"
+    r"descri[cç][aã]o\s+d[ae]\s+(?:imagem|foto|ilustra[cç][aã]o|figura)|"
+    r"image\s+description|photo\s+description|alt(?:\s+text)?|"
+    r"imagem|image|foto|photo|ilustra[cç][aã]o|illustration|figura|figure|legenda(?:\s+da\s+imagem)?"
+    r")\s*:\s*[^\]]*\][ \t]*(?:\r?\n)?",
+    re.I,
+)
 
 _RE_RODAPE_SEO_CURTO = re.compile(
     r"\b(?:está disponível para|disponível para ps5|encerrou um hiato de|"
@@ -1833,6 +1841,306 @@ def consolidar_secoes_mesmo_assunto(texto, titulos_protegidos=None):
     return novo
 
 
+_RE_SECAO_CONTAINER_NAO_REALINHAR = re.compile(
+    r"^(?:resultados|agenda|fechamento\s+de\s+mercado|panorama\s+de\s+mercado|markets|"
+    r"giro\b|tour\s+de\s+(?:manchetes|headlines)|tiros\s+r[áa]pidos|mundo\s+afora|brasil\s+adentro|"
+    r"para\s+voc[êe]\s+n[aã]o\s+ficar\s+por\s+fora|curiosidade\s+do\s+dia|hoje\s+eu\s+aprendi|"
+    r"pensei\s+no\s+chuveiro|(?:principais\s+)?lan[çc]amentos|estreias\b|tudo\s+o\s+que\s+chega|"
+    r"big\s+picture|extras?\b|quick\s+takes?|need\s+to\s+know|radar\b|ia\s+por\s+a[íi]|"
+    r"indicados\s+ao\b|universo\s+(?:marvel|dc)|playstation\b|xbox\b|nintendo\b)",
+    re.I,
+)
+_STOPWORDS_ANCORA_REALINHAR = {
+    _sem_acento_consolidacao(w)
+    for w in (
+        list(_STOPWORDS_ENTIDADE_SEO)
+        + list(_STOPWORDS_TOPICO)
+        + list(_ROTULOS_NAO_PERSONAGEM)
+        + [
+            "a", "o", "as", "os", "e", "de", "da", "do", "das", "dos", "em", "na", "no", "nas", "nos",
+            "um", "uma", "por", "para", "com", "sem", "mais", "apos", "entre", "contra", "sobre",
+            "filme", "filmes", "serie", "series", "parte", "novo", "nova", "novos", "novas", "jogo",
+            "jogos", "games", "way", "sword", "the", "and", "for", "of", "oficial", "trailer", "teaser",
+            "versao", "primeira", "primeiro", "segunda", "terceira", "temporada", "producao",
+            "orcamento", "atualizacao", "detalhes", "bastidores", "rumores", "trilha", "sonora", "tema",
+            "principal", "papel", "vilao", "marca", "unidades", "vendidas", "correcoes", "missoes",
+            "graficos", "participacoes", "especiais", "lancamento", "estreia", "cinemas", "brasileiros",
+            "mockbuster", "pega", "carona", "reboot", "homenagem", "indicados", "awards", "anunciados",
+            "marvel", "studios", "netflix", "disney", "amazon", "prime", "warner", "paramount",
+            "sony", "hbo", "universal", "fox", "apple", "dreamworks", "blizzard", "skydance",
+            "durante", "embora", "apesar", "enquanto", "atualmente", "recentemente", "diferente",
+            "segundo", "conforme", "ontem", "hoje", "amanha", "agora", "entao", "tambem",
+        ]
+    )
+}
+_RE_FRANQUIA_CURTA_REALINHAR = re.compile(
+    r"\b(gta(?:\s+vi|\s+5|\s+6)?|a24|007|x-?men|f1|nba|nfl|ufc|ps5|xbox|mcu)\b",
+    re.I,
+)
+_RE_SUBSECAO_MOCKBUSTER = re.compile(r"\b(?:mockbuster|par[oó]dia)\b", re.I)
+
+
+def _ancoras_titulo_realinhar(titulo):
+    """Extrai âncoras de obra/franquia de um cabeçalho `##` ignorando termos genéricos."""
+    if not titulo:
+        return set()
+    norm = _sem_acento_consolidacao(titulo)
+    ancs = set()
+    for m_hif in re.finditer(r"\b[a-z0-9]+(?:-[a-z0-9]+)+\b", norm):
+        termo = m_hif.group(0)
+        if len(termo) >= 4:
+            ancs.add(termo)
+            sem_h = termo.replace("-", "")
+            if len(sem_h) >= 4:
+                ancs.add(sem_h)
+    for m_fr in _RE_FRANQUIA_CURTA_REALINHAR.finditer(norm):
+        fr = re.sub(r"\s+", " ", m_fr.group(1).strip())
+        if fr:
+            ancs.add(fr)
+            if fr.startswith("gta "):
+                ancs.add("gta")
+                ancs.add("grand theft auto")
+            if "-" in fr:
+                ancs.add(fr.replace("-", ""))
+    if ":" in norm:
+        for parte in norm.split(":"):
+            p_limpo = re.sub(r"[^a-z0-9\s-]", " ", parte).strip()
+            pals = [w for w in p_limpo.split() if len(w) >= 4 and w not in _STOPWORDS_ANCORA_REALINHAR and not w.isdigit()]
+            if len(pals) >= 2:
+                ancs.add(" ".join(pals[:4]))
+    for tok in re.findall(r"[a-z0-9]+", norm):
+        if len(tok) < 4 or tok.isdigit() or tok in _STOPWORDS_ANCORA_REALINHAR:
+            continue
+        ancs.add(tok)
+    # Se 'doutor destino' / outra expressão multi-palavra existe e 'destino' sozinho é ambíguo no subtítulo composto:
+    if "doutor destino" in ancs:
+        ancs.discard("destino")
+    return ancs
+
+
+def _extrair_entidades_intro_realinhar(intro_txt):
+    """Extrai entidades exclusivas (em itálico ou nomes próprios) da introdução de uma seção `##`."""
+    if not intro_txt or not intro_txt.strip():
+        return set()
+    ents = set()
+    for m_it in re.finditer(r"(?<!\*)\*([^*\n]{2,60})\*(?!\*)|(?<!_)_([^_\n]{2,60})_(?!_)", intro_txt):
+        bruto = _sem_acento_consolidacao(m_it.group(1) or m_it.group(2) or "").strip()
+        pals = [w for w in re.findall(r"[a-z0-9]+", bruto) if len(w) >= 4 and w not in _STOPWORDS_ANCORA_REALINHAR and not w.isdigit()]
+        if pals:
+            if len(pals) >= 2:
+                ents.add(" ".join(pals[:4]))
+            else:
+                ents.add(pals[0])
+    # Frases capitalizadas multi-palavra (ex.: 'Robert Downey', 'Victor Von Doom', 'Rockstar Games', 'Take-Two')
+    for m_np in re.finditer(
+        r"\b([A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõçA-Z0-9-]+"
+        r"(?:\s+(?:de|da|do|dos|das|von|e|of|the|[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõçA-Z0-9-]+)){1,3})\b",
+        intro_txt,
+    ):
+        frase = m_np.group(1).strip()
+        partes = [
+            _sem_acento_consolidacao(p).strip(".,;:!?")
+            for p in frase.split()
+        ]
+        while partes and partes[0] in _STOPWORDS_ANCORA_REALINHAR:
+            partes.pop(0)
+        pals_fortes = [p for p in partes if len(p) >= 3 and p not in _STOPWORDS_ANCORA_REALINHAR and not p.isdigit()]
+        if len(pals_fortes) >= 2:
+            ents.add(" ".join(pals_fortes[:3]))
+        elif len(pals_fortes) == 1 and len(pals_fortes[0]) >= 5:
+            ents.add(pals_fortes[0])
+    # Nomes próprios simples não-iniciais de frase (ex.: 'Krakoa', 'Musashi', 'Capcom', 'Rockstar', 'Vampira')
+    for m_sp in re.finditer(r"(?<!^)(?<![.!?]\s)\b([A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]{4,})\b", intro_txt, re.M):
+        tok = _sem_acento_consolidacao(m_sp.group(1))
+        if tok not in _STOPWORDS_ANCORA_REALINHAR:
+            ents.add(tok)
+    return ents
+
+
+def _contem_termo_ancora(txt_norm, termos):
+    for t in termos:
+        if not t:
+            continue
+        if re.search(rf"\b{re.escape(t)}\b", txt_norm):
+            return True
+    return False
+
+
+def _dividir_intro_e_subsecoes(linhas):
+    """Divide uma seção `##` em `(intro_linhas, [{"titulo": ..., "linhas": [...]}])`."""
+    intro = []
+    subs = []
+    for l in linhas:
+        if l.startswith("### "):
+            subs.append({"titulo": l[4:].strip(), "linhas": [l]})
+        elif subs:
+            subs[-1]["linhas"].append(l)
+        else:
+            intro.append(l)
+    return intro, subs
+
+
+def _subsecao_eh_pauta_avulsa(tit_h3, corpo_h3, best_q_tit_ancs, pai_tit_ancs):
+    """Detecta `###` que representa obra/pauta autônoma distinta (ex.: Mockbuster Doomsday Avengers)."""
+    if _RE_SUBSECAO_MOCKBUSTER.search(tit_h3 or ""):
+        return True
+    tit_toks = {
+        w
+        for w in re.findall(r"[a-z0-9]+", _sem_acento_consolidacao(tit_h3))
+        if len(w) >= 4 and w not in _STOPWORDS_ANCORA_REALINHAR and not w.isdigit()
+    }
+    if not tit_toks:
+        return False
+    bloqueio_ancs = set(pai_tit_ancs or ()) | set(best_q_tit_ancs or ())
+    for m_it in re.finditer(r"(?<!\*)\*([^*\n]{3,60})\*(?!\*)|(?<!_)_([^_\n]{3,60})_(?!_)", corpo_h3 or ""):
+        obra = _sem_acento_consolidacao(m_it.group(1) or m_it.group(2) or "")
+        obra_toks = {
+            w
+            for w in re.findall(r"[a-z0-9]+", obra)
+            if len(w) >= 4 and w not in _STOPWORDS_ANCORA_REALINHAR and not w.isdigit()
+        }
+        if obra_toks and len(obra_toks & tit_toks) >= min(2, len(obra_toks)):
+            if not (obra_toks & bloqueio_ancs):
+                return True
+    return False
+
+
+def realinhar_subsecoes_desalinhadas_detalhado(texto):
+    """Redireciona ou promove subseções `###` anexadas por erro a `##` de outra obra/assunto.
+
+    Analisa apenas títulos `##` e introduções limpas (sem os `###` filhos) para impedir que uma
+    subseção contaminada mascare o tema do pai. Preserva 100% dos números originais (fail-open).
+    """
+    info = {"redirecionadas": [], "promovidas": []}
+    if not texto or not texto.strip() or "### " not in texto:
+        return texto, info
+
+    try:
+        secoes_raw = _dividir_h2(texto)
+        registros = []
+        for s in secoes_raw:
+            tit = s.get("titulo")
+            intro, subs = _dividir_intro_e_subsecoes(s["linhas"])
+            eh_container = (not tit) or bool(_RE_SECAO_CONTAINER_NAO_REALINHAR.match(tit))
+            tit_ancs = set() if eh_container else _ancoras_titulo_realinhar(tit)
+            intro_base = "\n".join(intro[1:]) if intro else ""
+            if not intro_base.strip() and subs and tit_ancs:
+                primeiro_txt = _sem_acento_consolidacao("\n".join(subs[0]["linhas"]))
+                if _contem_termo_ancora(primeiro_txt, tit_ancs):
+                    intro_base = "\n".join(subs[0]["linhas"])
+            intro_ents = set() if eh_container else _extrair_entidades_intro_realinhar(intro_base)
+            registros.append({
+                "titulo": tit,
+                "eh_container": eh_container,
+                "intro": list(intro),
+                "subs": list(subs),
+                "tit_ancs": tit_ancs,
+                "intro_ents": intro_ents,
+                "extras": [],
+            })
+
+        todas_tit_ancs = set()
+        for r in registros:
+            if not r["eh_container"]:
+                todas_tit_ancs.update(r["tit_ancs"])
+
+        promovidas_apos = {}
+        houve_mudanca = False
+
+        for idx_p, reg_p in enumerate(registros):
+            if reg_p["eh_container"] or not reg_p["subs"]:
+                continue
+            mantidas = []
+            ultimo_destino = None
+            outras_tit_ancs = todas_tit_ancs - reg_p["tit_ancs"]
+            ents_pai_seguras = {e for e in reg_p["intro_ents"] if e not in outras_tit_ancs}
+
+            for sub in reg_p["subs"]:
+                sub_txt = "\n".join(sub["linhas"])
+                sub_norm = _sem_acento_consolidacao(sub_txt)
+                score_pai = 0
+                if reg_p["tit_ancs"] and _contem_termo_ancora(sub_norm, reg_p["tit_ancs"]):
+                    score_pai += 3
+                if ents_pai_seguras and _contem_termo_ancora(sub_norm, ents_pai_seguras):
+                    score_pai += 2
+
+                if score_pai >= 2:
+                    mantidas.append(sub)
+                    ultimo_destino = None
+                    continue
+
+                melhor_q = None
+                melhor_score = 0
+                for idx_q, reg_q in enumerate(registros):
+                    if idx_q == idx_p or reg_q["eh_container"]:
+                        continue
+                    score_q = 0
+                    for anc in reg_q["tit_ancs"]:
+                        if re.search(rf"\b{re.escape(anc)}\b", sub_norm):
+                            score_q += 4
+                    ents_q_excl = reg_q["intro_ents"] - reg_p["intro_ents"]
+                    for ent in ents_q_excl:
+                        if re.search(rf"\b{re.escape(ent)}\b", sub_norm):
+                            score_q += 2
+                    if score_q > melhor_score:
+                        melhor_score = score_q
+                        melhor_q = reg_q
+
+                best_ancs = melhor_q["tit_ancs"] if melhor_q else set()
+                if _subsecao_eh_pauta_avulsa(sub["titulo"], sub_txt, best_ancs, reg_p["tit_ancs"]):
+                    novas_linhas = [f"## {sub['titulo']}"] + sub["linhas"][1:]
+                    promovidas_apos.setdefault(idx_p, []).append(novas_linhas)
+                    info["promovidas"].append(f"{sub['titulo']} (ex-{reg_p['titulo']})")
+                    ultimo_destino = None
+                    houve_mudanca = True
+                elif melhor_q is not None and melhor_score >= 4:
+                    melhor_q["extras"].append(sub)
+                    info["redirecionadas"].append(f"{sub['titulo']} ({reg_p['titulo']} → {melhor_q['titulo']})")
+                    ultimo_destino = melhor_q
+                    houve_mudanca = True
+                elif ultimo_destino is not None:
+                    ultimo_destino["extras"].append(sub)
+                    info["redirecionadas"].append(f"{sub['titulo']} ({reg_p['titulo']} → {ultimo_destino['titulo']})")
+                    houve_mudanca = True
+                else:
+                    mantidas.append(sub)
+
+            reg_p["subs"] = mantidas
+
+        if not houve_mudanca:
+            return texto, info
+
+        blocos_out = []
+        for idx_r, reg in enumerate(registros):
+            linhas_r = list(reg["intro"])
+            for s in reg["subs"] + reg["extras"]:
+                if linhas_r and linhas_r[-1].strip():
+                    linhas_r.append("")
+                linhas_r.extend(s["linhas"])
+            bloco = re.sub(r"\n{3,}", "\n\n", "\n".join(linhas_r).strip())
+            if bloco:
+                blocos_out.append(bloco)
+            for p_linhas in promovidas_apos.get(idx_r, []):
+                bloco_p = re.sub(r"\n{3,}", "\n\n", "\n".join(p_linhas).strip())
+                if bloco_p:
+                    blocos_out.append(bloco_p)
+
+        reconstruido = "\n\n".join(blocos_out).strip()
+        if set(_numeros(texto)) - set(_numeros(reconstruido)):
+            logger.warning("[yellow]⚠ Realinhamento de subseções abortado para preservar 100% dos números originais.[/yellow]")
+            return texto, {"redirecionadas": [], "promovidas": []}
+        return reconstruido, info
+    except Exception as exc:
+        logger.warning(f"[yellow]⚠ Erro no realinhamento de subseções ({escape(str(exc))}); mantendo texto original.[/yellow]")
+        return texto, {"redirecionadas": [], "promovidas": []}
+
+
+def realinhar_subsecoes_desalinhadas(texto):
+    """Wrapper simplificado de `realinhar_subsecoes_desalinhadas_detalhado`: retorna apenas o Markdown."""
+    novo, _ = realinhar_subsecoes_desalinhadas_detalhado(texto)
+    return novo
+
+
 def _mesclar_bullets_sem_duplicar(linhas_base, linhas_novas):
     """Anexa `linhas_novas` a `linhas_base` pulando bullets já cobertos por outro bullet em `linhas_base`."""
     bullets_base = []
@@ -3018,8 +3326,8 @@ def normalizar_tts(texto, idioma="pt"):
     texto = compactar_numeros_gigantes(texto, idioma=idioma)
     # Remove créditos isolados de veículos/portais entre parênteses no fim de frase/parágrafo: '(The Guardian)', '(InfoMoney).'
     texto = compilar_regex_citacao_veiculo().sub("", texto)
-    # Remove descrições de imagem puramente decorativas ('Fotografia ...') ou que citam portais gráficos ('Sherwood Media')
-    texto = _RE_DESC_IMG_DECORATIVA_OU_PORTAL.sub("", texto)
+    # Remove descrições de imagem / alt-text editoriais residuais ('[Descrição da Imagem: ...]', '[Imagem: ...]', '[Image description: ...]')
+    texto = _RE_MARCADOR_DESCRICAO_IMAGEM.sub("", texto)
     if idioma == "en":
         # Prefixa '$' em commodities/cripto cotados sem moeda (compacto ou narrativo: 'to 3,632.0', 'trading at 60,214.19')
         novas_en = []
@@ -3155,6 +3463,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     texto = _RE_EMBED_X_ORFAO.sub("", texto)
     texto = _RE_MOEDA_USD_CURTA.sub("US$", texto)
     texto = _RE_MOEDA_DUPLICADA.sub(r"\1", texto)
+    texto = _RE_MARCADOR_DESCRICAO_IMAGEM.sub("", texto)
     texto = _RE_MARCA_PLUS.sub(r"\1 Plus", texto)
     texto = _RE_NAO_PEGADINHA_RISOS.sub("", texto)
     texto = _RE_RISOS_CACOETE.sub(lambda m: "" if m.group(0).lstrip().startswith("(") else ".", texto)

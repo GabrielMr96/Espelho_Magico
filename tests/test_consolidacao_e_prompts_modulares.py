@@ -1776,3 +1776,164 @@ def test_v371_escapar_cifroes_moeda_idempotente_preserva_codigo_e_auditoria_qa()
 
     qa = auditar_markdown_qa(escapado, nome="Ata de Reunião #135")
     assert all(a["nivel"] not in ("erro", "aviso") for a in qa["alertas"])
+
+
+def test_v372_realinhamento_e_gate_anexacao_gta_onimusha_vingadores_panico_sonic():
+    from espelho_magico.consolidacao import (
+        consolidar_secoes_mesmo_assunto_detalhado,
+        realinhar_subsecoes_desalinhadas_detalhado,
+    )
+    from espelho_magico.validacao import _anexacao_faz_sentido, dividir_secoes
+
+    # 1) Controle Quebrado #300: subseções de GTA VI presas em ## Onimusha: Way of the Sword
+    md_controle = (
+        "# Controle Quebrado #300 — terça-feira, 8 de dezembro de 2026\n\n"
+        "## GTA VI\n\n"
+        "### Decisão de descartar tarefas cotidianas\n\n"
+        "A Rockstar Games desistiu de minijogos burocráticos em *GTA VI* antes da estreia.\n\n"
+        "## Onimusha: Way of the Sword\n\n"
+        "### Marca de 2 milhões de unidades vendidas\n\n"
+        "A Capcom anunciou que Onimusha: Way of the Sword superou 2 milhões de unidades acompanhando Musashi em Kyoto.\n\n"
+        "### Atualização com correções de missões e gráficos\n\n"
+        "A desenvolvedora Rockstar Games lançou a terceira atualização de pós-lançamento para GTA VI com melhorias gráficas.\n\n"
+        "### Orçamento e produção\n\n"
+        "Rob Nelson, da Rockstar North, contestou a ideia de orçamento de US$ 1 bilhão para GTA VI com apoio da Take-Two Interactive.\n"
+    )
+    out_ctrl, info_ctrl = realinhar_subsecoes_desalinhadas_detalhado(md_controle)
+    assert len(info_ctrl["redirecionadas"]) == 2
+    _, secs_ctrl = dividir_secoes(out_ctrl)
+    por_tit_ctrl = {s["titulo"]: "\n".join(s["linhas"]) for s in secs_ctrl}
+    assert "### Atualização com correções de missões e gráficos" in por_tit_ctrl["GTA VI"]
+    assert "### Orçamento e produção" in por_tit_ctrl["GTA VI"]
+    assert "### Marca de 2 milhões de unidades vendidas" in por_tit_ctrl["Onimusha: Way of the Sword"]
+    assert "GTA VI" not in por_tit_ctrl["Onimusha: Way of the Sword"]
+
+    # 2) Pipoca Vencida #301: subseções de Doutor Destino em X-Men e Pânico 8 + Mockbuster Doomsday Avengers em Sonic 4
+    md_pipoca = (
+        "# Pipoca Vencida #301 — terça-feira, 8 de dezembro de 2026\n\n"
+        "## Vingadores: Doutor Destino\n\n"
+        "Em *Vingadores: Doutor Destino*, Victor Von Doom (Robert Downey Jr.) usa a Feiticeira Escarlate contra os heróis.\n\n"
+        "### Discurso de Thor foi escrito na véspera da gravação\n\n"
+        "Chris Hemsworth contou bastidores de *Vingadores: Doutor Destino*.\n\n"
+        "## X-Men\n\n"
+        "Inde Navarrette destacou Vampira em *X-Men* (2028), ao lado de Christopher Abbott (Professor X) na fase Krakoa.\n\n"
+        "### Roteiro do reboot está concluído\n\n"
+        "Lee Sung Jin e Joanna Calo finalizaram o roteiro inspirado em Krakoa.\n\n"
+        "### Robert Downey Jr. sobre o papel de vilão\n\n"
+        "Robert Downey Jr. comentou interpretar o Doutor Destino com máscara durante todo o filme.\n\n"
+        "### Simu Liu rebate rumores sobre filmagens\n\n"
+        "O ator Simu Liu negou que o elenco não tenha se reunido no set principal.\n\n"
+        "### Trilha sonora e tema principal\n\n"
+        "Sienna Spiro lançou releitura como single principal da trilha sonora.\n\n"
+        "## Pânico 8\n\n"
+        "As filmagens de *Pânico 8* começam em março com Neve Campbell (Sydney Prescott) e Courteney Cox.\n\n"
+        "### Bruxas da Latvéria e Haazareth Emerald\n\n"
+        "Colecionável da Hot Toys revelou codinome ligado a Victor Von Doom, Doutor Destino e Feiticeira Escarlate.\n\n"
+        "### Participações especiais e bastidores\n\n"
+        "Winston Duke citou Hugh Jackman (Wolverine) e Paul Rudd indicou Tom Holland.\n\n"
+        "## Sonic 4: O Filme\n\n"
+        "### Primeiro trailer e teaser oficial anunciados\n\n"
+        "Paramount divulgou prévia de *Sonic 4: O Filme* com Dr. Robotnik e Metal Sonic.\n\n"
+        "### Mockbuster Doomsday Avengers pega carona no lançamento da Marvel\n\n"
+        "O estúdio The Asylum produziu *Doomsday Avengers*, lançado no mesmo dia de *Vingadores: Doutor Destino*.\n"
+    )
+    out_pip, info_pip = realinhar_subsecoes_desalinhadas_detalhado(md_pipoca)
+    assert len(info_pip["redirecionadas"]) == 5
+    assert len(info_pip["promovidas"]) == 1
+    _, secs_pip = dividir_secoes(out_pip)
+    por_tit_pip = {s["titulo"]: "\n".join(s["linhas"]) for s in secs_pip}
+
+    ving_txt = por_tit_pip["Vingadores: Doutor Destino"]
+    for sub_ving in (
+        "### Robert Downey Jr. sobre o papel de vilão",
+        "### Simu Liu rebate rumores sobre filmagens",
+        "### Trilha sonora e tema principal",
+        "### Bruxas da Latvéria e Haazareth Emerald",
+        "### Participações especiais e bastidores",
+    ):
+        assert sub_ving in ving_txt
+
+    assert "### Roteiro do reboot está concluído" in por_tit_pip["X-Men"]
+    assert "Doutor Destino" not in por_tit_pip["X-Men"]
+    assert "Bruxas da Latvéria" not in por_tit_pip["Pânico 8"]
+    assert "### Primeiro trailer e teaser oficial anunciados" in por_tit_pip["Sonic 4: O Filme"]
+    assert "Doomsday Avengers" not in por_tit_pip["Sonic 4: O Filme"]
+    assert "Mockbuster Doomsday Avengers pega carona no lançamento da Marvel" in por_tit_pip
+
+    # 3) Gate determinístico _anexacao_faz_sentido bloqueia BAFTA sob GTA VI e anexação quando obra rival existe no doc
+    _, secs_gate = dividir_secoes(
+        "# 8 de dezembro de 2026\n\n"
+        "## GTA VI\n\n"
+        "A Rockstar prepara o lançamento de *GTA VI*.\n\n"
+        "## Indicados ao BAFTA Games Awards 2027\n\n"
+        "Lista de finalistas inclui vários títulos, com *GTA VI* entre os citados.\n\n"
+        "## Onimusha: Way of the Sword\n\n"
+        "Capcom supera 2 milhões de cópias em *Onimusha*.\n\n"
+        "## Orçamento e produção\n\n"
+        "Rob Nelson detalhou os custos de *GTA VI* na Rockstar North.\n\n"
+        "## Vingadores: Doutor Destino\n\n"
+        "Irmãos Russo dirigem o longa com Doutor Destino.\n\n"
+        "## Pânico 8\n\n"
+        "Neve Campbell retorna em *Pânico 8*.\n\n"
+        "## Bruxas da Latvéria e Haazareth Emerald\n\n"
+        "Victor Von Doom, o Doutor Destino, fecha pacto místico.\n"
+    )
+    por_g = {s["titulo"]: s for s in secs_gate}
+    assert _anexacao_faz_sentido(por_g["GTA VI"], por_g["Indicados ao BAFTA Games Awards 2027"], todas_secoes=secs_gate) is False
+    assert _anexacao_faz_sentido(por_g["Onimusha: Way of the Sword"], por_g["Orçamento e produção"], todas_secoes=secs_gate) is False
+    assert _anexacao_faz_sentido(por_g["Pânico 8"], por_g["Bruxas da Latvéria e Haazareth Emerald"], todas_secoes=secs_gate) is False
+
+    # Também não pode fundir na consolidação normal
+    cons_out, _ = consolidar_secoes_mesmo_assunto_detalhado(out_ctrl)
+    assert "## Onimusha: Way of the Sword" in cons_out
+    assert "## GTA VI" in cons_out
+
+
+def test_v372_remove_descricao_imagem_pre_limpeza_sanitizacao_e_alerta_qa():
+    from espelho_magico.consolidacao import sanitizar_markdown_final
+    from espelho_magico.html_cleaner import html_para_markdown, limpar_linhas
+    from espelho_magico.validacao import auditar_markdown_qa
+
+    vazamento_real = (
+        "[Descrição da Imagem: Duas telas de celular lado a lado. À esquerda, notificações da "
+        "Central da Família aparecem na tela bloqueada. À direita, o alerta aberto exibe um escudo "
+        "e orientações em inglês sobre golpes.]"
+    )
+    html_hack = f"""
+    <html><body>
+        <h1>8 de dezembro de 2026</h1>
+        <h2>Instagram vai avisar pais quando menores interagirem com possíveis golpistas</h2>
+        <p>O recurso exibe alertas automáticos aos responsáveis sempre que detectar contatos suspeitos.</p>
+        <p>{vazamento_real}</p>
+        <p>[Image description: Mobile alert screen with shield icon.]</p>
+        <p>[Foto: Divulgação Meta]</p>
+        <img src="https://img.example/tela.png" alt="Tela do celular com alerta" />
+    </body></html>
+    """
+    pre_limpo = html_para_markdown(html_hack)
+    assert "Duas telas de celular" not in pre_limpo
+    assert "[Descrição da Imagem:" not in pre_limpo
+    assert "[Image description:" not in pre_limpo
+    assert "[Foto:" not in pre_limpo
+    assert "[Imagem:" not in pre_limpo
+    assert "alertas automáticos aos responsáveis" in pre_limpo
+
+    assert "Duas telas de celular" not in limpar_linhas(f"Texto.\n\n{vazamento_real}\n")
+
+    md_com_vazamento = (
+        "# Hackeando o Problema #225 — terça-feira, 8 de dezembro de 2026\n\n"
+        "## Instagram vai avisar pais quando menores interagirem com possíveis golpistas\n\n"
+        "O recurso notifica responsáveis sobre perfis suspeitos de fraude.\n\n"
+        f"{vazamento_real}\n\n"
+        "[Imagem: Captura ilustrativa do alerta]\n"
+    )
+    qa_com = auditar_markdown_qa(md_com_vazamento, nome="Hackeando o Problema #225")
+    assert any(a["codigo"] == "descricao_imagem_residual" for a in qa_com["alertas"])
+
+    sanitizado = sanitizar_markdown_final(md_com_vazamento, consolidar=False, idioma="pt")
+    assert "[Descrição da Imagem:" not in sanitizado
+    assert "[Imagem:" not in sanitizado
+    assert "O recurso notifica responsáveis" in sanitizado
+
+    qa_limpo = auditar_markdown_qa(sanitizado, nome="Hackeando o Problema #225")
+    assert not any(a["codigo"] == "descricao_imagem_residual" for a in qa_limpo["alertas"])

@@ -161,7 +161,8 @@ def test_normalizar_tts_expande_novos_tickers_b3_e_limpa_descricao_imagem():
     assert "C&A" in out
     assert "Azzas 2154" in out
     assert "Getty Images" not in out
-    assert "[Descrição da Imagem: Palmeiras vence Estudiantes com gol de Ramón Sosa e conquista o tetra]" in out
+    assert "[Descrição da Imagem:" not in out
+    assert "Palmeiras vence Estudiantes com gol de Ramón Sosa e conquista o tetra" not in out
 
 
 def test_normalizar_tts_en_prefixa_dolar_em_markets_e_remove_vazamento_the_peak():
@@ -753,9 +754,12 @@ def test_reforcos_ata_133_e_pipoca_296_na_raiz():
         "[Descrição da Imagem: Gráfico detalhado de vendas de veículos elétricos]\n"
     )
     limpo_img = sanitizar_markdown_final(md_img, consolidar=False, idioma="pt")
+    assert "Confusão ortográfica" in limpo_img
+    assert "Buscas dispararam." in limpo_img
     assert "Sherwood Media" not in limpo_img
     assert "Fotografia colorida" not in limpo_img
-    assert "Gráfico detalhado de vendas de veículos elétricos" in limpo_img
+    assert "[Descrição da Imagem:" not in limpo_img
+    assert "Gráfico detalhado de vendas de veículos elétricos" not in limpo_img
 
     # 2) Revisão estrutural bloqueia Microsoft <- Berkshire, Berkshire <- Curiosidade e Giro <- Confusão narrativa
     md_estrut = (

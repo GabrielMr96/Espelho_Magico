@@ -54,6 +54,14 @@ _PADROES_LINHA = [
     r"(?i)^\s*(?:tempo de leitura\s*:|reading time\s*:|today['’]s reading time is\b).*$",
 ]
 _PADROES_COMPILADOS = [re.compile(p, re.MULTILINE) for p in _PADROES_LINHA]
+_RE_MARCADOR_DESCRICAO_IMAGEM = re.compile(
+    r"[ \t]*\[\s*(?:"
+    r"descri[cç][aã]o\s+d[ae]\s+(?:imagem|foto|ilustra[cç][aã]o|figura)|"
+    r"image\s+description|photo\s+description|alt(?:\s+text)?|"
+    r"imagem|image|foto|photo|ilustra[cç][aã]o|illustration|figura|figure|legenda(?:\s+da\s+imagem)?"
+    r")\s*:\s*[^\]]*\][ \t]*(?:\r?\n)?",
+    re.I,
+)
 
 _CABECALHO_RELACIONADOS = re.compile(
     r"^(?:(?:leia|veja|confira)\s+(?:mais\s+sobre\s+.+|tamb[eé]m)|"
@@ -244,7 +252,8 @@ def _compactar_linhas_tabela_dados(soup):
 
 
 def limpar_linhas(texto):
-    """Aplica as regex de lixo recorrente e normaliza espaços."""
+    """Aplica as regex de lixo recorrente, remove marcadores de descrição de imagem e normaliza espaços."""
+    texto = _RE_MARCADOR_DESCRICAO_IMAGEM.sub("", texto or "")
     for padrao in _PADROES_COMPILADOS:
         texto = padrao.sub("", texto)
     texto = texto.replace("\x0c", "").replace("\u00a0", " ").replace("\u200c", "").replace("\u200b", "")
@@ -255,11 +264,7 @@ def limpar_linhas(texto):
 
 
 def html_para_markdown(html):
-    """Converte o HTML do e-mail em Markdown enxuto.
-
-    As imagens viram `[Imagem: texto alternativo]` (somente quando o alt é informativo),
-    porque a IA não enxerga a imagem e não deve inventar uma descrição.
-    """
+    """Converte o HTML do e-mail em Markdown enxuto, removendo tags de imagem e marcadores editoriais."""
     soup = BeautifulSoup(html, "html.parser")
 
     for tag in soup(_TAGS_REMOVIDAS):
@@ -271,13 +276,8 @@ def html_para_markdown(html):
             tag.decompose()
 
     for img in soup.find_all("img"):
-        if img.decomposed:
-            continue
-        alt = (img.get("alt") or "").strip()
-        if _eh_pixel(img) or not _eh_alt_informativo(alt):
+        if not img.decomposed:
             img.decompose()
-        else:
-            img.replace_with(f" [Imagem: {alt}] ")
 
     # Remove widgets internos de "Leia mais sobre X / Veja também" antes de limpar tags <a>
     _remover_blocos_relacionados(soup)

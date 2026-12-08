@@ -24,7 +24,8 @@ def test_remove_lixo_e_preserva_conteudo():
     assert "# 12 de outubro de 2026" in md  # data mantida (vira o título principal)
     assert "## Notícia importante" in md
     assert "O texto da notícia continua aqui com *ênfase* e snake_case." in md
-    assert "[Imagem: Presidente discursa no Congresso]" in md
+    assert "[Imagem:" not in md
+    assert "Presidente discursa no Congresso" not in md
     for lixo in ("tracking.example", "logo", "pixel", "preheader", "alert", "color:red", "Leia mais", "©", "|"):
         assert lixo not in md, lixo
 
@@ -48,12 +49,21 @@ def test_remove_creditos_fotograficos():
         <img src="3.jpg" alt="Reprodução / X">
         <img src="4.jpg" alt="Foto: João Silva">
         <img src="5.jpg" alt="Gráfico detalhado mostrando a inflação de 2026">
+        <p>[Descrição da Imagem: Duas telas de celular lado a lado.]</p>
+        <p>[Image description: Chart comparing prices.]</p>
+        <p>[Foto: Vista aérea do estádio.]</p>
         <p>Source: FanDuel.</p>
         <p>Source: Apollo</p>
     </div>
     """
     md = html_para_markdown(html)
-    assert "[Imagem: Gráfico detalhado mostrando a inflação de 2026]" in md
+    assert "Notícia" in md
+    assert "[Imagem:" not in md
+    assert "[Descrição da Imagem:" not in md
+    assert "[Image description:" not in md
+    assert "[Foto:" not in md
+    assert "Gráfico detalhado mostrando a inflação de 2026" not in md
+    assert "Duas telas de celular" not in md
     assert "Fortune" not in md
     assert "Manoella Mello" not in md
     assert "Getty Images" not in md
