@@ -216,7 +216,7 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
     assert "Hype ou Golpe?" in renderizados["Pipoca Vencida"]
     assert "Hype ou Golpe?" in renderizados["Controle Quebrado"]
     assert "Game Pass" in renderizados["Controle Quebrado"]
-    assert "PCI, RSA, criptografia ou nuvem" in renderizados["Hackeando o Problema"]
+    assert "sem aula de protocolos técnicos, criptografia ou infraestrutura" in renderizados["Hackeando o Problema"]
     for prog_notas in (
         "Pipoca Vencida",
         "Controle Quebrado",

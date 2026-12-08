@@ -716,7 +716,7 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
             else:
                 assert "Selo Detector de Bullshit" in txt and "pelo menos 4 pontos de diferença" in txt
             if nome == "Hackeando o Problema":
-                assert "PCI, RSA, criptografia ou nuvem" in txt
+                assert "sem aula de protocolos técnicos, criptografia ou infraestrutura" in txt
 
 
 def test_resultados_markdown_limpeza_lote_vs_avulso(tmp_path):
@@ -1268,7 +1268,7 @@ def test_v32_blindagem_menores_trava_vocal_pt_e_rigor_pautas_curtas():
             assert "APRESENTADORA (VOZ FEMININA)" in txt and "APRESENTADOR (VOZ MASCULINA)" in txt
             assert "crianças, adolescentes, personagens infantis ou atores mirins" in txt
             assert "Edições curtas (1–2 pautas)".lower() in txt.lower()
-            assert "suspeita de ransomware não é confirmação" in txt
+            assert "Nunca cravem suspeita, investigação ou hipótese em aberto como fato confirmado" in txt
 
 
 def test_v32_prompts_divulgacao_spotify_e_reels_padrao_anti_ia():
@@ -1401,7 +1401,7 @@ def test_v33_tom_descontraido_blacklist_jargao_cacoetes_e_veiculo_assunto():
         assert "{" not in txt and "}" not in txt
 
     boletim = todos["Boletim Fora de Ordem"]
-    assert "amigos zoando notícias na mesa de bar" in boletim
+    assert "amigos zoando notícias em clima de mesa de bar" in boletim
     assert "Fale como gente" in boletim
     for jargao in (
         "obrigação fiduciária",
@@ -1419,7 +1419,7 @@ def test_v33_tom_descontraido_blacklist_jargao_cacoetes_e_veiculo_assunto():
         assert jargao in boletim
     for cacoete in ("Roda vinheta", "Roda a vinheta", "Solta a vinheta", "Tá valendo", "Gravando"):
         assert cacoete in boletim
-    assert "MAS CITEM quando for o assunto (ex.: NYT comprando Letterboxd)" in boletim
+    assert "MAS citem o nome real quando o veículo for o próprio protagonista/assunto da notícia" in boletim
     # Tom duro antigo removido de instrucao ativa
     assert "pragmático implacável" not in boletim
     assert "humor sarcástico cortante e ceticismo" not in boletim
@@ -1440,7 +1440,7 @@ def test_v33_tom_descontraido_blacklist_jargao_cacoetes_e_veiculo_assunto():
         assert jargao_en in en
     for cacoete_en in ("Roll the intro", "Hit the jingle", "Cue the music", "We're live", "Recording"):
         assert cacoete_en in en
-    assert "EXCEPT when the outlet IS the news subject (e.g., New York Times buying Letterboxd)" in en
+    assert "EXCEPT when the outlet itself IS the protagonist/subject of the story" in en
 
 
 def test_v33_dispatch_en_alinhamento_male_cinico_e_female_pratica():
@@ -1488,3 +1488,30 @@ def test_v33_reconciliacao_nao_gera_falso_positivo_em_detalhamentos_multi_item()
     reconc_real, info_real = reconciliar_conflitos_factuais_detalhado(md_conflito_real, idioma="pt")
     assert any(c["tipo"] == "estimativa_numero" for c in info_real["conflitos_detectados"])
     assert "Nota editorial sobre estimativas" in reconc_real
+
+
+def test_prompts_renderizados_sem_duplicacao_cabecalho_e_sem_exemplos_datados():
+    import re
+    from espelho_magico.prompt_renderer import (
+        carregar_config_programas,
+        listar_combinacoes_dinamicas,
+        renderizar_prompt_programa,
+    )
+
+    cfg = carregar_config_programas()
+    combos_pt = listar_combinacoes_dinamicas("pt")
+    combos_en = listar_combinacoes_dinamicas("en")
+    todos_programas = [*cfg["programas"].keys(), *cfg["prompts_externos"].keys()]
+    rx_datados = re.compile(r"\b(?:Letterboxd|CSLL|RSA|ransomware|spread)\b", re.I)
+
+    for prog in todos_programas:
+        combos = combos_en if prog in cfg["prompts_externos"] else combos_pt
+        for _ids, textos in combos:
+            txt = renderizar_prompt_programa(prog, dinamicas_forcadas=textos, persistir_dinamicas=False)
+            assert len(txt) <= 4500, f"{prog} excedeu 4500 chars ({len(txt)})"
+            assert "{" not in txt and "}" not in txt
+            low = txt.lower()
+            assert "mesa de bar: mesa de bar" not in low
+            assert "mesa de bar: happy hour" not in low
+            assert "banco não é ong" not in low
+            assert not rx_datados.search(txt), f"{prog} ainda contem exemplo datado: {rx_datados.search(txt).group(0)}"
