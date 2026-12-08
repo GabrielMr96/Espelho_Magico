@@ -1007,16 +1007,20 @@ _RE_CARD_CUPOM_FONTE = re.compile(
 
 
 def _filtrar_para_integridade(texto, eh_entrada=False):
-    """Remove metadados de e-mail, URLs, timestamps e caixas 'Leia também' antes de contar números."""
+    """Remove metadados de e-mail, URLs, timestamps, caixas 'Leia também' e enquetes internas antes de contar números."""
     texto = _RE_META_BLOCO.sub(" ", texto or "")
     texto = _RE_TAGS_DOC.sub(" ", texto)
     texto = _RE_URL_TEXTO.sub(" ", texto)
     texto = _RE_IMG_DESC.sub(" ", texto)
     if eh_entrada:
+        from .consolidacao import filtrar_paragrafos_enquete_audiencia, remover_enquetes_e_feedback_newsletter
+
         texto = _RE_BLOCO_PATROCINADO_FONTE.sub(" ", texto)
         texto = _RE_CARD_CUPOM_FONTE.sub(" ", texto)
         texto = _RE_LEIA_TAMBEM.sub(" ", texto)
         texto, _ = remover_ruido_residual(texto)
+        texto = remover_enquetes_e_feedback_newsletter(texto)
+        texto = filtrar_paragrafos_enquete_audiencia(texto)
     texto = _RE_GERADO_EM.sub(" ", texto)
     texto = _RE_TEMPO_LEITURA.sub(" ", texto)
     texto = _RE_HORA.sub(" ", texto)
@@ -2593,6 +2597,9 @@ def aplicar_dupla_verificacao(
             registrar("Integridade (números)", OK, det_int)
 
     # 8. Bloco final: descarta enquetes residuais e seções de audiência de newsletter
+    from .consolidacao import remover_enquetes_e_feedback_newsletter
+
+    md = remover_enquetes_e_feedback_newsletter(md)
     md, info = reorganizar_bloco_final(md, idioma)
 
     # 9. Notícias extraídas + Ordem final (apenas pautas, giros e agendas)

@@ -29,6 +29,7 @@ from .consolidacao import (
     consolidar_secoes_mesmo_assunto_detalhado,
     converter_dialogos_roteiro_em_prosa,
     deduplicar_fechamento_mercado,
+    deduplicar_giros_contra_manchetes,
     deduplicar_secoes,
     eh_extracao_vazia_ou_invalida,
     extrair_data_de_texto,
@@ -1143,6 +1144,7 @@ class Pipeline:
             titulos_protegidos=getattr(relatorio, "titulos_promovidos_revisao", None),
         )
         subsecoes_consol += len(info_consol2["secoes_concatenadas"])
+        final = deduplicar_giros_contra_manchetes(final)
         try:
             def reconciliar_ia_aux(conteudo, prompt):
                 return self._extrair_auxiliar(conteudo, prompt, apenas_tier_principal=True)

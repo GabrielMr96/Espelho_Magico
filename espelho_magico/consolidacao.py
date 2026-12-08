@@ -289,18 +289,30 @@ _RE_AUDIENCIA_NEWSLETTER_TITULO = re.compile(
     r")\s*$",
     re.I,
 )
-_RE_AUDIENCIA_NEWSLETTER_CORPO = re.compile(
+_RE_PARAGRAFO_ENQUETE_AUDIENCIA = re.compile(
     r"(?:"
+    r"enquete\s+com\s+os\s+(?:ouvintes|leitores)|"
+    r"consulta\s+ao\s+p[úu]blico|"
+    r"votaram\s+['\"“”]?(?:sim|n[aã]o)['\"“”]?|"
+    r"\d+\s*%\s+(?:de\s+voc[eê]s\s+)?votaram\s+em|"
+    r"questionamento\s+do\s+dia|"
     r"cr[íi]tica\s+anti-(?:esquerda|direita)|elogio\s+de\s+ouvinte\s+que\s+votou\s+imparcial|"
     r"edi[cç][aã]o\s+de\s+(?:hoje|ontem)\s+foi\s+imparcial|"
-    r"(?:\b(?:esquerda|imparcial)\b[\s\S]{0,40}\d+\s*%|\d+\s*%[\s\S]{0,40}\b(?:esquerda|imparcial)\b)[\s\S]{0,180}\bdireita\b|"
-    r"\bdireita\b[\s\S]{0,180}(?:\b(?:esquerda|imparcial)\b[\s\S]{0,40}\d+\s*%|\d+\s*%[\s\S]{0,40}\b(?:esquerda|imparcial)\b)|"
     r"em\s+enquete\s+sobre\b[^\n]{0,140}(?:os\s+(?:leitores|ouvintes)\s+votaram|votos?\)|%\s+dos\s+votos)|"
     r"enquete\s+(?:da\s+edi[cç][aã]o|de\s+ontem|anterior)[^\n]{0,100}(?:votada\s+por|votos|imparcial)|"
     r"votada\s+por\s+[\d.]+\s+(?:leitores|ouvintes)|"
     r"\b(?:os\s+)?(?:leitores|ouvintes)\s+(?:votaram|comentaram|avaliaram|opinaram)\s+(?:sobre|da\s+seguinte\s+forma|nesta\s+enquete)|"
     r"readers\s+voted\b[^\n]{0,100}(?:poll|survey|comments?)|"
-    r"coment[aá]rio(?:s)?\s+de\s+(?:leitor|leitores|assinante)|"
+    r"coment[aá]rio(?:s)?\s+de\s+(?:leitor|leitores|assinante)"
+    r")",
+    re.I,
+)
+_RE_AUDIENCIA_NEWSLETTER_CORPO = re.compile(
+    r"(?:"
+    + _RE_PARAGRAFO_ENQUETE_AUDIENCIA.pattern
+    + r"|"
+    r"(?:\b(?:esquerda|imparcial)\b[\s\S]{0,40}\d+\s*%|\d+\s*%[\s\S]{0,40}\b(?:esquerda|imparcial)\b)[\s\S]{0,180}\bdireita\b|"
+    r"\bdireita\b[\s\S]{0,180}(?:\b(?:esquerda|imparcial)\b[\s\S]{0,40}\d+\s*%|\d+\s*%[\s\S]{0,40}\b(?:esquerda|imparcial)\b)|"
     r"(?:leitores|ouvintes|assinantes)[^\n]{0,140}\blivro\b[^\n]{0,80}(?:r\$\s*\d+|edi[cç][aã]o|newsletter)|"
     r"\blivro\b[^\n]{0,100}(?:leitores|ouvintes|newsletter|edi[cç][aã]o)"
     r")",
@@ -1876,8 +1888,28 @@ def _bloco_eh_audiencia_newsletter(titulo, corpo):
     return bool(_RE_AUDIENCIA_NEWSLETTER_CORPO.search(corpo_str))
 
 
+def filtrar_paragrafos_enquete_audiencia(texto):
+    """Remove parágrafos isolados de enquete interna/consulta ao público sem atingir pesquisas reais."""
+    if not texto or not str(texto).strip():
+        return texto or ""
+    blocos = re.split(r"\n{2,}", str(texto).strip())
+    mantidos = []
+    for bloco in blocos:
+        b = bloco.strip()
+        if not b:
+            continue
+        if (
+            not b.startswith("#")
+            and not _RE_PESQUISA_JORNALISTICA_REAL.search(b)
+            and _RE_PARAGRAFO_ENQUETE_AUDIENCIA.search(b)
+        ):
+            continue
+        mantidos.append(b)
+    return "\n\n".join(mantidos).strip()
+
+
 def remover_enquetes_e_feedback_newsletter(texto):
-    """Remove seções `##` e `###` de enquetes internas, votações de leitores e comentários sobre a newsletter."""
+    """Remove seções `##`/`###` e parágrafos isolados de enquetes internas, consultas ao público e leitores."""
     if not texto or not texto.strip():
         return texto
 
@@ -1888,7 +1920,9 @@ def remover_enquetes_e_feedback_newsletter(texto):
         if not bloco_limpo:
             continue
         if not bloco_limpo.startswith("## "):
-            blocos_saida.append(bloco_limpo)
+            bloco_f = filtrar_paragrafos_enquete_audiencia(bloco_limpo)
+            if bloco_f:
+                blocos_saida.append(bloco_f)
             continue
 
         linhas_b = bloco_limpo.splitlines()
@@ -1910,9 +1944,14 @@ def remover_enquetes_e_feedback_newsletter(texto):
                 corpo_s = "\n".join(linhas_s[1:]).strip()
                 if _bloco_eh_audiencia_newsletter(tit_h3, corpo_s):
                     continue
-                sub_mantidas.append(sub_str)
+                corpo_s_limpo = filtrar_paragrafos_enquete_audiencia(corpo_s)
+                if not corpo_s_limpo:
+                    continue
+                sub_mantidas.append(f"### {tit_h3}\n\n{corpo_s_limpo}")
             else:
-                sub_mantidas.append(sub_str)
+                intro_limpa = filtrar_paragrafos_enquete_audiencia(sub_str)
+                if intro_limpa:
+                    sub_mantidas.append(intro_limpa)
 
         if partes_h3 and not sub_mantidas:
             continue
@@ -1923,6 +1962,160 @@ def remover_enquetes_e_feedback_newsletter(texto):
             blocos_saida.append(f"## {tit_h2}")
 
     return re.sub(r"\n{3,}", "\n\n", "\n\n".join(blocos_saida)).strip()
+
+
+_RE_SECAO_GIRO_MANCHETES = re.compile(
+    r"^(?:tour\s+de\s+manchetes|giro\s+(?:de\s+not[íi]cias|r[áa]pido|esportivo|pelo\s+mundo)|"
+    r"notas\s+(?:curtas|r[áa]pidas)|rapidinhas|tiros\s+r[áa]pidos|quick\s+(?:picks|takes|hits)|highlights)\b",
+    re.I,
+)
+_STOPWORDS_GIRO_MANCHETE = {
+    "copa", "brasil", "liga", "nfl", "nba", "ufc", "f1", "nbb", "serie", "futebol",
+    "clube", "time", "equipe", "selecao", "campeonato", "torneio", "titulo", "final",
+    "assume", "atropelam", "vence", "vencem", "vitoria", "derrota", "empate", "diretoria",
+    "mudancas", "novo", "nova", "novos", "novas", "sobre", "contra", "para", "apos", "entre",
+    "conquista", "pentacampeonato", "temporada", "rodada", "mercado", "bola", "destaques",
+}
+
+
+def _tokens_manchete_distintivos(titulo):
+    pals = [
+        p for p in _palavras_topico(titulo)
+        if len(p) >= 4 and not p.isdigit() and p not in _STOPWORDS_GIRO_MANCHETE
+    ]
+    return set(pals)
+
+
+def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
+    tokens_cand = _tokens_manchete_distintivos(texto_cand)
+    ents_cand = _entidades_especificas_texto(texto_cand)
+    norm_cand = _limpar_nome_obra(texto_cand)
+    for m_info in manchetes_dedicadas:
+        comuns_tok = {
+            t for t in m_info["tokens"]
+            if t in tokens_cand or re.search(rf"\b{re.escape(t)}\b", norm_cand)
+        }
+        comuns_ent = m_info["ents_tit"] & ents_cand
+        if len(comuns_tok) >= 2 or len(comuns_ent) >= 2:
+            return True
+    return False
+
+
+def deduplicar_giros_contra_manchetes(texto):
+    """Remove de `Tour de Manchetes` / `Giro de Notícias` subitens/frases já cobertos em seções `##` acima."""
+    if not texto or not texto.strip():
+        return texto
+
+    secoes = _dividir_h2(texto)
+    manchetes_dedicadas = []
+    for s in secoes:
+        tit = s["titulo"]
+        if not tit or _RE_SECAO_GIRO_MANCHETES.match(tit) or _eh_secao_especial_nao_fundir(tit, linhas=s["linhas"]):
+            continue
+        toks = _tokens_manchete_distintivos(tit)
+        ents_tit = _entidades_especificas_texto(tit)
+        if len(toks) >= 2 or len(ents_tit) >= 2:
+            manchetes_dedicadas.append({"titulo": tit, "tokens": toks, "ents_tit": ents_tit})
+
+    if not manchetes_dedicadas:
+        return texto
+
+    alteradas = []
+    mudou = False
+    for s in secoes:
+        tit = s["titulo"]
+        if not tit or not _RE_SECAO_GIRO_MANCHETES.match(tit):
+            alteradas.append(s)
+            continue
+
+        conteudo, rabo = _separar_rabo(s["linhas"][1:])
+        intro_txt, subs = _dividir_blocos_com_h3("\n".join(conteudo))
+
+        def _filtrar_bullets_ou_prosa(bloco_txt):
+            rx_anafora = re.compile(
+                r"^(?:o\s+(?:ex-)?(?:jogador|t[ée]cnico|atleta|clube|time|meia|atacante|zagueiro|goleiro|treinador|dirigente)|"
+                r"ele|ela|eles|elas|a\s+escolha|com\s+isso|al[ée]m\s+disso|sobre\s+o\s+assunto|"
+                r"apesar\s+disso|ainda\s+segundo\s+o\s+clube)\b",
+                re.I,
+            )
+            linhas_f = []
+            for raw in bloco_txt.splitlines():
+                st = raw.strip()
+                if not st:
+                    linhas_f.append(raw)
+                    continue
+                if re.match(r"^\s*[-*•]\s+", raw):
+                    if _frase_ou_bloco_duplica_manchete(st, manchetes_dedicadas):
+                        continue
+                    linhas_f.append(raw)
+                    continue
+                frases = [f.strip() for f in re.split(r"(?<=[.!?])\s+", st) if f.strip()]
+                if len(frases) <= 1:
+                    if _frase_ou_bloco_duplica_manchete(st, manchetes_dedicadas):
+                        continue
+                    linhas_f.append(raw)
+                else:
+                    restantes = []
+                    removeu_anterior = False
+                    for f in frases:
+                        if _frase_ou_bloco_duplica_manchete(f, manchetes_dedicadas):
+                            removeu_anterior = True
+                            continue
+                        if removeu_anterior and rx_anafora.match(f):
+                            continue
+                        removeu_anterior = False
+                        restantes.append(f)
+                    if restantes:
+                        linhas_f.append(" ".join(restantes))
+            return "\n".join(linhas_f).strip()
+
+        intro_limpa = _filtrar_bullets_ou_prosa(intro_txt) if intro_txt else ""
+        if intro_limpa != intro_txt:
+            mudou = True
+
+        novas_subs = []
+        for sub in subs:
+            tit_sub = sub["titulo"]
+            corpo_sub = "\n".join(sub["linhas"]).strip()
+            eh_giro_interno = bool(_RE_SECAO_GIRO_MANCHETES.match(tit_sub))
+            corpo_filtrado = _filtrar_bullets_ou_prosa(corpo_sub)
+            if corpo_filtrado != corpo_sub:
+                mudou = True
+            if not corpo_filtrado:
+                mudou = True
+                continue
+            # Se toda a subseção (não giro interno) trata da mesma manchete já coberta acima e sobrou idêntica, remove
+            if not eh_giro_interno and _frase_ou_bloco_duplica_manchete(f"{tit_sub} {corpo_filtrado}", manchetes_dedicadas):
+                # Verifica se restou ao menos uma frase sem sobreposição com a manchete dedicada
+                frases_rest = [
+                    f for f in re.split(r"(?<=[.!?])\s+", corpo_filtrado)
+                    if f.strip() and not _frase_ou_bloco_duplica_manchete(f, manchetes_dedicadas)
+                ]
+                if not frases_rest:
+                    mudou = True
+                    continue
+                corpo_filtrado = " ".join(frases_rest).strip()
+            novas_subs.append({"titulo": tit_sub, "linhas": corpo_filtrado.splitlines()})
+
+        if not intro_limpa and not novas_subs and not rabo:
+            mudou = True
+            continue
+
+        novas_linhas = [f"## {tit}"]
+        if intro_limpa:
+            novas_linhas.extend(["", intro_limpa])
+        for sub_out in novas_subs:
+            novas_linhas.extend(["", f"### {sub_out['titulo']}", ""] + sub_out["linhas"])
+        novas_linhas.extend(rabo)
+        alteradas.append({"titulo": tit, "linhas": novas_linhas})
+
+    if not mudou:
+        return texto
+    return re.sub(
+        r"\n{3,}",
+        "\n\n",
+        "\n\n".join("\n".join(s["linhas"]).strip() for s in alteradas if s["linhas"]),
+    ).strip()
 
 
 def deduplicar_secoes(texto, consolidar=True):
@@ -2947,6 +3140,8 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = remover_quadros_visuais_newsletter(limpo)
     limpo = remover_enquetes_e_feedback_newsletter(limpo)
     limpo = deduplicar_secoes(limpo, consolidar=consolidar)
+    if consolidar:
+        limpo = deduplicar_giros_contra_manchetes(limpo)
     limpo = realocar_em_alta_em_baixa(limpo)
     limpo = deduplicar_fechamento_mercado(limpo)
     limpo = remover_secoes_vazias(limpo)

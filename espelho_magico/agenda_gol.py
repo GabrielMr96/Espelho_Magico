@@ -228,7 +228,13 @@ def extrair_agenda_do_markdown(markdown):
             m2 = _RE_ITEM_HORARIO_SIMPLES.match(item_sem_negrito)
             if m2:
                 horario = m2.group(1).strip()
-                confronto_raw = m2.group(2).strip()
+                resto_h = m2.group(2).strip()
+                m_traco = re.match(r"^([^—–\n]+?)\s*[—–]\s*(.+)$", resto_h)
+                if m_traco and not _RE_CONFRONTO_SEP.search(m_traco.group(1)) and _RE_CONFRONTO_SEP.search(m_traco.group(2)):
+                    comp = m_traco.group(1).strip()
+                    confronto_raw = m_traco.group(2).strip()
+                else:
+                    confronto_raw = resto_h
             elif ":" in item_sem_negrito:
                 c_part, r_part = item_sem_negrito.split(":", 1)
                 comp = c_part.strip()
