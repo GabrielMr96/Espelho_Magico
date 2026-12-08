@@ -278,6 +278,17 @@ def test_reconciliar_conflitos_datas_placares_e_estimativas_preservando_aproxima
     assert info_ia["reconciliados_deterministico"] == ["Duna 3 nos cinemas"]
     assert "15 de dezembro" in reconc_ia and "17 de dezembro" in reconc_ia
 
+    # Por padrão, conflito não-severo (data_estreia) usa modo determinístico sem gastar IA
+    chamadas_ia = []
+    reconc_det, info_det = reconciliar_conflitos_factuais_detalhado(
+        "## Duna 3 nos cinemas\n\nEstreia em 17 de dezembro.\n\n### Pré-venda\n\nEstreia no dia 15 de dezembro.",
+        idioma="pt",
+        reconciliar_ia=lambda t, _p: chamadas_ia.append(t) or t,
+    )
+    assert chamadas_ia == []
+    assert info_det["reconciliados_deterministico"] == ["Duna 3 nos cinemas"]
+    assert "Nota editorial sobre datas" in reconc_det
+
 
 def test_reorganizar_bloco_final_ordem_padrao_com_giros_agenda_voz_e_ingles():
     md_pt = (
@@ -1564,6 +1575,29 @@ def test_v34_frente1_e_frente2_vinculo_soberania_quiz_gravidade_e_sem_quarta_par
             assert "Elencos, clubes, técnicos, cargos e donos da fonte de hoje prevalecem sobre memória antiga" in txt
             assert "Em denúncias/crises, só o escrito (zero detalhe/gravidade inventada)" in txt
             assert "nunca anunciem regras no ar" in txt
+
+
+def test_v37_espelho_prompts_enxutos_e_dedup_paragrafos_intra_secao():
+    from espelho_magico import config
+    from espelho_magico.consolidacao import deduplicar_paragrafos_intra_secao
+
+    pt_txt = (config.PROMPTS_DIR / "espelho_magico.md").read_text(encoding="utf-8")
+    en_txt = (config.PROMPTS_DIR / "espelho_magico_en.md").read_text(encoding="utf-8")
+    assert len(pt_txt) <= 12000
+    assert len(en_txt) <= 8000
+    for trava in ("(Time A)", "(Time B)", "NUNCA chute", "citar literalmente", "PROIBIDO", "consequência causal ou tática", "rigor factual absoluto em denúncias"):
+        assert trava in en_txt
+
+    md_dup = (
+        "# 8 de dezembro de 2026\n\n"
+        "## Estreia de Série na HBO\n\n"
+        "A plataforma confirmou que a nova série estreia no catálogo internacional com oito episódios gravados em Londres pela equipe principal.\n\n"
+        "A plataforma confirmou nesta manhã que a nova série estreia no catálogo internacional com oito episódios gravados em Londres pela equipe principal.\n\n"
+        "Além disso, o orçamento total atingiu US$ 140 milhões para a temporada de estreia em 2027.\n"
+    )
+    limpo = deduplicar_paragrafos_intra_secao(md_dup)
+    assert limpo.count("catálogo internacional com oito episódios gravados em Londres") == 1
+    assert "US$ 140 milhões" in limpo
 
 
 def test_v351_remove_enquete_ouvintes_em_aspas_do_dia_e_preserva_institutos():

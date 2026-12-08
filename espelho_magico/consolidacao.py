@@ -603,6 +603,75 @@ def _rodape_sinopse_seo_repetido(bloco, nb, vistos_seo_ents, vistos_ents, sub_en
     return cobertas / len(ents_b) >= 0.80
 
 
+def deduplicar_paragrafos_intra_secao(texto, limiar=0.70):
+    """Remove parágrafos de prosa repetidos (>= 70% de sobreposição) dentro da mesma seção `##` sem perder números inéditos."""
+    if not texto or not texto.strip():
+        return texto
+
+    secoes = _dividir_h2(texto)
+    alterou = False
+    novas_secoes = []
+    rx_ignorar = re.compile(
+        r"^(?:resultados|agenda|fechamento\s+de\s+mercado|markets|curiosidade|quiz|trivia|drop\s+the\s+pin)\b",
+        re.I,
+    )
+
+    for s in secoes:
+        tit = s.get("titulo")
+        if not tit or rx_ignorar.match(tit.strip()):
+            novas_secoes.append(s)
+            continue
+
+        linhas_sec = s["linhas"]
+        corpo_raw = "\n".join(linhas_sec[1:]).strip()
+        if not corpo_raw:
+            novas_secoes.append(s)
+            continue
+
+        blocos = [b.strip() for b in re.split(r"\n{2,}", corpo_raw) if b.strip()]
+        vistos_tok = []
+        nums_vistos = set()
+        mantidos = []
+
+        for b in blocos:
+            eh_prosa = (
+                not b.startswith(("#", "-", "*", "•", ">", "---"))
+                and not re.match(r"^\d+[.)]\s+", b)
+                and "\n" not in b.strip()
+            )
+            nb = _norm_paragrafo(b)
+            toks = _tokens_paragrafo(nb)
+            nums_b = set(_numeros(b))
+            if eh_prosa and len(nb) >= 70 and len(toks) >= 10:
+                repetido = False
+                for v_tok in vistos_tok:
+                    inter = len(toks & v_tok)
+                    denom = min(len(toks), len(v_tok))
+                    if denom > 0 and (inter / denom) >= limiar and not (nums_b - nums_vistos):
+                        repetido = True
+                        break
+                if repetido:
+                    alterou = True
+                    continue
+                vistos_tok.append(toks)
+            nums_vistos.update(nums_b)
+            mantidos.append(b)
+
+        if len(mantidos) != len(blocos):
+            novas_secoes.append({"titulo": tit, "linhas": [linhas_sec[0], ""] + ("\n\n".join(mantidos)).splitlines()})
+        else:
+            novas_secoes.append(s)
+
+    if not alterou:
+        return texto
+    reconstruido = "\n\n".join(
+        re.sub(r"\n{3,}", "\n\n", "\n".join(s["linhas"]).strip())
+        for s in novas_secoes
+        if any(l.strip() for l in s["linhas"])
+    )
+    return re.sub(r"\n{3,}", "\n\n", reconstruido).strip()
+
+
 def _remover_paragrafos_redundantes(texto):
     """Remove parágrafos de ficha técnica/sinopse SEO repetidos entre seções `##`/`###` distintas e descarta
     seções `##` subsequentes cujo corpo (>65% dos parágrafos, min 3) já foi coberto em seção anterior.
@@ -3134,6 +3203,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = remover_stubs_orfaos(limpo)
     limpo = normalizar_rankings_h3_em_bullets(limpo)
     limpo = colapsar_dupla_introducao(limpo)
+    limpo = deduplicar_paragrafos_intra_secao(limpo)
     limpo = remover_bullets_resumo_redundantes(limpo)
     limpo = limpar_sinopses_repetidas_subsecoes(limpo)
     limpo = condensar_premiacoes_extensas(limpo)
@@ -3529,10 +3599,39 @@ def _nota_reconciliacao_deterministica(conflito, idioma="pt"):
     )
 
 
-def reconciliar_conflitos_factuais_detalhado(texto, idioma="pt", reconciliar_ia=None):
+def _conflito_eh_severo(conflito):
+    """Classifica conflitos graves (`placar` ou diferença numérica >= 50%) para acionar IA só quando necessário."""
+    if not isinstance(conflito, dict):
+        return False
+    tipo = conflito.get("tipo")
+    if tipo == "placar":
+        return True
+    if tipo == "estimativa_numero":
+        vals = conflito.get("valores") or []
+        if len(vals) >= 2:
+            parsed = []
+            for v in vals[:2]:
+                p = _parse_valor_metrica(str(v))
+                if p:
+                    parsed.append(p[0])
+            if len(parsed) == 2 and parsed[0][1] == parsed[1][1]:
+                v1, v2 = parsed[0][0], parsed[1][0]
+                v_min, v_max = min(v1, v2), max(v1, v2)
+                if v_min > 0 and ((v_max - v_min) / v_min) >= 0.50:
+                    return True
+    return False
+
+
+def reconciliar_conflitos_factuais_detalhado(
+    texto,
+    idioma="pt",
+    reconciliar_ia=None,
+    somente_conflitos_severos=True,
+):
     """Detecta e reconcilia datas, placares e estimativas conflitantes dentro das seções agrupadas.
 
-    Retorna `(md_reconciliado, {"conflitos_detectados": [...], "reconciliados_ia": [...], "reconciliados_deterministico": [...]})`.
+    Usa nota determinística em Python por padrão (0 tokens LLM), acionando IA apenas para placar ou
+    divergência numérica severa (>= 50%), a menos que `somente_conflitos_severos=False`.
     """
     info = {"conflitos_detectados": [], "reconciliados_ia": [], "reconciliados_deterministico": []}
     if not texto or not texto.strip():
@@ -3563,7 +3662,10 @@ def reconciliar_conflitos_factuais_detalhado(texto, idioma="pt", reconciliar_ia=
             conteudo, rabo = _separar_rabo(s["linhas"])
             bloco_orig = "\n".join(conteudo).strip()
             resolvido_ia = None
-            if reconciliar_ia:
+            usar_ia = bool(reconciliar_ia) and (
+                not somente_conflitos_severos or any(_conflito_eh_severo(c) for c in conflitos)
+            )
+            if usar_ia:
                 resumo_conflitos = "\n".join(
                     f"- {c['tipo']}: {' vs. '.join(c['valores'])}" for c in conflitos
                 )

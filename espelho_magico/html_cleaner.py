@@ -61,6 +61,113 @@ _CABECALHO_RELACIONADOS = re.compile(
     re.I,
 )
 
+_RE_CABECALHO_MD = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+_RE_BLOCO_PATROCINADO_PRE = re.compile(
+    r"^(?:(?:#{1,6}[ \t]*)?\*{0,2}(?:DROPPED[ \t]+BY|SPONSORED[ \t]+BY|APRESENTADO[ \t]+POR|OFERECIMENTO|"
+    r"CAMPANHA[ \t]+FOMO[ \t]+ZERO|COLLAB[ \t]+COM)\b[^\n]*\n+)"
+    r"(?:(?:#{1,2}[ \t]+[^\n]+\n+))?"
+    r".*?(?=\n#{1,6}[ \t]+\S|\n\*\*(?:HEADLINES|QUICK[ \t]+TAKES|AGENDA|GR[ÁA]FICO)\*\*|\Z)",
+    re.S | re.I | re.M,
+)
+_RE_CARD_CUPOM_PRE = re.compile(
+    r"^#{1,3}[ \t]+Cupom[ \t]+(?!fiscal\b)\S[^\n]*(?:desconto|off|oferta|assinar|black[ \t]+friday|promo[cç][aã]o)[^\n]*\n"
+    r".*?(?=\n#{1,2}[ \t]+\S|\n---[ \t]+IN[ÍI]CIO[ \t]+DA[ \t]+EDI[ÇC][ÃA]O|\Z)",
+    re.S | re.I | re.M,
+)
+_RE_SECAO_RUIDO_PRE = re.compile(
+    r"^(?:"
+    r"Peak\s+Premium(?:\s*&\s*Advertising)?|"
+    r"Advertise\s+with\b.*|"
+    r"(?:[ÚU]ltima\s+chamada|Concorra\s+a|Sorteio)\b.*\biPhone\b.*|"
+    r"Programa\s+de\s+indica[cç][aã]o.*|"
+    r"Indique\s+(?:amigos|e\s+ganhe|o\s+the\s+news).*|"
+    r"D[eê]nius\s+Games(?:\b.*)?|"
+    r"Campanha\s+FOMO\s+Zero(?:\b.*)?"
+    r")$",
+    re.I,
+)
+_RE_SUMARIO_ABERTURA_PRE = re.compile(
+    r"^\s*\*{0,2}(?:No\s+(?:AiDrops|MoneyDrops|TechDrops|Drop)\s+de\s+hoje|"
+    r"Na\s+edi[cç][aã]o\s+de\s+hoje|In\s+today'?s\s+(?:edition|issue))\b[^\n]*:?\*{0,2}\s*$",
+    re.I,
+)
+_RE_RODAPE_DROPS_PRE = re.compile(
+    r"^\s*(?:[-*•>]\s*)?\*{0,2}(?:"
+    r"O\s+que\s+(?:voc[eê]\s+)?achou\s+d[ae]\s+edi[cç][aã]o\s+de\s+hoje\??|"
+    r"(?:🥇|🥈|🥉)\s*(?:Gostei|Bem\s+mais\s+ou\s+menos|Mais\s+ou\s+menos|N[aã]o\s+gostei)\b[^\n]*|"
+    r"🤩\s*Baita\b[^\n]*|"
+    r"Acompanhe\s+o\s+(?:AiDrops|MoneyDrops|TechDrops)\b[^\n]*|"
+    r"\+?300\.000\s+l[ií]deres\b[^\n]*|"
+    r"Conhe[çc]a\s+os\s+DROPS\b[^\n]*|Dropped\s+pelos\s+humanos\b[^\n]*|"
+    r"Elevando\s+o\s+QI\s+da\s+internet\b[^\n]*|"
+    r"Head\s+Office\s*:[^\n]*|Fazer\s+login\s*|Veja\s+as\s+edi[cç][õo]es\s+anteriores\s*|Keep\s+Reading\s*"
+    r")\*{0,2}\s*$",
+    re.I,
+)
+
+
+def _limpar_blocos_ruido_pre_ia(texto):
+    """Remove blocos patrocinados, cupons, enquetes/quadros visuais e rodapés de newsletter antes da IA (fail-open)."""
+    if not texto or not texto.strip():
+        return texto
+    try:
+        limpo = _RE_BLOCO_PATROCINADO_PRE.sub("", texto)
+        limpo = _RE_CARD_CUPOM_PRE.sub("", limpo)
+
+        # Remove seções explícitas de ruído (Peak Premium, Dênius Games, FOMO Zero, sorteios de iPhone)
+        linhas_sec = []
+        nivel_ignorado = None
+        for linha in limpo.splitlines():
+            m_cab = _RE_CABECALHO_MD.match(linha)
+            if m_cab:
+                nivel = len(m_cab.group(1))
+                tit = re.sub(r"[*_`]+", "", m_cab.group(2)).strip()
+                if nivel_ignorado is not None:
+                    if nivel <= nivel_ignorado:
+                        nivel_ignorado = None
+                    else:
+                        continue
+                if nivel in (2, 3) and _RE_SECAO_RUIDO_PRE.match(tit):
+                    nivel_ignorado = nivel
+                    continue
+            elif nivel_ignorado is not None:
+                continue
+            linhas_sec.append(linha)
+        limpo = "\n".join(linhas_sec)
+
+        # Remove sumários de abertura ('No Drop de hoje...' + bullets) e rodapés de avaliação/expediente
+        linhas_fin = []
+        em_sumario = False
+        for linha in limpo.splitlines():
+            st = linha.strip()
+            if _RE_SUMARIO_ABERTURA_PRE.match(st):
+                em_sumario = True
+                continue
+            if em_sumario:
+                if not st:
+                    continue
+                if re.match(r"^(?:[-*•→]\s+|\*\*)", st) and not _RE_CABECALHO_MD.match(st):
+                    continue
+                em_sumario = False
+            if _RE_RODAPE_DROPS_PRE.match(st):
+                continue
+            linhas_fin.append(linha)
+        limpo = "\n".join(limhas for limhas in [l for l in linhas_fin])
+
+        # Reaplica filtros conservadores de quadros visuais e enquetes/feedback internos de newsletter
+        from .consolidacao import (
+            filtrar_paragrafos_enquete_audiencia,
+            remover_enquetes_e_feedback_newsletter,
+            remover_quadros_visuais_newsletter,
+        )
+
+        limpo = remover_quadros_visuais_newsletter(limpo)
+        limpo = remover_enquetes_e_feedback_newsletter(limpo)
+        limpo = filtrar_paragrafos_enquete_audiencia(limpo)
+        return re.sub(r"\n{3,}", "\n\n", limpo).strip()
+    except Exception:
+        return texto
+
 
 def _eh_alt_informativo(alt):
     alt = alt.strip()
@@ -188,7 +295,8 @@ def html_para_markdown(html):
         str(soup), heading_style="ATX", strip=["a"], bullets="-",
         escape_asterisks=False, escape_underscores=False,
     )
-    return limpar_linhas(markdown)
+    limpo = limpar_linhas(markdown)
+    return _limpar_blocos_ruido_pre_ia(limpo)
 
 
 def preparar_conteudo(html, habilitado=True, minimo_caracteres=200):

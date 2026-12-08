@@ -106,3 +106,37 @@ def test_remove_blocos_relacionados_de_portais():
     assert "Dark Link surge no remake" not in md
     assert "Outra notícia antiga" not in md
 
+
+def test_pre_limpeza_remove_patrocinio_cupom_enquete_e_preserva_materias_reais():
+    html = """
+    <html><body>
+        <p><strong>No AiDrops de hoje:</strong></p>
+        <ul>
+            <li>Resumo inicial repetido 1</li>
+            <li>Resumo inicial repetido 2</li>
+        </ul>
+        <h2>Hoje eu aprendi</h2>
+        <p>Modelos locais rodam 40% mais rápido em GPUs compactas.</p>
+        <h2>DROPPED BY Parceiro Comercial</h2>
+        <p>Garanta 50% OFF hoje no plano anual.</p>
+        <h2>Cupom NordVPN: como assinar com 70% de desconto</h2>
+        <p>Use o código promocional agora.</p>
+        <h2>Peak Premium & Advertising</h2>
+        <p>Try Peak Premium today.</p>
+        <h2>Pesquisa Datafolha aponta cenário de 2026</h2>
+        <p>O instituto Datafolha entrevistou 2.004 eleitores em todo o país.</p>
+        <h2>Na sua visão, a edição de hoje foi imparcial?</h2>
+        <p>Esquerda: 12% | Direita: 18% | Imparcial: 70%</p>
+        <p>O que você achou da edição de hoje?</p>
+        <p>🥇 Gostei muito</p>
+        <p>+300.000 líderes já acompanham o AiDrops</p>
+    </body></html>
+    """
+    md = html_para_markdown(html)
+    assert "## Hoje eu aprendi" in md
+    assert "Modelos locais rodam 40% mais rápido" in md
+    assert "Pesquisa Datafolha aponta cenário de 2026" in md
+    assert "2.004 eleitores" in md
+    for lixo in ("No AiDrops de hoje", "DROPPED BY", "Cupom NordVPN", "Peak Premium", "imparcial", "Gostei muito", "300.000 líderes"):
+        assert lixo not in md, lixo
+
