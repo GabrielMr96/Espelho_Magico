@@ -1,4 +1,5 @@
 """Extração via IA: Gemini (rotação de chaves, circuit breaker e fallback), provedor alternativo e Perplexity."""
+from pathlib import Path
 import json
 import random
 import re
@@ -227,6 +228,52 @@ def unir_partes_extraidas(partes):
     return "\n\n".join(corpos)
 
 
+def _eh_url_groq(valor):
+    """Identifica URL/provedor Groq (desativado no pipeline)."""
+    return "groq" in (valor or "").strip().lower()
+
+
+def _carregar_cache_modelos_404(caminho, ttl_seg, agora_epoch=None):
+    """Carrega mapa `{modelo: timestamp}` não expirado do cache em disco (fail-open)."""
+    if not caminho or not ttl_seg or ttl_seg <= 0:
+        return {}
+    arq = Path(caminho)
+    if not arq.exists():
+        return {}
+    agora = time.time() if agora_epoch is None else float(agora_epoch)
+    try:
+        dados = json.loads(arq.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(dados, dict):
+        return {}
+    validos = {}
+    for modelo, ts in dados.items():
+        if isinstance(modelo, str) and isinstance(ts, (int, float)) and (agora - float(ts)) < ttl_seg:
+            validos[modelo] = float(ts)
+    return validos
+
+
+def _salvar_cache_modelos_404(caminho, mapa, ttl_seg, agora_epoch=None):
+    """Persiste de forma atômica o mapa de modelos 404 ainda dentro do TTL (fail-open)."""
+    if not caminho or not ttl_seg or ttl_seg <= 0:
+        return
+    arq = Path(caminho)
+    agora = time.time() if agora_epoch is None else float(agora_epoch)
+    filtrado = {
+        m: float(ts)
+        for m, ts in (mapa or {}).items()
+        if isinstance(m, str) and isinstance(ts, (int, float)) and (agora - float(ts)) < ttl_seg
+    }
+    try:
+        arq.parent.mkdir(parents=True, exist_ok=True)
+        tmp = arq.with_suffix(arq.suffix + ".tmp")
+        tmp.write_text(json.dumps(filtrado, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(arq)
+    except Exception:
+        pass
+
+
 class GerenciadorGemini:
     def __init__(
         self,
@@ -241,6 +288,9 @@ class GerenciadorGemini:
         cooldown_429=None,
         cooldown_503=None,
         thinking_level=None,
+        caminho_cache_404=None,
+        ttl_cache_404=None,
+        epoch_clock=None,
     ):
         if not api_keys:
             raise ValueError("Nenhuma GEMINI_API_KEY configurada.")
@@ -256,6 +306,7 @@ class GerenciadorGemini:
         self.max_output_tokens = max_output_tokens
         self._sleep = sleep
         self._clock = clock
+        self._epoch_clock = epoch_clock or time.time
         self.pausa_antes_downgrade = pausa_antes_downgrade
         self.cooldown_429 = config.COOLDOWN_429_SEG if cooldown_429 is None else cooldown_429
         self.cooldown_503 = config.COOLDOWN_503_SEG if cooldown_503 is None else cooldown_503
@@ -264,12 +315,33 @@ class GerenciadorGemini:
         )
         self._indice = 0
         self._lock = threading.Lock()
-        self._modelos_404 = set()
+        self._ttl_cache_404 = (
+            config.CACHE_MODELOS_404_TTL_SEG if ttl_cache_404 is None else int(ttl_cache_404)
+        )
+        self._caminho_cache_404 = (
+            caminho_cache_404
+            if caminho_cache_404 is not None
+            else (config.CACHE_MODELOS_404_PATH if self._usa_client_padrao else None)
+        )
+        self._modelos_404_ts = _carregar_cache_modelos_404(
+            self._caminho_cache_404,
+            self._ttl_cache_404,
+            agora_epoch=self._epoch_clock(),
+        )
+        self._modelos_404 = set(self._modelos_404_ts.keys())
         self._modelos_sem_thinking = set()
         self._cooldown_chave_modelo = {}  # (indice_chave, modelo) -> timestamp monotonic
         self._cooldown_modelo = {}        # modelo -> timestamp monotonic
         self._falhas_instabilidade = {}   # modelo -> contagem consecutiva de 503/504/timeout
         self._tls = threading.local()
+
+    def _registrar_modelo_404(self, modelo):
+        agora = float(self._epoch_clock())
+        with self._lock:
+            self._modelos_404.add(modelo)
+            self._modelos_404_ts[modelo] = agora
+            snapshot = dict(self._modelos_404_ts)
+        _salvar_cache_modelos_404(self._caminho_cache_404, snapshot, self._ttl_cache_404, agora_epoch=agora)
 
     def definir_callback_evento(self, callback):
         """Define um callback thread-local `(evento, **dados)` para telemetria ao vivo no terminal."""
@@ -453,7 +525,7 @@ class GerenciadorGemini:
                     log_detalhe.info(f"[dim]  ℹ {modelo} não suporta thinking_level={self.thinking_level}; retentando sem thinking_config...[/dim]")
                     return self.gerar(conteudo, prompt, modelo, timeout_override=timeout_override)
                 if codigo == 404:
-                    self._modelos_404.add(modelo)
+                    self._registrar_modelo_404(modelo)
                     raise ModeloIndisponivel(f"Modelo {modelo} não encontrado ou descontinuado (404).")
                 if codigo == 429:
                     self._registrar_cooldown_chave(indice, modelo)
@@ -719,7 +791,7 @@ def verificar_completude(entrada, saida, limite=0.15):
 
 
 class ProvedorAlternativo:
-    """Provedor fora do Google: Claude (API nativa da Anthropic) ou qualquer API compatível com OpenAI."""
+    """Provedor opcional fora do Google (sem Groq): Claude (Anthropic) ou API compatível com OpenAI."""
 
     URLS = {"anthropic": "https://api.anthropic.com", "openai": "https://api.openai.com/v1"}
 
@@ -727,6 +799,8 @@ class ProvedorAlternativo:
                  tentativas=4, sleep=time.sleep, post=None):
         if provedor not in self.URLS:
             raise ValueError(f"ALT_PROVEDOR inválido: {provedor!r} (use 'anthropic' ou 'openai').")
+        if _eh_url_groq(base_url) or _eh_url_groq(modelo):
+            raise ValueError("Provedor Groq foi desativado no pipeline (use apenas modelos gratuitos do Gemini).")
         if not api_key or not modelo:
             raise ValueError("ALT_API_KEY e ALT_MODELO são obrigatórios para o provedor alternativo.")
         self.provedor = provedor
@@ -742,6 +816,8 @@ class ProvedorAlternativo:
 
     @classmethod
     def do_config(cls):
+        if _eh_url_groq(config.ALT_PROVEDOR) or _eh_url_groq(config.ALT_BASE_URL) or _eh_url_groq(config.ALT_MODELO):
+            return None
         if not (config.ALT_PROVEDOR and config.ALT_API_KEY and config.ALT_MODELO):
             return None
         return cls(config.ALT_PROVEDOR, config.ALT_API_KEY, config.ALT_MODELO, config.ALT_BASE_URL,
@@ -866,7 +942,10 @@ class Extrator:
 
     def __init__(self, gemini=None, alternativo=None, ia_padrao=None):
         self.ia_padrao = (ia_padrao or config.IA_PADRAO).lower()
-        self.alternativo = alternativo if alternativo is not None else ProvedorAlternativo.do_config()
+        alt = alternativo if alternativo is not None else ProvedorAlternativo.do_config()
+        if alt and (_eh_url_groq(getattr(alt, "base_url", "")) or _eh_url_groq(getattr(alt, "modelo", ""))):
+            alt = None
+        self.alternativo = alt
         if self.ia_padrao == "alt" and not self.alternativo:
             raise ValueError("IA 'alt' escolhida, mas ALT_PROVEDOR/ALT_API_KEY/ALT_MODELO não estão no .env.")
         self.gemini = gemini or GerenciadorGemini(

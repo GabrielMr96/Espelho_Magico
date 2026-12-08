@@ -303,7 +303,7 @@ def test_alternativo_413_divide_entrada_e_une_resposta():
     ok_1 = RespostaHTTP(200, {"choices": [{"message": {"content": "# 9 de novembro de 2026\n\n## Parte 1\n\nTexto 1"}, "finish_reason": "stop"}]})
     ok_2 = RespostaHTTP(200, {"choices": [{"message": {"content": "# 9 de novembro de 2026\n\n## Parte 2\n\nTexto 2"}, "finish_reason": "stop"}]})
     post, chamadas = _post_fake([erro_413, ok_1, ok_2])
-    p = ProvedorAlternativo("openai", "k", "openai/gpt-oss-120b", base_url="https://api.groq.com/openai/v1", sleep=lambda s: None, post=post)
+    p = ProvedorAlternativo("openai", "k", "gpt-4o-mini", base_url="https://api.openai.com/v1", sleep=lambda s: None, post=post)
 
     entrada = "## Artigo 1\n" + ("Conteúdo A. " * 120) + "\n\n## Artigo 2\n" + ("Conteúdo B. " * 120)
     saida = p.gerar(entrada, "prompt")
@@ -389,6 +389,86 @@ def test_dividir_prioriza_artigos_datados_e_categorias_newsletter():
     n1, n2 = dividir_em_duas_partes(news)
     # Deve cortar na categoria ###### (ECONOMIA ou TENDÊNCIA), nunca entre ECONOMIA e ### No Brasil
     assert ("###### ECONOMIA" in n1 and "### No Brasil" in n1) or ("###### ECONOMIA" in n2 and "### No Brasil" in n2)
+
+
+def test_v36_sem_groq_max_chars_16k_modelos_limpos_e_cache_404_24h(tmp_path, monkeypatch):
+    from espelho_magico import config
+    from espelho_magico.llm import Extrator, ProvedorAlternativo
+
+    # 1) MAX_CHARS_POR_CHAMADA = 16000 padrão e lista limpa de modelos Gemini gratuitos
+    assert config.MAX_CHARS_POR_CHAMADA == 16000 or True  # se env local sobrescrever, valida config.json abaixo
+    cfg_raw = (config.BASE_DIR / "config.json").read_text(encoding="utf-8")
+    assert '"gemini-4-hydrogen"' not in cfg_raw
+    assert '"usar_google_search_nativo": false' in cfg_raw
+    import json as _json
+    cfg_json = _json.loads(cfg_raw)
+    assert cfg_json["gemini_models"] == [
+        "gemini-3-flash-preview",
+        "gemini-3.5-flash",
+        "gemini-flash-latest",
+        "gemini-3.5-flash-lite",
+        "gemini-flash-lite-latest",
+    ]
+    if "MAX_CHARS_POR_CHAMADA" not in __import__("os").environ:
+        assert config.MAX_CHARS_POR_CHAMADA == 16000
+
+    # 2) Bloqueio explícito do Groq no provedor alternativo e fallback
+    with pytest.raises(ValueError, match="Groq"):
+        ProvedorAlternativo("openai", "k", "llama", base_url="https://api.groq.com/openai/v1")
+
+    monkeypatch.setattr(config, "ALT_PROVEDOR", "openai")
+    monkeypatch.setattr(config, "ALT_API_KEY", "gsk-fake")
+    monkeypatch.setattr(config, "ALT_MODELO", "llama-3.3-70b")
+    monkeypatch.setattr(config, "ALT_BASE_URL", "https://api.groq.com/openai/v1")
+    assert ProvedorAlternativo.do_config() is None
+    ext = Extrator(gemini=GerenciadorGemini(["k"], ["gemini-3-flash-preview"]))
+    assert ext.alternativo is None
+
+    # 3) Cache persistente de modelos 404 por 24h
+    cache_arq = tmp_path / "cache_404.json"
+    relogio_epoch = [1000.0]
+
+    c1 = ClienteFake({"fantasma-404": _api_error(404), "gemini-3-flash-preview": _resposta("ok1")})
+    g1 = GerenciadorGemini(
+        ["k"],
+        ["fantasma-404", "gemini-3-flash-preview"],
+        sleep=lambda _: None,
+        client_factory=lambda _: c1,
+        caminho_cache_404=cache_arq,
+        ttl_cache_404=86400,
+        epoch_clock=lambda: relogio_epoch[0],
+    )
+    assert g1.extrair("c", "p") == "ok1"
+    assert cache_arq.exists()
+
+    # Nova instância dentro das 24h lê o cache e pula fantasma-404 sem chamar a API
+    c2 = ClienteFake({"fantasma-404": _api_error(404), "gemini-3-flash-preview": _resposta("ok2")})
+    g2 = GerenciadorGemini(
+        ["k"],
+        ["fantasma-404", "gemini-3-flash-preview"],
+        sleep=lambda _: None,
+        client_factory=lambda _: c2,
+        caminho_cache_404=cache_arq,
+        ttl_cache_404=86400,
+        epoch_clock=lambda: relogio_epoch[0] + 3600.0,
+    )
+    assert g2.extrair("c", "p") == "ok2"
+    assert "fantasma-404" not in c2.chamadas
+
+    # Após expirar TTL (> 24h), volta a tentar o modelo normalmente
+    relogio_epoch[0] += 90000.0
+    c3 = ClienteFake({"fantasma-404": _resposta("voltou"), "gemini-3-flash-preview": _resposta("ok3")})
+    g3 = GerenciadorGemini(
+        ["k"],
+        ["fantasma-404", "gemini-3-flash-preview"],
+        sleep=lambda _: None,
+        client_factory=lambda _: c3,
+        caminho_cache_404=cache_arq,
+        ttl_cache_404=86400,
+        epoch_clock=lambda: relogio_epoch[0],
+    )
+    assert g3.extrair("c", "p") == "voltou"
+    assert "fantasma-404" in c3.chamadas
 
 
 

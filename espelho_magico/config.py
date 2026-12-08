@@ -39,6 +39,8 @@ LOG_PATH = BASE_DIR / "espelho_magico.log"
 RESULTADOS_DIR = BASE_DIR / "resultados_markdown"
 DRY_RUN_DIR = RESULTADOS_DIR / "_dry_run"
 CACHE_PARTES_DIR = BASE_DIR / ".cache_partes"
+CACHE_MODELOS_404_PATH = BASE_DIR / ".cache_modelos_404.json"
+CACHE_MODELOS_404_TTL_SEG = _env_int("CACHE_MODELOS_404_TTL_SEG", 86400)
 METRICAS_PATH = BASE_DIR / "metricas_execucao.jsonl"
 CONTROLE_GOL_PATH = BASE_DIR / "controle_gol.json"
 CONTROLE_AGENDA_GOL_PATH = BASE_DIR / "controle_agenda_gol_contra.json"
@@ -100,8 +102,7 @@ PERPLEXITY_MODEL = os.environ.get("PERPLEXITY_MODEL", "sonar-pro")
 # Último recurso (opt-in): se o Gemini falhar em tudo, tenta o Perplexity antes de desistir
 FALLBACK_PERPLEXITY = _env_bool("FALLBACK_PERPLEXITY", False)
 
-# Provedor alternativo (fora do Google), para quando o Gemini estiver fora do ar (503) ou para comparar qualidade.
-# ALT_PROVEDOR: "anthropic" (Claude, API nativa) ou "openai" (OpenAI e compatíveis: OpenRouter, Groq...)
+# Provedor alternativo opcional (fora do Google, sem Groq): "anthropic" (Claude) ou "openai" (OpenAI API compatível).
 ALT_PROVEDOR = os.environ.get("ALT_PROVEDOR", "").strip().lower()
 ALT_API_KEY = os.environ.get("ALT_API_KEY", "").strip()
 ALT_MODELO = os.environ.get("ALT_MODELO", "").strip()
@@ -133,8 +134,8 @@ DUPLA_PASSAGEM_REVISAO = _env_bool("DUPLA_PASSAGEM_REVISAO", True)
 # --- Execução ----------------------------------------------------------------
 HTML_PRECLEAN = _env_bool("HTML_PRECLEAN", True)
 # Tamanho máximo (em caracteres) enviado por requisição à IA. Acima disso, o documento
-# é fatiado automaticamente por fronteiras de seção/artigo para evitar 504 (Gemini) e 413 (TPM/Groq).
-MAX_CHARS_POR_CHAMADA = _env_int("MAX_CHARS_POR_CHAMADA", 7500)
+# é fatiado automaticamente por fronteiras de seção/artigo (auto-split reativo cobre 504/MAX_TOKENS).
+MAX_CHARS_POR_CHAMADA = _env_int("MAX_CHARS_POR_CHAMADA", 16000)
 PAUSA_ENTRE_GRUPOS = _env_int("PAUSA_ENTRE_GRUPOS", 15)
 MAX_WORKERS = _env_int("MAX_WORKERS", 0) or max(1, min(len(GEMINI_API_KEYS), 3))
 NOTIFICAR_SOM = _env_bool("NOTIFICAR_SOM", True)
@@ -146,7 +147,12 @@ COMPACTAR_SECAO_MIN_CHARS = _env_int("COMPACTAR_SECAO_MIN_CHARS", 1800)
 SALVAR_PROMPT_RENDERIZADO = _env_bool("SALVAR_PROMPT_RENDERIZADO", True)
 PROMPT_SAIDA_SUFIXO = os.environ.get("PROMPT_SAIDA_SUFIXO", ".prompt.txt").strip() or ".prompt.txt"
 
-# --- Grounding cirúrgico de vínculos de entidades (Google Search) -----------
+# --- Grounding cirúrgico e resultados (100% gratuito RSS+Gemini JSON por padrão) ---
+USAR_GOOGLE_SEARCH_NATIVO = _env_bool(
+    "USAR_GOOGLE_SEARCH_NATIVO",
+    bool(_CONFIG.get("usar_google_search_nativo", False)),
+)
+USAR_FALLBACK_PERPLEXITY_GROUNDING = _env_bool("USAR_FALLBACK_PERPLEXITY_GROUNDING", False)
 GROUNDING_ENTIDADES_CFG = _CONFIG.get("grounding_entidades", {})
 GROUNDING_ENTIDADES_ATIVO = _env_bool(
     "GROUNDING_ENTIDADES_ATIVO",

@@ -141,19 +141,11 @@
   },
 
   "gemini_models": [
-    "gemini-4-hydrogen",
     "gemini-3-flash-preview",
-    "gemini-3.6-flash",
     "gemini-3.5-flash",
-    "gemini-3.8-flash",
-    "gemini-3.7-flash",
     "gemini-flash-latest",
     "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-    "gemini-3.1-flash-lite-preview",
-    "gemini-flash-lite-latest",
-    "gemma-4-31b-it",
-    "gemma-4-26b-a4b-it"
+    "gemini-flash-lite-latest"
   ],
 
   "futebol": {
@@ -482,6 +474,8 @@
   },
 
   "pasta_prompts_temporarios": "temp_prompts",
+
+  "usar_google_search_nativo": false,
 
   "grounding_entidades": {
     "ativo": true,

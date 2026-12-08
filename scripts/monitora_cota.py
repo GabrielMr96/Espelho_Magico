@@ -23,7 +23,7 @@ def monitorar():
     
     clientes = [genai.Client(api_key=k) for k in api_keys]
     modelos_env = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
-    modelo = os.environ.get("GEMINI_MODEL") or (modelos_env[0] if modelos_env else "gemini-4-hydrogen")
+    modelo = os.environ.get("GEMINI_MODEL") or (modelos_env[0] if modelos_env else "gemini-3-flash-preview")
     
     console.print(f"[cyan]Monitorando a cota de {len(clientes)} chave(s) no modelo {modelo}...[/cyan]")
     console.print("[yellow]Pressione Ctrl+C para cancelar.[/yellow]\n")
