@@ -77,11 +77,11 @@ python orquestrador.py --renderizar-prompts
 
 ## 4. Copys no Chat do Gemini Notebook (Spotify & Reels · Padrão Anti-IA)
 
-As copys (Título + Descrição Spotify, Vídeo Curto 9:16 e Legenda Reels) seguem padrão seco/autoral **sem emojis nos textos, sem enquete/voto e sem estética de IA**:
-- **Spotify (PT):** [`spotify_pt_br_universal.md`](./spotify_pt_br_universal.md) — máx. `95` chars no título (`<Manchete> — <Cast> #<N>`, proibido começar com o nome do cast ou usar `|`), algarismos exatos, prose fluida sem listas.
-- **Spotify (EN):** [`spotify_en_the_out_of_order_dispatch.md`](./spotify_en_the_out_of_order_dispatch.md) — **Canadian English**, máx. `80` chars no título (`<Headline> (#<N>)`, sem `|`), algarismos exatos, sem mencionar enquete/voto.
+As copys (Título + Descrição Spotify, Vídeo Curto 9:16 e Legenda Reels) seguem padrão seco/autoral **sem emojis nos textos, sem enquete/voto, sem cifrão escapado (`R\$` / `\$`) e sem estética de IA**:
+- **Spotify (PT):** [`spotify_pt_br_universal.md`](./spotify_pt_br_universal.md) — máx. `95` chars no título (`<Manchete> — <Cast> #<N>`, proibido começar com o nome do cast ou usar `|`), algarismos exatos, prose fluida sem listas nem cifrão escapado (`R$`, nunca `R\$`).
+- **Spotify (EN):** [`spotify_en_the_out_of_order_dispatch.md`](./spotify_en_the_out_of_order_dispatch.md) — **Canadian English**, máx. `80` chars no título (`<Headline> (#<N>)`, sem `|`), algarismos exatos, sem mencionar enquete/voto e sem cifrão escapado (`$`/`US$`, nunca `\$`/`US\$`).
 - **Reels Vídeo Curto (PT):** [`video_curto_pt_br_universal.md`](./video_curto_pt_br_universal.md) — corte vertical `35s–48s` (máx. `105` palavras), foco em 1 pauta, **anti-shadowban de áudio** (zero palavrão pesado), proteção a menores, arte final 9:16 escura nos últimos `2–3s`.
-- **Instagram Reels Legenda (PT):** [`legenda_instagram_pt_br_universal.md`](./legenda_instagram_pt_br_universal.md) — zero emojis, zero `"Corte do..."`, zero enquete, linha 1 até `100` chars, `4` hashtags limpas.
+- **Instagram Reels Legenda (PT):** [`legenda_instagram_pt_br_universal.md`](./legenda_instagram_pt_br_universal.md) — zero emojis, zero `"Corte do..."`, zero enquete, zero `R\$`, linha 1 até `100` chars, `4` hashtags limpas e campo opcional `TEMA DO CORTE:` ao final para amarrar 100% a legenda à pauta do vídeo.
 
 ---
 

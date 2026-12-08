@@ -1281,7 +1281,8 @@ def test_v32_prompts_divulgacao_spotify_e_reels_padrao_anti_ia():
     leg = (pasta / "legenda_instagram_pt_br_universal.md").read_text(encoding="utf-8")
 
     for nome_arq, raw in (("sp_pt", sp_pt), ("sp_en", sp_en), ("vid", vid), ("leg", leg)):
-        assert "\\$" not in raw, f"{nome_arq} não deve conter escape literal \\$"
+        sem_trava = raw.replace("nunca R\\$ ou US\\$", "").replace("never \\$ or US\\$", "")
+        assert "\\$" not in sem_trava, f"{nome_arq} não deve conter escape literal \\$ fora da trava"
 
     # Prompts de texto puro (Spotify PT, Spotify EN e Legenda IG) sem emojis dentro do bloco copiavel
     rx_emoji = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
@@ -1515,3 +1516,19 @@ def test_prompts_renderizados_sem_duplicacao_cabecalho_e_sem_exemplos_datados():
             assert "mesa de bar: happy hour" not in low
             assert "banco não é ong" not in low
             assert not rx_datados.search(txt), f"{prog} ainda contem exemplo datado: {rx_datados.search(txt).group(0)}"
+
+
+def test_v331_trava_anti_cifrao_escapado_e_tema_do_corte_divulgacao():
+    pasta = Path(__file__).resolve().parent.parent / "prompts"
+    sp_pt = (pasta / "spotify_pt_br_universal.md").read_text(encoding="utf-8")
+    sp_en = (pasta / "spotify_en_the_out_of_order_dispatch.md").read_text(encoding="utf-8")
+    leg = (pasta / "legenda_instagram_pt_br_universal.md").read_text(encoding="utf-8")
+
+    trava_pt = "PROIBIDO escapar cifrão com barra invertida (escreva R$ ou US$, nunca R\\$ ou US\\$)."
+    trava_en = "FORBIDDEN to escape currency signs with backslashes (write $ or US$, never \\$ or US\\$)."
+
+    assert trava_pt in sp_pt
+    assert trava_pt in leg
+    assert trava_en in sp_en
+    assert 'Se o campo "TEMA DO CORTE:" ao final estiver preenchido, foque 100% nessa pauta' in leg
+    assert "TEMA DO CORTE (opcional — se preenchido, foque 100% nesta pauta e nunca inclua este rótulo na saída):" in leg

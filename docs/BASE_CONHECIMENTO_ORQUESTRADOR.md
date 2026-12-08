@@ -80,33 +80,34 @@ Documento versionado de referência editorial e técnica construído a partir da
 - **Sobrenomes órfãos sem prévia do nome completo e marcas com `+`:** Sobrenomes isolados na abertura de nota já ganharam trava no prompt de extração (`espelho_magico/prompts/espelho_magico.md`), e sufixos como `Disney+` / `Paramount+` já são normalizados para `Plus` em `normalizar_tts`.
 - **Símbolos especiais e luto:** Regras recentes nos prompts de podcast travaram o tratamento respeitoso sem gírias em casos de morte real e bloquearam invenção de comentários/enquetes quando `Voz dos Ouvintes` estiver ausente.
 
-### 4.4 Teto de 5.000 Caracteres nos Prompts Renderizados (Resolvido em P0 e Mantido em v3.3)
+### 4.4 Teto de 5.000 Caracteres nos Prompts Renderizados (Resolvido em P0 e Mantido em v3.3.1)
 
-O NotebookLM impõe limite rígido de **5.000 caracteres** no campo de instruções personalizadas. Após o enxugamento P0 e as evoluções **v3.0–v3.3** (roleta em [`prompts/dinamicas.json`](../prompts/dinamicas.json), tom de mesa de bar anti-MBA, veto a cacoetes de estúdio, alinhamento vocal EN `MALE HOST`/`FEMALE HOST` e PT `APRESENTADORA`/`APRESENTADOR`, proteção a menores e veículo-como-assunto), todos os **360 prompts possíveis** operam entre **4.008** e **4.418 caracteres**, com folga mínima de **582 caracteres**:
+O NotebookLM impõe limite rígido de **5.000 caracteres** no campo de instruções personalizadas. Após o enxugamento P0 e as evoluções **v3.0–v3.3.1** (roleta em [`prompts/dinamicas.json`](../prompts/dinamicas.json), tom de mesa de bar anti-MBA sem exemplos datados nem duplicação de cabeçalho, veto a cacoetes de estúdio, alinhamento vocal EN `MALE HOST`/`FEMALE HOST` e PT `APRESENTADORA`/`APRESENTADOR`, proteção a menores e veículo-como-assunto), todos os **360 prompts possíveis** operam entre **4.018** e **4.394 caracteres**, com folga mínima de **606 caracteres** até `5.000` (`106` até o teto interno de `4.500`):
 
-| Programa | Antes (v2.3) | Depois (v3.3 · 36 combos) | Folga Mín. até 5.000 | Status |
+| Programa | Antes (v2.3) | Depois (v3.3.1 · 36 combos) | Folga Mín. até 5.000 | Status |
 | --- | ---: | :---: | ---: | --- |
-| **Fechamento de Caixa** | 4.956 | **4.308–4.418** | 582 chars | Confortável |
-| **Diagnóstico Sincero** | 4.910 | **4.308–4.418** | 582 chars | Confortável |
-| **Controle Quebrado** | 4.805 | **4.265–4.375** | 625 chars | Confortável |
-| **Boletim Fora de Ordem** | 4.934 | **4.260–4.370** | 630 chars | Confortável |
-| **Hackeando o Problema** | 4.914 | **4.237–4.347** | 653 chars | Confortável |
-| **Gol Contra** | 4.619 | **4.235–4.345** | 655 chars | Confortável |
-| **Ata de Reunião** | 4.727 | **4.212–4.322** | 678 chars | Confortável |
-| **Alucinação Sintética** | 4.724 | **4.196–4.306** | 694 chars | Confortável |
-| **Pipoca Vencida** | 4.776 | **4.184–4.294** | 706 chars | Confortável |
-| **The Out of Order Dispatch** | 4.945 | **4.008–4.098** | 902 chars | Confortável |
+| **Fechamento de Caixa** | 4.956 | **4.284–4.394** | 606 chars | Confortável |
+| **Diagnóstico Sincero** | 4.910 | **4.284–4.394** | 606 chars | Confortável |
+| **Controle Quebrado** | 4.805 | **4.241–4.351** | 649 chars | Confortável |
+| **Boletim Fora de Ordem** | 4.934 | **4.236–4.346** | 654 chars | Confortável |
+| **Hackeando o Problema** | 4.914 | **4.222–4.332** | 668 chars | Confortável |
+| **Gol Contra** | 4.619 | **4.211–4.321** | 679 chars | Confortável |
+| **Ata de Reunião** | 4.727 | **4.188–4.298** | 702 chars | Confortável |
+| **Alucinação Sintética** | 4.724 | **4.172–4.282** | 718 chars | Confortável |
+| **Pipoca Vencida** | 4.776 | **4.160–4.270** | 730 chars | Confortável |
+| **The Out of Order Dispatch** | 4.945 | **4.018–4.108** | 892 chars | Confortável |
 
-### 4.5 Evolução Estrutural v3.0–v3.3 (Áudio-First, Tom de Bar Anti-MBA, Alinhamento Vocal EN/PT & Reconciliação Limpa)
+### 4.5 Evolução Estrutural v3.0–v3.3.1 (Áudio-First, Tom de Bar Anti-MBA, Limpeza de Exemplos, Trava `R\$` & Reconciliação Limpa)
 
 - **Aposentadoria de `Enquete do Dia` / `Daily Poll` e bloqueio de vazamento de audiência das newsletters (v3.1):** `espelho_magico.md`, `unificacao.md`, `config.json`, `consolidacao.py` (`remover_enquetes_e_feedback_newsletter`) e `validacao.py` descartam 100% de enquetes internas, pesquisas de imparcialidade e feedback de leitores/produtos das newsletters, preservando notícias reais sobre pesquisas (`Datafolha`, `Pew Research`, `IBGE`).
 - **Trava explícita de gênero vocal em PT e EN + tolerância zero com menores (v3.1–v3.2):** `[FEMALE HOST]`/`[MALE HOST]` no *Dispatch* EN e `[APRESENTADORA (VOZ FEMININA)]`/`[APRESENTADOR (VOZ MASCULINA)]` em `template_base.txt`, `programas.json` e `dinamicas.json`; veto explícito a duplos sentidos/piadas sexuais envolvendo crianças/adolescentes/atores mirins; rigor em pautas curtas (`1–2` pautas, sem cravar suspeitas) e veto ampliado de fontes (*The Direct*, *Wall Street Journal*, *Semafor*, *UBS*, *Circana*).
 - **Enxugamento e desduplicação determinística em `consolidacao.py` (v3.2):** `remover_bullets_resumo_redundantes` (remove bullets repetidos no topo como em *Hackeando #224*), `limpar_sinopses_repetidas_subsecoes` (limpa sinopses/lembretes de estreia repetidos em `###` como em *Vingadores* em *Pipoca #300*) e `condensar_premiacoes_extensas` (condensa cerimônias `>= 10` categorias como *Globo de Ouro 2027* nas `8` principais + resumo compacto mantendo subseções narrativas).
 - **Prompts de divulgação Spotify e Reels padrão anti-IA (v3.2):** atualizados [spotify_pt_br_universal.md](../prompts/spotify_pt_br_universal.md), [spotify_en_the_out_of_order_dispatch.md](../prompts/spotify_en_the_out_of_order_dispatch.md), [video_curto_pt_br_universal.md](../prompts/video_curto_pt_br_universal.md) (`35s–48s`, máx. `105` palavras, anti-shadowban) e [legenda_instagram_pt_br_universal.md](../prompts/legenda_instagram_pt_br_universal.md) (zero emojis, zero `"Corte do..."`, zero enquete/voto).
 - **Virada de tom v3.3 ("papo de bar, humano, sem jargão de MBA"), alinhamento vocal EN & reconciliação sem falsos positivos (`consolidacao.py`):**
-  - Reescrita de [`template_base.txt`](../prompts/template_base.txt), [`programas.json`](../prompts/programas.json), [`dinamicas.json`](../prompts/dinamicas.json) e [`podcast_en_the_out_of_order_dispatch.md`](../prompts/podcast_en_the_out_of_order_dispatch.md) substituindo debate engessado de MBA por conversa ágil de bar (`zero monólogo 20s+`, sem briga forçada), com blacklists explícitas de economês/consultoria em PT e EN, tradução instantânea de siglas (`CSLL`, `spread`, `ransomware`), veto a cacoetes de estúdio (`"Roda vinheta"`, `"Tá valendo"`, `"Roll the intro"`, `"We're live"`) e exceção clara para citar veículo quando protagonista da notícia (ex.: *NYT* comprando *Letterboxd*).
+  - Reescrita de [`template_base.txt`](../prompts/template_base.txt), [`programas.json`](../prompts/programas.json), [`dinamicas.json`](../prompts/dinamicas.json) e [`podcast_en_the_out_of_order_dispatch.md`](../prompts/podcast_en_the_out_of_order_dispatch.md) substituindo debate engessado de MBA por conversa ágil de bar (`zero monólogo 20s+`, sem briga forçada), com blacklists explícitas de economês/consultoria em PT e EN, tradução instantânea de siglas/termos técnicos em 1 frase simples (sem exemplos datados no prompt), veto a cacoetes de estúdio (`"Roda vinheta"`, `"Tá valendo"`, `"Roll the intro"`, `"We're live"`) e exceção clara para citar o nome real do veículo quando protagonista/assunto da notícia.
   - Alinhamento do *Dispatch* EN ao comportamento real da engine do NotebookLM: `MALE HOST (man's voice)` como cínico/sarcástico + CTA final/ `"go to hell!"` e `FEMALE HOST (woman's voice)` como prática/pé no chão + `"I'm out!"`.
   - Correção em [`espelho_magico/consolidacao.py`](../espelho_magico/consolidacao.py) (`_parse_valor_metrica` + `_detectar_conflitos_secao`) para nunca emitir nota falsa de divergência (`R$ 5 vs. R$ 7`) em detalhamentos multi-item na mesma frase/subseção nem em contexto fiscal/tributário de `"arrecadação"` (caso real *Boletim Fora de Ordem #343*).
+  - Reforço nos prompts de divulgação ([`legenda_instagram_pt_br_universal.md`](../prompts/legenda_instagram_pt_br_universal.md), [`spotify_pt_br_universal.md`](../prompts/spotify_pt_br_universal.md), [`spotify_en_the_out_of_order_dispatch.md`](../prompts/spotify_en_the_out_of_order_dispatch.md)) com trava contra cifrão escapado (`R\$`/`\$`) e campo opcional `TEMA DO CORTE:` para sincronizar a legenda do Reel com o vídeo.
 
 ---
 

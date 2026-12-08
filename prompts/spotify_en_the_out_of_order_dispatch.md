@@ -30,6 +30,7 @@ ANTI-AI FORMATTING (CRITICAL):
 - Output EVERYTHING inside one ```text code block (nothing outside, no headers/labels).
 - Keep EXACTLY 1 blank line between paragraphs (never 2 blank lines).
 - FORBIDDEN inside block: emojis, bullet lists (• or -), **, bold, italics, [ ], or NotebookLM citations ([1], (1)).
+- FORBIDDEN to escape currency signs with backslashes (write $ or US$, never \$ or US\$).
 - BANNED: "In this episode", "Dive in", "Deep dive", "Delve", "Unpack", "Buckle up", "Discover", "Get ready", "Stay tuned", "Journey", "Embark", "Rollercoaster", "Unfiltered", "No-holds-barred", "Rate us", "Tune in".
 
 TEMPLATE (fill inside ```text keeping exactly 1 blank line between blocks):

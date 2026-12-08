@@ -30,6 +30,7 @@ FORMATAÇÃO ANTI-IA (CRÍTICO):
 - Entregue TUDO dentro de um único bloco ```text (nada fora, sem rótulos ou títulos).
 - Use EXATAMENTE 1 linha em branco entre os blocos (nunca 2 linhas em branco).
 - PROIBIDO dentro do bloco: emojis, listas com • ou -, **, negrito, itálico, [ ], aspas desnecessárias ou citações do NotebookLM ([1], (1)).
+- PROIBIDO escapar cifrão com barra invertida (escreva R$ ou US$, nunca R\$ ou US\$).
 - Banidas: "Neste episódio", "Mergulhe", "Descubra", "Prepare-se", "Fique por dentro", "Jornada", "Embarque", "Debatemos", "Analisamos", "Confira", "Avalie", "Acompanhe".
 
 TEMPLATE (preencha dentro de ```text mantendo exatamente 1 linha em branco entre blocos):
