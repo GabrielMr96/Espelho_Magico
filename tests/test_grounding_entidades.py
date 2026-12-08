@@ -57,7 +57,7 @@ def test_grounding_skip_quando_vinculo_explicito_ou_programa_desabilitado(monkey
     md_explicito = (
         "# 8 de dezembro de 2026\n\n"
         "## Mercado da bola\n\n"
-        "Danilo, do Botafogo, negociou com o Santos enquanto Flaco López (Palmeiras) comemorava o título.\n"
+        "Danilo (Botafogo) negociou com o Santos enquanto Flaco López (Palmeiras) comemorava o título.\n"
     )
     assert extrair_entidades_ambiguas(md_explicito) == []
 
@@ -175,3 +175,40 @@ def test_grounding_consulta_gemini_search_mockada_e_parse_json():
     modelo_usado, _contents, cfg = configs_recebidas[0]
     assert modelo_usado == "gemini-3-flash-preview"
     assert cfg.tools and cfg.tools[0].google_search is not None
+
+
+def test_grounding_extrai_e_injeta_meio_frase_fim_frase_e_camelcase(monkeypatch):
+    from espelho_magico.grounding import _selecionar_modelos_grounding
+
+    monkeypatch.delenv("DESATIVAR_GROUNDING_ENTIDADES", raising=False)
+    modelos = _selecionar_modelos_grounding()
+    assert len(modelos) > 2
+    assert "gemini-flash-latest" in modelos
+
+    md = (
+        "# 8 de dezembro de 2026\n\n"
+        "## Final da Copa do Brasil\n\n"
+        "Após mão na bola do zagueiro Wallace, Flaco López converteu pênalti e Jhon Arias marcou com assistência de Ramón Sosa.\n"
+        "Contudo, Vitor Roque, que havia entrado pouco antes, foi expulso. No dia anterior, o meia Danilo, do Botafogo, recebeu sondagem na Vila Belmiro.\n"
+        "O Newcastle fez proposta pelo zagueiro Arthur Dias, do Athletico. O São Paulo Futebol Clube foi denunciado. "
+        "Nos Chargers, Mike McDaniel caiu. No Giro: Leonardo Jardim saiu e Cole Palmer viralizou.\n"
+    )
+    cands = extrair_entidades_ambiguas(md, max_entidades=25)
+    nomes = [c["nome"] for c in cands]
+    for esperado in ("Wallace", "Flaco López", "Ramón Sosa", "Vitor Roque", "Danilo", "Arthur Dias", "Mike McDaniel", "Leonardo Jardim", "Cole Palmer"):
+        assert esperado in nomes, f"Faltou extrair {esperado} de {nomes}"
+    assert "Vila Belmiro" not in nomes
+    assert "São Paulo Futebol Clube" not in nomes
+
+    def mock_consultor(entidades, data_edicao="", idioma="pt", timeout=None):
+        return [
+            {"nome": "Vitor Roque", "vinculo": "Palmeiras", "confianca": "alta"},
+            {"nome": "Wallace", "vinculo": "Grêmio", "confianca": "alta"},
+            {"nome": "Arthur Dias", "vinculo": "Athletico", "confianca": "alta"},
+        ]
+
+    out, info = enriquecer_vinculos_entidades_detalhado(md, programa="Gol Contra", consultor=mock_consultor, ativo=True)
+    assert "zagueiro Wallace (Grêmio)" in out
+    assert "Contudo, Vitor Roque (Palmeiras), que havia entrado" in out
+    assert "zagueiro Arthur Dias (Athletico), do Athletico" in out
+    assert len(info["injetados"]) == 3

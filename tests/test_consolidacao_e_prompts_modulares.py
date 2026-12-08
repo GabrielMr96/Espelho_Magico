@@ -1561,3 +1561,70 @@ def test_v34_frente1_e_frente2_vinculo_soberania_quiz_gravidade_e_sem_quarta_par
             assert "Elencos, clubes, técnicos, cargos e donos da fonte de hoje prevalecem sobre memória antiga" in txt
             assert "Em denúncias/crises, só o escrito (zero detalhe/gravidade inventada)" in txt
             assert "nunca anunciem regras no ar" in txt
+
+
+def test_v351_remove_enquete_ouvintes_em_aspas_do_dia_e_preserva_institutos():
+    from espelho_magico.consolidacao import (
+        extrair_data_de_texto,
+        remover_enquetes_e_feedback_newsletter,
+    )
+    from espelho_magico.validacao import aplicar_dupla_verificacao
+
+    md = (
+        "# 8 de dezembro de 2026\n\n"
+        "## Pesquisa Datafolha aponta vantagem de treinador\n\n"
+        "Pesquisa Datafolha entrevistou 2.000 torcedores com margem de erro de 2 pontos.\n\n"
+        "## Aspas do Dia\n\n"
+        "Na enquete com os ouvintes sobre \"Qual o melhor técnico do futebol brasileiro no Século 21?\", "
+        "69% de vocês votaram em Abel Ferreira.\n\n"
+        "Em outra consulta ao público, os resultados foram divididos: 55% votaram \"Não\" e 45% votaram \"Sim\" para o questionamento do dia.\n"
+    )
+
+    limpo = remover_enquetes_e_feedback_newsletter(md)
+    assert "Pesquisa Datafolha" in limpo
+    assert "enquete com os ouvintes" not in limpo
+    assert "consulta ao público" not in limpo
+    assert "Aspas do Dia" not in limpo
+
+    final, _ = aplicar_dupla_verificacao(md, entrada=md, idioma="pt", extrair_data=extrair_data_de_texto)
+    assert "Pesquisa Datafolha" in final
+    assert "enquete com os ouvintes" not in final
+    assert "69% de vocês" not in final
+    assert "55% votaram" not in final
+
+
+def test_v351_deduplica_tour_de_manchetes_contra_h2_preservando_fatos_novos():
+    from espelho_magico.consolidacao import deduplicar_giros_contra_manchetes, sanitizar_markdown_final
+
+    md = (
+        "# 8 de dezembro de 2026\n\n"
+        "## Ricardinho assume diretoria de futebol do Corinthians\n\n"
+        "O Corinthians anunciou Ricardinho como seu novo diretor de futebol.\n\n"
+        "## Seattle Seahawks atropelam Dallas Cowboys na NFL\n\n"
+        "Em confronto da NFL, o Seattle Seahawks venceu o Dallas Cowboys com atuação dominante.\n\n"
+        "## Tour de Manchetes\n\n"
+        "### Investimento no Liverpool\n\n"
+        "Jeff Bezos e Eduardo Saverin receberam aval para comprar 38% do Liverpool.\n\n"
+        "### Mudanças no Corinthians\n\n"
+        "O comentarista esportivo Ricardinho deixou oficialmente a Globo para assumir o cargo de executivo de futebol do Corinthians. "
+        "O ex-jogador substituirá Marcelo Paz apenas em janeiro.\n\n"
+        "### NFL: Demissão nos Chargers e Vitória dos Seahawks\n\n"
+        "O Los Angeles Chargers anunciou a demissão do coordenador ofensivo Mike McDaniel após campanha 1-11 sem chances de playoffs. "
+        "Em outra partida da rodada de segunda-feira, o Seattle Seahawks venceu o Dallas Cowboys por 36 a 10, acumulando 208 jardas terrestres.\n\n"
+        "### Giro Rápido\n\n"
+        "- A delegação do Palmeiras desembarcou no Catar para o Mundial.\n"
+    )
+
+    dedup = deduplicar_giros_contra_manchetes(md)
+    assert "## Ricardinho assume diretoria de futebol do Corinthians" in dedup
+    assert "### Mudanças no Corinthians" not in dedup
+    assert "Marcelo Paz" not in dedup
+    assert "Investimento no Liverpool" in dedup
+    assert "Mike McDaniel" in dedup
+    assert "Seattle Seahawks venceu o Dallas Cowboys por 36 a 10" not in dedup
+    assert "delegação do Palmeiras desembarcou no Catar" in dedup
+
+    san = sanitizar_markdown_final(md, consolidar=True, idioma="pt")
+    assert "### Mudanças no Corinthians" not in san
+    assert "Mike McDaniel" in san
+    assert "Seattle Seahawks venceu o Dallas Cowboys por 36 a 10" not in san

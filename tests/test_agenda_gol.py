@@ -251,3 +251,27 @@ def test_agenda_resultados_fail_open_erro_timeout_kill_switch_e_gemini_mock(tmp_
     assert len(itens) == 1 and itens[0]["placar"] == "84 x 79"
     assert chamadas[0][2].tools and chamadas[0][2].tools[0].google_search is not None
     assert consultar_resultados_agenda_web(agenda, datetime.date(2026, 12, 8), api_keys=[]) == []
+
+
+def test_extrair_agenda_formato_subsecoes_h3_e_inline_lado_a_lado():
+    md = (
+        "# Gol Contra #217 — terça-feira, 8 de dezembro de 2026\n\n"
+        "## Agenda do Dia\n\n"
+        "### Champions League\n"
+        "- **17h00:** Barcelona x Manchester City\n"
+        "- **17h00:** Aston Villa x PSG\n\n"
+        "### Vôlei\n"
+        "- **17h00:** Mundial de Clubes Feminino: Sesi Bauru x Al Ahly\n"
+        "- **18h30:** Superliga Feminina: Mackenzie x Pinheiros\n\n"
+        "- **20h00 — NBB:** Osasco x União Corinthians (ESPN 2)\n"
+        "- **21h00:** NBA Cup (semifinal) — Boston Celtics x Atlanta Hawks\n"
+    )
+    jogos = extrair_agenda_do_markdown(md)
+    assert jogos == [
+        {"horario": "17h00", "competicao": "Champions League", "mandante": "Barcelona", "visitante": "Manchester City"},
+        {"horario": "17h00", "competicao": "Champions League", "mandante": "Aston Villa", "visitante": "PSG"},
+        {"horario": "17h00", "competicao": "Mundial de Clubes Feminino", "mandante": "Sesi Bauru", "visitante": "Al Ahly"},
+        {"horario": "18h30", "competicao": "Superliga Feminina", "mandante": "Mackenzie", "visitante": "Pinheiros"},
+        {"horario": "20h00", "competicao": "NBB", "mandante": "Osasco", "visitante": "União Corinthians"},
+        {"horario": "21h00", "competicao": "NBA Cup (semifinal)", "mandante": "Boston Celtics", "visitante": "Atlanta Hawks"},
+    ]
