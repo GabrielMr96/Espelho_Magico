@@ -14,6 +14,12 @@ from rich.panel import Panel
 from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn, TimeElapsedColumn
 
 from . import config, futebol
+from .agenda_gol import (
+    extrair_agenda_do_markdown,
+    extrair_data_markdown,
+    resolver_resultados_agenda_anterior_detalhado,
+    salvar_agenda_por_data,
+)
 from .consolidacao import (
     MINIMO_CARACTERES_EDICAO,
     SEPARADOR,
@@ -909,6 +915,13 @@ class Pipeline:
         if cfg.chave == config.PREFIXO_FUTEBOL:
             self._etapa(cfg, "⚽ buscando placares na ESPN")
             resultados_futebol, data_futebol = futebol.coletar_resultados()
+            try:
+                resultados_futebol, _info_agenda = resolver_resultados_agenda_anterior_detalhado(
+                    resultados_futebol,
+                    data_atual=self._hoje_ref or datetime.date.today(),
+                )
+            except Exception as exc_ag:
+                logger.warning(f"[yellow]⚠ Erro ao cruzar agenda anterior (fail-open): {escape(str(exc_ag))}[/yellow]")
 
         idioma = "en" if (cfg.chave or "").lower() in config.PREFIXOS_INGLES else "pt"
         dedup_ativo = deve_deduplicar_noticias(cfg.chave)
@@ -1287,6 +1300,18 @@ class Pipeline:
                 futebol.salvar_ultima_data(data_futebol)
             except Exception as e:
                 logger.warning(f"[yellow]⚠ Erro ao salvar controle do futebol: {escape(str(e))}[/yellow]")
+
+        if cfg.chave == config.PREFIXO_FUTEBOL:
+            try:
+                jogos_agenda = extrair_agenda_do_markdown(final)
+                if jogos_agenda:
+                    dt_agenda_atual = extrair_data_markdown(final, fallback=self._hoje_ref or datetime.date.today())
+                    salvar_agenda_por_data(dt_agenda_atual, jogos_agenda)
+                    log_detalhe.info(
+                        f"[dim]  📅 Agenda salva ({dt_agenda_atual:%d/%m/%Y}): {len(jogos_agenda)} confronto(s)[/dim]"
+                    )
+            except Exception as exc_salva_ag:
+                logger.warning(f"[yellow]⚠ Erro ao salvar agenda do dia (fail-open): {escape(str(exc_salva_ag))}[/yellow]")
 
         self._etapa(cfg, "☁ enviando ao Drive e marcando e-mails", 5)
         registrar_fontes_processadas(emails_ok + emails_so_duplicados, cfg.chave, self.caminho_controle_fontes)

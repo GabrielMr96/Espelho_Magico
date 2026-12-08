@@ -180,6 +180,10 @@
     "dias_janela_segunda": 3,
     "garantir_janela_segunda": true,
     "dias_max_pendentes": 5,
+    "agenda_retencao_dias": 7,
+    "agenda_janela_busca_dias": 3,
+    "agenda_max_resultados_complementares": 8,
+    "agenda_timeout_segundos": 25,
     "ligas_todos_jogos": [
       "brasileiro serie a",
       "fifa world cup",

@@ -41,6 +41,7 @@ DRY_RUN_DIR = RESULTADOS_DIR / "_dry_run"
 CACHE_PARTES_DIR = BASE_DIR / ".cache_partes"
 METRICAS_PATH = BASE_DIR / "metricas_execucao.jsonl"
 CONTROLE_GOL_PATH = BASE_DIR / "controle_gol.json"
+CONTROLE_AGENDA_GOL_PATH = BASE_DIR / "controle_agenda_gol_contra.json"
 CONTROLE_NOTICIAS_PATH = BASE_DIR / "controle_noticias.json"
 CONTROLE_FONTES_PATH = BASE_DIR / "controle_fontes.json"
 CONTROLE_EDICOES_PATH = BASE_DIR / "controle_edicoes.json"
@@ -166,3 +167,11 @@ GROUNDING_ENTIDADES_MODELO = os.environ.get(
     "GROUNDING_ENTIDADES_MODELO",
     str(GROUNDING_ENTIDADES_CFG.get("modelo") or ""),
 ).strip()
+
+AGENDA_RETENCAO_DIAS = _env_int("AGENDA_RETENCAO_DIAS", int(FUTEBOL.get("agenda_retencao_dias", 7)))
+AGENDA_JANELA_BUSCA_DIAS = _env_int("AGENDA_JANELA_BUSCA_DIAS", int(FUTEBOL.get("agenda_janela_busca_dias", 3)))
+AGENDA_MAX_RESULTADOS_COMPLEMENTARES = _env_int(
+    "AGENDA_MAX_RESULTADOS_COMPLEMENTARES",
+    int(FUTEBOL.get("agenda_max_resultados_complementares", 8)),
+)
+AGENDA_TIMEOUT_SEGUNDOS = _env_int("AGENDA_TIMEOUT_SEGUNDOS", int(FUTEBOL.get("agenda_timeout_segundos", 25)))

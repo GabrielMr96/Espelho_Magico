@@ -43,6 +43,7 @@ temp_prompts/
 metricas_execucao.jsonl
 espn_page.json
 controle_gol.json
+controle_agenda_gol_contra.json
 controle_noticias.json
 controle_fontes.json
 historico_pautas.json
