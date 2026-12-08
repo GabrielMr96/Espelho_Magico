@@ -962,6 +962,33 @@ def test_reorganizar_move_abertura_drops_para_topo_e_agenda_para_fim():
     )
 
 
+def test_v36_sem_vestigio_enquete_no_reparo_e_funcoes_orfas_removidas():
+    from espelho_magico import validacao as v_mod
+
+    for obsoleto in (
+        "validar_fatos_enquete_detalhado",
+        "_corrigir_enquete_divergente",
+        "_limpar_enquete_multipla",
+        "_substituir_enquete_incompleta",
+        "_extrair_pergunta_enquete",
+    ):
+        assert not hasattr(v_mod, obsoleto)
+
+    prompts_reparo = []
+    md = "# 8 de dezembro de 2026\n\n## Economia\n\nO setor cresceu em ritmo constante."
+    entrada = "## Economia\n\nO setor cresceu com receitas de 120, 240, 360, 480, 520 e 640 milhões."
+    aplicar_dupla_verificacao(
+        md,
+        entrada=entrada,
+        idioma="pt",
+        extrair_data=extrair_data_de_texto,
+        reparar=lambda _c, p: prompts_reparo.append(p) or md,
+    )
+    assert prompts_reparo
+    assert "Enquete do Dia" not in prompts_reparo[0]
+    assert "Daily Poll" not in prompts_reparo[0]
+
+
 
 
 

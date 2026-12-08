@@ -184,6 +184,7 @@ def test_grounding_consulta_gemini_search_mockada_e_parse_json():
         api_keys=["chave-teste"],
         modelos=["gemini-3-flash-preview"],
         client_factory=lambda _k: fake_client,
+        usar_google_search_nativo=True,
     )
     assert itens == [{"nome": "Weverton", "vinculo": "Grêmio", "confianca": "alta"}]
     assert len(configs_recebidas) == 1
@@ -264,7 +265,13 @@ def test_grounding_zero_trust_sobrescreve_clube_errado_e_preserva_quando_igual_o
     assert info["corrigidos"] == ["Vitor Roque: (Grêmio) -> (Palmeiras)"]
     assert info["confirmados_iguais"] == ["Flaco López (Palmeiras)"]
     assert info["ignorados_confianca"] == ["Weverton (baixa)"]
-    assert any("Vitor Roque (Grêmio) -> (Palmeiras)" in rec.message for rec in caplog.records)
+    assert info["ancora_topo_inserida"] is True
+    assert out.splitlines()[2].startswith("> **Vínculos confirmados (08/12/2026):** Vitor Roque (Palmeiras)")
+    low_topo = out.splitlines()[2].lower()
+    assert not any(meta in low_topo for meta in ("memória anterior", "regra", "prompt", "notebooklm"))
+    assert len(info["alertas_causalidade"]) == 1
+    assert info["alertas_causalidade"][0]["nome"] == "Vitor Roque"
+    assert any("vinculo_corrigido_revisar_causalidade" in rec.message for rec in caplog.records)
 
 
 def test_grounding_camada_rss_e_gemini_json_sem_google_search_tool():
@@ -339,6 +346,8 @@ def test_grounding_aborta_rapido_em_429_cota_e_loga_perplexity_401(monkeypatch, 
         [{"nome": "Wallace", "trecho": "O zagueiro Wallace marcou."}],
         data_edicao="8 de dezembro de 2026",
         retornar_meta=True,
+        usar_google_search_nativo=True,
+        usar_fallback_perplexity=True,
     )
     assert itens == []
     assert provedor == ""
@@ -346,3 +355,58 @@ def test_grounding_aborta_rapido_em_429_cota_e_loga_perplexity_401(monkeypatch, 
     assert len(tentativas) == 2
     assert any("abortado após 2 falhas de cota 429" in r.message for r in caplog.records)
     assert any("Grounding Perplexity retornou HTTP 401" in r.message for r in caplog.records)
+
+
+def test_grounding_padrao_nao_chama_google_search_nem_perplexity_em_conta_gratuita(monkeypatch):
+    from espelho_magico import config
+    from espelho_magico import grounding as g_mod
+
+    monkeypatch.setattr(config, "USAR_GOOGLE_SEARCH_NATIVO", False)
+    monkeypatch.setattr(config, "USAR_FALLBACK_PERPLEXITY_GROUNDING", False)
+    monkeypatch.setattr(config, "GEMINI_API_KEYS", ["k1", "k2"])
+    monkeypatch.setattr(config, "PERPLEXITY_API_KEY", "pplx-fake")
+    monkeypatch.setattr(g_mod, "buscar_manchetes_google_news_rss", lambda *_a, **_kw: {"Wallace": []})
+
+    chamadas_proibidas = []
+
+    class Proibido:
+        def generate_content(self, model, contents, config):
+            chamadas_proibidas.append(("gemini", model))
+            return SimpleNamespace(text="{}")
+
+    monkeypatch.setattr(g_mod.genai, "Client", lambda **_kw: SimpleNamespace(models=Proibido()))
+    monkeypatch.setattr(
+        g_mod.requests,
+        "post",
+        lambda *_a, **_kw: chamadas_proibidas.append(("perplexity", "post")),
+    )
+
+    itens, provedor = consultar_vinculos_gemini_search(
+        [{"nome": "Wallace", "trecho": "O zagueiro Wallace marcou."}],
+        data_edicao="8 de dezembro de 2026",
+        retornar_meta=True,
+    )
+    assert itens == [] and provedor == ""
+    assert chamadas_proibidas == []
+
+
+def test_auditoria_qa_sinaliza_vinculo_corrigido_revisar_causalidade_e_ancora_topo(monkeypatch):
+    from espelho_magico.validacao import auditar_markdown_qa
+
+    monkeypatch.delenv("DESATIVAR_GROUNDING_ENTIDADES", raising=False)
+    md = (
+        "# 8 de dezembro de 2026\n\n"
+        "## Vitória do Palmeiras\n\n"
+        "Contudo, a reação foi freada pela expulsão de Vitor Roque (Grêmio).\n"
+    )
+    out, info = enriquecer_vinculos_entidades_detalhado(
+        md,
+        programa="Gol Contra",
+        data_referencia="8 de dezembro de 2026",
+        consultor=lambda *_a, **_kw: [{"nome": "Vitor Roque", "vinculo": "Palmeiras", "confianca": "alta"}],
+        ativo=True,
+    )
+    qa = auditar_markdown_qa(out, nome="Gol Contra #217", alertas_grounding=info["alertas_causalidade"])
+    codigos = [a["codigo"] for a in qa["alertas"]]
+    assert "vinculo_corrigido_revisar_causalidade" in codigos
+    assert "> **Vínculos confirmados (08/12/2026):** Vitor Roque (Palmeiras)." in out

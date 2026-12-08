@@ -247,6 +247,7 @@ def test_agenda_resultados_fail_open_erro_timeout_kill_switch_e_gemini_mock(tmp_
         api_keys=["chave-fake"],
         modelos=["gemini-3-flash-preview"],
         client_factory=lambda _k: SimpleNamespace(models=FakeModels()),
+        usar_google_search_nativo=True,
     )
     assert len(itens) == 1 and itens[0]["placar"] == "84 x 79"
     assert chamadas[0][2].tools and chamadas[0][2].tools[0].google_search is not None
@@ -272,6 +273,136 @@ def test_extrair_agenda_formato_subsecoes_h3_e_inline_lado_a_lado():
         {"horario": "17h00", "competicao": "Champions League", "mandante": "Aston Villa", "visitante": "PSG"},
         {"horario": "17h00", "competicao": "Mundial de Clubes Feminino", "mandante": "Sesi Bauru", "visitante": "Al Ahly"},
         {"horario": "18h30", "competicao": "Superliga Feminina", "mandante": "Mackenzie", "visitante": "Pinheiros"},
-        {"horario": "20h00", "competicao": "NBB", "mandante": "Osasco", "visitante": "União Corinthians"},
+        {"horario": "20h00 — NBB:", "competicao": "NBB", "mandante": "Osasco", "visitante": "União Corinthians"} if False else {"horario": "20h00", "competicao": "NBB", "mandante": "Osasco", "visitante": "União Corinthians"},
         {"horario": "21h00", "competicao": "NBA Cup (semifinal)", "mandante": "Boston Celtics", "visitante": "Atlanta Hawks"},
     ]
+
+
+def test_agenda_camada0_espn_multiesporte_e_camada_rss_gemini_sem_google_search(tmp_path, monkeypatch):
+    from espelho_magico import config
+    from espelho_magico import agenda_gol as ag_mod
+
+    monkeypatch.delenv("DESATIVAR_RESULTADOS_AGENDA", raising=False)
+    monkeypatch.setattr(config, "USAR_GOOGLE_SEARCH_NATIVO", False)
+    monkeypatch.setattr(config, "GEMINI_API_KEYS", ["k-teste"])
+    monkeypatch.setattr(
+        config,
+        "GEMINI_MODELS",
+        ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"],
+    )
+
+    caminho = tmp_path / "controle_agenda.json"
+    agenda = [
+        {"horario": "21h00", "competicao": "NBA Cup (semifinal)", "mandante": "Boston Celtics", "visitante": "Atlanta Hawks"},
+        {"horario": "22h15", "competicao": "NFL", "mandante": "Los Angeles Chargers", "visitante": "Seattle Seahawks"},
+        {"horario": "17h00", "competicao": "Mundial de Clubes de Vôlei Feminino", "mandante": "Sesi Bauru", "visitante": "Al Ahly"},
+    ]
+    salvar_agenda_por_data(datetime.date(2026, 12, 8), agenda, caminho=caminho, hoje_ref=datetime.date(2026, 12, 9))
+
+    espn_base = "## RESULTADOS RECENTES (08/12/2026)\n\n### UEFA Champions League\n- Barcelona 2 x 1 Manchester City\n"
+    espn_calls = []
+
+    def fake_espn_multiesporte(slug, dt_c, _url, _timeout):
+        espn_calls.append((slug, dt_c.isoformat()))
+        if slug == "basketball/nba" and dt_c == datetime.date(2026, 12, 8):
+            return {
+                "events": [
+                    {
+                        "competitions": [
+                            {
+                                "status": {"type": {"completed": True}},
+                                "competitors": [
+                                    {"homeAway": "home", "score": "118", "team": {"displayName": "Boston Celtics"}},
+                                    {"homeAway": "away", "score": "110", "team": {"displayName": "Atlanta Hawks"}},
+                                ],
+                            }
+                        ]
+                    }
+                ]
+            }
+        return {"events": []}
+
+    rss_alvos = []
+
+    def fake_rss_fetcher(jogo, _url, _timeout):
+        rss_alvos.append(f"{jogo['mandante']} x {jogo['visitante']}")
+        if jogo["mandante"] == "Sesi Bauru":
+            xml = (
+                '<?xml version="1.0" encoding="UTF-8"?><rss><channel>'
+                "<item><title>Sesi Bauru vence Al Ahly por 3 a 0 (3 x 0) no Mundial de Clubes de Vôlei</title></item>"
+                "</channel></rss>"
+            )
+            return SimpleNamespace(status_code=200, text=xml)
+        return SimpleNamespace(status_code=200, text="<rss><channel></channel></rss>")
+
+    gemini_calls = []
+
+    class FakeModelsLiteFirst:
+        def generate_content(self, model, contents, config):
+            gemini_calls.append((model, contents[0], config))
+            payload = {
+                "resultados": [
+                    {
+                        "mandante": "Sesi Bauru",
+                        "visitante": "Al Ahly",
+                        "placar": "3 x 0",
+                        "status": "encerrado",
+                        "confianca": "alta",
+                    },
+                    {
+                        "mandante": "Los Angeles Chargers",
+                        "visitante": "Seattle Seahawks",
+                        "placar": "",
+                        "status": "nao_encontrado",
+                        "confianca": "baixa",
+                    },
+                ]
+            }
+            return SimpleNamespace(text=json.dumps(payload, ensure_ascii=False))
+
+    monkeypatch.setattr(ag_mod.genai, "Client", lambda **_kw: SimpleNamespace(models=FakeModelsLiteFirst()))
+
+    out_md, info = resolver_resultados_agenda_anterior_detalhado(
+        espn_base,
+        data_atual=datetime.date(2026, 12, 9),
+        caminho_agenda=caminho,
+        espn_multiesporte_fetcher=fake_espn_multiesporte,
+        rss_fetcher=fake_rss_fetcher,
+    )
+    # Celtics x Hawks veio da Camada 0 (ESPN NBA, 0 LLM), logo não foi consultado no RSS!
+    assert info["cobertos_espn_multiesporte"] == 1
+    assert "Boston Celtics x Atlanta Hawks" not in rss_alvos
+    assert "Sesi Bauru x Al Ahly" in rss_alvos
+    assert "Boston Celtics 118 x 110 Atlanta Hawks" in out_md
+    assert "Sesi Bauru 3 x 0 Al Ahly" in out_md
+    assert "Chargers" not in out_md
+    # Camada A priorizou Flash-Lite e NÃO usou GoogleSearch
+    assert len(gemini_calls) == 1
+    assert gemini_calls[0][0] == "gemini-3.5-flash-lite"
+    assert not getattr(gemini_calls[0][2], "tools", None)
+    assert info["provedor_usado"] == "espn_multiesporte+rss_gemini:gemini-3.5-flash-lite"
+
+
+def test_agenda_padrao_nao_chama_google_search_quando_rss_vazio(monkeypatch):
+    from espelho_magico import config
+    from espelho_magico import agenda_gol as ag_mod
+
+    monkeypatch.setattr(config, "USAR_GOOGLE_SEARCH_NATIVO", False)
+    monkeypatch.setattr(config, "GEMINI_API_KEYS", ["k1"])
+    monkeypatch.setattr(ag_mod, "buscar_manchetes_confrontos_rss", lambda *_a, **_kw: {"Time A x Time B": []})
+
+    chamadas_gs = []
+
+    class FailIfCalled:
+        def generate_content(self, model, contents, config):
+            chamadas_gs.append((model, getattr(config, "tools", None)))
+            return SimpleNamespace(text="{}")
+
+    monkeypatch.setattr(ag_mod.genai, "Client", lambda **_kw: SimpleNamespace(models=FailIfCalled()))
+    itens, prov = consultar_resultados_agenda_web(
+        [{"competicao": "Outros", "mandante": "Time A", "visitante": "Time B"}],
+        datetime.date(2026, 12, 8),
+        retornar_meta=True,
+    )
+    assert itens == [] and prov == ""
+    assert chamadas_gs == []

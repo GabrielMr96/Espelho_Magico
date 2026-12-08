@@ -87,6 +87,7 @@ from .ui import (
     tocar_sinal_conclusao,
 )
 from .validacao import (
+    AVISO,
     aplicar_dupla_verificacao,
     auditar_markdown_qa,
     compactar_mega_edicao_detalhado,
@@ -1204,11 +1205,19 @@ class Pipeline:
                 idioma=idioma,
                 data_referencia=extrair_data_de_texto(final) or "",
             )
-            if info_grounding.get("injetados"):
+            if info_grounding.get("injetados") or info_grounding.get("corrigidos"):
+                qtd_tot = len(info_grounding.get("injetados") or []) + len(info_grounding.get("corrigidos") or [])
                 log_detalhe.info(
                     f"[cyan]🧭 Vínculos verificados ({escape(cfg.titulo_base)}): "
-                    f"{len(info_grounding['injetados'])} entidade(s) desambiguada(s)[/cyan]"
+                    f"{qtd_tot} entidade(s) tratada(s)[/cyan]"
                 )
+            for al_c in info_grounding.get("alertas_causalidade") or []:
+                msg_c = (
+                    f"{al_c.get('nome', '?')} corrigido ({al_c.get('de', '?')} -> {al_c.get('para', '?')}) "
+                    "em frase com marcador causal — revisar se a reação citada pertence ao outro clube"
+                )
+                logger.warning(f"[yellow]⚠ [vinculo_corrigido_revisar_causalidade] {escape(msg_c)}[/yellow]")
+                relatorio.add("Vínculos (causalidade)", AVISO, encontrado=msg_c)
         except Exception as exc_gr:
             logger.warning(f"[yellow]⚠ Erro no grounding de entidades (fail-open): {escape(str(exc_gr))}[/yellow]")
         # Reaplica normalização TTS e ordem padronizada após compactação/reparo (pautas -> giros/agenda -> Voz dos Ouvintes)

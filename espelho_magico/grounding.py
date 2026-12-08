@@ -276,6 +276,14 @@ def _selecionar_modelos_grounding(modelos=None):
     return list(dict.fromkeys(flash))
 
 
+def _selecionar_modelos_leve_primeiro(modelos=None):
+    """Ordena modelos priorizando `flash-lite` (ideal para JSON extrativo de manchetes RSS) e fallback `flash`."""
+    cand = _selecionar_modelos_grounding(modelos)
+    lites = [m for m in cand if "lite" in m.lower()]
+    principais = [m for m in cand if "lite" not in m.lower()]
+    return lites + principais
+
+
 _PROMPT_SISTEMA_RSS = (
     "Você é um verificador factual de vínculo atual de entidades esportivas baseado nas manchetes recentes "
     "do Google News RSS fornecidas pelo usuário. Para cada nome listado, analise as manchetes recentes e "
@@ -402,7 +410,7 @@ def consultar_vinculos_rss_e_gemini(
         http_opts = types.HttpOptions(timeout=timeout_seg * 1000)
         client_factory = lambda k: genai.Client(api_key=k, http_options=http_opts)  # noqa: E731
 
-    modelos_cand = _selecionar_modelos_grounding(modelos)
+    modelos_cand = _selecionar_modelos_leve_primeiro(modelos)
     conteudo_rss = _montar_prompt_grounding(
         entidades,
         data_edicao=data_edicao,
@@ -450,8 +458,10 @@ def consultar_vinculos_gemini_search(
     client_factory=None,
     rss_fetcher=None,
     retornar_meta=False,
+    usar_google_search_nativo=None,
+    usar_fallback_perplexity=None,
 ):
-    """Consulta vínculos atuais (Camada A: Google News RSS + Gemini JSON; Camada B: Google Search; Camada C: Perplexity)."""
+    """Consulta vínculos atuais (Camada A gratuita: RSS + Gemini JSON; Camadas B/C pagas só via opt-in)."""
     def _retornar(itens, provedor=""):
         return (itens, provedor) if retornar_meta else itens
 
@@ -463,16 +473,25 @@ def consultar_vinculos_gemini_search(
         return _retornar([], "")
 
     timeout_seg = int(timeout or config.GROUNDING_ENTIDADES_TIMEOUT or 25)
-    modelos_cand = _selecionar_modelos_grounding(modelos)
+    usar_gs = (
+        bool(getattr(config, "USAR_GOOGLE_SEARCH_NATIVO", False))
+        if usar_google_search_nativo is None
+        else bool(usar_google_search_nativo)
+    )
+    usar_pplx = (
+        bool(getattr(config, "USAR_FALLBACK_PERPLEXITY_GROUNDING", False))
+        if usar_fallback_perplexity is None
+        else bool(usar_fallback_perplexity)
+    )
 
-    # Em produção (ou quando rss_fetcher é fornecido explicitamente), prioriza Camada A gratuita (RSS + Flash JSON regular)
-    if client_factory is None or rss_fetcher is not None:
+    # Prioriza Camada A gratuita (Google News RSS + Gemini JSON regular) sempre que não for teste isolado de GoogleSearch
+    if client_factory is None or rss_fetcher is not None or not usar_gs:
         itens_rss, prov_rss = consultar_vinculos_rss_e_gemini(
             entidades,
             data_edicao=data_edicao,
             contexto=contexto,
             api_keys=chaves,
-            modelos=modelos_cand,
+            modelos=modelos,
             timeout=timeout_seg,
             client_factory=client_factory,
             rss_fetcher=rss_fetcher,
@@ -480,49 +499,56 @@ def consultar_vinculos_gemini_search(
         if itens_rss:
             return _retornar(itens_rss, prov_rss)
 
-    if client_factory is None:
-        http_opts = types.HttpOptions(timeout=timeout_seg * 1000)
-        client_factory = lambda k: genai.Client(api_key=k, http_options=http_opts)  # noqa: E731
-
-    conteudo_user = _montar_prompt_grounding(entidades, data_edicao=data_edicao, contexto=contexto)
-    cfg_call = types.GenerateContentConfig(
-        system_instruction=_PROMPT_SISTEMA_GROUNDING,
-        tools=[types.Tool(google_search=types.GoogleSearch())],
-        temperature=0.0,
-    )
-
     erros = []
-    for modelo in modelos_cand:
-        quota_erros = 0
-        for chave in chaves:
-            try:
-                cliente = client_factory(chave)
-                resp = cliente.models.generate_content(
-                    model=modelo,
-                    contents=[conteudo_user],
-                    config=cfg_call,
-                )
-                itens = parsear_resposta_grounding_json(getattr(resp, "text", ""))
-                if itens:
-                    return _retornar(itens, f"google_search:{modelo}")
-                erros.append(f"{modelo}: JSON vazio/inválido")
-            except Exception as exc:
-                msg = str(exc)[:120]
-                erros.append(f"{modelo}: {msg[:80]}")
-                if _eh_erro_quota_429(msg):
-                    quota_erros += 1
-                log_detalhe.warning(
-                    f"[yellow]  ⚠ Grounding Google Search ({escape(modelo)}) falhou: {escape(msg)}[/yellow]"
-                )
-                continue
-        if quota_erros >= len(chaves):
-            log_detalhe.warning(
-                f"[yellow]  ⚠ Grounding Google Search abortado após {quota_erros} falhas de cota 429 "
-                f"em {escape(modelo)} (evitando loop de modelos).[/yellow]"
-            )
-            break
+    conteudo_user = _montar_prompt_grounding(entidades, data_edicao=data_edicao, contexto=contexto)
 
-    if modelos is None and api_keys is None and config.PERPLEXITY_API_KEY:
+    if usar_gs:
+        modelos_cand = _selecionar_modelos_grounding(modelos)
+        if client_factory is None:
+            http_opts = types.HttpOptions(timeout=timeout_seg * 1000)
+            client_factory = lambda k: genai.Client(api_key=k, http_options=http_opts)  # noqa: E731
+
+        cfg_call = types.GenerateContentConfig(
+            system_instruction=_PROMPT_SISTEMA_GROUNDING,
+            tools=[types.Tool(google_search=types.GoogleSearch())],
+            temperature=0.0,
+        )
+
+        for modelo in modelos_cand:
+            quota_erros = 0
+            for chave in chaves:
+                try:
+                    cliente = client_factory(chave)
+                    resp = cliente.models.generate_content(
+                        model=modelo,
+                        contents=[conteudo_user],
+                        config=cfg_call,
+                    )
+                    itens = parsear_resposta_grounding_json(getattr(resp, "text", ""))
+                    if itens:
+                        return _retornar(itens, f"google_search:{modelo}")
+                    erros.append(f"{modelo}: JSON vazio/inválido")
+                except Exception as exc:
+                    msg = str(exc)[:120]
+                    erros.append(f"{modelo}: {msg[:80]}")
+                    if _eh_erro_quota_429(msg):
+                        quota_erros += 1
+                    log_detalhe.warning(
+                        f"[yellow]  ⚠ Grounding Google Search ({escape(modelo)}) falhou: {escape(msg)}[/yellow]"
+                    )
+                    continue
+            if quota_erros >= len(chaves):
+                log_detalhe.warning(
+                    f"[yellow]  ⚠ Grounding Google Search abortado após {quota_erros} falhas de cota 429 "
+                    f"em {escape(modelo)} (evitando loop de modelos).[/yellow]"
+                )
+                break
+    else:
+        log_detalhe.info(
+            "[dim]  ℹ Grounding RSS sem resposta útil; Google Search nativo desativado (USAR_GOOGLE_SEARCH_NATIVO=false).[/dim]"
+        )
+
+    if usar_pplx and modelos is None and api_keys is None and config.PERPLEXITY_API_KEY:
         try:
             resp_pplx = requests.post(
                 "https://api.perplexity.ai/chat/completions",
@@ -561,6 +587,83 @@ def consultar_vinculos_gemini_search(
     return _retornar([], "")
 
 
+_RE_MARCADOR_CAUSAL = re.compile(
+    r"\b(?:freou|fread[oa]|impediu|dificultou|complicou|prejudicou|rea[çc][aã]o|empate|virada)\b",
+    re.I,
+)
+_RE_BLOCO_VINCULOS_TOPO = re.compile(
+    r"^>\s*\*\*(?:V[íi]nculos confirmados|Confirmed affiliations)(?:\s*\([^)\n]+\))?:\*\*[^\n]*$",
+    re.I,
+)
+
+
+def _formatar_data_ancora(data_referencia, idioma="pt"):
+    if not data_referencia:
+        return ""
+    from .llm import _chave_data_h1
+
+    ano, mes, dia = _chave_data_h1(str(data_referencia))
+    if ano and mes and dia:
+        return f"{ano:04d}-{mes:02d}-{dia:02d}" if idioma == "en" else f"{dia:02d}/{mes:02d}/{ano:04d}"
+    m_iso = re.search(r"\b(20\d{2})-(\d{2})-(\d{2})\b", str(data_referencia))
+    if m_iso:
+        ano_s, mes_s, dia_s = m_iso.group(1), m_iso.group(2), m_iso.group(3)
+        return f"{ano_s}-{mes_s}-{dia_s}" if idioma == "en" else f"{dia_s}/{mes_s}/{ano_s}"
+    m_br = re.search(r"\b(\d{2})/(\d{2})/(20\d{2})\b", str(data_referencia))
+    if m_br:
+        return f"{m_br.group(3)}-{m_br.group(2)}-{m_br.group(1)}" if idioma == "en" else m_br.group(0)
+    return ""
+
+
+def inserir_ancora_vinculos_topo(markdown, vinculos_ordenados, data_referencia="", idioma="pt", max_itens=10):
+    """Insere blockquote natural com vínculos confirmados logo após o H1 (0 tokens extras, sem texto meta)."""
+    if not markdown or not vinculos_ordenados:
+        return markdown
+
+    pares = []
+    vistos = set()
+    for nome, vinculo in vinculos_ordenados:
+        n_limpo = re.sub(r"\s+", " ", str(nome or "").strip())
+        v_limpo = re.sub(r"\s+", " ", str(vinculo or "").strip())
+        if not n_limpo or not v_limpo:
+            continue
+        chave = _norm(n_limpo)
+        if chave in vistos:
+            continue
+        vistos.add(chave)
+        pares.append(f"{n_limpo} ({v_limpo})")
+        if len(pares) >= max_itens:
+            break
+
+    if not pares:
+        return markdown
+
+    data_fmt = _formatar_data_ancora(data_referencia, idioma=idioma)
+    if idioma == "en":
+        rotulo = f"Confirmed affiliations ({data_fmt})" if data_fmt else "Confirmed affiliations"
+    else:
+        rotulo = f"Vínculos confirmados ({data_fmt})" if data_fmt else "Vínculos confirmados"
+    linha_ancora = f"> **{rotulo}:** {' · '.join(pares)}."
+
+    linhas = markdown.splitlines()
+    sem_antigo = []
+    for i, ln in enumerate(linhas):
+        if i <= 6 and _RE_BLOCO_VINCULOS_TOPO.match(ln.strip()):
+            continue
+        sem_antigo.append(ln)
+
+    idx_h1 = next((i for i, ln in enumerate(sem_antigo) if ln.strip().startswith("# ")), None)
+    if idx_h1 is None:
+        return f"{linha_ancora}\n\n" + "\n".join(sem_antigo).lstrip()
+
+    antes = sem_antigo[: idx_h1 + 1]
+    depois = sem_antigo[idx_h1 + 1 :]
+    while depois and not depois[0].strip():
+        depois.pop(0)
+    novo = "\n".join([*antes, "", linha_ancora, "", *depois]) if depois else "\n".join([*antes, "", linha_ancora])
+    return re.sub(r"\n{3,}", "\n\n", novo).strip()
+
+
 def _vinculos_equivalentes(v1, v2):
     """Compara dois vínculos usando normalização canônica de clubes e fallback ASCII."""
     if not v1 or not v2:
@@ -580,6 +683,7 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
         "confirmados_iguais": [],
         "ignorados_confianca": [],
         "ignorados_ja_explicitos": [],
+        "alertas_causalidade": [],
     }
     if not markdown or not entidades_confirmadas:
         return markdown, detalhes
@@ -669,11 +773,24 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
                 atual = f"{atual[:pos_ini]} ({vinculo}){atual[pos_fim:]}"
                 injetados_na_secao.add(chave)
                 detalhes["corrigidos"].append(f"{nome}: ({vinculo_atual}) -> ({vinculo})")
-                logger.warning(
-                    f"[yellow]⚠ Grounding corrigiu vínculo incorreto: {escape(nome)} "
-                    f"({escape(vinculo_atual)}) -> ({escape(vinculo)}) — revise possível consequência narrativa "
-                    f"ligada ao clube anterior.[/yellow]"
-                )
+                if _RE_MARCADOR_CAUSAL.search(atual):
+                    detalhes["alertas_causalidade"].append({
+                        "nome": nome,
+                        "de": vinculo_atual,
+                        "para": vinculo,
+                        "trecho": atual.strip()[:180],
+                    })
+                    logger.warning(
+                        f"[yellow]⚠ [vinculo_corrigido_revisar_causalidade] Grounding alterou {escape(nome)} "
+                        f"({escape(vinculo_atual)}) -> ({escape(vinculo)}) em frase com nexo causal: "
+                        f"{escape(atual.strip()[:140])}[/yellow]"
+                    )
+                else:
+                    logger.warning(
+                        f"[yellow]⚠ Grounding corrigiu vínculo incorreto: {escape(nome)} "
+                        f"({escape(vinculo_atual)}) -> ({escape(vinculo)}) — revise possível consequência narrativa "
+                        f"ligada ao clube anterior.[/yellow]"
+                    )
                 continue
 
             # Evita repetir "(Vinculo)" se já houver menção explícita igual na linha
@@ -713,6 +830,8 @@ def enriquecer_vinculos_entidades_detalhado(
         "confirmados_iguais": [],
         "ignorados_confianca": [],
         "ignorados_ja_explicitos": [],
+        "alertas_causalidade": [],
+        "ancora_topo_inserida": False,
     }
     try:
         if not markdown or not str(markdown).strip():
@@ -755,6 +874,29 @@ def enriquecer_vinculos_entidades_detalhado(
         info["confirmados_iguais"] = detalhes["confirmados_iguais"]
         info["ignorados_confianca"] = detalhes["ignorados_confianca"]
         info["ignorados_ja_explicitos"] = detalhes["ignorados_ja_explicitos"]
+        info["alertas_causalidade"] = detalhes["alertas_causalidade"]
+
+        ancoras_pares = []
+        for s_corr in detalhes["corrigidos"]:
+            mc = re.match(r"^(.*?):\s*\([^)]+\)\s*->\s*\(([^)]+)\)$", s_corr)
+            if mc:
+                ancoras_pares.append((mc.group(1), mc.group(2)))
+        for s_inj in detalhes["injetados"]:
+            mi = re.match(r"^(.*?)\s*->\s*\(([^)]+)\)$", s_inj)
+            if mi:
+                ancoras_pares.append((mi.group(1), mi.group(2)))
+        if ancoras_pares:
+            data_ref = data_referencia or ""
+            if not data_ref and novo_md:
+                m_h1 = re.match(r"^#\s+([^\n]+)", novo_md.lstrip())
+                data_ref = m_h1.group(1) if m_h1 else ""
+            novo_md = inserir_ancora_vinculos_topo(
+                novo_md,
+                ancoras_pares,
+                data_referencia=data_ref,
+                idioma=idioma,
+            )
+            info["ancora_topo_inserida"] = True
 
         prov_txt = info["provedor_usado"] or "desconhecido"
         if detalhes["injetados"] or detalhes["corrigidos"]:

@@ -729,267 +729,6 @@ def reorganizar_bloco_final(md, idioma="pt"):
     return juntar_secoes(preambulo, corpo), info
 
 
-_RE_ENQ_IDADE_LISTA = (
-    re.compile(r"\b(?:aos?|com|de)\s+(\d{1,3})\s+anos?(?:\s+de\s+idade)?\b", re.I),
-    re.compile(r"\b(\d{1,3})\s+anos?\s+de\s+idade\b", re.I),
-    re.compile(r"\b(?:at|aged?)\s+(\d{1,3})(?:\s+years?\s+old)?\b", re.I),
-    re.compile(r"\b(\d{1,3})(?:-|\s+)years?[- ]old\b", re.I),
-)
-_RE_ENQ_ANO = re.compile(r"\b(19\d{2}|20\d{2})\b")
-_RE_ENQ_MOEDA = re.compile(
-    r"(?:US\$|R\$|€|£|\$)\s*(\d+(?:[.,]\d+)?)"
-    r"(?:\s*(?:milh[õo]es|bilh[õo]es|trilh[õo]es|mil|mi|bi|tri|million|billion|trillion|M|B|K)\b)?",
-    re.I,
-)
-_RE_ENQ_PCT = re.compile(r"\b(\d+(?:[.,]\d+)?)\s*%")
-_RE_ENQ_DATA_PT = re.compile(
-    r"\b(\d{1,2})\s+de\s+(?:janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b",
-    re.I,
-)
-_RE_ENQ_DATA_EN = re.compile(
-    r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
-    r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})\b",
-    re.I,
-)
-_RE_ENQ_PLACAR = re.compile(r"\b(\d{1,2})\s*[x×]\s*(\d{1,2})\b", re.I)
-_STOPWORDS_ENQ_ENT = {
-    "qual", "quais", "quem", "como", "onde", "quando", "quanto", "quantos", "porque",
-    "qualquer", "você", "voce", "entre", "sobre", "após", "apos", "para", "pela", "pelo",
-    "which", "what", "who", "whom", "whose", "where", "when", "how", "why", "this", "that",
-}
-
-
-def _normalizar_variantes_num(num_str):
-    s = (num_str or "").strip()
-    if not s:
-        return set()
-    vars_set = {s}
-    sem_ponto = s.replace(".", "")
-    vars_set.add(sem_ponto)
-    vars_set.add(s.replace(",", "."))
-    vars_set.add(s.replace(".", ","))
-    if "," in s:
-        vars_set.add(s.split(",")[0].replace(".", ""))
-    return {v for v in vars_set if v}
-
-
-def _extrair_mencoes_factuais_enquete(texto, ano_edicao=None):
-    """Extrai menções numéricas factuais tipadas da pergunta/premissa da enquete (nunca das alternativas)."""
-    if not texto:
-        return []
-    achados = []
-    spans_usados = []
-
-    def _sobrepoe(s, e):
-        return any(not (e <= us or s >= ue) for us, ue in spans_usados)
-
-    def _registrar(tipo, valor, m, grupo=1):
-        s, e = m.start(), m.end()
-        if _sobrepoe(s, e):
-            return
-        spans_usados.append((s, e))
-        achados.append({"tipo": tipo, "valor": valor, "trecho": m.group(0).strip()})
-
-    for rx in _RE_ENQ_IDADE_LISTA:
-        for m in rx.finditer(texto):
-            idade = int(m.group(1))
-            if 0 < idade <= 120:
-                _registrar("idade_anos", str(idade), m)
-
-    for m in _RE_ENQ_PLACAR.finditer(texto):
-        _registrar("placar", f"{m.group(1)}x{m.group(2)}", m)
-
-    for m in _RE_ENQ_MOEDA.finditer(texto):
-        _registrar("moeda", m.group(1), m)
-
-    for m in _RE_ENQ_PCT.finditer(texto):
-        _registrar("percentual", m.group(1), m)
-
-    for rx_d in (_RE_ENQ_DATA_PT, _RE_ENQ_DATA_EN):
-        for m in rx_d.finditer(texto):
-            _registrar("data", str(int(m.group(1))), m)
-
-    for m in _RE_ENQ_ANO.finditer(texto):
-        ano_val = m.group(1)
-        if ano_edicao and ano_val == str(ano_edicao):
-            continue
-        _registrar("ano", ano_val, m)
-
-    return achados
-
-
-def _selecionar_secao_alvo_enquete(pergunta, secoes_noticias):
-    """Identifica genericamente a seção `##` do `.md` correspondente à entidade/assunto citado na pergunta."""
-    if not pergunta or not secoes_noticias:
-        return None
-    stems_q, ents_q = _ancoras_pauta(pergunta)
-    ents_q = set(ents_q)
-    for m in re.finditer(r"\b[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-zA-ZÀ-ÿ0-9_-]{2,}\b", _limpar_md_pauta(pergunta)):
-        norm = _sem_acento(m.group(0))
-        if norm not in _STOPWORDS_PAUTA and norm not in _STOPWORDS_ENQ_ENT:
-            ents_q.add(norm[:5] if len(norm) >= 6 else norm)
-
-    melhor_sec, melhor_score = None, 0
-    for sec in secoes_noticias:
-        tit_norm = _sem_acento(sec["titulo"])
-        corpo_norm = _sem_acento("\n".join(sec["linhas"][1:]))
-        score = 0
-        for e in ents_q:
-            if len(e) < 3 or e.isdigit():
-                continue
-            if re.search(rf"\b{re.escape(e)}", tit_norm):
-                score += 5
-            elif re.search(rf"\b{re.escape(e)}", corpo_norm):
-                score += 3
-        for st in stems_q:
-            if len(st) < 4:
-                continue
-            if st in tit_norm:
-                score += 2
-            elif st in corpo_norm:
-                score += 1
-        if score > melhor_score:
-            melhor_score = score
-            melhor_sec = sec
-    return melhor_sec if melhor_score >= 4 else None
-
-
-def validar_fatos_enquete_detalhado(md, idioma="pt"):
-    """Confere genericamente se números/idades/datas/valores na pergunta da enquete batem com a matéria correspondente.
-
-    Ignora números hipotéticos/cômicos dentro das alternativas (`- ...`) para evitar falsos positivos.
-    """
-    pre, secoes = dividir_secoes(md or "")
-    sec_enq = next((s for s in reversed(secoes) if _eh_enquete(s)), None)
-    if not sec_enq:
-        return {"ok": True, "pergunta": "", "secao_alvo": "", "divergencias": []}
-
-    linhas_pergunta = []
-    for l in sec_enq["linhas"][1:]:
-        if _RE_BULLET.match(l):
-            break
-        if l.strip():
-            linhas_pergunta.append(l.strip())
-    pergunta = " ".join(linhas_pergunta).strip()
-    if not pergunta:
-        return {"ok": True, "pergunta": "", "secao_alvo": "", "divergencias": []}
-
-    h1_txt = " ".join(pre)
-    m_ano_h1 = _RE_ENQ_ANO.search(h1_txt)
-    ano_edicao = m_ano_h1.group(1) if m_ano_h1 else None
-
-    mencoes_q = _extrair_mencoes_factuais_enquete(pergunta, ano_edicao=ano_edicao)
-    if not mencoes_q:
-        return {"ok": True, "pergunta": pergunta, "secao_alvo": "", "divergencias": []}
-
-    secoes_noticias = [s for s in secoes if _eh_secao_noticia(s)]
-    alvo = _selecionar_secao_alvo_enquete(pergunta, secoes_noticias)
-    if not alvo:
-        return {"ok": True, "pergunta": pergunta, "secao_alvo": "", "divergencias": []}
-
-    texto_alvo = "\n".join(alvo["linhas"])
-    nums_alvo = set()
-    brutos_alvo = list(_numeros(texto_alvo).keys()) + re.findall(r"\d+(?:[.,]\d+)?", texto_alvo) + list(_extensos_no_texto(texto_alvo))
-    for n in brutos_alvo:
-        nums_alvo.update(_normalizar_variantes_num(n))
-
-    idades_alvo_mencoes = []
-    idades_alvo_nums = set()
-    for rx in _RE_ENQ_IDADE_LISTA:
-        for m in rx.finditer(texto_alvo):
-            idades_alvo_mencoes.append(m.group(0).strip())
-            idades_alvo_nums.add(str(int(m.group(1))))
-
-    mencoes_sec = _extrair_mencoes_factuais_enquete(texto_alvo, ano_edicao=None)
-    por_tipo_sec = {}
-    for item in mencoes_sec:
-        por_tipo_sec.setdefault(item["tipo"], []).append(item["trecho"])
-
-    divergencias = []
-    for m_q in mencoes_q:
-        tipo = m_q["tipo"]
-        val = m_q["valor"]
-        if tipo == "placar":
-            a, b = val.split("x", 1)
-            rx_placar = re.compile(rf"\b(?:{a}\s*[x×a]\s*{b}|{b}\s*[x×a]\s*{a})\b", re.I)
-            if not rx_placar.search(texto_alvo):
-                divergencias.append({
-                    "tipo": tipo,
-                    "enquete": m_q["trecho"],
-                    "secao": alvo["titulo"],
-                    "materia": por_tipo_sec.get(tipo, [])[:4],
-                })
-            continue
-
-        if tipo == "idade_anos" and idades_alvo_nums:
-            if val not in idades_alvo_nums:
-                divergencias.append({
-                    "tipo": tipo,
-                    "enquete": m_q["trecho"],
-                    "secao": alvo["titulo"],
-                    "materia": list(dict.fromkeys(idades_alvo_mencoes))[:4],
-                })
-            continue
-
-        variantes_q = _normalizar_variantes_num(val)
-        if not (variantes_q & nums_alvo):
-            ref_lista = por_tipo_sec.get(tipo, [])
-            if not ref_lista and tipo == "idade_anos":
-                ref_lista = list(dict.fromkeys(idades_alvo_mencoes))
-            divergencias.append({
-                "tipo": tipo,
-                "enquete": m_q["trecho"],
-                "secao": alvo["titulo"],
-                "materia": list(dict.fromkeys(ref_lista))[:4],
-            })
-
-    return {
-        "ok": len(divergencias) == 0,
-        "pergunta": pergunta,
-        "secao_alvo": alvo["titulo"],
-        "divergencias": divergencias,
-    }
-
-
-def _corrigir_enquete_divergente(md, idioma, chk_enq, gerar=None):
-    """Regenera a enquete com correção explícita do dado factual divergente (ou usa fallback determinístico)."""
-    pre, secoes = dividir_secoes(md)
-    sem_enq = juntar_secoes(pre, [s for s in secoes if not _eh_enquete(s)])
-    bloco, origem, usou_ia = None, "", False
-    if gerar:
-        divs_txt = "; ".join(
-            f"enquete citou '{d['enquete']}', mas a seção '{d['secao']}' traz {', '.join(d['materia']) or 'outro número'}"
-            for d in (chk_enq.get("divergencias") or [])
-        )
-        aviso_en = (
-            f"CORRECTION REQUIRED: Previous draft had factual error(s) in the question ({divs_txt}). "
-            "Rewrite the poll with 100% exact figures from the rundown (or omit the number in the question)."
-        )
-        aviso_pt = (
-            f"CORREÇÃO OBRIGATÓRIA: A tentativa anterior errou dado factual na pergunta ({divs_txt}). "
-            "Reescreva a enquete respeitando 100% os números exatos da pauta (ou omita o número da pergunta)."
-        )
-        adendo = aviso_en if idioma == "en" else aviso_pt
-        try:
-            bloco = _montar_bloco_enquete(
-                gerar(_contexto_para_enquete(sem_enq), PROMPT_ENQUETE[idioma] + "\n\n" + adendo),
-                idioma,
-            )
-            if bloco:
-                md_cand = (sem_enq.rstrip() + "\n\n" + bloco).strip()
-                if validar_fatos_enquete_detalhado(md_cand, idioma=idioma)["ok"]:
-                    return md_cand, bloco, "regenerada pela IA com dado factual corrigido", True
-                bloco = None
-        except Exception:
-            bloco = None
-
-    bloco = enquete_de_fallback(sem_enq, idioma)
-    if bloco:
-        origem = "substituída por fallback factual (divergência na pergunta da IA)"
-        return (sem_enq.rstrip() + "\n\n" + bloco).strip(), bloco, origem, usou_ia
-    return md, None, "", False
-
-
 # --- Verificações e correção automática --------------------------------------
 
 _RE_BLOCO_PATROCINADO_FONTE = re.compile(
@@ -1867,8 +1606,8 @@ def _reparar_integridade_com_ia(md, entrada, idioma, reparar, contexto_edicao_an
             f"A dupla verificação detectou possível omissão de {alvo_msg}. Compare o RASCUNHO ATUAL com os "
             "TRECHOS DA FONTE e devolva o Markdown COMPLETO restaurando apenas os fatos, pautas e números editoriais "
             "faltantes (concatenando em seções existentes se tratarem do mesmo assunto, ou criando nova seção ##), "
-            "mantendo o formato limpo de roteiro (título #, seções ##, tópicos em vez de tabelas, sem URLs e preservando "
-            "Enquete do Dia/Daily Poll ao final)." + regra_ruido_descartado
+            "mantendo o formato limpo de roteiro (título #, seções ##, tópicos em vez de tabelas, sem URLs e sem "
+            "adicionar enquetes ou blocos de audiência)." + regra_ruido_descartado
         )
         conteudo = f"<rascunho_atual>\n{md}\n</rascunho_atual>\n\n<trechos_fonte>\n{trechos}\n</trechos_fonte>{bloco_anterior}"
     else:
@@ -1932,54 +1671,6 @@ def _reparar_integridade_com_ia(md, entrada, idioma, reparar, contexto_edicao_an
         pct_pautas_depois=pct_pautas_depois,
     )
     return cand, pct_antes, pct_depois, "restaurado", det_rec, faltantes_depois
-
-
-def _extrair_pergunta_enquete(bloco):
-    for linha in (bloco or "").split("\n"):
-        l = linha.strip()
-        if l and not l.startswith("#") and not _RE_BULLET.match(l):
-            return l[:100]
-    return ""
-
-
-def _limpar_enquete_multipla(md, idioma="pt"):
-    """Mantém apenas uma enquete válida (com normalização e preferência por 4 opções) dentro do bloco Enquete do Dia."""
-    pre, secoes = dividir_secoes(md)
-    canon = TITULO_ENQUETE[idioma]
-    alterou = False
-    pergunta_mantida = ""
-    for s in secoes:
-        if not _eh_enquete(s):
-            continue
-        blocos = _extrair_blocos_enquete(_normalizar_linhas_enquete(s["linhas"][1:]))
-        escolhido = _escolher_bloco_enquete(blocos)
-        if escolhido and escolhido[1]:
-            p_txt = escolhido[0]
-            pergunta_mantida = " ".join(l.strip() for l in p_txt if l.strip())[:100]
-            s["linhas"] = [f"## {canon}"] + ([""] + p_txt if p_txt else []) + ["", *escolhido[1]]
-            alterou = True
-    return juntar_secoes(pre, secoes), alterou, pergunta_mantida
-
-
-def _substituir_enquete_incompleta(md, idioma, gerar=None):
-    """Substitui um bloco de enquete quebrado (< 2 opções) por uma enquete válida (IA ou fallback)."""
-    pre, secoes = dividir_secoes(md)
-    sem_enq = juntar_secoes(pre, [s for s in secoes if not _eh_enquete(s)])
-    bloco, origem, usou_ia = None, "", False
-    if gerar:
-        try:
-            bloco = _montar_bloco_enquete(gerar(_contexto_para_enquete(sem_enq), PROMPT_ENQUETE[idioma]), idioma)
-            if bloco:
-                origem = "recriada pela IA a partir da pauta"
-                usou_ia = True
-        except Exception:
-            bloco = None
-    if not bloco:
-        bloco = enquete_de_fallback(sem_enq, idioma)
-        origem = "recriada com as manchetes do dia (IA indisponível)"
-    if not bloco:
-        return md, None, "", False
-    return (sem_enq.rstrip() + "\n\n" + bloco).strip(), bloco, origem, usou_ia
 
 
 # --- Auditoria estrutural e comercial (2ª passagem compacta em JSON) ---------
@@ -2652,7 +2343,7 @@ _RE_TITULO_INGLES_PT = re.compile(
 )
 
 
-def auditar_markdown_qa(md, nome="", idioma=None):
+def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None):
     """Executa pré-auditoria estrutural e de densidade para NotebookLM (usada em `--auditar`).
 
     Retorna dict com `nome`, `kb`, `modo_notebooklm`, `noticias`, `idioma`, `alertas` (lista de dicts).
@@ -2768,6 +2459,20 @@ def auditar_markdown_qa(md, nome="", idioma=None):
 
     if any(_eh_enquete(s) for s in secoes):
         alertas.append({"nivel": "aviso", "codigo": "enquete_residual", "msg": "Seção residual de enquete encontrada (enquetes foram desativadas)"})
+
+    for al in (alertas_grounding or []):
+        if isinstance(al, dict):
+            msg_al = (
+                f"{al.get('nome', '?')} ({al.get('de', '?')} -> {al.get('para', '?')}) "
+                f"em frase causal — revisar vínculo narrativo"
+            )
+        else:
+            msg_al = str(al)
+        alertas.append({
+            "nivel": "aviso",
+            "codigo": "vinculo_corrigido_revisar_causalidade",
+            "msg": msg_al,
+        })
 
     return {
         "nome": nome,

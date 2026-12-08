@@ -11,13 +11,21 @@ import json
 import os
 import re
 import unicodedata
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import quote_plus
 
+import requests
 from google import genai
 from google.genai import types
 
 from . import config
-from .grounding import _selecionar_modelos_grounding
+from .grounding import (
+    _eh_erro_quota_429,
+    _selecionar_modelos_grounding,
+    _selecionar_modelos_leve_primeiro,
+)
 from .llm import _chave_data_h1
 from .log import escape, log_detalhe, logger
 
@@ -437,6 +445,270 @@ def validar_placar_confirmado(placar):
     return f"{base} ({detalhe})" if detalhe else base
 
 
+_PROMPT_SISTEMA_RESULTADOS_RSS = (
+    "Você é um verificador factual de placares esportivos baseado EXCLUSIVAMENTE nas manchetes recentes "
+    "do Google News RSS fornecidas pelo usuário.\n"
+    "REGRAS RÍGIDAS:\n"
+    "1. Responda EXCLUSIVAMENTE um objeto JSON válido neste formato:\n"
+    '{"resultados": [{"mandante": "...", "visitante": "...", "placar": "2 x 1", '
+    '"status": "encerrado|em_andamento|adiado|nao_encontrado", "confianca": "alta|media|baixa"}]}\n'
+    "2. NÃO adicione jogos extras fora da lista nem escreva comentários fora do JSON.\n"
+    "3. Use status='encerrado' e confianca='alta' SOMENTE quando o placar final oficial desse confronto na data "
+    "informada aparecer literalmente nas manchetes fornecidas. Se não constar nas manchetes, estiver ao vivo ou "
+    "ambíguo, devolva status='nao_encontrado' e confianca='baixa' (nunca chute placar da memória)."
+)
+
+
+def _esportes_espn_para_lacunas(lacunas):
+    """Mapeia competições das lacunas para endpoints públicos da ESPN sem chave."""
+    slugs = []
+    for jogo in lacunas or []:
+        comp = _norm(jogo.get("competicao", ""))
+        if "nba" in comp:
+            alvo = "basketball/nba"
+        elif "nfl" in comp:
+            alvo = "football/nfl"
+        elif "nhl" in comp:
+            alvo = "hockey/nhl"
+        elif "mlb" in comp:
+            alvo = "baseball/mlb"
+        elif prioridade_competicao(jogo.get("competicao", "")) == 0 or "futebol" in comp:
+            alvo = "soccer/all"
+        else:
+            continue
+        if alvo not in slugs:
+            slugs.append(alvo)
+    return slugs
+
+
+def _nomes_competidor_espn(competitor):
+    team = competitor.get("team") or {}
+    brutos = [
+        team.get("shortDisplayName"),
+        team.get("displayName"),
+        team.get("name"),
+        team.get("location"),
+        team.get("abbreviation"),
+    ]
+    return [b.strip() for b in brutos if b and str(b).strip()]
+
+
+def buscar_resultados_espn_multiesporte(lacunas, data_agenda, fetcher=None, timeout=10):
+    """Camada 0 (0 tokens LLM): busca placares encerrados nas APIs públicas gratuitas da ESPN multi-esporte."""
+    if not lacunas:
+        return [], []
+    dt_ref = _coerce_data(data_agenda)
+    slugs = _esportes_espn_para_lacunas(lacunas)
+    if not slugs:
+        return [], list(lacunas)
+
+    datas_consulta = [dt_ref, dt_ref + datetime.timedelta(days=1)]
+    eventos_encerrados = []
+
+    for slug in slugs:
+        for dt_c in datas_consulta:
+            url = f"https://site.api.espn.com/apis/site/v2/sports/{slug}/scoreboard?dates={dt_c:%Y%m%d}&limit=300"
+            try:
+                if fetcher is not None:
+                    dados = fetcher(slug, dt_c, url, timeout)
+                else:
+                    resp = requests.get(url, timeout=timeout)
+                    if getattr(resp, "status_code", 0) != 200:
+                        continue
+                    dados = resp.json()
+                if not isinstance(dados, dict):
+                    continue
+                for ev in dados.get("events") or []:
+                    comps = ev.get("competitions") or []
+                    if not comps:
+                        continue
+                    comp0 = comps[0]
+                    st_type = ((comp0.get("status") or ev.get("status") or {}).get("type") or {})
+                    if not st_type.get("completed", False):
+                        continue
+                    competitors = comp0.get("competitors") or []
+                    if len(competitors) < 2:
+                        continue
+                    home = next((t for t in competitors if t.get("homeAway") == "home"), competitors[0])
+                    away = next((t for t in competitors if t.get("homeAway") == "away"), competitors[1])
+                    sc_home = str(home.get("score") or "").strip()
+                    sc_away = str(away.get("score") or "").strip()
+                    if not (sc_home.isdigit() and sc_away.isdigit()):
+                        continue
+                    eventos_encerrados.append((
+                        _nomes_competidor_espn(home),
+                        _nomes_competidor_espn(away),
+                        int(sc_home),
+                        int(sc_away),
+                    ))
+            except Exception:
+                continue
+
+    if not eventos_encerrados:
+        return [], list(lacunas)
+
+    achados = []
+    restantes = []
+    for jogo in lacunas:
+        ch_jogo = chave_confronto(jogo.get("mandante", ""), jogo.get("visitante", ""))
+        if not ch_jogo:
+            restantes.append(jogo)
+            continue
+        m_norm = normalizar_time_agenda(jogo.get("mandante", ""))
+        v_norm = normalizar_time_agenda(jogo.get("visitante", ""))
+        encontrado = None
+        for nomes_h, nomes_a, sc_h, sc_a in eventos_encerrados:
+            norms_h = {normalizar_time_agenda(n) for n in nomes_h if n}
+            norms_a = {normalizar_time_agenda(n) for n in nomes_a if n}
+            if m_norm in norms_h and v_norm in norms_a:
+                encontrado = f"{sc_h} x {sc_a}"
+                break
+            if m_norm in norms_a and v_norm in norms_h:
+                encontrado = f"{sc_a} x {sc_h}"
+                break
+        if encontrado:
+            achados.append({
+                "mandante": jogo["mandante"],
+                "visitante": jogo["visitante"],
+                "placar": encontrado,
+                "status": "encerrado",
+                "confianca": "alta",
+            })
+        else:
+            restantes.append(jogo)
+
+    return achados, restantes
+
+
+def buscar_manchetes_confrontos_rss(lacunas, data_agenda=None, timeout=8, max_por_jogo=3, fetcher=None):
+    """Consulta o Google News RSS gratuitamente para obter manchetes recentes dos confrontos pendentes."""
+    if not lacunas:
+        return {}
+    timeout_rss = max(3, min(12, int(timeout or 8)))
+
+    def _ler_xml(alvo_rss, url_rss):
+        if fetcher is not None:
+            resp = fetcher(alvo_rss, url_rss, timeout_rss)
+        else:
+            resp = requests.get(
+                url_rss,
+                headers={"User-Agent": "Mozilla/5.0 (compatible; EspelhoMagico/3.6)"},
+                timeout=timeout_rss,
+            )
+        if isinstance(resp, str):
+            xml_txt = resp
+        else:
+            if getattr(resp, "status_code", 0) != 200:
+                return []
+            xml_txt = getattr(resp, "text", "") or ""
+        if not xml_txt.strip():
+            return []
+        root = ET.fromstring(xml_txt)
+        titulos = []
+        for item in root.findall(".//item"):
+            t_el = item.find("title")
+            if t_el is not None and t_el.text:
+                titulos.append(re.sub(r"\s+", " ", t_el.text.strip()))
+                if len(titulos) >= max_por_jogo:
+                    break
+        return titulos
+
+    def _fetch_jogo(jogo):
+        m = jogo.get("mandante", "").strip()
+        v = jogo.get("visitante", "").strip()
+        chave = f"{m} x {v}"
+        q_pt = quote_plus(f'"{m}" "{v}" placar OR resultado')
+        url_pt = f"https://news.google.com/rss/search?q={q_pt}&hl=pt-BR&gl=BR&ceid=BR:pt-419"
+        try:
+            tits = _ler_xml(jogo, url_pt)
+            if not tits and fetcher is None:
+                q_en = quote_plus(f'"{m}" "{v}" score')
+                url_en = f"https://news.google.com/rss/search?q={q_en}&hl=en-US&gl=US&ceid=US:en"
+                tits = _ler_xml(jogo, url_en)
+            return chave, tits
+        except Exception:
+            return chave, []
+
+    manchetes = {}
+    with ThreadPoolExecutor(max_workers=min(6, len(lacunas))) as pool:
+        for chave, tits in pool.map(_fetch_jogo, lacunas):
+            manchetes[chave] = tits
+    return manchetes
+
+
+def consultar_resultados_agenda_rss_e_gemini(
+    lacunas,
+    data_agenda,
+    api_keys=None,
+    modelos=None,
+    timeout=None,
+    client_factory=None,
+    rss_fetcher=None,
+):
+    """Camada A gratuita em lote: Google News RSS + Gemini JSON regular (Flash-Lite primeiro, sem GoogleSearch)."""
+    if not lacunas:
+        return [], ""
+    chaves = list(api_keys if api_keys is not None else (config.GEMINI_API_KEYS or []))
+    if not chaves:
+        return [], ""
+
+    dt_ref = _coerce_data(data_agenda)
+    timeout_seg = int(timeout or config.AGENDA_TIMEOUT_SEGUNDOS or 25)
+    manchetes = buscar_manchetes_confrontos_rss(
+        lacunas,
+        data_agenda=dt_ref,
+        timeout=min(10, timeout_seg),
+        fetcher=rss_fetcher,
+    )
+    if sum(1 for v in manchetes.values() if v) == 0:
+        log_detalhe.info("[dim]  ℹ Agenda RSS: nenhuma manchete retornada para os confrontos.[/dim]")
+        return [], ""
+
+    if client_factory is None:
+        http_opts = types.HttpOptions(timeout=timeout_seg * 1000)
+        client_factory = lambda k: genai.Client(api_key=k, http_options=http_opts)  # noqa: E731
+
+    linhas_jogos = []
+    blocos_manchetes = []
+    for idx, j in enumerate(lacunas, start=1):
+        hr = f" ({j['horario']})" if j.get("horario") else ""
+        chave = f"{j['mandante']} x {j['visitante']}"
+        linhas_jogos.append(f"{idx}. [{j.get('competicao', 'Outros')}]{hr}: {chave}")
+        tits = manchetes.get(chave) or []
+        if tits:
+            blocos_manchetes.append(f"- {chave}: " + " | ".join(tits))
+
+    conteudo_rss = (
+        f"Data dos jogos (horário de Brasília): {dt_ref:%d/%m/%Y} ({dt_ref:%Y-%m-%d})\n"
+        f"Confrontos para verificar placar final:\n" + "\n".join(linhas_jogos)
+        + "\n\nManchetes recentes (Google News RSS):\n" + "\n".join(blocos_manchetes)
+    )
+    cfg_rss = types.GenerateContentConfig(
+        system_instruction=_PROMPT_SISTEMA_RESULTADOS_RSS,
+        response_mime_type="application/json",
+        temperature=0.0,
+    )
+
+    for modelo in _selecionar_modelos_leve_primeiro(modelos):
+        for chave in chaves:
+            try:
+                cliente = client_factory(chave)
+                resp = cliente.models.generate_content(
+                    model=modelo,
+                    contents=[conteudo_rss],
+                    config=cfg_rss,
+                )
+                itens = parsear_resposta_resultados_agenda_json(getattr(resp, "text", ""))
+                if itens:
+                    return itens, f"rss_gemini:{modelo}"
+            except Exception as exc:
+                log_detalhe.warning(
+                    f"[yellow]  ⚠ Busca de resultados RSS+Gemini ({escape(modelo)}) falhou: {escape(str(exc)[:120])}[/yellow]"
+                )
+                continue
+    return [], ""
+
+
 def consultar_resultados_agenda_web(
     lacunas,
     data_agenda,
@@ -444,17 +716,48 @@ def consultar_resultados_agenda_web(
     modelos=None,
     timeout=None,
     client_factory=None,
+    rss_fetcher=None,
+    usar_google_search_nativo=None,
+    retornar_meta=False,
 ):
-    """Consulta em lote via Google Search (`google-genai`) os placares das lacunas da agenda."""
+    """Consulta placares das lacunas (Camada A gratuita: RSS + Gemini JSON; GoogleSearch só via opt-in)."""
+    def _retornar(itens, provedor=""):
+        return (itens, provedor) if retornar_meta else itens
+
     if not lacunas:
-        return []
+        return _retornar([], "")
     chaves = list(api_keys if api_keys is not None else (config.GEMINI_API_KEYS or []))
     if not chaves:
         log_detalhe.info("[dim]  ℹ Resultados da agenda ignorados: nenhuma GEMINI_API_KEY configurada.[/dim]")
-        return []
+        return _retornar([], "")
 
     dt_ref = _coerce_data(data_agenda)
     timeout_seg = int(timeout or config.AGENDA_TIMEOUT_SEGUNDOS or 25)
+    usar_gs = (
+        bool(getattr(config, "USAR_GOOGLE_SEARCH_NATIVO", False))
+        if usar_google_search_nativo is None
+        else bool(usar_google_search_nativo)
+    )
+
+    if client_factory is None or rss_fetcher is not None or not usar_gs:
+        itens_rss, prov_rss = consultar_resultados_agenda_rss_e_gemini(
+            lacunas,
+            dt_ref,
+            api_keys=chaves,
+            modelos=modelos,
+            timeout=timeout_seg,
+            client_factory=client_factory,
+            rss_fetcher=rss_fetcher,
+        )
+        if itens_rss:
+            return _retornar(itens_rss, prov_rss)
+
+    if not usar_gs:
+        log_detalhe.info(
+            "[dim]  ℹ Agenda RSS sem retorno útil; Google Search nativo desativado (USAR_GOOGLE_SEARCH_NATIVO=false).[/dim]"
+        )
+        return _retornar([], "")
+
     modelos_cand = _selecionar_modelos_grounding(modelos)
     if client_factory is None:
         http_opts = types.HttpOptions(timeout=timeout_seg * 1000)
@@ -476,6 +779,7 @@ def consultar_resultados_agenda_web(
     )
 
     for modelo in modelos_cand:
+        quota_erros = 0
         for chave in chaves:
             try:
                 cliente = client_factory(chave)
@@ -486,13 +790,22 @@ def consultar_resultados_agenda_web(
                 )
                 itens = parsear_resposta_resultados_agenda_json(getattr(resp, "text", ""))
                 if itens:
-                    return itens
+                    return _retornar(itens, f"google_search:{modelo}")
             except Exception as exc:
+                msg = str(exc)[:120]
+                if _eh_erro_quota_429(msg):
+                    quota_erros += 1
                 log_detalhe.warning(
-                    f"[yellow]  ⚠ Busca de resultados da agenda ({escape(modelo)}) falhou: {escape(str(exc)[:120])}[/yellow]"
+                    f"[yellow]  ⚠ Busca de resultados da agenda ({escape(modelo)}) falhou: {escape(msg)}[/yellow]"
                 )
                 continue
-    return []
+        if quota_erros >= len(chaves):
+            log_detalhe.warning(
+                f"[yellow]  ⚠ Busca de resultados Google Search abortada após {quota_erros} falhas 429 "
+                f"em {escape(modelo)}.[/yellow]"
+            )
+            break
+    return _retornar([], "")
 
 
 def filtrar_resultados_confirmados(lacunas, brutos_web, max_complementares=None):
@@ -672,13 +985,17 @@ def resolver_resultados_agenda_anterior_detalhado(
     max_dias_atras=None,
     max_complementares=None,
     timeout=None,
+    espn_multiesporte_fetcher=None,
+    rss_fetcher=None,
 ):
-    """Resolve placares da agenda da edição anterior em 2 camadas (ESPN + busca web), fail-open."""
+    """Resolve placares da agenda da edição anterior (ESPN + ESPN multi-esporte + RSS/Gemini JSON), fail-open."""
     info = {
         "acionado": False,
         "motivo_skip": "",
+        "provedor_usado": "",
         "data_agenda": "",
         "cobertos_espn": 0,
+        "cobertos_espn_multiesporte": 0,
         "lacunas": 0,
         "injetados": [],
         "descartados": [],
@@ -718,15 +1035,37 @@ def resolver_resultados_agenda_anterior_detalhado(
         lacunas_priorizadas = priorizar_jogos_agenda(lacunas)[: max(teto + 4, 12)]
         info["acionado"] = True
 
+        brutos = []
+        provedores = []
         if consultor is not None:
-            brutos = consultor(lacunas_priorizadas, data_agenda=dt_agenda, timeout=timeout)
+            brutos = consultor(lacunas_priorizadas, data_agenda=dt_agenda, timeout=timeout) or []
+            provedores.append("consultor_custom")
         else:
-            brutos = consultar_resultados_agenda_web(
+            timeout_espn = min(10, int(timeout or config.AGENDA_TIMEOUT_SEGUNDOS or 10))
+            achados_espn, lacunas_restantes = buscar_resultados_espn_multiesporte(
                 lacunas_priorizadas,
-                data_agenda=dt_agenda,
-                timeout=timeout,
+                dt_agenda,
+                fetcher=espn_multiesporte_fetcher,
+                timeout=timeout_espn,
             )
+            if achados_espn:
+                brutos.extend(achados_espn)
+                info["cobertos_espn_multiesporte"] = len(achados_espn)
+                provedores.append("espn_multiesporte")
+            if lacunas_restantes:
+                brutos_web, prov_web = consultar_resultados_agenda_web(
+                    lacunas_restantes,
+                    data_agenda=dt_agenda,
+                    timeout=timeout,
+                    rss_fetcher=rss_fetcher,
+                    retornar_meta=True,
+                )
+                if brutos_web:
+                    brutos.extend(brutos_web)
+                if prov_web:
+                    provedores.append(prov_web)
 
+        info["provedor_usado"] = "+".join(provedores) if provedores else "nenhum"
         confirmados, descartados = filtrar_resultados_confirmados(
             lacunas_priorizadas,
             brutos,
