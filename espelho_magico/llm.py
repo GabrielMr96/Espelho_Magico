@@ -581,8 +581,9 @@ class GerenciadorGemini:
         pausa_antes_downgrade=None,
         timeout_override=None,
         permitir_auto_divisao=True,
+        preferir_leve=False,
     ):
-        """Percorre os modelos em ordem; se todos falharem por erro transitório, espera e repete."""
+        """Percorre os modelos em ordem (ou Flash-Lite primeiro se `preferir_leve=True`)."""
         max_rodadas = max_rodadas or config.MAX_RODADAS
         backoff_base = backoff_base if backoff_base is not None else config.BACKOFF_BASE
         backoff_max = backoff_max if backoff_max is not None else config.BACKOFF_MAX
@@ -601,6 +602,9 @@ class GerenciadorGemini:
         )
         tier_principal = [m for m in modelos_ativos if not modelo_eh_inferior(m)]
         tier_fallback = [m for m in modelos_ativos if modelo_eh_inferior(m)]
+        preferir_leve_ativo = bool(preferir_leve and not apenas_tier_principal and tier_fallback)
+        if preferir_leve_ativo:
+            modelos_ativos = tier_fallback + tier_principal
 
         inicio = self._clock()
         melhor_truncado = None
@@ -688,7 +692,7 @@ class GerenciadorGemini:
             if self._todos_em_cooldown(modelos_ativos):
                 self._limpar_cooldowns_modelos(modelos_ativos)
 
-            if tier_principal and tier_fallback:
+            if tier_principal and tier_fallback and not preferir_leve_ativo:
                 ok, res, mot_t1 = _tentar_lista(tier_principal)
                 if ok:
                     return res
@@ -967,7 +971,15 @@ class Extrator:
             return self.gemini.obter_modelos_usados()
         return []
 
-    def extrair(self, conteudo, prompt, apenas_tier_principal=False, timeout_override=None, permitir_auto_divisao=True):
+    def extrair(
+        self,
+        conteudo,
+        prompt,
+        apenas_tier_principal=False,
+        timeout_override=None,
+        permitir_auto_divisao=True,
+        preferir_leve=False,
+    ):
         if self.ia_padrao == "alt" or (self._gemini_esgotado and self.alternativo):
             try:
                 return self.alternativo.gerar(conteudo, prompt)
@@ -990,10 +1002,13 @@ class Extrator:
                 kwargs["timeout_override"] = timeout_override
             if not permitir_auto_divisao:
                 kwargs["permitir_auto_divisao"] = False
+            if preferir_leve and not apenas_tier_principal:
+                kwargs["preferir_leve"] = True
             if kwargs:
                 try:
                     return self.gemini.extrair(conteudo, prompt, **kwargs)
                 except TypeError:
+                    kwargs.pop("preferir_leve", None)
                     kwargs.pop("permitir_auto_divisao", None)
                     kwargs.pop("timeout_override", None)
                     return self.gemini.extrair(conteudo, prompt, **kwargs) if kwargs else self.gemini.extrair(conteudo, prompt)

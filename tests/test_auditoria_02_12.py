@@ -496,6 +496,46 @@ def test_compactar_mega_edicao_preserva_todas_pautas_h3_e_numeros_e_rejeita_perd
     assert "### Bastidores da produção" in out_ok
     assert "2028" in out_ok and "250" in out_ok and "42" in out_ok
 
+    # 4) Compactação em lote (6 seções -> 2 chamadas em lote de 3-4 seções + fallback individual se precisar)
+    secs_lote = []
+    compactados_lote = {}
+    for k in range(1, 7):
+        tit = f"Produção Número {k}"
+        num_a = 100 + k
+        secs_lote.append(
+            f"## {tit}\n\n"
+            f"Em 2026, o estúdio Alpha investiu US$ {num_a} milhões no longa {tit}. " + ("Contexto de SEO repetitivo e verboso. " * 25)
+        )
+        compactados_lote[tit] = f"## {tit}\n\nEm 2026, o estúdio Alpha investiu US$ {num_a} milhões no longa {tit}. " + ("Resumo enxuto direto ao ponto. " * 9)
+
+    md_mega = "# 8 de dezembro de 2026\n\n" + "\n\n".join(secs_lote)
+    chamadas_lote = []
+
+    def mock_compactar_lote(payload, _prompt):
+        chamadas_lote.append(payload)
+        blocos_out = []
+        for idx_s in range(1, 5):
+            import re as _re
+            m_t = _re.search(rf"<<<SECAO_{idx_s}>>>\s*\n## ([^\n]+)", payload)
+            if m_t:
+                t_nome = m_t.group(1).strip()
+                blocos_out.append(f"<<<SECAO_{idx_s}>>>\n{compactados_lote[t_nome]}")
+        return "\n\n".join(blocos_out)
+
+    out_lote, info_lote = compactar_mega_edicao_detalhado(
+        md_mega,
+        idioma="pt",
+        compactar=mock_compactar_lote,
+        limite_bytes=1000,
+        min_chars_secao=400,
+        max_secoes=8,
+        tamanho_lote=4,
+    )
+    assert info_lote["acionada"] is True
+    assert info_lote["chamadas_ia"] == 2  # 6 seções resolvidas em apenas 2 chamadas (4 + 2)
+    assert len(info_lote["secoes_compactadas"]) == 6
+    assert "US$ 106 milhões" in out_lote
+
 
 def test_config_json_sincronizado_com_descarte_audiencia_e_dica_entretenimento():
     cfg = json.loads(Path("config.json").read_text(encoding="utf-8"))

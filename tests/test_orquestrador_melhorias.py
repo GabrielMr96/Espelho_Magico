@@ -204,14 +204,24 @@ def test_telemetria_callback_e_timeout_override_chamadas_auxiliares(tmp_path):
     pipe.pasta_saida = tmp_path
     cfg = ConfigGrupo(
         chave="aidrops",
-        emails=[{
-            "id": None,
-            "assunto": "aidrops: teste",
-            "remetente": "aidrops",
-            "data": "Sat, 28 Nov 2026 09:00:00 +0000",
-            "conteudo_html": "<p>" + ("Texto completo da matéria com muitos detalhes interessantes para o programa. " * 6) + "</p>",
-            "eh_html": True,
-        }],
+        emails=[
+            {
+                "id": None,
+                "assunto": "aidrops: teste 1",
+                "remetente": "aidrops",
+                "data": "Sat, 28 Nov 2026 09:00:00 +0000",
+                "conteudo_html": "<p>" + ("Texto completo da matéria com muitos detalhes interessantes para o programa. " * 6) + "</p>",
+                "eh_html": True,
+            },
+            {
+                "id": None,
+                "assunto": "aidrops: teste 2",
+                "remetente": "aidrops",
+                "data": "Sat, 28 Nov 2026 10:00:00 +0000",
+                "conteudo_html": "<p>" + ("Segunda matéria relevante para testar auditoria estrutural em lote unificado. " * 4) + "</p>",
+                "eh_html": True,
+            },
+        ],
         titulo_base="Alucinação Sintética",
         nome_final="Alucinação Sintética #225.md",
         unificar=True,

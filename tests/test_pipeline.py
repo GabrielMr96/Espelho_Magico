@@ -738,10 +738,10 @@ def test_pipeline_segunda_passagem_reextrai_parte_rebaixada_e_audita_estrutura(t
                 assert apenas_tier_principal is True
                 self._ultimos = ["gemini-3.6-flash"]
                 return "[SEM_CONTEUDO_EDITORIAL]"
-            # 4ª chamada: auditoria estrutural compacta em JSON anexa a seção 2 na seção 1
+            # 4ª chamada: auditoria estrutural compacta em JSON (roteada para Flash-Lite / tier flexível)
             if "revisor estrutural" in prompt.lower():
-                assert apenas_tier_principal is True
-                self._ultimos = ["gemini-3.6-flash"]
+                assert apenas_tier_principal is False
+                self._ultimos = ["gemini-3.5-flash-lite"]
                 return '{"anexar_ao_anterior": [2], "remover_secoes_comerciais": [], "promover_subtitulos": []}'
             # 5ª chamada: criação de Enquete do Dia
             self._ultimos = ["gemini-3.6-flash"]
@@ -752,9 +752,9 @@ def test_pipeline_segunda_passagem_reextrai_parte_rebaixada_e_audita_estrutura(t
     pipe.pasta_saida = tmp_path
 
     html_grande = (
-        "<h2>Cupom NordVPN: como assinar a melhor VPN com até 75% de desconto</h2>"
+        "<h2>Vantagens exclusivas do serviço parceiro nesta temporada de tecnologia</h2>"
         "<p>23/11/2026 às 08:30</p>"
-        "<p>" + ("Oferta promocional da Black Friday com cupom de desconto especial. " * 10) + "</p>"
+        "<p>" + ("Benefícios exclusivos do parceiro comercial com pacote anual e acesso ilimitado. " * 10) + "</p>"
         "<h2>Galaxy S27 Ultra ganha modo de envio seguro</h2>"
         "<p>23/11/2026 às 13:47</p>"
         "<p>A Samsung testa recurso que limita a bateria de 5.534 mAh a 80% por 14 dias. "

@@ -30,6 +30,7 @@ from .consolidacao import (
     converter_dialogos_roteiro_em_prosa,
     deduplicar_fechamento_mercado,
     deduplicar_giros_contra_manchetes,
+    deduplicar_paragrafos_intra_secao,
     deduplicar_secoes,
     eh_extracao_vazia_ou_invalida,
     extrair_data_de_texto,
@@ -278,6 +279,10 @@ class Pipeline:
         self.drive = drive_service
         self.gmail = gmail_service
         self.prompt_base = carregar_prompt("espelho_magico")
+        try:
+            self.prompt_base_en = carregar_prompt("espelho_magico_en")
+        except Exception:
+            self.prompt_base_en = self.prompt_base
         self.prompt_unificacao = carregar_prompt("unificacao")
         self.pasta_saida = config.DRY_RUN_DIR if opcoes.dry_run else config.RESULTADOS_DIR
         self.pasta_historico = config.RESULTADOS_DIR
@@ -605,8 +610,8 @@ class Pipeline:
         return configs
 
     # -- extração --
-    def _montar_prompt(self, chave, unificar=False, chaves_fontes=None, contexto_edicao_anterior=""):
-        partes = [self.prompt_base]
+    def _montar_prompt(self, chave, unificar=False, chaves_fontes=None, contexto_edicao_anterior="", idioma="pt"):
+        partes = [self.prompt_base_en if idioma == "en" else self.prompt_base]
         chaves_todas = list(dict.fromkeys((c or "").lower() for c in (chaves_fontes or [chave]) if c))
         dicas = []
         for c in chaves_todas:
@@ -682,7 +687,14 @@ class Pipeline:
             except TypeError:
                 return self.extrator.extrair(conteudo, prompt)
 
-    def _extrair_auxiliar(self, conteudo, prompt, apenas_tier_principal=False, timeout_override=None):
+    def _extrair_auxiliar(
+        self,
+        conteudo,
+        prompt,
+        apenas_tier_principal=False,
+        timeout_override=None,
+        preferir_leve=False,
+    ):
         """Chamada leve auxiliar (revisão estrutural / compactação) sem auto-split (preserva JSON/seção)."""
         timeout_aux = timeout_override if timeout_override is not None else config.GEMINI_TIMEOUT_AUX
         if apenas_tier_principal:
@@ -690,12 +702,21 @@ class Pipeline:
                 conteudo, prompt, timeout_override=timeout_aux, permitir_auto_divisao=False
             )
         try:
-            return self.extrator.extrair(conteudo, prompt, timeout_override=timeout_aux, permitir_auto_divisao=False)
+            return self.extrator.extrair(
+                conteudo,
+                prompt,
+                timeout_override=timeout_aux,
+                permitir_auto_divisao=False,
+                preferir_leve=preferir_leve,
+            )
         except TypeError:
             try:
-                return self.extrator.extrair(conteudo, prompt, timeout_override=timeout_aux)
+                return self.extrator.extrair(conteudo, prompt, timeout_override=timeout_aux, permitir_auto_divisao=False)
             except TypeError:
-                return self.extrator.extrair(conteudo, prompt)
+                try:
+                    return self.extrator.extrair(conteudo, prompt, timeout_override=timeout_aux)
+                except TypeError:
+                    return self.extrator.extrair(conteudo, prompt)
 
     def _revisar_parte_rebaixada(self, parte, prompt_base, rotulo, modelos_anteriores, cfg=None):
         """Reextrai uma parte que caiu em modelo leve (lite/gemma) tentando o tier principal."""
@@ -1008,6 +1029,7 @@ class Pipeline:
                 unificar=True,
                 chaves_fontes=chaves_fontes,
                 contexto_edicao_anterior=cfg.contexto_edicao_anterior,
+                idioma=idioma,
             )
             texto = self._extrair(combinado, prompt_grupo, cfg.titulo_base, cfg)
             if texto:
@@ -1021,6 +1043,7 @@ class Pipeline:
                 unificar=False,
                 chaves_fontes=chaves_fontes,
                 contexto_edicao_anterior=cfg.contexto_edicao_anterior,
+                idioma=idioma,
             )
             n_ext = len(emails_para_extrair)
             for i, (email_item, mantidas) in enumerate(emails_para_extrair):
@@ -1116,13 +1139,16 @@ class Pipeline:
             return self.extrator.extrair(conteudo, prompt)
 
         def revisar_estrutura_aux(conteudo, prompt):
-            return self._extrair_auxiliar(conteudo, prompt, apenas_tier_principal=True)
+            return self._extrair_auxiliar(conteudo, prompt, apenas_tier_principal=False, preferir_leve=True)
 
         foi_fatiado = bool(getattr(self._tls_extracao, "foi_fatiado", False))
-        houve_downgrade = bool(getattr(self._tls_extracao, "houve_downgrade", False))
         revisar_estrutura = (
             revisar_estrutura_aux
-            if (config.DUPLA_PASSAGEM_REVISAO and self.extrator and (foi_fatiado or houve_downgrade or cfg.unificar))
+            if (
+                config.DUPLA_PASSAGEM_REVISAO
+                and self.extrator
+                and (foi_fatiado or (cfg.unificar and len(emails_para_extrair) >= 2))
+            )
             else None
         )
 
@@ -1146,9 +1172,10 @@ class Pipeline:
         )
         subsecoes_consol += len(info_consol2["secoes_concatenadas"])
         final = deduplicar_giros_contra_manchetes(final)
+        final = deduplicar_paragrafos_intra_secao(final)
         try:
             def reconciliar_ia_aux(conteudo, prompt):
-                return self._extrair_auxiliar(conteudo, prompt, apenas_tier_principal=True)
+                return self._extrair_auxiliar(conteudo, prompt, apenas_tier_principal=False, preferir_leve=True)
 
             final, info_reconc = reconciliar_conflitos_factuais_detalhado(
                 final,
@@ -1180,7 +1207,7 @@ class Pipeline:
             def compactar_secao_aux(conteudo, prompt):
                 timeout_comp = max(config.GEMINI_TIMEOUT_AUX, 60) if len(conteudo) >= 4000 else config.GEMINI_TIMEOUT_AUX
                 return self._extrair_auxiliar(
-                    conteudo, prompt, apenas_tier_principal=False, timeout_override=timeout_comp
+                    conteudo, prompt, apenas_tier_principal=False, timeout_override=timeout_comp, preferir_leve=True
                 )
 
             final, info_comp = compactar_mega_edicao_detalhado(

@@ -2626,6 +2626,50 @@ def _validar_secao_compactada(orig, cand, titulo_h2):
     return cand_norm
 
 
+PROMPT_COMPACTACAO_LOTE = {
+    "pt": (
+        "Você é um editor jornalístico de precisão. Compacte CADA seção delimitada por `<<<SECAO_k>>>` "
+        "(reduzindo cerca de 35% a 50% do enchimento de SEO/rodeios), mantendo rigorosamente a mesma estrutura:\n"
+        "- Devolva CADA seção precedida pelo mesmo marcador exato `<<<SECAO_k>>>` na ordem original.\n"
+        "- Mantenha EXATAMENTE cada título `##` original e TODOS os subtítulos `###` existentes.\n"
+        "- Preserve 100% dos números, datas, percentuais, moedas, nomes próprios, obras, cargos e citações relevantes.\n"
+        "- Mantenha 3ª pessoa jornalística objetiva (PROIBIDO virar roteiro de podcast). Sem cercas ```."
+    ),
+    "en": (
+        "You are a precision news editor. Tighten EACH section delimited by `<<<SECAO_k>>>` "
+        "(cutting ~35% to 50% of SEO filler/fluff) while keeping the exact same structure:\n"
+        "- Return EACH section preceded by its exact `<<<SECAO_k>>>` marker in the original order.\n"
+        "- Keep EVERY original `##` heading and ALL `###` subheadings intact.\n"
+        "- Preserve 100% of numbers, dates, percentages, currencies, proper names, titles, roles, and key quotes.\n"
+        "- Keep objective 3rd-person journalism (NEVER a podcast script). No ``` fences."
+    ),
+}
+
+
+def _extrair_secoes_lote_compactado(resposta, qtd_secoes):
+    """Extrai o mapa `{pos_1_based: bloco_md}` da resposta em lote delimitada por `<<<SECAO_k>>>`."""
+    limpo = _limpar_cercas_compact(resposta)
+    if not limpo:
+        return {}
+    partes = {}
+    marcadores = list(re.finditer(r"<<<SECAO_(\d+)>>>\s*\n?", limpo, re.I))
+    if marcadores:
+        for i, m in enumerate(marcadores):
+            idx_sec = int(m.group(1))
+            ini = m.end()
+            fim = marcadores[i + 1].start() if i + 1 < len(marcadores) else len(limpo)
+            trecho = limpo[ini:fim].strip()
+            if trecho and 1 <= idx_sec <= qtd_secoes:
+                partes[idx_sec] = trecho
+        return partes
+
+    # Fallback seguro: se a IA omitiu os marcadores mas manteve exatamente `qtd_secoes` blocos `## `
+    blocos_h2 = [b.strip() for b in re.split(r"(?m)^(?=##\s+)", limpo) if b.strip().startswith("## ")]
+    if len(blocos_h2) == qtd_secoes:
+        return {i + 1: b for i, b in enumerate(blocos_h2)}
+    return {}
+
+
 def compactar_mega_edicao_detalhado(
     md,
     idioma="pt",
@@ -2633,14 +2677,16 @@ def compactar_mega_edicao_detalhado(
     limite_bytes=30000,
     min_chars_secao=1800,
     max_secoes=8,
+    tamanho_lote=4,
 ):
-    """Compacta apenas seções muito extensas em mega-edições (>limite_bytes), preservando 100% das notícias e números."""
+    """Compacta seções extensas em mega-edições (>limite_bytes) em lotes de até 3–4 seções/chamada."""
     bytes_antes = len((md or "").encode("utf-8"))
     info = {
         "acionada": False,
         "secoes_compactadas": [],
         "bytes_antes": bytes_antes,
         "bytes_depois": bytes_antes,
+        "chamadas_ia": 0,
     }
     if not md or not compactar or bytes_antes <= limite_bytes:
         return md, info
@@ -2661,18 +2707,59 @@ def compactar_mega_edicao_detalhado(
         return md, info
 
     elegiveis.sort(key=lambda x: x[1], reverse=True)
-    prompt = PROMPT_COMPACTACAO_SECAO["en" if idioma == "en" else "pt"]
+    alvo_indices = [idx for idx, _ in elegiveis[:max_secoes]]
+    lang_key = "en" if idioma == "en" else "pt"
+    prompt_ind = PROMPT_COMPACTACAO_SECAO[lang_key]
+    prompt_lote = PROMPT_COMPACTACAO_LOTE[lang_key]
     alvo_bytes = int(limite_bytes * 0.90)
     bytes_atual = bytes_antes
-    tentativas = 0
+    lote_max = max(1, min(int(tamanho_lote or 4), 4))
 
-    for idx, _ in elegiveis:
-        if bytes_atual <= alvo_bytes or tentativas >= max_secoes:
+    pendentes_individuais = []
+
+    if len(alvo_indices) >= 2 and lote_max >= 2:
+        for pos_ini in range(0, len(alvo_indices), lote_max):
+            if bytes_atual <= alvo_bytes:
+                break
+            grupo_idxs = alvo_indices[pos_ini:pos_ini + lote_max]
+            if len(grupo_idxs) == 1:
+                pendentes_individuais.append(grupo_idxs[0])
+                continue
+            blocos_orig = ["\n".join(secoes[idx]["linhas"]).strip() for idx in grupo_idxs]
+            payload_lote = "\n\n".join(
+                f"<<<SECAO_{k}>>>\n{bloco_orig}" for k, bloco_orig in enumerate(blocos_orig, 1)
+            )
+            try:
+                info["chamadas_ia"] += 1
+                resp_lote = compactar(payload_lote, prompt_lote)
+                mapa_resp = _extrair_secoes_lote_compactado(resp_lote, len(grupo_idxs))
+            except Exception:
+                mapa_resp = {}
+
+            for k, (idx, bloco_orig) in enumerate(zip(grupo_idxs, blocos_orig), 1):
+                if bytes_atual <= alvo_bytes:
+                    break
+                cand_k = mapa_resp.get(k)
+                validado = _validar_secao_compactada(bloco_orig, cand_k, secoes[idx]["titulo"]) if cand_k else None
+                if not validado:
+                    pendentes_individuais.append(idx)
+                    continue
+                delta = len(bloco_orig.encode("utf-8")) - len(validado.encode("utf-8"))
+                if delta <= 0:
+                    continue
+                secoes[idx] = {"titulo": secoes[idx]["titulo"], "linhas": validado.splitlines()}
+                bytes_atual -= delta
+                info["secoes_compactadas"].append(secoes[idx]["titulo"])
+    else:
+        pendentes_individuais = alvo_indices
+
+    for idx in pendentes_individuais:
+        if bytes_atual <= alvo_bytes:
             break
-        tentativas += 1
         bloco_orig = "\n".join(secoes[idx]["linhas"]).strip()
         try:
-            resp = compactar(bloco_orig, prompt)
+            info["chamadas_ia"] += 1
+            resp = compactar(bloco_orig, prompt_ind)
         except Exception:
             continue
         validado = _validar_secao_compactada(bloco_orig, resp, secoes[idx]["titulo"])

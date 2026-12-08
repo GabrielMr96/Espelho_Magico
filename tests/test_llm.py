@@ -470,5 +470,16 @@ def test_v36_sem_groq_max_chars_16k_modelos_limpos_e_cache_404_24h(tmp_path, mon
     assert g3.extrair("c", "p") == "voltou"
     assert "fantasma-404" in c3.chamadas
 
+    # 4) Roteamento preferir_leve=True tenta Flash-Lite antes do Flash principal (com fallback para Flash)
+    c_leve = ClienteFake({"gemini-3.5-flash-lite": _resposta("ok-lite"), "gemini-3-flash-preview": _resposta("ok-flash")})
+    g_leve = GerenciadorGemini(["k"], ["gemini-3-flash-preview", "gemini-3.5-flash-lite"], sleep=lambda _: None, client_factory=lambda _: c_leve)
+    assert g_leve.extrair("c", "p", preferir_leve=True) == "ok-lite"
+    assert c_leve.chamadas == ["gemini-3.5-flash-lite"]
+
+    c_fb = ClienteFake({"gemini-3.5-flash-lite": _api_error(503), "gemini-3-flash-preview": _resposta("ok-flash")})
+    g_fb = GerenciadorGemini(["k"], ["gemini-3-flash-preview", "gemini-3.5-flash-lite"], sleep=lambda _: None, client_factory=lambda _: c_fb)
+    assert g_fb.extrair("c", "p", preferir_leve=True) == "ok-flash"
+    assert c_fb.chamadas == ["gemini-3.5-flash-lite", "gemini-3-flash-preview"]
+
 
 
