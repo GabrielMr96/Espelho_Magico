@@ -43,6 +43,7 @@ from .deduplicacao import (
 )
 from .drive_client import upload_para_drive
 from .gmail_client import autenticar_google, buscar_emails, marcar_como_lido
+from .grounding import enriquecer_vinculos_entidades_detalhado
 from .html_cleaner import limpar_linhas, preparar_conteudo
 from .llm import (
     Extrator,
@@ -1180,6 +1181,21 @@ class Pipeline:
                     f"[cyan]✂️ Compactação factual (mega-edição): {len(info_comp['secoes_compactadas'])} seção(ões) "
                     f"enxugada(s) ({kb_a:.1f} KB → {kb_d:.1f} KB, 100% das pautas e números preservados)[/cyan]"
                 )
+        # Grounding cirúrgico de vínculos de entidades (fail-open, ativado por padrão para Gol Contra)
+        try:
+            final, info_grounding = enriquecer_vinculos_entidades_detalhado(
+                final,
+                programa=cfg.titulo_base,
+                idioma=idioma,
+                data_referencia=extrair_data_de_texto(final) or "",
+            )
+            if info_grounding.get("injetados"):
+                log_detalhe.info(
+                    f"[cyan]🧭 Vínculos verificados ({escape(cfg.titulo_base)}): "
+                    f"{len(info_grounding['injetados'])} entidade(s) desambiguada(s)[/cyan]"
+                )
+        except Exception as exc_gr:
+            logger.warning(f"[yellow]⚠ Erro no grounding de entidades (fail-open): {escape(str(exc_gr))}[/yellow]")
         # Reaplica normalização TTS e ordem padronizada após compactação/reparo (pautas -> giros/agenda -> Voz dos Ouvintes)
         final = normalizar_tts(final, idioma=idioma)
         try:

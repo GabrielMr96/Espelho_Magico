@@ -144,3 +144,25 @@ COMPACTAR_MEGA_EDICAO_BYTES = _env_int("COMPACTAR_MEGA_EDICAO_BYTES", 30000)
 COMPACTAR_SECAO_MIN_CHARS = _env_int("COMPACTAR_SECAO_MIN_CHARS", 1800)
 SALVAR_PROMPT_RENDERIZADO = _env_bool("SALVAR_PROMPT_RENDERIZADO", True)
 PROMPT_SAIDA_SUFIXO = os.environ.get("PROMPT_SAIDA_SUFIXO", ".prompt.txt").strip() or ".prompt.txt"
+
+# --- Grounding cirúrgico de vínculos de entidades (Google Search) -----------
+GROUNDING_ENTIDADES_CFG = _CONFIG.get("grounding_entidades", {})
+GROUNDING_ENTIDADES_ATIVO = _env_bool(
+    "GROUNDING_ENTIDADES_ATIVO",
+    bool(GROUNDING_ENTIDADES_CFG.get("ativo", True)),
+)
+GROUNDING_ENTIDADES_PROGRAMAS = _env_lista("GROUNDING_ENTIDADES_PROGRAMAS") or list(
+    GROUNDING_ENTIDADES_CFG.get("programas", ["Gol Contra"])
+)
+GROUNDING_ENTIDADES_TIMEOUT = _env_int(
+    "GROUNDING_ENTIDADES_TIMEOUT",
+    int(GROUNDING_ENTIDADES_CFG.get("timeout_segundos", 25)),
+)
+GROUNDING_ENTIDADES_MAX_ENTIDADES = _env_int(
+    "GROUNDING_ENTIDADES_MAX_ENTIDADES",
+    int(GROUNDING_ENTIDADES_CFG.get("max_entidades", 15)),
+)
+GROUNDING_ENTIDADES_MODELO = os.environ.get(
+    "GROUNDING_ENTIDADES_MODELO",
+    str(GROUNDING_ENTIDADES_CFG.get("modelo") or ""),
+).strip()

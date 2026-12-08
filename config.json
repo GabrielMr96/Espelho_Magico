@@ -477,5 +477,13 @@
     ]
   },
 
-  "pasta_prompts_temporarios": "temp_prompts"
+  "pasta_prompts_temporarios": "temp_prompts",
+
+  "grounding_entidades": {
+    "ativo": true,
+    "programas": ["Gol Contra"],
+    "timeout_segundos": 25,
+    "max_entidades": 15,
+    "modelo": ""
+  }
 }
