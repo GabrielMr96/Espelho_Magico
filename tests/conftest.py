@@ -16,3 +16,4 @@ def _isolar_artefatos_locais(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "CONTROLE_EDICOES_PATH", tmp_path / "controle_edicoes_teste.json")
     monkeypatch.setattr(config, "HISTORICO_PAUTAS_PATH", tmp_path / "historico_pautas_teste.json")
     monkeypatch.setattr(config, "HISTORICO_DINAMICAS_PATH", tmp_path / "historico_dinamicas_teste.json")
+    monkeypatch.setenv("DESATIVAR_GROUNDING_ENTIDADES", "1")

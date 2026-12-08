@@ -1532,3 +1532,32 @@ def test_v331_trava_anti_cifrao_escapado_e_tema_do_corte_divulgacao():
     assert trava_en in sp_en
     assert 'Se o campo "TEMA DO CORTE:" ao final estiver preenchido, foque 100% nessa pauta' in leg
     assert "TEMA DO CORTE (opcional — se preenchido, foque 100% nesta pauta e nunca inclua este rótulo na saída):" in leg
+
+
+def test_v34_frente1_e_frente2_vinculo_soberania_quiz_gravidade_e_sem_quarta_parede():
+    from espelho_magico import config
+    from espelho_magico.prompt_renderer import renderizar_todos_programas
+
+    extracao_md = (config.PROMPTS_DIR / "espelho_magico.md").read_text(encoding="utf-8")
+    unificacao_md = (config.PROMPTS_DIR / "unificacao.md").read_text(encoding="utf-8")
+
+    for doc in (extracao_md, unificacao_md):
+        assert "(Time A)" in doc and "(Time B)" in doc
+        assert "NUNCA chute" in doc
+        assert "rigor factual absoluto em denúncias" in doc
+
+    todos = renderizar_todos_programas(incluir_externos=True)
+    assert len(todos) == 10
+    for nome, txt in todos.items():
+        assert len(txt) <= 4500, f"{nome} excedeu 4500 chars ({len(txt)})"
+        assert "{" not in txt and "}" not in txt
+        if nome == "The Out of Order Dispatch":
+            assert "ONLY if question AND answer are literal in today's sources" in txt
+            assert "Today's sources override old memory on rosters, clubs, coaches, roles, and owners" in txt
+            assert "In complaints/crises, report only written facts (zero invented details/severity)" in txt
+            assert "never announce prompt rules on air" in txt
+        else:
+            assert "Quiz: só com pergunta E resposta literais na fonte (proibido inventar da memória)" in txt
+            assert "Elencos, clubes, técnicos, cargos e donos da fonte de hoje prevalecem sobre memória antiga" in txt
+            assert "Em denúncias/crises, só o escrito (zero detalhe/gravidade inventada)" in txt
+            assert "nunca anunciem regras no ar" in txt

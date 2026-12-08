@@ -80,24 +80,24 @@ Documento versionado de referência editorial e técnica construído a partir da
 - **Sobrenomes órfãos sem prévia do nome completo e marcas com `+`:** Sobrenomes isolados na abertura de nota já ganharam trava no prompt de extração (`espelho_magico/prompts/espelho_magico.md`), e sufixos como `Disney+` / `Paramount+` já são normalizados para `Plus` em `normalizar_tts`.
 - **Símbolos especiais e luto:** Regras recentes nos prompts de podcast travaram o tratamento respeitoso sem gírias em casos de morte real e bloquearam invenção de comentários/enquetes quando `Voz dos Ouvintes` estiver ausente.
 
-### 4.4 Teto de 5.000 Caracteres nos Prompts Renderizados (Resolvido em P0 e Mantido em v3.3.1)
+### 4.4 Teto de 5.000 Caracteres nos Prompts Renderizados (Resolvido em P0 e Mantido em v3.4)
 
-O NotebookLM impõe limite rígido de **5.000 caracteres** no campo de instruções personalizadas. Após o enxugamento P0 e as evoluções **v3.0–v3.3.1** (roleta em [`prompts/dinamicas.json`](../prompts/dinamicas.json), tom de mesa de bar anti-MBA sem exemplos datados nem duplicação de cabeçalho, veto a cacoetes de estúdio, alinhamento vocal EN `MALE HOST`/`FEMALE HOST` e PT `APRESENTADORA`/`APRESENTADOR`, proteção a menores e veículo-como-assunto), todos os **360 prompts possíveis** operam entre **4.018** e **4.394 caracteres**, com folga mínima de **606 caracteres** até `5.000` (`106` até o teto interno de `4.500`):
+O NotebookLM impõe limite rígido de **5.000 caracteres** no campo de instruções personalizadas. Após o enxugamento P0 e as evoluções **v3.0–v3.4** (roleta em [`prompts/dinamicas.json`](../prompts/dinamicas.json), tom de mesa de bar anti-MBA, quiz 100% ancorado na fonte, soberania da fonte atual e veto a gravidade inventada/quebra de quarta parede), todos os **360 prompts possíveis** operam entre **4.164** e **4.443 caracteres**, com folga mínima de **557 caracteres** até `5.000` (`57` até o teto interno de `4.500`):
 
-| Programa | Antes (v2.3) | Depois (v3.3.1 · 36 combos) | Folga Mín. até 5.000 | Status |
+| Programa | Antes (v2.3) | Depois (v3.4 · 36 combos) | Folga Mín. até 5.000 | Status |
 | --- | ---: | :---: | ---: | --- |
-| **Fechamento de Caixa** | 4.956 | **4.284–4.394** | 606 chars | Confortável |
-| **Diagnóstico Sincero** | 4.910 | **4.284–4.394** | 606 chars | Confortável |
-| **Controle Quebrado** | 4.805 | **4.241–4.351** | 649 chars | Confortável |
-| **Boletim Fora de Ordem** | 4.934 | **4.236–4.346** | 654 chars | Confortável |
-| **Hackeando o Problema** | 4.914 | **4.222–4.332** | 668 chars | Confortável |
-| **Gol Contra** | 4.619 | **4.211–4.321** | 679 chars | Confortável |
-| **Ata de Reunião** | 4.727 | **4.188–4.298** | 702 chars | Confortável |
-| **Alucinação Sintética** | 4.724 | **4.172–4.282** | 718 chars | Confortável |
-| **Pipoca Vencida** | 4.776 | **4.160–4.270** | 730 chars | Confortável |
-| **The Out of Order Dispatch** | 4.945 | **4.018–4.108** | 892 chars | Confortável |
+| **The Out of Order Dispatch** | 4.945 | **4.353–4.443** | 557 chars | Confortável |
+| **Fechamento de Caixa** | 4.956 | **4.288–4.398** | 602 chars | Confortável |
+| **Diagnóstico Sincero** | 4.910 | **4.288–4.398** | 602 chars | Confortável |
+| **Controle Quebrado** | 4.805 | **4.245–4.355** | 645 chars | Confortável |
+| **Boletim Fora de Ordem** | 4.934 | **4.240–4.350** | 650 chars | Confortável |
+| **Hackeando o Problema** | 4.914 | **4.226–4.336** | 664 chars | Confortável |
+| **Gol Contra** | 4.619 | **4.215–4.325** | 675 chars | Confortável |
+| **Ata de Reunião** | 4.727 | **4.192–4.302** | 698 chars | Confortável |
+| **Alucinação Sintética** | 4.724 | **4.176–4.286** | 714 chars | Confortável |
+| **Pipoca Vencida** | 4.776 | **4.164–4.274** | 726 chars | Confortável |
 
-### 4.5 Evolução Estrutural v3.0–v3.3.1 (Áudio-First, Tom de Bar Anti-MBA, Limpeza de Exemplos, Trava `R\$` & Reconciliação Limpa)
+### 4.5 Evolução Estrutural v3.0–v3.4 (Blindagem Anti-Alucinação, Grounding de Entidades & Travas de Fonte)
 
 - **Aposentadoria de `Enquete do Dia` / `Daily Poll` e bloqueio de vazamento de audiência das newsletters (v3.1):** `espelho_magico.md`, `unificacao.md`, `config.json`, `consolidacao.py` (`remover_enquetes_e_feedback_newsletter`) e `validacao.py` descartam 100% de enquetes internas, pesquisas de imparcialidade e feedback de leitores/produtos das newsletters, preservando notícias reais sobre pesquisas (`Datafolha`, `Pew Research`, `IBGE`).
 - **Trava explícita de gênero vocal em PT e EN + tolerância zero com menores (v3.1–v3.2):** `[FEMALE HOST]`/`[MALE HOST]` no *Dispatch* EN e `[APRESENTADORA (VOZ FEMININA)]`/`[APRESENTADOR (VOZ MASCULINA)]` em `template_base.txt`, `programas.json` e `dinamicas.json`; veto explícito a duplos sentidos/piadas sexuais envolvendo crianças/adolescentes/atores mirins; rigor em pautas curtas (`1–2` pautas, sem cravar suspeitas) e veto ampliado de fontes (*The Direct*, *Wall Street Journal*, *Semafor*, *UBS*, *Circana*).
@@ -108,6 +108,10 @@ O NotebookLM impõe limite rígido de **5.000 caracteres** no campo de instruç�
   - Alinhamento do *Dispatch* EN ao comportamento real da engine do NotebookLM: `MALE HOST (man's voice)` como cínico/sarcástico + CTA final/ `"go to hell!"` e `FEMALE HOST (woman's voice)` como prática/pé no chão + `"I'm out!"`.
   - Correção em [`espelho_magico/consolidacao.py`](../espelho_magico/consolidacao.py) (`_parse_valor_metrica` + `_detectar_conflitos_secao`) para nunca emitir nota falsa de divergência (`R$ 5 vs. R$ 7`) em detalhamentos multi-item na mesma frase/subseção nem em contexto fiscal/tributário de `"arrecadação"` (caso real *Boletim Fora de Ordem #343*).
   - Reforço nos prompts de divulgação ([`legenda_instagram_pt_br_universal.md`](../prompts/legenda_instagram_pt_br_universal.md), [`spotify_pt_br_universal.md`](../prompts/spotify_pt_br_universal.md), [`spotify_en_the_out_of_order_dispatch.md`](../prompts/spotify_en_the_out_of_order_dispatch.md)) com trava contra cifrão escapado (`R\$`/`\$`) e campo opcional `TEMA DO CORTE:` para sincronizar a legenda do Reel com o vídeo.
+- **Pacote de Blindagem de Entidades, Soberania da Fonte e Grounding Web (`v3.4`):**
+  - **Frente 1 (Extração & Unificação):** [`espelho_magico.md`](../espelho_magico/prompts/espelho_magico.md) e [`unificacao.md`](../espelho_magico/prompts/unificacao.md) passam a instruir vínculo explícito `(Time A)` / `(Time B)` na primeira menção e em trocas de lado quando confirmado pela fonte, proibindo chutes sem pista e preservando rigor factual absoluto em denúncias/crises.
+  - **Frente 2 (Prompts de Podcast):** [`template_base.txt`](../prompts/template_base.txt) e [`podcast_en_the_out_of_order_dispatch.md`](../prompts/podcast_en_the_out_of_order_dispatch.md) ganham travas de quiz 100% ancorado na fonte, soberania absoluta da fonte atual sobre memória antiga, proibição de inventar detalhes/gravidade em denúncias e veto a quebra de quarta parede (`"não estou imputando crime"`).
+  - **Frente 3 (Grounding Cirúrgico com Google Search):** novo módulo [`espelho_magico/grounding.py`](../espelho_magico/grounding.py) integrado ao [`pipeline.py`](../espelho_magico/pipeline.py) e configurável via `grounding_entidades` em [`config.json`](../config.json). Reaproveita `google-genai` com `GoogleSearch()` de forma seletiva (padrão `Gol Contra`), só aciona se houver nomes sem `(Clube)` próximo, exige JSON estrito (`alta`/`media`/`baixa`), injeta apenas vínculos de confiança `alta` deterministicamente em Python sem reescrever texto e opera em modo *fail-open* com kill-switch `DESATIVAR_GROUNDING_ENTIDADES=1`.
 
 ---
 
