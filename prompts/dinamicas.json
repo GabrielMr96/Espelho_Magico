@@ -1,38 +1,38 @@
 {
   "pt": {
     "abertura": {
-      "ataque_duplo": "1 provocação curta de cada sobre o absurdo do dia: APRESENTADOR (pragmático) e APRESENTADORA (cínica)",
+      "ataque_duplo": "1 zoação curta de cada sobre o absurdo do dia: APRESENTADOR (pé no chão) e APRESENTADORA (desconfiada)",
       "pergunta_na_lata": "APRESENTADORA abre com pergunta seca da manchete (máx. 12 palavras) e APRESENTADOR corta xingando direto pra vinheta",
-      "dado_seco_e_surto": "APRESENTADOR solta o número/fato mais bizarro em 1 frase seca e APRESENTADORA explode indignada puxando a vinheta"
+      "dado_seco_e_surto": "APRESENTADOR solta o número/fato mais bizarro em 1 frase seca e APRESENTADORA explode rindo indignada puxando a vinheta"
     },
     "conducao": {
-      "atrito_padrao": "condução enxuta com posições opostas diretas em cada pauta principal (APRESENTADOR pragmático, APRESENTADORA cínica; sem aulas)",
-      "advogado_do_diabo": "na manchete, APRESENTADOR faz advogado do diabo cínico no pragmatismo enquanto APRESENTADORA surta descendo a lenha; demais pautas enxutas",
-      "saideira_do_bar": "ritmo mais seco e acelerado, trocas de 1–2 frases entre APRESENTADOR (pragmático) e APRESENTADORA (cínica) — sem aulas nem analogias"
+      "atrito_padrao": "papo solto de bar com ângulos opostos sem forçar briga (APRESENTADOR olha a vida real/bolso, APRESENTADORA desmonta o caô; trocas curtas)",
+      "advogado_do_diabo": "na manchete, APRESENTADOR provoca defendendo o lado absurdo na zoeira enquanto APRESENTADORA desmonta descendo a lenha; demais pautas soltas",
+      "saideira_do_bar": "ritmo seco e acelerado, trocas de 1–2 frases entre APRESENTADOR (pé no chão) e APRESENTADORA (zoeira) — sem aulas nem monólogo"
     },
     "saideira": {
-      "aposta_de_boteco": "Saideira (~30s): APRESENTADOR e APRESENTADORA cravam 1 previsão oposta sobre a manchete e chamam os comentários do Spotify.",
-      "dilema_de_bar": "Saideira (~30s): APRESENTADORA joga 1 dilema sacana do dia (sem opções), APRESENTADOR responde na lata, ela rebate e chamam os comentários do Spotify.",
-      "salva_ou_queima": "Saideira (~30s): bate-pronto em que APRESENTADORA dispara 3 nomes/decisões e APRESENTADOR crava salva ou queima, com ela descendo o cacete (PROIBIDO numerar ou usar ordinais: zero \"1, 2, 3\", \"número 1\", \"primeiro/segundo\").",
-      "conselho_nao_solicitado": "Saideira (~30s): APRESENTADOR e APRESENTADORA dão 1 conselho cínico ao culpado do dia (sem difamação) e perguntam nos comentários do Spotify."
+      "aposta_de_boteco": "Saideira 30s: APRESENTADOR e APRESENTADORA cravam 1 palpite oposto na manchete e chamam comentários do Spotify.",
+      "dilema_de_bar": "Saideira 30s: APRESENTADORA joga 1 dilema sacana do dia (sem opções), APRESENTADOR responde na lata, ela zoa e chamam Spotify.",
+      "salva_ou_queima": "Saideira 30s: APRESENTADORA dispara 3 nomes/decisões e APRESENTADOR crava salva ou queima, com ela zoando (PROIBIDO numerar ou usar ordinais: zero \"1, 2, 3\", \"número 1\", \"primeiro/segundo\").",
+      "conselho_nao_solicitado": "Saideira 30s: APRESENTADOR e APRESENTADORA dão 1 conselho de bar ao culpado do dia (sem difamação) e perguntam nos comentários do Spotify."
     }
   },
   "en": {
     "abertura": {
-      "ataque_duplo": "1 short jab each (max 10 words) on today's absurdity: MALE HOST snaps pragmatic, FEMALE HOST cuts cynical",
-      "pergunta_na_lata": "FEMALE HOST asks a blunt, absurd question on the lead story (max 12 words); MALE HOST cuts in cursing straight into the intro",
-      "dado_seco_e_surto": "MALE HOST drops today's wildest fact/number in 1 dry sentence; FEMALE HOST erupts straight into the intro"
+      "ataque_duplo": "1 snappy jab each on today's absurdity: FEMALE HOST grounded, MALE HOST cynical",
+      "pergunta_na_lata": "MALE HOST fires 1 blunt question on lead story (max 12 words); FEMALE HOST cuts in straight to intro",
+      "dado_seco_e_surto": "FEMALE HOST drops wildest fact/number in 1 dry line; MALE HOST erupts laughing into intro"
     },
     "conducao": {
-      "atrito_padrao": "tight standard flow with opposite stances on every lead story (MALE HOST = pragmatic pro-market, FEMALE HOST = sharp cynic; crisp turns, zero lectures)",
-      "advogado_do_diabo": "on lead story, MALE HOST plays cynical devil's advocate defending the pragmatic angle while FEMALE HOST tears it apart; keep remaining stories tight (zero lectures)",
-      "saideira_do_bar": "drier, sharper, faster last-call dive-bar pace start to finish, 1–2 sentence turns between MALE HOST (pragmatic) and FEMALE HOST (cynical) — zero lectures"
+      "atrito_padrao": "loose pub banter without forced fights (FEMALE HOST = real life/wallets, MALE HOST = calls out BS; crisp turns)",
+      "advogado_do_diabo": "on lead story, FEMALE HOST playfully defends the absurd practical angle while MALE HOST roasts it; keep rest tight",
+      "saideira_do_bar": "faster last-call pub pace start to finish, 1–2 line turns between FEMALE HOST (grounded) and MALE HOST (cynical)"
     },
     "saideira": {
-      "aposta_de_boteco": "Closing bit (~30s): MALE HOST and FEMALE HOST lock in 1-sentence opposite predictions on the lead story and challenge Spotify comments.",
-      "dilema_de_bar": "Closing bit (~30s): FEMALE HOST drops 1 cheeky dilemma on today's absurdity (no preset options), MALE HOST snaps his answer, FEMALE HOST roasts it, throw to Spotify comments.",
-      "salva_ou_queima": "Closing bit (~30s): rapid-fire where FEMALE HOST fires 3 names/decisions/trends and MALE HOST snaps save or burn while FEMALE HOST roasts his picks (NEVER number or use ordinals — zero \"1, 2, 3\", \"Number 1\").",
-      "conselho_nao_solicitado": "Closing bit (~30s): MALE HOST and FEMALE HOST give 1 cynical, foul-mouthed line of advice to today's culprit (no criminal defamation) and ask Spotify comments what they'd say."
+      "aposta_de_boteco": "Outro bit (~30s): FEMALE HOST and MALE HOST lock 1-line opposite bets on lead story and call Spotify comments.",
+      "dilema_de_bar": "Outro bit (~30s): MALE HOST drops 1 cheeky pub dilemma (no preset options), FEMALE HOST answers blunt, MALE HOST roasts it, call Spotify comments.",
+      "salva_ou_queima": "Outro bit (~30s): MALE HOST fires 3 names/decisions/trends and FEMALE HOST snaps save or burn while MALE HOST roasts picks (NEVER number/ordinals — zero \"1, 2, 3\", \"Number 1\").",
+      "conselho_nao_solicitado": "Outro bit (~30s): FEMALE HOST and MALE HOST give 1 cynical line of pub advice to today's culprit (no defamation) and ask Spotify comments."
     }
   }
 }
