@@ -3031,6 +3031,12 @@ _RE_APROX = re.compile(
     r"nearly|almost|about|around|over|roughly)\b",
     re.I,
 )
+_RE_CTX_FISCAL_TRIBUTARIO = re.compile(
+    r"\b(?:impostos?|tributos?|tributa[çc][aã]o|csll|iof|ir\s+m[ií]nimo|"
+    r"ajuste\s+fiscal|pacote\s+fiscal|corte\s+de\s+gastos|d[ií]vida\s+p[úu]blica|"
+    r"fazenda|al[ií]quota|big\s+techs?|produtores\s+rurais|bancos)\b",
+    re.I,
+)
 _GRUPOS_METRICAS = (
     ("bilheteria", re.compile(r"\b(?:bilheteria|arrecadou|arrecada[çc][aã]o|box\s+office|abertura\s+nos\s+eua)\b", re.I)),
     ("orcamento", re.compile(r"\b(?:or[çc]amento|custou|budget)\b", re.I)),
@@ -3083,12 +3089,31 @@ def _dividir_frases_reconciliacao(texto):
     return frases
 
 
+def _dividir_frases_com_subsecao(texto):
+    """Retorna pares `(sub_idx, frase)` preservando mudanças de subseção `###`."""
+    sub_idx = 0
+    frases = []
+    for raw in (texto or "").splitlines():
+        l = raw.strip()
+        if not l:
+            continue
+        if l.startswith("###"):
+            sub_idx += 1
+            continue
+        if l.startswith("#"):
+            continue
+        for f in re.split(r"(?<=[.!?])\s+", l):
+            if f.strip():
+                frases.append((sub_idx, f.strip()))
+    return frases
+
+
 def _parse_valor_metrica(frase):
     """Extrai `(valor_float, escala_normalizada, texto_bruto, eh_aprox)` de valores numéricos relevantes."""
     out = []
     rx = re.compile(
         r"((?:quase|cerca\s+de|aproximadamente|perto\s+de|nearly|almost|about|around)?\s*)"
-        r"((?:US\$|R\$|€|£)?\s*\d+(?:[.,]\d+)?\s*(?:milh[õo]es|milh[ãa]o|bilh[õo]es|bilh[ãa]o|mil|million|billion|%)?)",
+        r"((?:US\$|R\$|€|£)?\s*\d+(?:[.,]\d+)?\s*(?:milh[õo]es|milh[ãa]o|bilh[õo]es|bilh[ãa]o|mil|million|billion|mi\b|bi\b|%)?)",
         re.I,
     )
     for m in rx.finditer(frase):
@@ -3099,7 +3124,7 @@ def _parse_valor_metrica(frase):
         low_m = m.group(2).lower()
         # Ignora anos civis isolados (1900..2099) sem moeda ou unidade para não confundir época histórica com estimativa.
         if re.fullmatch(r"(?:19|20)\d{2}", num_str) and not any(
-            k in low_m for k in ("us$", "r$", "€", "£", "mil", "bilh", "%")
+            k in low_m for k in ("us$", "r$", "€", "£", "mil", "bilh", " mi", " bi", "%")
         ):
             continue
         if "." in num_str and "," not in num_str and len(num_str.split(".")[-1]) == 3:
@@ -3107,9 +3132,9 @@ def _parse_valor_metrica(frase):
         else:
             val = float(num_str.replace(".", "").replace(",", ".") if "," in num_str and "." in num_str else num_str.replace(",", "."))
         escala = "unidade"
-        if "bilh" in low_m or "billion" in low_m:
+        if "bilh" in low_m or "billion" in low_m or re.search(r"\bbi\b", low_m):
             escala = "bi"
-        elif "milh" in low_m or "million" in low_m:
+        elif "milh" in low_m or "million" in low_m or re.search(r"\bmi\b", low_m):
             escala = "mi"
         elif "%" in low_m:
             escala = "%"
@@ -3201,25 +3226,41 @@ def _detectar_conflitos_secao(secao, placares_resultados_globais=None):
             break
 
     # 4) Estimativas conflitantes na mesma métrica/escala fora de tolerância de arredondamento (15% com "quase/cerca de")
-    # Ignora bullets rotulados ('- **Item:** ...') que tratam de assuntos distintos na mesma lista.
+    # Ignora bullets rotulados ('- **Item:** ...'), detalhamentos multi-item na mesma frase, contexto fiscal/tributário
+    # em 'bilheteria/arrecadação' e valores dentro da mesma subseção (comparação exige fontes/subseções distintas).
     if not any(c["tipo"] == "estimativa_numero" for c in conflitos):
         por_metrica = {}
-        for frase in frases:
+        for sub_idx, frase in _dividir_frases_com_subsecao(corpo):
             if re.match(r"^\s*[-*•]\s+\*{0,2}[^:*\n]{2,40}:\*{0,2}\s+", frase):
                 continue
+            vals_frase = [
+                (val, escala, txt_v, eh_aprox)
+                for val, escala, txt_v, eh_aprox in _parse_valor_metrica(frase)
+                if escala != "unidade" or val >= 100
+            ]
+            if not vals_frase:
+                continue
             for m_nome, m_rx in _GRUPOS_METRICAS:
-                if m_rx.search(frase):
-                    for val, escala, txt_v, eh_aprox in _parse_valor_metrica(frase):
-                        if escala != "unidade" or val >= 100:
-                            por_metrica.setdefault((m_nome, escala), []).append((val, txt_v, eh_aprox))
+                if not m_rx.search(frase):
+                    continue
+                if m_nome == "bilheteria" and _RE_CTX_FISCAL_TRIBUTARIO.search(frase):
+                    continue
+                por_escala_frase = {}
+                for val, escala, txt_v, eh_aprox in vals_frase:
+                    por_escala_frase.setdefault(escala, []).append((val, txt_v, eh_aprox))
+                for escala, itens_e in por_escala_frase.items():
+                    if len({round(v, 6) for v, _, _ in itens_e}) >= 2:
+                        continue
+                    for val, txt_v, eh_aprox in itens_e:
+                        por_metrica.setdefault((m_nome, escala), []).append((val, txt_v, eh_aprox, sub_idx))
         for _, ocorrs in por_metrica.items():
             distintos = []
-            for v, t, ap in ocorrs:
-                if not any(abs(v - v0) < 1e-6 for v0, _, _ in distintos):
-                    distintos.append((v, t, ap))
-            if len(distintos) >= 2:
-                v_min, t_min, _ = min(distintos, key=lambda x: x[0])
-                v_max, t_max, ap_max = max(distintos, key=lambda x: x[0])
+            for v, t, ap, sub_idx in ocorrs:
+                if not any(abs(v - v0) < 1e-6 for v0, _, _, _ in distintos):
+                    distintos.append((v, t, ap, sub_idx))
+            if len(distintos) >= 2 and len({sub for _, _, _, sub in distintos}) >= 2:
+                v_min, t_min, _, _ = min(distintos, key=lambda x: x[0])
+                v_max, t_max, ap_max, _ = max(distintos, key=lambda x: x[0])
                 # Arredondamento aproximado ('quase 15 milhões' vs '13,7 milhões') dentro de 15% é coerente, não conflito.
                 if ap_max and v_min > 0 and ((v_max - v_min) / v_min) <= 0.15:
                     continue
