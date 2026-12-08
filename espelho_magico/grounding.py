@@ -9,6 +9,9 @@ import json
 import os
 import re
 import unicodedata
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import quote_plus
 
 from google import genai
 from google.genai import types
@@ -38,6 +41,12 @@ _RE_NOME_COMPOSTO = re.compile(
 )
 _RE_NOME_DESTAQUE = re.compile(
     r"(?:\*\*|\*)([A-ZÀ-Ý][A-Za-zÀ-ÿ']{2,})(?:\*\*|\*)",
+    re.U,
+)
+_RE_NOME_COM_VINCULO = re.compile(
+    r"(?<![A-Za-zÀ-ÿ0-9_])"
+    r"([A-ZÀ-Ý][A-Za-zÀ-ÿ']{2,}(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,})?)"
+    r"(?=(?:\*\*|\*)?\s*\([^)\n]{2,40}\))",
     re.U,
 )
 
@@ -132,11 +141,22 @@ def _eh_candidato_pessoa_valido(nome):
     return True
 
 
-def _tem_vinculo_explicito_proximo(texto, fim_pos):
-    """Detecta vínculo parentético explícito `(Clube)` imediatamente após a menção."""
+_RE_VINCULO_PARENTETICO = re.compile(r"^\s*\(([^)\n]{2,40})\)")
+
+
+def _extrair_vinculo_parentetico_atual(texto, fim_pos):
+    """Extrai o vínculo parentético `(Clube)` imediatamente após a menção, se existir."""
     trecho_pos = texto[fim_pos:]
     trecho_pos_sem_enfase = re.sub(r"^(?:\*\*|\*)+", "", trecho_pos)
-    return bool(re.match(r"^\s*\([^)\n]{2,40}\)", trecho_pos_sem_enfase))
+    m = _RE_VINCULO_PARENTETICO.match(trecho_pos_sem_enfase)
+    if not m:
+        return ""
+    return re.sub(r"\s+", " ", m.group(1).strip())
+
+
+def _tem_vinculo_explicito_proximo(texto, fim_pos):
+    """Detecta vínculo parentético explícito `(Clube)` imediatamente após a menção."""
+    return bool(_extrair_vinculo_parentetico_atual(texto, fim_pos))
 
 
 def _limpar_links_para_varredura(linha):
@@ -145,8 +165,8 @@ def _limpar_links_para_varredura(linha):
     return limpa
 
 
-def extrair_entidades_ambiguas(markdown, max_entidades=None):
-    """Extrai até `max_entidades` nomes próprios esportivos sem vínculo explícito por perto."""
+def extrair_entidades_ambiguas(markdown, max_entidades=None, auditar_vinculos_existentes=True):
+    """Extrai até `max_entidades` nomes próprios esportivos (inclusive com `(Clube)` para auditoria zero-trust)."""
     limite = int(max_entidades or config.GROUNDING_ENTIDADES_MAX_ENTIDADES or 25)
     if not markdown or limite <= 0:
         return []
@@ -175,7 +195,10 @@ def extrair_entidades_ambiguas(markdown, max_entidades=None):
             continue
 
         achados_linha = []
-        for rx, grp in ((_RE_CARGO_ESPORTIVO, 1), (_RE_NOME_COMPOSTO, 1), (_RE_NOME_DESTAQUE, 1)):
+        regexes_busca = [(_RE_CARGO_ESPORTIVO, 1), (_RE_NOME_COMPOSTO, 1), (_RE_NOME_DESTAQUE, 1)]
+        if auditar_vinculos_existentes:
+            regexes_busca.append((_RE_NOME_COM_VINCULO, 1))
+        for rx, grp in regexes_busca:
             for m in rx.finditer(varredura):
                 achados_linha.append((m.start(grp), m.end(grp), m.group(grp).strip()))
 
@@ -188,10 +211,14 @@ def extrair_entidades_ambiguas(markdown, max_entidades=None):
                 continue
             if " " not in chave and any(v.endswith(" " + chave) for v in vistas):
                 continue
-            if _tem_vinculo_explicito_proximo(varredura, fim):
+            vinculo_atual = _extrair_vinculo_parentetico_atual(varredura, fim)
+            if vinculo_atual and not auditar_vinculos_existentes:
                 continue
             vistas.add(chave)
-            entidades.append({"nome": nome, "trecho": varredura[:160]})
+            item_entidade = {"nome": nome, "trecho": varredura[:160]}
+            if vinculo_atual:
+                item_entidade["vinculo_atual"] = vinculo_atual
+            entidades.append(item_entidade)
             if len(entidades) >= limite:
                 return entidades
 
@@ -249,6 +276,170 @@ def _selecionar_modelos_grounding(modelos=None):
     return list(dict.fromkeys(flash))
 
 
+_PROMPT_SISTEMA_RSS = (
+    "Você é um verificador factual de vínculo atual de entidades esportivas baseado nas manchetes recentes "
+    "do Google News RSS fornecidas pelo usuário. Para cada nome listado, analise as manchetes recentes e "
+    "identifique o clube/seleção/equipe atual na data de referência.\n"
+    "Regras:\n"
+    "- Baseie-se prioritariamente nas manchetes recentes fornecidas para não errar após transferências recentes.\n"
+    "- Responda EXCLUSIVAMENTE em JSON válido no formato:\n"
+    '{"entidades": [{"nome": "Nome exato consultado", "vinculo": "Clube/Organização", "confianca": "alta|media|baixa"}]}\n'
+    "- Use `confianca: \"alta\"` somente quando as manchetes confirmarem sem ambiguidade o vínculo atual.\n"
+    "- Se as manchetes forem ausentes, conflitantes ou de homônimo duvidoso, use `confianca: \"baixa\"` e `vinculo: \"\"`.\n"
+    "- Nunca invente fatos; use nomes curtos e usuais de clubes (ex.: \"Palmeiras\", \"Grêmio\", \"Chelsea\", \"Real Madrid\")."
+)
+
+
+def _eh_erro_quota_429(msg):
+    txt = str(msg or "")
+    low = txt.lower()
+    return "429" in txt and (
+        "resource_exhausted" in low or "quota" in low or "limit: 0" in low
+    )
+
+
+def buscar_manchetes_google_news_rss(nomes, timeout=8, max_por_nome=3, fetcher=None):
+    """Consulta o feed gratuito do Google News RSS para obter manchetes recentes por atleta/técnico."""
+    if not nomes:
+        return {}
+    timeout_rss = max(3, min(12, int(timeout or 8)))
+
+    def _fetch_um(nome):
+        q = quote_plus(f"{nome} futebol")
+        url = f"https://news.google.com/rss/search?q={q}&hl=pt-BR&gl=BR&ceid=BR:pt-419"
+        try:
+            if fetcher is not None:
+                resp = fetcher(nome, url, timeout_rss)
+            else:
+                resp = requests.get(
+                    url,
+                    headers={"User-Agent": "Mozilla/5.0 (compatible; EspelhoMagico/3.5)"},
+                    timeout=timeout_rss,
+                )
+            if isinstance(resp, str):
+                xml_txt = resp
+            else:
+                status = getattr(resp, "status_code", 0)
+                if status != 200:
+                    return nome, []
+                xml_txt = getattr(resp, "text", "") or ""
+            if not xml_txt.strip():
+                return nome, []
+            root = ET.fromstring(xml_txt)
+            titulos = []
+            for item in root.findall(".//item"):
+                t_el = item.find("title")
+                if t_el is not None and t_el.text:
+                    titulos.append(re.sub(r"\s+", " ", t_el.text.strip()))
+                    if len(titulos) >= max_por_nome:
+                        break
+            return nome, titulos
+        except Exception:
+            return nome, []
+
+    manchetes = {}
+    with ThreadPoolExecutor(max_workers=min(6, len(nomes))) as pool:
+        for nome, titulos in pool.map(_fetch_um, nomes):
+            manchetes[nome] = titulos
+    return manchetes
+
+
+def _montar_prompt_grounding(entidades, data_edicao="", contexto="", manchetes_rss=None):
+    lista_nomes = [e["nome"] if isinstance(e, dict) else str(e) for e in entidades]
+    trechos = [f"- {e['nome']}: {e.get('trecho', '')}" for e in entidades if isinstance(e, dict) and e.get("trecho")]
+    data_txt = data_edicao or "data atual"
+    conteudo_user = (
+        f"Data de referência da edição: {data_txt}\n"
+        f"Nomes para verificar o clube/organização atual:\n"
+        + "\n".join(f"- {n}" for n in lista_nomes)
+    )
+    if trechos:
+        conteudo_user += "\n\nContexto curto das menções (apenas para desambiguação):\n" + "\n".join(trechos[:12])
+    elif contexto:
+        conteudo_user += f"\n\nContexto: {contexto[:400]}"
+
+    if manchetes_rss:
+        blocos = []
+        for nome in lista_nomes:
+            tits = manchetes_rss.get(nome) or []
+            if tits:
+                blocos.append(f"- {nome}: " + " | ".join(tits))
+        if blocos:
+            conteudo_user += "\n\nManchetes recentes (Google News RSS):\n" + "\n".join(blocos)
+    return conteudo_user
+
+
+def consultar_vinculos_rss_e_gemini(
+    entidades,
+    data_edicao="",
+    contexto="",
+    api_keys=None,
+    modelos=None,
+    timeout=None,
+    client_factory=None,
+    rss_fetcher=None,
+):
+    """Camada primária sem search-tool pago: Google News RSS ao vivo + Gemini Flash JSON regular."""
+    if not entidades:
+        return [], ""
+    chaves = list(api_keys if api_keys is not None else (config.GEMINI_API_KEYS or []))
+    if not chaves:
+        return [], ""
+
+    lista_nomes = [e["nome"] if isinstance(e, dict) else str(e) for e in entidades]
+    timeout_seg = int(timeout or config.GROUNDING_ENTIDADES_TIMEOUT or 25)
+    manchetes_rss = buscar_manchetes_google_news_rss(
+        lista_nomes,
+        timeout=min(10, timeout_seg),
+        fetcher=rss_fetcher,
+    )
+    com_manchete = sum(1 for v in manchetes_rss.values() if v)
+    if com_manchete == 0:
+        log_detalhe.info("[dim]  ℹ Grounding RSS: nenhuma manchete retornada para os candidatos.[/dim]")
+        return [], ""
+
+    if client_factory is None:
+        http_opts = types.HttpOptions(timeout=timeout_seg * 1000)
+        client_factory = lambda k: genai.Client(api_key=k, http_options=http_opts)  # noqa: E731
+
+    modelos_cand = _selecionar_modelos_grounding(modelos)
+    conteudo_rss = _montar_prompt_grounding(
+        entidades,
+        data_edicao=data_edicao,
+        contexto=contexto,
+        manchetes_rss=manchetes_rss,
+    )
+    cfg_rss = types.GenerateContentConfig(
+        system_instruction=_PROMPT_SISTEMA_RSS,
+        response_mime_type="application/json",
+        temperature=0.0,
+    )
+
+    for modelo in modelos_cand:
+        quota_erros = 0
+        for chave in chaves:
+            try:
+                cliente = client_factory(chave)
+                resp = cliente.models.generate_content(
+                    model=modelo,
+                    contents=[conteudo_rss],
+                    config=cfg_rss,
+                )
+                itens = parsear_resposta_grounding_json(getattr(resp, "text", ""))
+                if itens:
+                    return itens, f"rss_gemini:{modelo}"
+            except Exception as exc:
+                msg = str(exc)[:120]
+                if _eh_erro_quota_429(msg):
+                    quota_erros += 1
+                log_detalhe.warning(
+                    f"[yellow]  ⚠ Grounding RSS+Gemini ({escape(modelo)}) falhou: {escape(msg)}[/yellow]"
+                )
+        if quota_erros >= len(chaves):
+            continue
+    return [], ""
+
+
 def consultar_vinculos_gemini_search(
     entidades,
     data_edicao="",
@@ -257,34 +448,43 @@ def consultar_vinculos_gemini_search(
     modelos=None,
     timeout=None,
     client_factory=None,
+    rss_fetcher=None,
+    retornar_meta=False,
 ):
-    """Consulta o Google Search via `google-genai` e retorna vínculos estruturados."""
+    """Consulta vínculos atuais (Camada A: Google News RSS + Gemini JSON; Camada B: Google Search; Camada C: Perplexity)."""
+    def _retornar(itens, provedor=""):
+        return (itens, provedor) if retornar_meta else itens
+
     if not entidades:
-        return []
+        return _retornar([], "")
     chaves = list(api_keys if api_keys is not None else (config.GEMINI_API_KEYS or []))
     if not chaves:
         log_detalhe.info("[dim]  ℹ Grounding de entidades ignorado: nenhuma GEMINI_API_KEY configurada.[/dim]")
-        return []
+        return _retornar([], "")
 
     timeout_seg = int(timeout or config.GROUNDING_ENTIDADES_TIMEOUT or 25)
     modelos_cand = _selecionar_modelos_grounding(modelos)
+
+    # Em produção (ou quando rss_fetcher é fornecido explicitamente), prioriza Camada A gratuita (RSS + Flash JSON regular)
+    if client_factory is None or rss_fetcher is not None:
+        itens_rss, prov_rss = consultar_vinculos_rss_e_gemini(
+            entidades,
+            data_edicao=data_edicao,
+            contexto=contexto,
+            api_keys=chaves,
+            modelos=modelos_cand,
+            timeout=timeout_seg,
+            client_factory=client_factory,
+            rss_fetcher=rss_fetcher,
+        )
+        if itens_rss:
+            return _retornar(itens_rss, prov_rss)
+
     if client_factory is None:
         http_opts = types.HttpOptions(timeout=timeout_seg * 1000)
         client_factory = lambda k: genai.Client(api_key=k, http_options=http_opts)  # noqa: E731
 
-    lista_nomes = [e["nome"] if isinstance(e, dict) else str(e) for e in entidades]
-    trechos = [f"- {e['nome']}: {e.get('trecho', '')}" for e in entidades if isinstance(e, dict) and e.get("trecho")]
-    data_txt = data_edicao or "data atual"
-    conteudo_user = (
-        f"Data de referência da edição: {data_txt}\n"
-        f"Nomes ambíguos para verificar o clube/organização atual:\n"
-        + "\n".join(f"- {n}" for n in lista_nomes)
-    )
-    if trechos:
-        conteudo_user += "\n\nContexto curto das menções (apenas para desambiguação):\n" + "\n".join(trechos[:8])
-    elif contexto:
-        conteudo_user += f"\n\nContexto: {contexto[:400]}"
-
+    conteudo_user = _montar_prompt_grounding(entidades, data_edicao=data_edicao, contexto=contexto)
     cfg_call = types.GenerateContentConfig(
         system_instruction=_PROMPT_SISTEMA_GROUNDING,
         tools=[types.Tool(google_search=types.GoogleSearch())],
@@ -293,6 +493,7 @@ def consultar_vinculos_gemini_search(
 
     erros = []
     for modelo in modelos_cand:
+        quota_erros = 0
         for chave in chaves:
             try:
                 cliente = client_factory(chave)
@@ -303,14 +504,23 @@ def consultar_vinculos_gemini_search(
                 )
                 itens = parsear_resposta_grounding_json(getattr(resp, "text", ""))
                 if itens:
-                    return itens
+                    return _retornar(itens, f"google_search:{modelo}")
                 erros.append(f"{modelo}: JSON vazio/inválido")
             except Exception as exc:
-                erros.append(f"{modelo}: {str(exc)[:80]}")
+                msg = str(exc)[:120]
+                erros.append(f"{modelo}: {msg[:80]}")
+                if _eh_erro_quota_429(msg):
+                    quota_erros += 1
                 log_detalhe.warning(
-                    f"[yellow]  ⚠ Grounding Google Search ({escape(modelo)}) falhou: {escape(str(exc)[:120])}[/yellow]"
+                    f"[yellow]  ⚠ Grounding Google Search ({escape(modelo)}) falhou: {escape(msg)}[/yellow]"
                 )
                 continue
+        if quota_erros >= len(chaves):
+            log_detalhe.warning(
+                f"[yellow]  ⚠ Grounding Google Search abortado após {quota_erros} falhas de cota 429 "
+                f"em {escape(modelo)} (evitando loop de modelos).[/yellow]"
+            )
+            break
 
     if modelos is None and api_keys is None and config.PERPLEXITY_API_KEY:
         try:
@@ -333,21 +543,41 @@ def consultar_vinculos_gemini_search(
                 itens = parsear_resposta_grounding_json(txt_pplx)
                 if itens:
                     log_detalhe.info("[cyan]🔎 Grounding de entidades concluído via fallback Perplexity.[/cyan]")
-                    return itens
+                    return _retornar(itens, f"perplexity:{config.PERPLEXITY_MODEL}")
+                log_detalhe.warning("[yellow]  ⚠ Grounding Perplexity retornou 200 sem JSON válido.[/yellow]")
+            else:
+                log_detalhe.warning(
+                    f"[yellow]  ⚠ Grounding Perplexity retornou HTTP {resp_pplx.status_code}: "
+                    f"{escape(resp_pplx.text[:160])}[/yellow]"
+                )
         except Exception as exc_p:
             erros.append(f"perplexity: {str(exc_p)[:80]}")
+            log_detalhe.warning(f"[yellow]  ⚠ Grounding Perplexity falhou: {escape(str(exc_p)[:120])}[/yellow]")
 
     if erros:
         log_detalhe.info(
             f"[dim]  ℹ Grounding sem resposta útil após {len(erros)} tentativa(s) ({escape(erros[-1])}).[/dim]"
         )
-    return []
+    return _retornar([], "")
+
+
+def _vinculos_equivalentes(v1, v2):
+    """Compara dois vínculos usando normalização canônica de clubes e fallback ASCII."""
+    if not v1 or not v2:
+        return False
+    if _norm(v1) == _norm(v2):
+        return True
+    from .agenda_gol import normalizar_time_agenda
+
+    return normalizar_time_agenda(v1) == normalizar_time_agenda(v2)
 
 
 def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
-    """Injeta ` (<Clube>)` de forma determinística na 1ª menção ambígua de cada entidade com confiança alta."""
+    """Injeta ou corrige ` (<Clube>)` de forma determinística na 1ª menção por seção quando confiança == 'alta'."""
     detalhes = {
         "injetados": [],
+        "corrigidos": [],
+        "confirmados_iguais": [],
         "ignorados_confianca": [],
         "ignorados_ja_explicitos": [],
     }
@@ -422,13 +652,34 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
                 break
             if not m_valido:
                 continue
-            if _tem_vinculo_explicito_proximo(atual, m_valido.end(1)):
-                detalhes["ignorados_ja_explicitos"].append(nome)
+
+            trecho_pos = atual[m_valido.end(1):]
+            m_enfase = re.match(r"^((?:\*\*|\*)+)", trecho_pos)
+            desloc_enfase = len(m_enfase.group(1)) if m_enfase else 0
+            m_par = _RE_VINCULO_PARENTETICO.match(trecho_pos[desloc_enfase:])
+            if m_par:
+                vinculo_atual = re.sub(r"\s+", " ", m_par.group(1).strip())
+                if _vinculos_equivalentes(vinculo_atual, vinculo):
+                    detalhes["ignorados_ja_explicitos"].append(nome)
+                    detalhes["confirmados_iguais"].append(f"{nome} ({vinculo_atual})")
+                    injetados_na_secao.add(chave)
+                    continue
+                pos_ini = m_valido.end(1) + desloc_enfase + m_par.start()
+                pos_fim = m_valido.end(1) + desloc_enfase + m_par.end()
+                atual = f"{atual[:pos_ini]} ({vinculo}){atual[pos_fim:]}"
                 injetados_na_secao.add(chave)
+                detalhes["corrigidos"].append(f"{nome}: ({vinculo_atual}) -> ({vinculo})")
+                logger.warning(
+                    f"[yellow]⚠ Grounding corrigiu vínculo incorreto: {escape(nome)} "
+                    f"({escape(vinculo_atual)}) -> ({escape(vinculo)}) — revise possível consequência narrativa "
+                    f"ligada ao clube anterior.[/yellow]"
+                )
                 continue
+
             # Evita repetir "(Vinculo)" se já houver menção explícita igual na linha
             if re.search(rf"{re.escape(nome)}(?:\*\*|\*)?\s*\(\s*{re.escape(vinculo)}\s*\)", atual, re.I):
                 detalhes["ignorados_ja_explicitos"].append(nome)
+                detalhes["confirmados_iguais"].append(f"{nome} ({vinculo})")
                 injetados_na_secao.add(chave)
                 continue
             atual = f"{atual[:m_valido.end(1)]} ({vinculo}){atual[m_valido.end(1):]}"
@@ -451,12 +702,15 @@ def enriquecer_vinculos_entidades_detalhado(
     timeout=None,
     max_entidades=None,
 ):
-    """Etapa seletiva e fail-open de verificação de vínculos de entidades via Google Search."""
+    """Etapa seletiva e fail-open de verificação e auditoria zero-trust de vínculos de entidades."""
     info = {
         "acionado": False,
         "motivo_skip": "",
+        "provedor_usado": "",
         "entidades_consultadas": [],
         "injetados": [],
+        "corrigidos": [],
+        "confirmados_iguais": [],
         "ignorados_confianca": [],
         "ignorados_ja_explicitos": [],
     }
@@ -485,31 +739,42 @@ def enriquecer_vinculos_entidades_detalhado(
 
         if consultor is not None:
             confirmadas = consultor(candidatos, data_edicao=data_referencia, idioma=idioma, timeout=timeout)
+            info["provedor_usado"] = "consultor_custom"
         else:
-            confirmadas = consultar_vinculos_gemini_search(
+            confirmadas, provedor_usado = consultar_vinculos_gemini_search(
                 candidatos,
                 data_edicao=data_referencia,
                 timeout=timeout,
+                retornar_meta=True,
             )
+            info["provedor_usado"] = provedor_usado or "nenhum"
 
         novo_md, detalhes = aplicar_vinculos_entidades(markdown, confirmadas or [])
         info["injetados"] = detalhes["injetados"]
+        info["corrigidos"] = detalhes["corrigidos"]
+        info["confirmados_iguais"] = detalhes["confirmados_iguais"]
         info["ignorados_confianca"] = detalhes["ignorados_confianca"]
         info["ignorados_ja_explicitos"] = detalhes["ignorados_ja_explicitos"]
 
-        if detalhes["injetados"]:
+        prov_txt = info["provedor_usado"] or "desconhecido"
+        if detalhes["injetados"] or detalhes["corrigidos"]:
+            partes_log = []
+            if detalhes["injetados"]:
+                partes_log.append(f"injetados={', '.join(detalhes['injetados'])}")
+            if detalhes["corrigidos"]:
+                partes_log.append(f"corrigidos={', '.join(detalhes['corrigidos'])}")
             log_detalhe.info(
-                f"[cyan]🔎 Grounding de entidades ({escape(programa)}): "
-                f"{escape(', '.join(detalhes['injetados']))}[/cyan]"
+                f"[cyan]🔎 Grounding de entidades ({escape(programa)}, {escape(prov_txt)}): "
+                f"{escape(' | '.join(partes_log))}[/cyan]"
             )
         else:
             motivo_vazio = (
-                "sem retorno da busca web/fallback"
+                "sem retorno da busca web/RSS/fallback"
                 if not confirmadas
                 else "nenhuma entidade atingiu confiança alta ou alterou vínculo"
             )
             log_detalhe.info(
-                f"[dim]  ℹ Grounding ({escape(programa)}): {len(candidatos)} candidato(s) consultado(s), "
+                f"[dim]  ℹ Grounding ({escape(programa)}, {escape(prov_txt)}): {len(candidatos)} candidato(s) consultado(s), "
                 f"0 vínculo(s) injetado(s) ({motivo_vazio}).[/dim]"
             )
         if detalhes["ignorados_confianca"]:
@@ -517,10 +782,10 @@ def enriquecer_vinculos_entidades_detalhado(
                 f"[dim]  ℹ Grounding ignorado (baixa/média confiança): "
                 f"{escape(', '.join(detalhes['ignorados_confianca']))}[/dim]"
             )
-        if detalhes["ignorados_ja_explicitos"]:
+        if detalhes["confirmados_iguais"]:
             log_detalhe.info(
-                f"[dim]  ℹ Grounding já explícito no texto: "
-                f"{escape(', '.join(detalhes['ignorados_ja_explicitos']))}[/dim]"
+                f"[dim]  ℹ Grounding confirmou vínculo já explícito: "
+                f"{escape(', '.join(detalhes['confirmados_iguais']))}[/dim]"
             )
         return novo_md, info
     except Exception as exc:

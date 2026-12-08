@@ -1,4 +1,5 @@
 import json
+import logging
 from types import SimpleNamespace
 
 from espelho_magico.grounding import (
@@ -54,12 +55,26 @@ def test_grounding_injecao_deterministica_com_mock_preserva_numeros_e_links(monk
 def test_grounding_skip_quando_vinculo_explicito_ou_programa_desabilitado(monkeypatch):
     monkeypatch.delenv("DESATIVAR_GROUNDING_ENTIDADES", raising=False)
 
+    # Sem nenhum nome próprio de atleta/técnico no texto -> skip
+    md_sem_nomes = (
+        "# 8 de dezembro de 2026\n\n"
+        "## Regulamento\n\n"
+        "O campeonato terá novo regulamento técnico na próxima temporada.\n"
+    )
+    assert extrair_entidades_ambiguas(md_sem_nomes) == []
+
+    # Modo legado auditar_vinculos_existentes=False ainda pula nomes com `(Clube)`,
+    # enquanto o modo padrão (zero-trust) extrai com `vinculo_atual` para auditoria
     md_explicito = (
         "# 8 de dezembro de 2026\n\n"
         "## Mercado da bola\n\n"
         "Danilo (Botafogo) negociou com o Santos enquanto Flaco López (Palmeiras) comemorava o título.\n"
     )
-    assert extrair_entidades_ambiguas(md_explicito) == []
+    assert extrair_entidades_ambiguas(md_explicito, auditar_vinculos_existentes=False) == []
+    auditaveis = extrair_entidades_ambiguas(md_explicito)
+    assert [c["nome"] for c in auditaveis] == ["Danilo", "Flaco López"]
+    assert auditaveis[0]["vinculo_atual"] == "Botafogo"
+    assert auditaveis[1]["vinculo_atual"] == "Palmeiras"
 
     chamou = False
 
@@ -69,12 +84,12 @@ def test_grounding_skip_quando_vinculo_explicito_ou_programa_desabilitado(monkey
         return []
 
     out_exp, info_exp = enriquecer_vinculos_entidades_detalhado(
-        md_explicito,
+        md_sem_nomes,
         programa="Gol Contra",
         consultor=consultor_proibido,
         ativo=True,
     )
-    assert out_exp == md_explicito
+    assert out_exp == md_sem_nomes
     assert info_exp["acionado"] is False
     assert info_exp["motivo_skip"] == "nenhuma_entidade_ambigua"
     assert chamou is False
@@ -212,3 +227,122 @@ def test_grounding_extrai_e_injeta_meio_frase_fim_frase_e_camelcase(monkeypatch)
     assert "Contudo, Vitor Roque (Palmeiras), que havia entrado" in out
     assert "zagueiro Arthur Dias (Athletico), do Athletico" in out
     assert len(info["injetados"]) == 3
+
+
+def test_grounding_zero_trust_sobrescreve_clube_errado_e_preserva_quando_igual_ou_baixa_confianca(monkeypatch, caplog):
+    monkeypatch.delenv("DESATIVAR_GROUNDING_ENTIDADES", raising=False)
+    caplog.set_level(logging.WARNING)
+
+    md = (
+        "# 8 de dezembro de 2026\n\n"
+        "## Final da Copa\n\n"
+        "Contudo, a reação foi freada pela expulsão de Vitor Roque (Grêmio) aos 38 minutos. "
+        "Já **Flaco López** (Palmeiras) converteu e **Weverton** (Internacional) falhou.\n"
+    )
+
+    def mock_consultor(entidades, data_edicao="", idioma="pt", timeout=None):
+        nomes = [e["nome"] for e in entidades]
+        assert "Vitor Roque" in nomes
+        assert "Flaco López" in nomes
+        assert "Weverton" in nomes
+        return [
+            {"nome": "Vitor Roque", "vinculo": "Palmeiras", "confianca": "alta"},
+            {"nome": "Flaco López", "vinculo": "Palmeiras", "confianca": "alta"},
+            {"nome": "Weverton", "vinculo": "Grêmio", "confianca": "baixa"},
+        ]
+
+    out, info = enriquecer_vinculos_entidades_detalhado(
+        md,
+        programa="Gol Contra",
+        consultor=mock_consultor,
+        ativo=True,
+    )
+    assert "Vitor Roque (Palmeiras) aos 38 minutos." in out
+    assert "Vitor Roque (Grêmio)" not in out
+    assert "**Flaco López** (Palmeiras) converteu" in out
+    assert "**Weverton** (Internacional) falhou." in out
+    assert info["corrigidos"] == ["Vitor Roque: (Grêmio) -> (Palmeiras)"]
+    assert info["confirmados_iguais"] == ["Flaco López (Palmeiras)"]
+    assert info["ignorados_confianca"] == ["Weverton (baixa)"]
+    assert any("Vitor Roque (Grêmio) -> (Palmeiras)" in rec.message for rec in caplog.records)
+
+
+def test_grounding_camada_rss_e_gemini_json_sem_google_search_tool():
+    chamadas = []
+
+    def fake_rss_fetcher(nome, _url, _timeout):
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            "<rss><channel>"
+            f"<item><title>{nome} marca gol decisivo pelo Palmeiras hoje - ESPN</title></item>"
+            "</channel></rss>"
+        )
+        return SimpleNamespace(status_code=200, text=xml)
+
+    class FakeModels:
+        def generate_content(self, model, contents, config):
+            chamadas.append((model, contents[0], config))
+            payload = {"entidades": [{"nome": "Vitor Roque", "vinculo": "Palmeiras", "confianca": "alta"}]}
+            return SimpleNamespace(text=json.dumps(payload, ensure_ascii=False))
+
+    itens, provedor = consultar_vinculos_gemini_search(
+        [{"nome": "Vitor Roque", "trecho": "Vitor Roque entrou na etapa final.", "vinculo_atual": "Grêmio"}],
+        data_edicao="8 de dezembro de 2026",
+        api_keys=["chave-teste"],
+        modelos=["gemini-3-flash-preview"],
+        client_factory=lambda _k: SimpleNamespace(models=FakeModels()),
+        rss_fetcher=fake_rss_fetcher,
+        retornar_meta=True,
+    )
+    assert itens == [{"nome": "Vitor Roque", "vinculo": "Palmeiras", "confianca": "alta"}]
+    assert provedor == "rss_gemini:gemini-3-flash-preview"
+    assert len(chamadas) == 1
+    _modelo, prompt_enviado, cfg = chamadas[0]
+    assert "Manchetes recentes (Google News RSS)" in prompt_enviado
+    assert "Vitor Roque marca gol decisivo pelo Palmeiras" in prompt_enviado
+    assert not getattr(cfg, "tools", None)
+    assert getattr(cfg, "response_mime_type", "") == "application/json"
+
+
+def test_grounding_aborta_rapido_em_429_cota_e_loga_perplexity_401(monkeypatch, caplog):
+    from espelho_magico import config
+    from espelho_magico import grounding as g_mod
+
+    caplog.set_level(logging.WARNING)
+    monkeypatch.setattr(config, "GEMINI_API_KEYS", ["k1", "k2"])
+    monkeypatch.setattr(config, "GEMINI_MODELS", ["gemini-3-flash-preview", "gemini-2.5-flash", "gemini-flash-latest"])
+    monkeypatch.setattr(config, "PERPLEXITY_API_KEY", "pplx-fake")
+    monkeypatch.setattr(g_mod, "buscar_manchetes_google_news_rss", lambda *_a, **_kw: {"Wallace": []})
+
+    tentativas = []
+
+    class FakeModels429:
+        def generate_content(self, model, contents, config):
+            tentativas.append(model)
+            raise RuntimeError("429 RESOURCE_EXHAUSTED. You exceeded your current quota, limit: 0")
+
+    monkeypatch.setattr(
+        g_mod.genai,
+        "Client",
+        lambda **_kw: SimpleNamespace(models=FakeModels429()),
+    )
+
+    def fake_pplx_post(*_a, **_kw):
+        return SimpleNamespace(
+            status_code=401,
+            text='{"error":{"message":"You exceeded your current quota","code":401}}',
+        )
+
+    monkeypatch.setattr(g_mod.requests, "post", fake_pplx_post)
+
+    itens, provedor = consultar_vinculos_gemini_search(
+        [{"nome": "Wallace", "trecho": "O zagueiro Wallace marcou."}],
+        data_edicao="8 de dezembro de 2026",
+        retornar_meta=True,
+    )
+    assert itens == []
+    assert provedor == ""
+    # Abortou após o 1º modelo (2 chaves = 2 chamadas) em vez de tentar todos os modelos restantes
+    assert len(tentativas) == 2
+    assert any("abortado após 2 falhas de cota 429" in r.message for r in caplog.records)
+    assert any("Grounding Perplexity retornou HTTP 401" in r.message for r in caplog.records)
