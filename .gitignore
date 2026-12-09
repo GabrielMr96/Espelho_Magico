@@ -40,6 +40,9 @@ token.json
 resultados_markdown/
 temp_prompts/
 temp_kits/
+fila_edicao/
+prontos_publicacao/
+pos_producao_processados.json
 .cache_partes/
 .cache_modelos_404.json
 metricas_execucao.jsonl

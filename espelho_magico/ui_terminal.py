@@ -45,7 +45,7 @@ except Exception:  # pragma: no cover - fallback defensivo se Rich não estiver 
         return str(texto)
 
 
-VERSAO_ORQUESTRADOR = "v4.1.1"
+VERSAO_ORQUESTRADOR = "v4.2"
 
 ETAPAS_UI_NOMES = (
     "Coleta/Fontes",
@@ -712,3 +712,50 @@ class UITerminal:
             self.console.print(painel)
         else:
             self._escrever_plain(painel)
+
+    def selecionar_arquivos_pos_producao(self, candidatos, input_fn=input):
+        """Exibe menu rápido (Rich em TTY ou lista plain) para selecionar takes de hoje em Downloads."""
+        from .pos_producao import classificar_midia, parsear_selecao_menu
+
+        lista = list(candidatos or [])
+        if not lista:
+            return []
+
+        if self.modo_rich and Table is not None and self.console is not None:
+            tab = Table(title="🎬 Takes novos de hoje em Downloads", box=box.ROUNDED, border_style="cyan", expand=False)
+            tab.add_column("#", justify="right", style="bold cyan", no_wrap=True)
+            tab.add_column("Tipo", justify="center", no_wrap=True)
+            tab.add_column("Arquivo", style="bold")
+            tab.add_column("Tamanho", justify="right", no_wrap=True)
+            tab.add_column("Modificado", justify="center", no_wrap=True)
+            for idx, arq in enumerate(lista, start=1):
+                tipo = (classificar_midia(arq) or "?").upper()
+                try:
+                    st = arq.stat()
+                    tam_mb = f"{st.st_size / (1024 * 1024):.1f} MB"
+                    hora = datetime.datetime.fromtimestamp(st.st_mtime).strftime("%H:%M")
+                except Exception:
+                    tam_mb, hora = "—", "—"
+                tab.add_row(str(idx), tipo, _rich_escape(arq.name), tam_mb, hora)
+            self.console.print()
+            self.console.print(tab)
+            self.console.print("[dim]Digite os números separados por vírgula/faixa (ex.: 1,3 ou 1-2), 'todos', ou Enter para cancelar.[/dim]")
+        else:
+            self._escrever_plain("=== Takes novos de hoje em Downloads ===")
+            for idx, arq in enumerate(lista, start=1):
+                tipo = (classificar_midia(arq) or "?").upper()
+                try:
+                    st = arq.stat()
+                    tam_mb = f"{st.st_size / (1024 * 1024):.1f} MB"
+                    hora = datetime.datetime.fromtimestamp(st.st_mtime).strftime("%H:%M")
+                except Exception:
+                    tam_mb, hora = "—", "—"
+                self._escrever_plain(f"  [{idx}] [{tipo}] {arq.name} ({tam_mb} · {hora})")
+            self._escrever_plain("Digite os números (ex.: 1,3 ou 1-2), 'todos', ou Enter para cancelar:")
+
+        try:
+            resp = input_fn("Seleção: ")
+        except EOFError:
+            return []
+        indices = parsear_selecao_menu(resp, len(lista))
+        return [lista[i] for i in indices]

@@ -6,6 +6,7 @@ Exemplos:
     python orquestrador.py --saude
     python orquestrador.py --indexar-memoria
     python orquestrador.py --indexar-memoria --drive
+    python orquestrador.py --pos-producao
     python orquestrador.py --auditar
     python orquestrador.py --metricas
     python orquestrador.py --so-rss
@@ -25,6 +26,7 @@ from espelho_magico.pipeline import (
     executar_desfazer,
     executar_indexar_memoria,
     executar_metricas,
+    executar_pos_producao,
     executar_renderizar_prompts,
     executar_saude,
     executar_status,
@@ -75,7 +77,11 @@ def parse_args(argv=None):
     parser.add_argument("--pasta-drive", default=None, metavar="ID",
                         help="ID da pasta do Google Drive a varrer com --indexar-memoria --drive (sobrescreve DRIVE_FOLDER_ID).")
     parser.add_argument("--forcar", action="store_true",
-                        help="Com --indexar-memoria --drive, rebaixa e reindexa mesmo edições já presentes no banco.")
+                        help="Com --indexar-memoria --drive ou --pos-producao, força reprocessamento de itens já registrados.")
+    parser.add_argument("--pos-producao", action="store_true",
+                        help="Executa pós-produção local FFmpeg em podcasts (.m4a/.mp3) e Reels (.mp4) de fila_edicao/.")
+    parser.add_argument("--downloads", action="store_true",
+                        help="Usado com --pos-producao: lista takes novos de hoje em Downloads para seleção interativa.")
     parser.add_argument("-v", "--verbose", action="store_true",
                         help="Exibe no terminal todos os logs detalhados de tentativas/modelos e tabelas completas de verificação.")
     parser.add_argument("--sem-som", action="store_true",
@@ -112,6 +118,13 @@ def main(argv=None):
                 usar_drive=args.drive,
                 pasta_drive=args.pasta_drive,
                 forcar=args.forcar,
+                interativo=interativo_disponivel() and not args.sem_interacao,
+            )
+        if args.pos_producao:
+            return executar_pos_producao(
+                usar_downloads=args.downloads,
+                forcar=args.forcar,
+                sem_ui=args.sem_ui,
                 interativo=interativo_disponivel() and not args.sem_interacao,
             )
         opcoes = Opcoes(

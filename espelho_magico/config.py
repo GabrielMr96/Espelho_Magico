@@ -44,6 +44,13 @@ CACHE_MODELOS_404_TTL_SEG = _env_int("CACHE_MODELOS_404_TTL_SEG", 86400)
 METRICAS_PATH = BASE_DIR / "metricas_execucao.jsonl"
 SAUDE_RUNTIME_PATH = BASE_DIR / "saude_runtime.json"
 MEMORIA_EDITORIAL_PATH = Path(os.environ.get("MEMORIA_EDITORIAL_PATH") or (BASE_DIR / "memoria_editorial.db"))
+FILA_EDICAO_DIR = Path(os.environ.get("FILA_EDICAO_DIR") or (BASE_DIR / "fila_edicao"))
+PRONTOS_PUBLICACAO_DIR = Path(os.environ.get("PRONTOS_PUBLICACAO_DIR") or (BASE_DIR / "prontos_publicacao"))
+ASSETS_DIR = Path(os.environ.get("ASSETS_DIR") or (BASE_DIR / "assets"))
+POS_PRODUCAO_PROCESSADOS_PATH = Path(
+    os.environ.get("POS_PRODUCAO_PROCESSADOS_PATH") or (BASE_DIR / "pos_producao_processados.json")
+)
+DOWNLOADS_DIR = Path(os.environ.get("DOWNLOADS_DIR") or (Path.home() / "Downloads"))
 CONTROLE_GOL_PATH = BASE_DIR / "controle_gol.json"
 CONTROLE_AGENDA_GOL_PATH = BASE_DIR / "controle_agenda_gol_contra.json"
 CONTROLE_NOTICIAS_PATH = BASE_DIR / "controle_noticias.json"

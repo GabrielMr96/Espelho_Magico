@@ -71,6 +71,13 @@ from .memoria_editorial import (
     indexar_markdown_memoria,
     injetar_callbacks_memoria_detalhado,
 )
+from .pos_producao import (
+    ErroFFmpegAusente,
+    executar_lote_pos_producao,
+    listar_arquivos_downloads_hoje,
+    listar_arquivos_fila,
+    verificar_ffmpeg,
+)
 from .prompt_renderer import (
     ErroRenderizacaoPrompt,
     limpar_pasta_prompts_temporarios,
@@ -1840,6 +1847,145 @@ def executar_indexar_memoria(
         fallback_texto=msg,
     )
     return 0
+
+
+def executar_pos_producao(
+    usar_downloads=False,
+    forcar=False,
+    sem_ui=False,
+    interativo=True,
+    pasta_fila=None,
+    pasta_downloads=None,
+    pasta_saida=None,
+    pasta_assets=None,
+    caminho_registro=None,
+    input_fn=input,
+    run_fn=None,
+    which_fn=None,
+):
+    """Executa pós-produção local FFmpeg para podcasts e Reels (`--pos-producao`)."""
+    import shutil
+    import subprocess
+
+    ui = UITerminal(sem_ui=sem_ui)
+    modo_txt = "Pós-Produção FFmpeg (--pos-producao --downloads)" if usar_downloads else "Pós-Produção FFmpeg (--pos-producao)"
+    ui.mostrar_cabecalho(modo=modo_txt)
+
+    which_eff = which_fn or shutil.which
+    run_eff = run_fn or subprocess.run
+
+    try:
+        ffmpeg_bin, ffprobe_bin = verificar_ffmpeg(which_fn=which_eff)
+    except ErroFFmpegAusente as exc_ff:
+        ui.mostrar_renderable(
+            Panel(f"[bold red]{escape(str(exc_ff))}[/bold red]", title="✖ FFmpeg não encontrado", border_style="red", expand=False),
+            fallback_texto=f"ERRO FFmpeg não encontrado: {exc_ff}",
+        )
+        return 1
+
+    if usar_downloads:
+        candidatos, pulados = listar_arquivos_downloads_hoje(
+            pasta_downloads=pasta_downloads,
+            caminho_registro=caminho_registro,
+            forcar=forcar,
+        )
+        if not candidatos:
+            msg_vazio = (
+                f"Nenhum take novo (.m4a/.mp3/.mp4) de hoje encontrado em Downloads"
+                f"{f' ({pulados} já processado(s))' if pulados else ''}."
+            )
+            ui.mostrar_renderable(
+                Panel(f"[yellow]{escape(msg_vazio)}[/yellow]", title="🎬 Pós-Produção", border_style="yellow", expand=False),
+                fallback_texto=msg_vazio,
+            )
+            return 0
+        if not interativo:
+            linhas = [f"Encontrados {len(candidatos)} take(s) de hoje em Downloads (modo não interativo):"]
+            linhas.extend(f"  - {c.name}" for c in candidatos)
+            linhas.append("Execute sem `--sem-interacao` para selecionar quais takes processar ou mova os escolhidos para `fila_edicao/`.")
+            msg_ni = "\n".join(linhas)
+            ui.mostrar_renderable(
+                Panel(escape(msg_ni), title="🎬 Pós-Produção (Seleção necessária)", border_style="yellow", expand=False),
+                fallback_texto=msg_ni,
+            )
+            return 0
+        selecionados = ui.selecionar_arquivos_pos_producao(candidatos, input_fn=input_fn)
+        if not selecionados:
+            ui.mostrar_evento("Nenhum take selecionado — pós-produção cancelada.", nivel="info")
+            return 0
+    else:
+        pasta_fila_eff = Path(pasta_fila) if pasta_fila is not None else Path(config.FILA_EDICAO_DIR)
+        pasta_fila_eff.mkdir(parents=True, exist_ok=True)
+        selecionados, pulados = listar_arquivos_fila(
+            pasta_fila=pasta_fila_eff,
+            caminho_registro=caminho_registro,
+            forcar=forcar,
+        )
+        if not selecionados:
+            msg_fila = (
+                f"Nenhuma mídia nova em `{pasta_fila_eff}`"
+                f"{f' ({pulados} já processada(s))' if pulados else ''}. "
+                "Coloque os `.m4a`/`.mp3`/`.mp4` vencedores nessa pasta ou use `--pos-producao --downloads`."
+            )
+            ui.mostrar_renderable(
+                Panel(f"[yellow]{escape(msg_fila)}[/yellow]", title="🎬 Pós-Produção", border_style="yellow", expand=False),
+                fallback_texto=msg_fila,
+            )
+            return 0
+
+    with ui.iniciar_progresso_simples("Processando mídias via FFmpeg", total=len(selecionados)) as avancar:
+        def _cb_pos(pos, tot, nome, estado):
+            avancar(atual=pos, total_itens=tot, detalhe=f"{nome} [{estado}]")
+
+        resumo = executar_lote_pos_producao(
+            selecionados,
+            pasta_saida_base=pasta_saida,
+            assets_dir=pasta_assets,
+            caminho_registro=caminho_registro,
+            ffmpeg_bin=ffmpeg_bin,
+            ffprobe_bin=ffprobe_bin,
+            run_fn=run_eff,
+            which_fn=which_eff,
+            on_progresso=_cb_pos,
+        )
+
+    linhas_out = [
+        f"• Podcasts normalizados: {resumo['podcasts_ok']} -> {resumo['pasta_podcasts']}",
+        f"• Reels finalizados: {resumo['reels_ok']} -> {resumo['pasta_reels']}",
+    ]
+    if pulados:
+        linhas_out.append(f"• Pulados (já processados): {pulados}")
+    for r in resumo["resultados"]:
+        if r["tipo"] == "reel":
+            extras = []
+            if r.get("houve_corte_final"):
+                extras.append(f"cortado {r['duracao_original']}s->{r['duracao_corte']}s")
+            if r.get("trilha"):
+                extras.append("auto-ducking ON")
+            if r.get("card_final"):
+                extras.append("card final 2,5s")
+            det = f" ({', '.join(extras)})" if extras else ""
+            linhas_out.append(f"  ✔ {Path(r['destino']).name}{det}")
+        else:
+            vin = " + ".join(x for x, b in (("abertura", r.get("usou_abertura")), ("fecho", r.get("usou_fecho"))) if b)
+            det = f" (vinheta: {vin})" if vin else ""
+            linhas_out.append(f"  ✔ {Path(r['destino']).name}{det}")
+    for err in resumo["erros"]:
+        linhas_out.append(f"  ✖ {err['arquivo']}: {err['erro']}")
+    for dica in resumo["dicas_assets"]:
+        linhas_out.append(f"  ℹ {dica}")
+
+    texto_out = "\n".join(linhas_out)
+    ui.mostrar_renderable(
+        Panel(
+            escape(texto_out),
+            title="🎬 Pós-Produção Concluída (FFmpeg)",
+            border_style="yellow" if resumo["erros"] else "green",
+            expand=False,
+        ),
+        fallback_texto=texto_out,
+    )
+    return 2 if (resumo["erros"] and (resumo["podcasts_ok"] + resumo["reels_ok"] == 0)) else 0
 
 
 def _selecionar_arquivos_md(alvos=None, pasta_resultados=None):
