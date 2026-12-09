@@ -39,6 +39,7 @@ token.json
 # Output e Cache do Script (Arquivos locais e temporários)
 resultados_markdown/
 temp_prompts/
+temp_kits/
 .cache_partes/
 .cache_modelos_404.json
 metricas_execucao.jsonl

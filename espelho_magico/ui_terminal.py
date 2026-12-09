@@ -45,7 +45,7 @@ except Exception:  # pragma: no cover - fallback defensivo se Rich não estiver 
         return str(texto)
 
 
-VERSAO_ORQUESTRADOR = "v3.9"
+VERSAO_ORQUESTRADOR = "v4.0"
 
 ETAPAS_UI_NOMES = (
     "Coleta/Fontes",
@@ -55,6 +55,7 @@ ETAPAS_UI_NOMES = (
     "Grounding de Entidades",
     "Validação & QA",
     "Gravação do .md",
+    "Kit de Publicação",
 )
 ETAPAS_UI = len(ETAPAS_UI_NOMES)
 
@@ -387,6 +388,13 @@ class UITerminal:
                 tmp = _formatar_tempo_curto(getattr(r, "segundos", 0))
                 st = (getattr(r, "status", "") or "").upper()
                 res_txt = getattr(r, "resumo", "") or getattr(r, "mensagem", "")
+                kit_st = (getattr(r, "kit_status", "") or "").lower()
+                if kit_st == "ok":
+                    res_txt = f"{res_txt} · Kit OK" if res_txt else "Kit OK"
+                elif kit_st == "pulado":
+                    res_txt = f"{res_txt} · Kit: Pulado" if res_txt else "Kit: Pulado"
+                elif kit_st == "erro":
+                    res_txt = f"{res_txt} · Kit: Falhou" if res_txt else "Kit: Falhou"
                 linhas.append(f"{prog} | {ed} | {fontes} | {gr} | {qa} | {tmp} | {st} ({res_txt})")
             return "\n".join(linhas)
 
@@ -430,6 +438,13 @@ class UITerminal:
                 icone = "⏭"
             res_txt = getattr(r, "resumo", "") or getattr(r, "mensagem", "") or status_raw
             status_fmt = f"[{cor}]{icone} {_rich_escape(res_txt)}[/{cor}]"
+            kit_st = (getattr(r, "kit_status", "") or "").lower()
+            if kit_st == "ok":
+                status_fmt += " [dim]·[/dim] [green]Kit OK[/green]"
+            elif kit_st == "pulado":
+                status_fmt += " [dim]· Kit: Pulado[/dim]"
+            elif kit_st == "erro":
+                status_fmt += " [dim]·[/dim] [yellow]Kit: Falhou[/yellow]"
             drive_id = getattr(r, "drive_id", "") or ""
             if drive_id:
                 url_drive = f"https://drive.google.com/file/d/{drive_id}/view"

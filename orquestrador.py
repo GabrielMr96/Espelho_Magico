@@ -71,6 +71,8 @@ def parse_args(argv=None):
                         help="Desativa o aviso sonoro discreto ao finalizar a execução.")
     parser.add_argument("--sem-ui", "--plain", dest="sem_ui", action="store_true",
                         help="Desativa painel interativo, spinners e cores ANSI (modo texto puro).")
+    parser.add_argument("--sem-kit", action="store_true",
+                        help="Desativa a geração automática do Kit de Publicação (Spotify + Reels) em temp_kits/.")
     return parser.parse_args(argv)
 
 
@@ -104,6 +106,7 @@ def main(argv=None):
             so_rss=args.so_rss,
             sem_som=args.sem_som,
             sem_ui=args.sem_ui,
+            sem_kit=args.sem_kit,
         )
         return executar(opcoes)
     except KeyboardInterrupt:
