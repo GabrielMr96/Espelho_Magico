@@ -468,12 +468,14 @@ def montar_comando_reel(
     trilha: Path | str | None = None,
     card_final: Path | str | None = None,
     duracao_card: float = DURACAO_CARD_FINAL_SEG,
+    volume_trilha_db: str | None = None,
     ffmpeg_bin: str = "ffmpeg",
 ) -> list[str]:
     """Monta comando FFmpeg completo para Reel: corte final + loudnorm + auto-ducking + card final."""
     dur = max(0.5, round(float(duracao_corte), 3))
     fade_st = max(0.0, round(dur - 0.35, 3))
     card_d = round(float(duracao_card), 3)
+    vol_db = (volume_trilha_db or config.REEL_TRILHA_VOLUME_DB or "-10dB").strip()
 
     cmd = [ffmpeg_bin, "-y", "-i", str(origem)]
     idx = 1
@@ -512,14 +514,17 @@ def montar_comando_reel(
     if trilha and idx_trilha is not None:
         filtros.append(
             f"[0:a]atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
+            "aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo,"
             "loudnorm=I=-16:TP=-1.5:LRA=11,asplit=2[voice][voice_sc]"
         )
         filtros.append(
             f"[{idx_trilha}:a]atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
-            f"volume=-22dB,afade=t=in:st=0:d=0.6,afade=t=out:st={fade_st:.3f}:d=0.35[bg_base]"
+            "aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo,"
+            "loudnorm=I=-16:TP=-1.5:LRA=11,"
+            f"volume={vol_db},afade=t=in:st=0:d=0.6,afade=t=out:st={fade_st:.3f}:d=0.35[bg_base]"
         )
         filtros.append(
-            "[bg_base][voice_sc]sidechaincompress=threshold=0.02:ratio=6:attack=20:release=350:makeup=1[bg_duck]"
+            "[bg_base][voice_sc]sidechaincompress=threshold=0.05:ratio=2.5:attack=40:release=300:makeup=1[bg_duck]"
         )
         filtros.append(
             "[voice][bg_duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
@@ -528,9 +533,9 @@ def montar_comando_reel(
     else:
         filtros.append(
             f"[0:a]atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
+            "aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo,"
             "loudnorm=I=-16:TP=-1.5:LRA=11,"
-            f"afade=t=out:st={max(0.0, round(dur - 0.25, 3)):.3f}:d=0.25,"
-            "aformat=sample_rates=44100:channel_layouts=stereo[a_main]"
+            f"afade=t=out:st={max(0.0, round(dur - 0.25, 3)):.3f}:d=0.25[a_main]"
         )
 
     if card_path and idx_card is not None:

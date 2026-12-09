@@ -173,12 +173,17 @@ def test_pos_producao_montagem_filtros_reel_silencedetect_ducking_e_card(tmp_pat
 
     fc = cmd_reel[cmd_reel.index("-filter_complex") + 1]
     assert "trim=0:41.600" in fc
-    assert "loudnorm=I=-16:TP=-1.5:LRA=11" in fc
-    assert "volume=-22dB" in fc
-    assert "sidechaincompress=threshold=0.02:ratio=6:attack=20:release=350:makeup=1" in fc
-    assert "amix=inputs=2:duration=first" in fc
+    assert fc.count("loudnorm=I=-16:TP=-1.5:LRA=11") == 2
+    assert "aresample=44100" in fc
+    assert "volume=-10dB" in fc
+    assert "sidechaincompress=threshold=0.05:ratio=2.5:attack=40:release=300:makeup=1" in fc
+    assert "amix=inputs=2:duration=first:dropout_transition=0:normalize=0" in fc
     assert "anullsrc=channel_layout=stereo:sample_rate=44100:d=2.500[a_card]" in fc
     assert "concat=n=2:v=1:a=1[v_out][a_out]" in fc
+    assert cmd_reel[cmd_reel.index("-map") + 1] == "[v_out]"
+
+    cmd_sem_card = montar_comando_reel(video, destino, duracao_corte=dur_corte, trilha=trilha_escolhida)
+    assert "-map [v_main] -map [a_main]" in " ".join(cmd_sem_card)
 
 
 def test_pos_producao_lote_assets_vazios_resiliencia_e_cli(tmp_path, capsys):
