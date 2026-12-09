@@ -70,6 +70,11 @@ _RE_IMG_DESC = re.compile(
     r")\s*:\s*[^\]]*\][ \t]*",
     re.I,
 )
+_RE_PARENTESE_ANINHADO_GROUNDING = re.compile(r"\([A-ZÀ-Ý][^()\n]{1,45}\([A-ZÀ-Ý][^()\n]{1,40}\)[^()\n]{0,20}\)")
+_RE_HIFEN_QUEBRADO_GROUNDING = re.compile(
+    r"\b[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}\s+\((?:[^()\n]|\([^()\n]*\)){2,70}\)-[A-Za-zÀ-ÿ]{2,}\b",
+    re.U,
+)
 _RE_GERADO_EM = re.compile(r"^\s*(?:Gerado|Generated)\s+(?:em|on|at)\b.*$", re.I | re.M)
 _RE_TEMPO_LEITURA = re.compile(
     r"^\s*\d+(?:\s*[–-]\s*\d+)?\s*(?:min|minutos?|minutes?)(?:\s+de\s+leitura)?\s*$",
@@ -2541,6 +2546,21 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None):
             "nivel": "aviso",
             "codigo": "descricao_imagem_residual",
             "msg": f"{len(imgs_res)} marcador(es) de descrição de imagem residual(is) ({amostra_img})",
+        })
+
+    # 6d) Artefatos de grounding: parêntese aninhado '(A (B))' ou injeção quebrando nome com hífen 'Saint (...)-Germain'.
+    texto_sem_links_codigo = re.sub(r"```[\s\S]*?```|`[^`\n]+`|\[[^\]]+\]\([^)]+\)", " ", texto)
+    achados_gr = [
+        m.group(0).strip() for m in _RE_PARENTESE_ANINHADO_GROUNDING.finditer(texto_sem_links_codigo)
+    ] + [
+        m.group(0).strip() for m in _RE_HIFEN_QUEBRADO_GROUNDING.finditer(texto_sem_links_codigo)
+    ]
+    if achados_gr:
+        amostra_gr = achados_gr[0][:60] + ("..." if len(achados_gr[0]) > 60 else "")
+        alertas.append({
+            "nivel": "aviso",
+            "codigo": "grounding_parentese_ou_hifen_quebrado",
+            "msg": f"{len(achados_gr)} artefato(s) de parêntese aninhado ou hífen quebrado ({amostra_gr})",
         })
 
     # 7) Enquete ausente no final e ordem padronizada do miolo (principais -> giros/notas -> agenda)

@@ -22,29 +22,33 @@ from . import config
 from .log import escape, log_detalhe, logger
 
 _RE_SECOES_IGNORADAS = re.compile(
-    r"^\s*(?:RESULTADOS\s+RECENTES|Agenda\s+do\s+Dia|Aspas\s+do\s+Dia|"
-    r"Enquete\s+do\s+Dia|Daily\s+Poll|Voz\s+dos\s+Ouvintes|Listener\s+Feedback)\b",
+    r"^\s*(?:RESULTADOS\s+RECENTES|Agenda(?:\s+d[aeo]\s+\S+|\s+Econ[ôo]mica|\s+de\s+Mercado)?|"
+    r"Fechamento\s+de\s+Mercado|Panorama\s+de\s+Mercado|Markets|Cota[çc][õo]es|"
+    r"Em\s+Alta\s+e\s+Em\s+Baixa|Indicadores(?:\s+Econ[ôo]micos)?|"
+    r"Aspas\s+do\s+Dia|Enquete\s+do\s+Dia|Daily\s+Poll|"
+    r"Voz\s+dos\s+Ouvintes|Listener\s+Feedback)\b",
     re.I,
 )
 _RE_CARGO_ESPORTIVO = re.compile(
     r"\b(?:goleir[oa]|zagueir[oa]|atacante|meia(?:-atacante)?|volante|lateral|"
     r"artilheir[oa]|t[ée]cnic[oa]|treinador(?:a)?|executivo\s+de\s+futebol|"
     r"coordenador(?:\s+ofensivo|\s+defensivo)?|jogador(?:a)?|atleta|piloto)\s+"
-    r"(?:\*\*|\*)?([A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,})?)",
+    r"(?:\*\*|\*)?([A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,})?)"
+    r"(?![A-Za-zÀ-ÿ0-9_-])",
     re.U,
 )
 _RE_NOME_COMPOSTO = re.compile(
-    r"(?<![A-Za-zÀ-ÿ0-9_])"
+    r"(?<![A-Za-zÀ-ÿ0-9_-])"
     r"([A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,})+)"
-    r"(?![A-Za-zÀ-ÿ0-9_])",
+    r"(?![A-Za-zÀ-ÿ0-9_-])",
     re.U,
 )
 _RE_NOME_DESTAQUE = re.compile(
-    r"(?:\*\*|\*)([A-ZÀ-Ý][A-Za-zÀ-ÿ']{2,})(?:\*\*|\*)",
+    r"(?<![A-Za-zÀ-ÿ0-9_-])(?:\*\*|\*)([A-ZÀ-Ý][A-Za-zÀ-ÿ']{2,})(?:\*\*|\*)(?![A-Za-zÀ-ÿ0-9_-])",
     re.U,
 )
 _RE_NOME_COM_VINCULO = re.compile(
-    r"(?<![A-Za-zÀ-ÿ0-9_])"
+    r"(?<![A-Za-zÀ-ÿ0-9_-])"
     r"([A-ZÀ-Ý][A-Za-zÀ-ÿ']{2,}(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,})?)"
     r"(?=(?:\*\*|\*)?\s*\([^)\n]{2,40}\))",
     re.U,
@@ -54,7 +58,7 @@ _NOME_PESSOA_COMPOSTO = (
     r"(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,})+"
 )
 _RE_NOME_COMPOSTO_COM_VINCULO = re.compile(
-    rf"(?<![A-Za-zÀ-ÿ0-9_])({_NOME_PESSOA_COMPOSTO})(?=(?:\*\*|\*)?\s*\([^)\n]{{2,40}}\))",
+    rf"(?<![A-Za-zÀ-ÿ0-9_-])({_NOME_PESSOA_COMPOSTO})(?=(?:\*\*|\*)?\s*\([^)\n]{{2,40}}\))",
     re.U,
 )
 _RE_GATILHO_POLITICA = re.compile(
@@ -66,7 +70,7 @@ _RE_GATILHO_POLITICA = re.compile(
     r"[Tt]reasury\s+[Ss]ecretary|[Ss]ecretary\s+of\s+(?:[Ss]tate|[Tt]reasury|[Dd]efense)|"
     r"[Pp]rime\s+[Mm]inister|[Gg]overnor|[Ss]peaker|[Ff]ed\s+[Cc]hair(?:man)?|[Ff]ederal\s+[Rr]eserve\s+[Cc]hair)\b"
     r"(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{2,}(?:\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{2,})?)?"
-    rf"(?:\s*,|\s*:)?\s+(?:\*\*|\*)?({_NOME_PESSOA_COMPOSTO})",
+    rf"(?:\s*,|\s*:)?\s+(?:\*\*|\*)?({_NOME_PESSOA_COMPOSTO})(?![A-Za-zÀ-ÿ0-9_-])",
     re.U,
 )
 _RE_GATILHO_CORPORATIVO = re.compile(
@@ -80,7 +84,7 @@ _RE_GATILHO_CORPORATIVO = re.compile(
     r"[Cc]ofounder(?:\s+of\s+[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9&.\-]{1,})?|"
     r"[Ll]ed\s+by|[Hh]eaded\s+by)\b"
     r"(?:\s+(?:da|de|do|das|dos)\s+[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9&.\-]{1,}(?:\s+[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9&.\-]{1,}){0,2})?"
-    rf"(?:\s*,|\s*:)?\s+(?:\*\*|\*)?({_NOME_PESSOA_COMPOSTO})",
+    rf"(?:\s*,|\s*:)?\s+(?:\*\*|\*)?({_NOME_PESSOA_COMPOSTO})(?![A-Za-zÀ-ÿ0-9_-])",
     re.U,
 )
 
@@ -111,6 +115,9 @@ _ENTIDADES_NAO_PESSOA = {
     "aspas do dia", "resultados recentes", "central do caos", "gol contra", "datafut", "catar",
     "vila belmiro", "maracana", "maracanã", "morumbi", "allianz parque", "neo quimica arena", "beira rio",
     "sao paulo futebol clube", "são paulo futebol clube",
+    "paris saint-germain", "paris saint germain", "orlando city", "copa intercontinental",
+    "minerio de ferro", "minério de ferro", "cafe arabica", "café arábica",
+    "crescimento do setor de servicos", "crescimento do setor de serviços",
     "nota editorial", "janeiro", "fevereiro", "marco", "março", "abril", "maio", "junho",
     "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
     "banco central", "estados unidos", "reino unido", "uniao europeia", "união europeia",
@@ -119,6 +126,33 @@ _ENTIDADES_NAO_PESSOA = {
     "banco do brasil", "mercado livre", "casa branca", "white house",
     "openai", "anthropic", "google", "microsoft", "apple", "meta", "amazon", "nvidia", "tesla", "netflix",
     "petrobras", "vale", "itau", "itaú", "bradesco", "nubank", "btg", "btg pactual",
+}
+
+_TERMOS_NAO_PESSOA_CONTAIN = {
+    "minerio", "ferro", "cafe", "arabica", "robusta", "petroleo", "brent", "wti",
+    "ouro", "prata", "cobre", "aluminio", "niquel", "soja", "milho", "trigo",
+    "acucar", "algodao", "cacau", "celulose", "litio", "uranio", "carvao",
+    "crescimento", "setor", "servicos", "industria", "comercio", "varejo",
+    "inflacao", "deflacao", "juros", "selic", "ipca", "igpm", "inpc",
+    "pib", "gdp", "cpi", "ppi", "pmi", "payroll", "ibovespa", "ifix", "nasdaq",
+    "dolar", "euro", "iene", "libra", "yuan", "bitcoin", "ethereum", "cripto",
+    "indice", "indicador", "taxa", "balanca", "superavit", "deficit",
+    "orcamento", "divida", "emprego", "desemprego", "producao", "vendas",
+    "exportacao", "importacao", "credito", "mercado", "bolsa", "fundo",
+    "acoes", "titulo", "titulos", "tesouro", "copom", "fomc",
+    "copa", "taca", "liga", "torneio", "campeonato", "premio", "festival",
+    "rodada", "etapa", "intercontinental",
+}
+
+_VINCULOS_GENERICOS_BLOQUEADOS = {
+    "commodity", "commodity agricola", "commodity energetica", "commodity metalica",
+    "commodity mineral", "commodities", "indicador", "indicador economico",
+    "indicador macroeconomico", "indice", "indice economico", "indice financeiro",
+    "indice de mercado", "indice de acoes", "moeda", "ativo", "ativo financeiro",
+    "acao", "acoes", "criptomoeda", "criptoativo", "taxa", "taxa de juros",
+    "metal", "metal precioso", "fundo", "etf", "setor", "setor economico",
+    "economic indicator", "stock index", "currency", "financial asset",
+    "cryptocurrency", "asset", "index", "stock",
 }
 
 _PROMPT_SISTEMA_GROUNDING = (
@@ -184,9 +218,11 @@ def _eh_candidato_pessoa_valido(nome):
     if norm in _ENTIDADES_NAO_PESSOA:
         return False
     tokens = norm.split()
-    if not tokens:
+    if not tokens or len(tokens) > 4:
         return False
     if tokens[0] in _STOPWORDS_INICIO or tokens[-1] in _STOPWORDS_INICIO:
+        return False
+    if any(t in _TERMOS_NAO_PESSOA_CONTAIN for t in tokens):
         return False
     if re.search(r"\b(?:futebol clube|esporte clube|sport club|estadio|arena|vila|clube)\b", norm):
         return False
@@ -195,6 +231,55 @@ def _eh_candidato_pessoa_valido(nome):
     if len(tokens) == 1 and len(tokens[0]) < 4:
         return False
     return True
+
+
+def _spans_parenteses(texto):
+    """Retorna intervalos `(inicio, fim)` de trechos delimitados por parênteses na linha."""
+    spans = []
+    ini = None
+    prof = 0
+    for idx, ch in enumerate(texto or ""):
+        if ch == "(":
+            if prof == 0:
+                ini = idx
+            prof += 1
+        elif ch == ")" and prof > 0:
+            prof -= 1
+            if prof == 0 and ini is not None:
+                spans.append((ini, idx + 1))
+                ini = None
+    if prof > 0 and ini is not None:
+        spans.append((ini, len(texto)))
+    return spans
+
+
+def _esta_em_spans(inicio, fim, spans):
+    return any(ps <= inicio < pe or ps < fim <= pe for ps, pe in spans)
+
+
+def _vinculo_redundante_ou_autoreferencial(nome, vinculo):
+    """Descarta vínculos que repetem/contêm o próprio nome (ex.: Paris Saint -> Paris Saint-Germain)."""
+    n_sp = re.sub(r"[^a-z0-9]+", " ", _norm(nome)).strip()
+    v_sp = re.sub(r"[^a-z0-9]+", " ", _norm(vinculo)).strip()
+    if not n_sp or not v_sp:
+        return True
+    return v_sp in n_sp or n_sp in v_sp
+
+
+def _eh_vinculo_generico_bloqueado(vinculo):
+    """Bloqueia rótulos genéricos de categoria (Commodity, Indicador econômico, Índice, Moeda, Ativo...)."""
+    v_norm = re.sub(r"[^a-z0-9]+", " ", _norm(vinculo)).strip()
+    if not v_norm:
+        return True
+    if v_norm in _VINCULOS_GENERICOS_BLOQUEADOS:
+        return True
+    return bool(
+        re.match(
+            r"^(?:commodity|commodities|indicador(?:\s+econ[oô]mico|\s+macroecon[oô]mico)?|"
+            r"[ií]ndice(?:\s+econ[oô]mico|\s+financeiro|\s+de\s+\w+)?|economic\s+indicator|stock\s+index)\b",
+            v_norm,
+        )
+    )
 
 
 _RE_VINCULO_PARENTETICO = re.compile(r"^\s*\(([^)\n]{2,40})\)")
@@ -222,11 +307,17 @@ def _limpar_links_para_varredura(linha):
 
 
 def _vinculo_parentetico_nao_organizacao(vinculo):
-    """Ignora parênteses numéricos/siglas monetárias/datas que não representam cargo/partido/empresa."""
+    """Ignora parênteses numéricos, moedas, datas ou praças de mercado/estatística que não são cargo/empresa."""
     v = (vinculo or "").strip()
     if not v:
         return True
     if re.fullmatch(r"[\d.,/%+\-–\s]+", v) or re.match(r"^(?:US\$|R\$|€|£|\$|20\d{2})\b", v, re.I):
+        return True
+    norm_v = _norm(v)
+    if norm_v in {
+        "ny", "ice", "cme", "lme", "dalian", "b3", "ibge", "fgv",
+        "usd", "brl", "eur", "ytd", "qoq", "yoy", "mom", "eua", "china", "brasil",
+    }:
         return True
     return False
 
@@ -264,25 +355,40 @@ def extrair_entidades_ambiguas(markdown, max_entidades=None, auditar_vinculos_ex
         if varredura.startswith('"') or varredura.startswith("“"):
             continue
 
+        if perfil in ("politica_macro", "corporativo_tech"):
+            eh_bullet_rotulado = bool(re.match(r"^\s*[-*•]\s+\*{0,2}[^*\n:]{2,60}:\*{0,2}\s+", varredura))
+            tem_gatilho = bool(_RE_GATILHO_POLITICA.search(varredura) if perfil == "politica_macro" else _RE_GATILHO_CORPORATIVO.search(varredura))
+            if eh_bullet_rotulado and not tem_gatilho:
+                continue
+
         achados_linha = []
         if perfil == "politica_macro":
-            regexes_busca = [(_RE_GATILHO_POLITICA, 1)]
+            regexes_busca = [(_RE_GATILHO_POLITICA, 1, True)]
             if auditar_vinculos_existentes:
-                regexes_busca.append((_RE_NOME_COMPOSTO_COM_VINCULO, 1))
+                regexes_busca.append((_RE_NOME_COMPOSTO_COM_VINCULO, 1, False))
         elif perfil == "corporativo_tech":
-            regexes_busca = [(_RE_GATILHO_CORPORATIVO, 1)]
+            regexes_busca = [(_RE_GATILHO_CORPORATIVO, 1, True)]
             if auditar_vinculos_existentes:
-                regexes_busca.append((_RE_NOME_COMPOSTO_COM_VINCULO, 1))
+                regexes_busca.append((_RE_NOME_COMPOSTO_COM_VINCULO, 1, False))
         else:
-            regexes_busca = [(_RE_CARGO_ESPORTIVO, 1), (_RE_NOME_COMPOSTO, 1), (_RE_NOME_DESTAQUE, 1)]
+            regexes_busca = [
+                (_RE_CARGO_ESPORTIVO, 1, True),
+                (_RE_NOME_COMPOSTO, 1, True),
+                (_RE_NOME_DESTAQUE, 1, True),
+            ]
             if auditar_vinculos_existentes:
-                regexes_busca.append((_RE_NOME_COM_VINCULO, 1))
-        for rx, grp in regexes_busca:
-            for m in rx.finditer(varredura):
-                achados_linha.append((m.start(grp), m.end(grp), m.group(grp).strip()))
+                regexes_busca.append((_RE_NOME_COM_VINCULO, 1, False))
 
-        achados_linha.sort(key=lambda item: (item[0], -(item[1] - item[0])))
-        for _ini, fim, nome in achados_linha:
+        spans_par = _spans_parenteses(varredura)
+        for rx, grp, eh_gatilho_ou_livre in regexes_busca:
+            for m in rx.finditer(varredura):
+                ini_g, fim_g = m.start(grp), m.end(grp)
+                if _esta_em_spans(ini_g, fim_g, spans_par):
+                    continue
+                achados_linha.append((ini_g, fim_g, m.group(grp).strip(), eh_gatilho_ou_livre))
+
+        achados_linha.sort(key=lambda item: (item[0], -(item[1] - item[0]), 0 if item[3] else 1))
+        for _ini, fim, nome, eh_gatilho_ou_livre in achados_linha:
             if not _eh_candidato_pessoa_valido(nome):
                 continue
             chave = _norm(nome)
@@ -293,7 +399,11 @@ def extrair_entidades_ambiguas(markdown, max_entidades=None, auditar_vinculos_ex
             vinculo_atual = _extrair_vinculo_parentetico_atual(varredura, fim)
             if vinculo_atual and not auditar_vinculos_existentes:
                 continue
+            if vinculo_atual and _vinculo_redundante_ou_autoreferencial(nome, vinculo_atual):
+                vinculo_atual = ""
             if vinculo_atual and perfil != "esportes" and _vinculo_parentetico_nao_organizacao(vinculo_atual):
+                if not eh_gatilho_ou_livre:
+                    continue
                 vinculo_atual = ""
             vistas.add(chave)
             item_entidade = {"nome": nome, "trecho": varredura[:160]}
@@ -742,6 +852,8 @@ def inserir_ancora_vinculos_topo(markdown, vinculos_ordenados, data_referencia="
         v_limpo = re.sub(r"\s+", " ", str(vinculo or "").strip())
         if not n_limpo or not v_limpo:
             continue
+        if _vinculo_redundante_ou_autoreferencial(n_limpo, v_limpo) or _eh_vinculo_generico_bloqueado(v_limpo):
+            continue
         chave = _norm(n_limpo)
         if chave in vistos:
             continue
@@ -798,6 +910,7 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
         "confirmados_iguais": [],
         "ignorados_confianca": [],
         "ignorados_ja_explicitos": [],
+        "ignorados_vinculo_invalido": [],
         "alertas_causalidade": [],
     }
     if not markdown or not entidades_confirmadas:
@@ -813,8 +926,10 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
         if not nome or not vinculo:
             continue
         if len(vinculo) < 2 or len(vinculo) > 40 or any(c in vinculo for c in "[]()\n\r"):
+            detalhes["ignorados_vinculo_invalido"].append(f"{nome} ({vinculo})")
             continue
-        if _norm(vinculo) in _norm(nome):
+        if _vinculo_redundante_ou_autoreferencial(nome, vinculo) or _eh_vinculo_generico_bloqueado(vinculo):
+            detalhes["ignorados_vinculo_invalido"].append(f"{nome} -> ({vinculo})")
             continue
         if conf != "alta":
             detalhes["ignorados_confianca"].append(f"{nome} ({conf or 'indefinida'})")
@@ -855,17 +970,20 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
             if chave in injetados_na_secao:
                 continue
             rx = re.compile(
-                rf"(?<![A-Za-zÀ-ÿ0-9_])((?:\*\*|\*)?{re.escape(nome)}(?:\*\*|\*)?)(?![A-Za-zÀ-ÿ0-9_])",
+                rf"(?<![A-Za-zÀ-ÿ0-9_-])((?:\*\*|\*)?{re.escape(nome)}(?:\*\*|\*)?)(?![A-Za-zÀ-ÿ0-9_-])",
                 re.U,
             )
             spans_protegidos = [
                 (ml.start(), ml.end())
                 for ml in re.finditer(r"\[[^\]]+\]\([^)]+\)|https?://\S+", atual)
-            ]
+            ] + _spans_parenteses(atual)
             m_valido = None
             for m_cand in rx.finditer(atual):
                 s_i, e_i = m_cand.start(1), m_cand.end(1)
-                if any(ps <= s_i < pe or ps < e_i <= pe for ps, pe in spans_protegidos):
+                if _esta_em_spans(s_i, e_i, spans_protegidos):
+                    continue
+                prefixo = atual[:s_i]
+                if prefixo.count("(") > prefixo.count(")"):
                     continue
                 m_valido = m_cand
                 break

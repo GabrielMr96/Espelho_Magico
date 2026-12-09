@@ -478,3 +478,153 @@ def test_grounding_perfis_politica_macro_e_corporativo_tech_com_zero_trust(monke
     assert "Dario Amodei (Google)" not in out_corp
     assert "Sam Altman (CEO da OpenAI)" in out_corp
     assert "> **Vínculos confirmados (08/12/2026):** Dario Amodei (CEO da Anthropic) · Sam Altman (CEO da OpenAI)." in out_corp
+
+
+def test_v373_grounding_nao_quebra_hifen_nem_aninha_parenteses_e_qa_detecta_regressao(monkeypatch):
+    from espelho_magico.grounding import inserir_ancora_vinculos_topo
+    from espelho_magico.validacao import auditar_markdown_qa
+
+    monkeypatch.delenv("DESATIVAR_GROUNDING_ENTIDADES", raising=False)
+
+    md_gol = (
+        "# Gol Contra #218 — quarta-feira, 9 de dezembro de 2026\n\n"
+        "## Mundial Intercontinental\n\n"
+        "Se vencer ambos os confrontos, o Palmeiras disputará a grande final contra o Paris Saint-Germain (PSG).\n"
+        "- **André Jardine (Orlando City):** O treinador está próximo de renovar com o clube norte-americano.\n"
+        "- **Abel Ferreira:** técnico comentou a preparação em coletiva.\n"
+    )
+
+    cands = extrair_entidades_ambiguas(md_gol, perfil="esportes")
+    nomes_cands = [c["nome"] for c in cands]
+    assert "Paris Saint" not in nomes_cands
+    assert "Germain" not in nomes_cands
+    assert "Orlando City" not in nomes_cands
+    assert "Copa Intercontinental" not in nomes_cands
+    assert "André Jardine" in nomes_cands
+    assert "Abel Ferreira" in nomes_cands
+
+    # Mesmo que uma resposta mockada problemática tente injetar em fragmentos hifenizados ou em parênteses existentes
+    out_inj, det = aplicar_vinculos_entidades(
+        md_gol,
+        [
+            {"nome": "Paris Saint", "vinculo": "Paris Saint-Germain", "confianca": "alta"},
+            {"nome": "Germain", "vinculo": "Paris Saint-Germain", "confianca": "alta"},
+            {"nome": "André Jardine", "vinculo": "Orlando City", "confianca": "alta"},
+            {"nome": "Orlando City", "vinculo": "MLS", "confianca": "alta"},
+            {"nome": "Abel Ferreira", "vinculo": "Palmeiras", "confianca": "alta"},
+        ],
+    )
+    assert "Paris Saint-Germain (PSG)" in out_inj
+    assert "-Germain" in out_inj
+    assert "Paris Saint (" not in out_inj
+    assert "(Orlando City (MLS))" not in out_inj
+    assert "André Jardine (Orlando City)" in out_inj
+    assert "Abel Ferreira (Palmeiras)" in out_inj
+    assert any("Paris Saint -> (Paris Saint-Germain)" in x for x in det["ignorados_vinculo_invalido"])
+    assert any("Germain -> (Paris Saint-Germain)" in x for x in det["ignorados_vinculo_invalido"])
+
+    out_anc = inserir_ancora_vinculos_topo(
+        out_inj,
+        [
+            ("Paris Saint", "Paris Saint-Germain"),
+            ("Germain", "Paris Saint-Germain"),
+            ("Abel Ferreira", "Palmeiras"),
+        ],
+        data_referencia="9 de dezembro de 2026",
+    )
+    linha_topo = out_anc.splitlines()[2]
+    assert "Paris Saint (" not in linha_topo
+    assert "Germain (" not in linha_topo
+    assert "Abel Ferreira (Palmeiras)" in linha_topo
+
+    qa_ok = auditar_markdown_qa(out_anc, nome="Gol Contra #218")
+    assert not any(a["codigo"] == "grounding_parentese_ou_hifen_quebrado" for a in qa_ok["alertas"])
+
+    md_corrompido = (
+        "# Gol Contra #218 — quarta-feira, 9 de dezembro de 2026\n\n"
+        "## Mundial\n\n"
+        "O rival é o Paris Saint (Paris Saint-Germain (Paris Saint-Germain))-Germain (PSG) "
+        "e André Jardine (Orlando City (MLS)) negocia contrato.\n"
+    )
+    qa_bad = auditar_markdown_qa(md_corrompido, nome="Gol Contra #218")
+    assert any(a["codigo"] == "grounding_parentese_ou_hifen_quebrado" for a in qa_bad["alertas"])
+
+
+def test_v373_grounding_corporativo_bloqueia_commodities_indicadores_e_rotulos_genericos(monkeypatch):
+    from espelho_magico.grounding import inserir_ancora_vinculos_topo
+
+    monkeypatch.delenv("DESATIVAR_GROUNDING_ENTIDADES", raising=False)
+
+    md_fechamento = (
+        "# Fechamento de Caixa #190 — quarta-feira, 9 de dezembro de 2026\n\n"
+        "## Commodities e Indicadores\n\n"
+        "No pregão de hoje, **Minério de Ferro** (Dalian) caiu 1,8% enquanto **Café Arábica** (NY) subiu 2,1%. "
+        "Na macroeconomia, o mercado aguarda o **Crescimento do Setor de Serviços** (IBGE).\n\n"
+        "## Fechamento de Mercado\n\n"
+        "- **Minério de Ferro:** US\\$ 102,40/tonelada.\n"
+        "- **Café Arábica:** alta de 2,1% em Nova York.\n\n"
+        "## Agenda Econômica\n\n"
+        "- **Crescimento do Setor de Serviços (IBGE):** divulgação às 9h00.\n"
+    )
+
+    chamou_llm = False
+
+    def proibido(*_args, **_kwargs):
+        nonlocal chamou_llm
+        chamou_llm = True
+        return []
+
+    assert extrair_entidades_ambiguas(md_fechamento, perfil="corporativo_tech") == []
+    out_zero, info_zero = enriquecer_vinculos_entidades_detalhado(
+        md_fechamento,
+        programa="Fechamento de Caixa",
+        consultor=proibido,
+        ativo=True,
+    )
+    assert out_zero == md_fechamento
+    assert info_zero["acionado"] is False
+    assert info_zero["motivo_skip"] == "nenhuma_entidade_ambigua"
+    assert chamou_llm is False
+
+    # Bloqueio em profundidade para rótulos genéricos de vínculo em aplicar_vinculos_entidades e âncora do topo
+    md_com_exec = md_fechamento + "\n## Tecnologia\n\nO CEO da Nvidia, Jensen Huang, anunciou novos chips.\n"
+    out_bloq, det_bloq = aplicar_vinculos_entidades(
+        md_com_exec,
+        [
+            {"nome": "Minério de Ferro", "vinculo": "Commodity", "confianca": "alta"},
+            {"nome": "Café Arábica", "vinculo": "Commodity agrícola", "confianca": "alta"},
+            {"nome": "Crescimento do Setor de Serviços", "vinculo": "Indicador econômico", "confianca": "alta"},
+            {"nome": "Jensen Huang", "vinculo": "CEO da Nvidia", "confianca": "alta"},
+        ],
+    )
+    assert "Minério de Ferro (Commodity)" not in out_bloq
+    assert "Café Arábica (Commodity agrícola)" not in out_bloq
+    assert "Crescimento do Setor de Serviços (Indicador econômico)" not in out_bloq
+    assert "Jensen Huang (CEO da Nvidia)" in out_bloq
+    assert len(det_bloq["ignorados_vinculo_invalido"]) == 3
+
+    out_anc_bloq = inserir_ancora_vinculos_topo(
+        out_bloq,
+        [
+            ("Minério de Ferro", "Commodity"),
+            ("Café Arábica", "Commodity agrícola"),
+            ("Crescimento do Setor de Serviços", "Indicador econômico"),
+            ("Jensen Huang", "CEO da Nvidia"),
+        ],
+        data_referencia="9 de dezembro de 2026",
+    )
+    assert "Commodity" not in out_anc_bloq.splitlines()[2]
+    assert "Indicador econômico" not in out_anc_bloq.splitlines()[2]
+    assert "Jensen Huang (CEO da Nvidia)" in out_anc_bloq.splitlines()[2]
+
+    # Confirma que o pipeline end-to-end em perfil corporativo_tech extrai e enriquece o executivo real sem commodities
+    out_full, info_full = enriquecer_vinculos_entidades_detalhado(
+        md_com_exec,
+        programa="Fechamento de Caixa",
+        data_referencia="9 de dezembro de 2026",
+        consultor=lambda ents, **_kw: [{"nome": e["nome"], "vinculo": "CEO da Nvidia", "confianca": "alta"} for e in ents],
+        ativo=True,
+    )
+    assert info_full["entidades_consultadas"] == ["Jensen Huang"]
+    assert "Jensen Huang (CEO da Nvidia)" in out_full
+    assert "Commodity" not in out_full
