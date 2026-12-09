@@ -20,6 +20,7 @@ from .deduplicacao import (
     registrar_noticias_extraidas,
 )
 from .log import escape, logger
+from .saude import registrar_feed_rss
 
 _FUSO_BRT = datetime.timezone(datetime.timedelta(hours=-3))
 _NS_CONTENT = "{http://purl.org/rss/1.0/modules/content/}encoded"
@@ -217,6 +218,9 @@ def coletar_feed_rss(
 
     for url_feed in urls:
         urls_neste_feed = set()
+        feed_ok = False
+        feed_status = None
+        data_mais_recente = None
         for pagina in range(1, max_paginas + 1):
             alvo = _url_pagina_rss(url_feed, pagina)
             try:
@@ -224,11 +228,13 @@ def coletar_feed_rss(
             except Exception as e:
                 if pagina == 1:
                     logger.warning(f"[yellow]  ⚠ [RSS] Falha ao ler '{escape(alvo)}': {escape(str(e))}[/yellow]")
+                    registrar_feed_rss(titulo_base, url_feed, sucesso=False, erro=str(e))
                 break
             status = getattr(resp, "status_code", 200)
             if status != 200:
                 if pagina == 1:
                     logger.warning(f"[yellow]  ⚠ [RSS] HTTP {status} ao ler '{escape(alvo)}'[/yellow]")
+                    registrar_feed_rss(titulo_base, url_feed, sucesso=False, status_http=status, erro=f"HTTP {status}")
                 break
 
             try:
@@ -237,7 +243,10 @@ def coletar_feed_rss(
             except Exception as e:
                 if pagina == 1:
                     logger.warning(f"[yellow]  ⚠ [RSS] XML inválido em '{escape(alvo)}': {escape(str(e))}[/yellow]")
+                    registrar_feed_rss(titulo_base, url_feed, sucesso=False, status_http=status, erro=f"XML inválido: {e}")
                 break
+            feed_ok = True
+            feed_status = status
             if not artigos_pag:
                 break
 
@@ -252,6 +261,10 @@ def coletar_feed_rss(
             status_itens = []  # True = antiga ou já vista, False = nova
             for art in artigos_pag:
                 dt_pub = art.get("data_pub")
+                if dt_pub is not None:
+                    dt_str = dt_pub.date().isoformat()
+                    if data_mais_recente is None or dt_str > data_mais_recente:
+                        data_mais_recente = dt_str
                 eh_antiga = dt_pub is not None and dt_pub.date() < data_corte
                 chave_url = normalizar_chave_url(art.get("url", ""))
                 chave_td = normalizar_chave_noticia(art["titulo"], art.get("data_hora", ""))
@@ -272,6 +285,15 @@ def coletar_feed_rss(
             cauda = status_itens[-3:] if len(status_itens) >= 3 else status_itens
             if novas_pag == 0 or (cauda and all(cauda)):
                 break
+
+        if feed_ok:
+            registrar_feed_rss(
+                titulo_base,
+                url_feed,
+                sucesso=True,
+                status_http=feed_status,
+                data_item_mais_recente=data_mais_recente,
+            )
 
     if not coletados:
         logger.info(f"[dim]  ✔ [RSS] Nenhuma notícia nova para '{escape(titulo_base)}' ({len(urls)} feed(s)).[/dim]")

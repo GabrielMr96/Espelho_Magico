@@ -14,6 +14,7 @@ from google.genai.errors import APIError
 
 from . import config
 from .log import escape, log_detalhe, logger
+from .saude import registrar_evento_chave_gemini
 
 
 class FalhaExtracao(Exception):
@@ -509,6 +510,7 @@ class GerenciadorGemini:
 
         timeout_efetivo = timeout_override or self.timeout
         for pos, indice in enumerate(chaves_disponiveis):
+            self._ultimo_indice_chave = indice + 1
             cliente = clientes[indice]
             self._notificar("tentando", modelo=modelo, chave=indice + 1, total_chaves=n_chaves)
             log_detalhe.info(f"[cyan]➜ Processando com {modelo} (Chave {indice + 1}/{n_chaves})...[/cyan]")
@@ -529,6 +531,7 @@ class GerenciadorGemini:
                     raise ModeloIndisponivel(f"Modelo {modelo} não encontrado ou descontinuado (404).")
                 if codigo == 429:
                     self._registrar_cooldown_chave(indice, modelo)
+                    registrar_evento_chave_gemini(indice + 1, "429", modelo=modelo)
                     self._notificar("retry", modelo=modelo, motivo="429")
                     if pos < len(chaves_disponiveis) - 1:
                         log_detalhe.warning(
@@ -548,6 +551,7 @@ class GerenciadorGemini:
                     )
                 raise
             except (httpx.TimeoutException, TimeoutError):
+                registrar_evento_chave_gemini(indice + 1, "timeout", modelo=modelo)
                 self._notificar("retry", modelo=modelo, motivo="timeout")
                 raise ErroTransitorio(f"Sem resposta do {modelo} em {timeout_efetivo or '?'}s (timeout).", "timeout")
             except (httpx.HTTPError, requests.RequestException, ConnectionError) as e:
@@ -565,6 +569,7 @@ class GerenciadorGemini:
                 raise RespostaTruncada(texto)
             self._registrar_sucesso_modelo(modelo)
             self._registrar_modelo_usado(modelo)
+            registrar_evento_chave_gemini(indice + 1, "sucesso", modelo=modelo)
             self._notificar("ok", modelo=modelo)
             return texto
         raise ErroTransitorio(f"Cota esgotada em todas as chaves para {modelo}.", "429")
@@ -614,12 +619,15 @@ class GerenciadorGemini:
         def _tentar_lista(lista_modelos):
             nonlocal melhor_truncado
             motivos_locais = set()
+            houve_fallback_anterior = False
             for modelo in lista_modelos:
                 if modelo in self._modelos_404:
                     continue
                 if self._modelo_em_cooldown(modelo):
                     motivos_locais.add("503")
                     continue
+                if houve_fallback_anterior:
+                    registrar_evento_chave_gemini(getattr(self, "_ultimo_indice_chave", 1), "fallback", modelo=modelo)
                 try:
                     return True, self.gerar(conteudo, prompt, modelo, timeout_override=timeout_override), motivos_locais
                 except RespostaTruncada as e:
@@ -681,9 +689,11 @@ class GerenciadorGemini:
                     if e.motivo in ("503", "504", "timeout"):
                         self._registrar_instabilidade_modelo(modelo)
                     motivos_locais.add(e.motivo)
+                    houve_fallback_anterior = True
                     log_detalhe.warning(f"[yellow]  ⚠ {escape(str(e))} Tentando próximo modelo...[/yellow]")
                 except Exception as e:
                     motivos_locais.add("outro")
+                    houve_fallback_anterior = True
                     log_detalhe.warning(f"[yellow]  ⚠ Erro inesperado com {modelo}: {escape(str(e))}. Tentando próximo modelo...[/yellow]")
             return False, None, motivos_locais
 
@@ -722,6 +732,8 @@ class GerenciadorGemini:
                             return res
                         motivos.update(mot_t1_retry)
 
+                if tier_fallback:
+                    registrar_evento_chave_gemini(getattr(self, "_ultimo_indice_chave", 1), "fallback", modelo=tier_fallback[0])
                 ok, res, mot_fb = _tentar_lista(tier_fallback)
                 if ok:
                     return res

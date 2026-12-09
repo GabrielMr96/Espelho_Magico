@@ -15,6 +15,7 @@ from googleapiclient.errors import HttpError
 
 from . import config
 from .log import escape, logger
+from .saude import registrar_oauth
 
 # Os clientes do googleapiclient (httplib2) não são thread-safe; serializamos as chamadas.
 google_lock = threading.Lock()
@@ -69,6 +70,7 @@ def autenticar_google():
             try:
                 creds.refresh(Request(session=_montar_retry(requests.Session())))
             except Exception as e:
+                registrar_oauth(False, erro=str(e))
                 logger.warning(f"Erro ao renovar token: {escape(str(e))}. Forçando novo login.")
                 creds = None
                 config.TOKEN_PATH.unlink(missing_ok=True)
@@ -86,6 +88,7 @@ def autenticar_google():
 
     drive_service = build("drive", "v3", credentials=creds, cache_discovery=False)
     gmail_service = build("gmail", "v1", credentials=creds, cache_discovery=False)
+    registrar_oauth(True)
     return drive_service, gmail_service
 
 

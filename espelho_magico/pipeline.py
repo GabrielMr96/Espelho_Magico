@@ -72,6 +72,7 @@ from .prompt_renderer import (
     salvar_prompt_edicao,
     validar_todas_combinacoes_prompts,
 )
+from .saude import diagnosticar_saude, registrar_qa_programa
 from .telemetry import painel_metricas, registrar_metrica
 from .ui import (
     _ICONE_STATUS,
@@ -1364,6 +1365,7 @@ class Pipeline:
         final = escapar_cifroes_moeda_markdown(final)
 
         qa_erros, qa_avisos = 0, 0
+        qa_res = None
         try:
             qa_res = auditar_markdown_qa(
                 final,
@@ -1375,6 +1377,21 @@ class Pipeline:
             qa_avisos = sum(1 for a in qa_res["alertas"] if a["nivel"] == "aviso")
         except Exception:
             pass
+        if not self.opcoes.dry_run and qa_res is not None:
+            m_ed = re.search(r"#(\d+)", cfg.nome_final)
+            ed_num = int(m_ed.group(1)) if m_ed else None
+            detalhes_qa = [
+                f"[{a.get('nivel', '?')}] {a.get('codigo', '')}: {a.get('msg', '')}".strip(": ")
+                for a in (qa_res.get("alertas") or [])
+                if a.get("nivel") in ("erro", "aviso")
+            ]
+            registrar_qa_programa(
+                cfg.titulo_base,
+                edicao=ed_num,
+                erros=qa_erros,
+                avisos=qa_avisos,
+                detalhes=detalhes_qa,
+            )
         nivel_qa = "erro" if qa_erros else ("aviso" if (qa_avisos or relatorio.tem_aviso) else "ok")
         self._etapa(cfg, f"{qa_erros} erro(s), {qa_avisos} aviso(s)", passo=5, etapa="Validação & QA", nivel=nivel_qa)
 
@@ -1626,6 +1643,15 @@ def executar_metricas(dias=30, caminho=None, sem_ui=False):
     return 0
 
 
+def executar_saude(caminho=None, sem_ui=False):
+    """Exibe diagnóstico passivo de saúde (feeds RSS, chaves Gemini, OAuth e QA) sem fazer chamadas de rede."""
+    ui = UITerminal(sem_ui=sem_ui)
+    diag = diagnosticar_saude(caminho=caminho)
+    ui.mostrar_cabecalho(modo="Monitor de Saúde (--saude)")
+    ui.mostrar_painel_saude_completo(diag)
+    return 0
+
+
 def _selecionar_arquivos_md(alvos=None, pasta_resultados=None):
     """Seleciona Markdowns específicos (caminhos ou filtros de nome) ou todos os MDs modificados na data mais recente."""
     pasta = Path(pasta_resultados or config.RESULTADOS_DIR)
@@ -1837,6 +1863,11 @@ def executar(opcoes):
     ui.mostrar_regra("⑤ Resumo")
     ui.mostrar_resumo_final(resultados, total)
     log_arquivo.info("Resumo: " + " | ".join(r.mensagem for r in resultados) + f" | tempo total {total:.0f}s")
+    try:
+        diag_saude = diagnosticar_saude()
+        ui.mostrar_alertas_saude(diag_saude)
+    except Exception:
+        pass
     if any(r.tem_aviso for r in resultados):
         ui.mostrar_evento("Há avisos na dupla verificação/QA: vale revisar antes de gerar o podcast.", nivel="aviso")
 

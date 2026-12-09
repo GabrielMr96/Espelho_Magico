@@ -42,6 +42,7 @@ CACHE_PARTES_DIR = BASE_DIR / ".cache_partes"
 CACHE_MODELOS_404_PATH = BASE_DIR / ".cache_modelos_404.json"
 CACHE_MODELOS_404_TTL_SEG = _env_int("CACHE_MODELOS_404_TTL_SEG", 86400)
 METRICAS_PATH = BASE_DIR / "metricas_execucao.jsonl"
+SAUDE_RUNTIME_PATH = BASE_DIR / "saude_runtime.json"
 CONTROLE_GOL_PATH = BASE_DIR / "controle_gol.json"
 CONTROLE_AGENDA_GOL_PATH = BASE_DIR / "controle_agenda_gol_contra.json"
 CONTROLE_NOTICIAS_PATH = BASE_DIR / "controle_noticias.json"

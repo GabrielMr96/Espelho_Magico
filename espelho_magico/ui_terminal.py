@@ -16,7 +16,7 @@ from pathlib import Path
 
 try:
     from rich import box
-    from rich.console import Console
+    from rich.console import Console, Group
     from rich.markup import escape as _rich_escape
     from rich.panel import Panel
     from rich.progress import (
@@ -35,6 +35,7 @@ except Exception:  # pragma: no cover - fallback defensivo se Rich não estiver 
     _RICH_DISPONIVEL = False
     box = None
     Console = None
+    Group = None
     Panel = None
     Progress = None
     Table = None
@@ -44,7 +45,7 @@ except Exception:  # pragma: no cover - fallback defensivo se Rich não estiver 
         return str(texto)
 
 
-VERSAO_ORQUESTRADOR = "v3.8"
+VERSAO_ORQUESTRADOR = "v3.9"
 
 ETAPAS_UI_NOMES = (
     "Coleta/Fontes",
@@ -455,3 +456,194 @@ class UITerminal:
             self.console.print(resumo)
         else:
             self._escrever_plain(resumo)
+
+    def construir_painel_alertas_saude(self, diag):
+        """Retorna painel compacto de alertas quando há anomalias, ou ``None`` se tudo saudável."""
+        alertas = list((diag or {}).get("alertas") or [])
+        if not alertas:
+            return None
+
+        tem_critico = any(a.get("severidade") == "critico" for a in alertas)
+        if not self.modo_rich or Panel is None:
+            linhas = ["=== Alertas de Saúde do Pipeline ==="]
+            for a in alertas:
+                sev = "CRITICO" if a.get("severidade") == "critico" else "AVISO"
+                linhas.append(f"- [{sev}] {a.get('mensagem', '')}")
+            return "\n".join(linhas)
+
+        linhas_rich = []
+        for a in alertas:
+            if a.get("severidade") == "critico":
+                prefixo = "[bold red]✖[/bold red]"
+            else:
+                prefixo = "[yellow]⚠[/yellow]"
+            linhas_rich.append(f"{prefixo} {_rich_escape(a.get('mensagem', ''))}")
+
+        return Panel(
+            "\n".join(linhas_rich),
+            title="🩺 Alertas de Saúde do Pipeline",
+            title_align="left",
+            border_style="red" if tem_critico else "yellow",
+            expand=False,
+        )
+
+    def mostrar_alertas_saude(self, diag):
+        painel = self.construir_painel_alertas_saude(diag)
+        if painel is None:
+            return
+        if self.modo_rich and self.console is not None:
+            self.console.print()
+            self.console.print(painel)
+        else:
+            self._escrever_plain(painel)
+
+    def construir_painel_saude_completo(self, diag):
+        """Constroi painel completo do comando ``--saude`` em modo Rich ou plain."""
+        info = diag or {}
+        alertas = list(info.get("alertas") or [])
+        feeds = list(info.get("feeds") or [])
+        chaves = list(info.get("chaves") or [])
+        oauth = dict(info.get("oauth") or {})
+        qa = list(info.get("qa") or [])
+        atualizado = info.get("atualizado_em") or "sem registro"
+
+        if not self.modo_rich or Table is None or Panel is None or Group is None:
+            linhas = [f"=== Saúde do Pipeline (atualizado em: {atualizado}) ==="]
+            if alertas:
+                linhas.append("Alertas ativos:")
+                for a in alertas:
+                    sev = "CRITICO" if a.get("severidade") == "critico" else "AVISO"
+                    linhas.append(f"  - [{sev}] {a.get('mensagem', '')}")
+            else:
+                linhas.append("Alertas: nenhum problema detectado.")
+
+            linhas.append("Feeds RSS:")
+            if feeds:
+                for f in feeds:
+                    dt_item = f.get("data_item_mais_recente") or "—"
+                    linhas.append(
+                        f"  - {f.get('fonte', '?')}: {f.get('situacao', '?')} | "
+                        f"último item={dt_item} | falhas={f.get('falhas_consecutivas', 0)}"
+                    )
+            else:
+                linhas.append("  - (sem registros de feeds RSS ainda)")
+
+            linhas.append("Chaves Gemini (24h):")
+            if chaves:
+                for c in chaves:
+                    linhas.append(
+                        f"  - {c.get('chave', '?')}: {c.get('situacao', '?')} | "
+                        f"429={c.get('qtd_429', 0)} | timeout={c.get('qtd_timeout', 0)} | "
+                        f"fallback={c.get('qtd_fallback', 0)}"
+                    )
+            else:
+                linhas.append("  - (sem eventos de chaves Gemini nas últimas 24h)")
+
+            linhas.append(
+                f"OAuth Google: {oauth.get('situacao', 'ok')} | "
+                f"falhas_consecutivas={oauth.get('falhas_consecutivas', 0)}"
+            )
+            if qa:
+                linhas.append("QA por programa:")
+                for q in qa:
+                    linhas.append(
+                        f"  - {q.get('programa', '?')}: {q.get('situacao', 'ok')} | "
+                        f"erros={q.get('erros_ultimo', 0)} | avisos={q.get('avisos_ultimo', 0)} "
+                        f"(recorrência {q.get('recorrencia', '0/0')})"
+                    )
+            return "\n".join(linhas)
+
+        blocos = []
+        painel_alerta = self.construir_painel_alertas_saude(info)
+        if painel_alerta is not None:
+            blocos.append(painel_alerta)
+        else:
+            blocos.append(
+                Panel(
+                    f"[green]✔ Sistema saudável — nenhuma anormalidade detectada.[/green]\n[dim]Última atualização: {_rich_escape(str(atualizado))}[/dim]",
+                    title="🩺 Monitor de Saúde Passivo",
+                    title_align="left",
+                    border_style="green",
+                    expand=False,
+                )
+            )
+
+        tab_feeds = Table(title="Feeds RSS", box=box.ROUNDED, border_style="cyan", expand=False)
+        tab_feeds.add_column("Fonte", style="bold")
+        tab_feeds.add_column("Status", justify="center")
+        tab_feeds.add_column("Último item", justify="center")
+        tab_feeds.add_column("Falhas", justify="right")
+        tab_feeds.add_column("Detalhe")
+        if feeds:
+            for f in feeds:
+                sit = f.get("situacao", "ok")
+                cor_s = "green" if sit == "ok" else ("red" if sit == "erro" else "yellow")
+                det = f.get("ultima_mensagem_erro") or (
+                    f"HTTP {f.get('ultimo_status_http')}" if f.get("ultimo_status_http") else "—"
+                )
+                tab_feeds.add_row(
+                    _rich_escape(f.get("fonte", "?")),
+                    f"[{cor_s}]{_rich_escape(sit.upper())}[/{cor_s}]",
+                    _rich_escape(str(f.get("data_item_mais_recente") or "—")),
+                    str(f.get("falhas_consecutivas", 0)),
+                    _rich_escape(str(det)[:60]),
+                )
+        else:
+            tab_feeds.add_row("[dim]Sem registros ainda[/dim]", "—", "—", "0", "[dim]Execute o pipeline para popular[/dim]")
+        blocos.append(tab_feeds)
+
+        tab_chaves = Table(title="Chaves Gemini (últimas 24h)", box=box.ROUNDED, border_style="cyan", expand=False)
+        tab_chaves.add_column("Chave", style="bold")
+        tab_chaves.add_column("Status", justify="center")
+        tab_chaves.add_column("429", justify="right")
+        tab_chaves.add_column("Timeout", justify="right")
+        tab_chaves.add_column("Fallback", justify="right")
+        tab_chaves.add_column("Último sucesso")
+        if chaves:
+            for c in chaves:
+                sit = c.get("situacao", "ok")
+                cor_c = "green" if sit == "ok" else ("red" if sit == "critico" else "yellow")
+                ult_ok = str(c.get("ultimo_sucesso") or "—")[:19].replace("T", " ")
+                tab_chaves.add_row(
+                    _rich_escape(c.get("chave", "?")),
+                    f"[{cor_c}]{_rich_escape(sit.upper())}[/{cor_c}]",
+                    str(c.get("qtd_429", 0)),
+                    str(c.get("qtd_timeout", 0)),
+                    str(c.get("qtd_fallback", 0)),
+                    _rich_escape(ult_ok),
+                )
+        else:
+            tab_chaves.add_row("[dim]Sem eventos 24h[/dim]", "—", "0", "0", "0", "—")
+        blocos.append(tab_chaves)
+
+        tab_oauth_qa = Table(title="OAuth Google & QA Recorrente", box=box.ROUNDED, border_style="cyan", expand=False)
+        tab_oauth_qa.add_column("Componente / Programa", style="bold")
+        tab_oauth_qa.add_column("Status", justify="center")
+        tab_oauth_qa.add_column("Resumo")
+        oauth_sit = oauth.get("situacao", "ok")
+        cor_o = "green" if oauth_sit == "ok" else "red"
+        oauth_det = (
+            f"Falhas consecutivas: {oauth.get('falhas_consecutivas', 0)}"
+            if oauth.get("falhas_consecutivas", 0)
+            else f"Último sucesso: {str(oauth.get('ultimo_sucesso') or '—')[:19].replace('T', ' ')}"
+        )
+        tab_oauth_qa.add_row("Google OAuth", f"[{cor_o}]{oauth_sit.upper()}[/{cor_o}]", _rich_escape(oauth_det))
+        for q in qa:
+            sit_q = q.get("situacao", "ok")
+            cor_q = "green" if sit_q == "ok" else ("red" if sit_q == "critico" else "yellow")
+            ed_txt = f"#{q['ultima_edicao']}" if q.get("ultima_edicao") is not None else "—"
+            tab_oauth_qa.add_row(
+                _rich_escape(q.get("programa", "?")),
+                f"[{cor_q}]{sit_q.upper()}[/{cor_q}]",
+                f"{ed_txt} · erros={q.get('erros_ultimo', 0)}, avisos={q.get('avisos_ultimo', 0)} ({q.get('recorrencia', '0/0')})",
+            )
+        blocos.append(tab_oauth_qa)
+        return Group(*blocos)
+
+    def mostrar_painel_saude_completo(self, diag):
+        painel = self.construir_painel_saude_completo(diag)
+        if self.modo_rich and self.console is not None:
+            self.console.print()
+            self.console.print(painel)
+        else:
+            self._escrever_plain(painel)

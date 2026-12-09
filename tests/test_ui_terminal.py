@@ -11,7 +11,7 @@ from rich.table import Table
 import orquestrador
 from espelho_magico.log import _FormatterSemMarkup
 from espelho_magico.pipeline import ResultadoGrupo
-from espelho_magico.ui_terminal import ETAPAS_UI_NOMES, UITerminal, detectar_modo_rich
+from espelho_magico.ui_terminal import ETAPAS_UI_NOMES, VERSAO_ORQUESTRADOR, UITerminal, detectar_modo_rich
 
 
 def test_ui_terminal_modo_rich_cabecalho_etapas_e_tabela_final():
@@ -76,7 +76,7 @@ def test_ui_terminal_modo_rich_cabecalho_etapas_e_tabela_final():
     ui.mostrar_resumo_final(resultados, total_segundos=65.0)
 
     texto_saida = cons.export_text()
-    assert "v3.8" in texto_saida
+    assert VERSAO_ORQUESTRADOR in texto_saida
     assert "09/12/2026 14:50:00" in texto_saida
     assert "2 programa(s) na fila" in texto_saida
     assert "Boletim Fora de Ordem" in texto_saida
@@ -125,7 +125,7 @@ def test_ui_terminal_fallback_plain_non_tty_sem_ui_e_no_color(monkeypatch):
 
     saida = buf.getvalue()
     assert "\x1b[" not in saida
-    assert "Espelho Mágico v3.8" in saida
+    assert f"Espelho Mágico {VERSAO_ORQUESTRADOR}" in saida
     assert "Coleta/Fontes" in saida
     assert "Pré-limpeza HTML" in saida
     assert "Extração LLM" in saida

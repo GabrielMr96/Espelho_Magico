@@ -3,6 +3,7 @@
 Exemplos:
     python orquestrador.py
     python orquestrador.py --status
+    python orquestrador.py --saude
     python orquestrador.py --auditar
     python orquestrador.py --metricas
     python orquestrador.py --so-rss
@@ -22,6 +23,7 @@ from espelho_magico.pipeline import (
     executar_desfazer,
     executar_metricas,
     executar_renderizar_prompts,
+    executar_saude,
     executar_status,
     interativo_disponivel,
 )
@@ -51,6 +53,8 @@ def parse_args(argv=None):
                         help="Ignora o modo stand by dos pares de newsletters e extrai imediatamente o que já chegou.")
     parser.add_argument("--status", action="store_true",
                         help="Exibe painel instantâneo do estado local de todos os programas (sem chamar APIs).")
+    parser.add_argument("--saude", action="store_true",
+                        help="Exibe diagnóstico passivo de feeds RSS, chaves Gemini (24h), OAuth e QA recorrente.")
     parser.add_argument("--metricas", nargs="?", const=30, type=int, default=None, metavar="DIAS",
                         help="Exibe painel de telemetria histórica das execuções (padrão: últimos 30 dias).")
     parser.add_argument("--auditar", nargs="*", default=None, metavar="FILTRO",
@@ -76,6 +80,8 @@ def main(argv=None):
     try:
         if args.status:
             return executar_status(sem_ui=args.sem_ui)
+        if args.saude:
+            return executar_saude(sem_ui=args.sem_ui)
         if args.metricas is not None:
             return executar_metricas(dias=args.metricas, sem_ui=args.sem_ui)
         if args.auditar is not None:

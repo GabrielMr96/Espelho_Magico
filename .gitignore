@@ -42,6 +42,7 @@ temp_prompts/
 .cache_partes/
 .cache_modelos_404.json
 metricas_execucao.jsonl
+saude_runtime.json
 espn_page.json
 controle_gol.json
 controle_agenda_gol_contra.json
