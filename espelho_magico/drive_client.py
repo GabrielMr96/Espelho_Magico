@@ -66,3 +66,56 @@ def upload_para_drive(service, caminho_arquivo, nome_arquivo, pasta_id=None, ret
             else:
                 logger.error(f"[bold red]✖ Erro final no upload para o Drive após {max_tentativas} tentativas: {escape(str(e))}[/bold red]")
     return None if retornar_id else False
+
+
+def listar_markdowns_drive(service, pasta_id=None, page_size=100):
+    """Lista paginada de Markdowns no Google Drive (em memória), filtrando opcionalmente por pasta."""
+    if not service:
+        return []
+
+    pasta_alvo = pasta_id if pasta_id is not None else config.DRIVE_FOLDER_ID
+    query = "(mimeType='text/markdown' or name contains '.md') and trashed=false"
+    if pasta_alvo:
+        query += f" and '{escapar_query(str(pasta_alvo).strip())}' in parents"
+
+    arquivos = []
+    page_token = None
+    while True:
+        kwargs = {
+            "q": query,
+            "spaces": "drive",
+            "pageSize": max(1, min(int(page_size), 1000)),
+            "fields": "nextPageToken, files(id, name, mimeType, modifiedTime)",
+        }
+        if page_token:
+            kwargs["pageToken"] = page_token
+        with google_lock:
+            resp = service.files().list(**kwargs).execute(num_retries=3)
+        arquivos.extend(resp.get("files") or [])
+        page_token = resp.get("nextPageToken")
+        if not page_token:
+            break
+    return arquivos
+
+
+def baixar_conteudo_drive_em_memoria(service, file_id, max_tentativas=3, sleep_fn=time.sleep):
+    """Lê o conteúdo de um arquivo do Drive 100% em memória (UTF-8), sem gravar em disco."""
+    if not service:
+        raise ValueError("Serviço do Google Drive não inicializado.")
+
+    tentativas = max(1, int(max_tentativas))
+    ultimo_erro = None
+    for tentativa in range(1, tentativas + 1):
+        try:
+            with google_lock:
+                bruto = service.files().get_media(fileId=file_id).execute(num_retries=2)
+            if isinstance(bruto, bytes):
+                return bruto.decode("utf-8", errors="replace")
+            if isinstance(bruto, str):
+                return bruto
+            return str(bruto or "")
+        except Exception as exc:
+            ultimo_erro = exc
+            if tentativa < tentativas:
+                sleep_fn(min(4, tentativa))
+    raise ultimo_erro

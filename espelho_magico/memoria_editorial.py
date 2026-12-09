@@ -14,10 +14,13 @@ import logging
 from pathlib import Path
 import re
 import sqlite3
+import time
 from typing import Any
 import unicodedata
 
 from . import config
+from .drive_client import baixar_conteudo_drive_em_memoria, listar_markdowns_drive
+from .log import escape, log_detalhe
 from .validacao import dividir_secoes, juntar_secoes
 
 logger = logging.getLogger("EspelhoMagico")
@@ -811,3 +814,146 @@ def injetar_callbacks_memoria_detalhado(
         )
 
     return juntar_secoes(preambulo, secoes), info
+
+
+_RE_EPISODIO_ARQUIVO = re.compile(r"^(.+?)\s+#(\d+)$")
+_RE_NOME_ARQUIVO_DESCARTAR = re.compile(r"(?:_dry_run|_kit(?:\.txt)?|\.prompt(?:\.txt)?|rascunho|draft)", re.I)
+
+
+def eh_arquivo_episodio_valido(
+    nome_arquivo: str,
+    programas_validos: list[str] | set[str] | tuple[str, ...] | None = None,
+) -> tuple[bool, str, int | None]:
+    """Valida se o nome no Drive segue ``<Programa> #<Edicao>[.md]`` e pertence aos programas configurados."""
+    bruto = str(nome_arquivo or "").strip()
+    if not bruto or _RE_NOME_ARQUIVO_DESCARTAR.search(bruto):
+        return False, "", None
+    low = bruto.lower()
+    if "." in bruto and not low.endswith(".md"):
+        return False, "", None
+    sem_ext = bruto[:-3].strip() if low.endswith(".md") else bruto
+    m = _RE_EPISODIO_ARQUIVO.match(sem_ext)
+    if not m:
+        return False, "", None
+
+    prog_bruto = m.group(1).strip()
+    edicao = int(m.group(2))
+    mapa_programas = {
+        _normalizar_ascii(p): str(p).strip()
+        for p in (programas_validos if programas_validos is not None else config.MAPEAMENTO_PREFIXOS.values())
+        if str(p).strip()
+    }
+    prog_canon = mapa_programas.get(_normalizar_ascii(prog_bruto))
+    if not prog_canon:
+        return False, "", None
+    return True, prog_canon, edicao
+
+
+def obter_edicoes_indexadas(caminho_db: Path | str | None = None) -> set[tuple[str, int]]:
+    """Retorna ``set[(programa_norm, edicao)]`` já presente em ``memoria_editorial.db`` (somente leitura)."""
+    alvo = _caminho_efetivo(caminho_db)
+    if not alvo.exists():
+        return set()
+    with _abrir_conexao(alvo) as conn:
+        linhas = conn.execute(
+            "SELECT DISTINCT programa, edicao FROM secoes_memoria WHERE edicao IS NOT NULL"
+        ).fetchall()
+    return {(_normalizar_ascii(r[0]), int(r[1])) for r in linhas if r[0] and r[1] is not None}
+
+
+def _contar_registros_banco(caminho_db: Path | str | None = None) -> int:
+    alvo = _caminho_efetivo(caminho_db)
+    if not alvo.exists():
+        return 0
+    with _abrir_conexao(alvo) as conn:
+        return int(conn.execute("SELECT COUNT(*) FROM secoes_memoria").fetchone()[0])
+
+
+def indexar_drive_memoria(
+    drive_service,
+    pasta_id: str | None = None,
+    forcar: bool = False,
+    caminho_db: Path | str | None = None,
+    programas_validos: list[str] | set[str] | tuple[str, ...] | None = None,
+    on_progresso=None,
+    sleep_fn=time.sleep,
+) -> dict[str, Any]:
+    """Lista e indexa em memória episódios históricos do Google Drive sem baixar arquivos locais."""
+    itens_drive = listar_markdowns_drive(drive_service, pasta_id=pasta_id)
+    encontrados_drive = len(itens_drive)
+
+    validos: list[tuple[dict[str, Any], str, int]] = []
+    ignorados = 0
+    for item in itens_drive:
+        nome = str(item.get("name") or "").strip()
+        ok, prog_canon, ed_num = eh_arquivo_episodio_valido(nome, programas_validos=programas_validos)
+        if ok and ed_num is not None:
+            validos.append((item, prog_canon, ed_num))
+        else:
+            ignorados += 1
+
+    edicoes_indexadas = set() if forcar else obter_edicoes_indexadas(caminho_db=caminho_db)
+    pulados = 0
+    indexados = 0
+    erros = 0
+    secoes_proc = 0
+    novas = 0
+    atualizadas = 0
+    total_banco = _contar_registros_banco(caminho_db=caminho_db)
+    arquivos_com_erro: list[str] = []
+
+    total_validos = len(validos)
+    for pos, (item, prog_canon, ed_num) in enumerate(validos, start=1):
+        nome = str(item.get("name") or f"{prog_canon} #{ed_num}")
+        chave_ed = (_normalizar_ascii(prog_canon), ed_num)
+        if not forcar and chave_ed in edicoes_indexadas:
+            pulados += 1
+            if on_progresso:
+                on_progresso(pos, total_validos, nome, "pulado")
+            continue
+
+        try:
+            conteudo_md = baixar_conteudo_drive_em_memoria(drive_service, item["id"], sleep_fn=sleep_fn)
+            dt_mod = extrair_data_iso(str(item.get("modifiedTime") or "")[:10])
+            stat = indexar_markdown_memoria(
+                conteudo_md,
+                nome_arquivo=nome,
+                programa=prog_canon,
+                edicao=ed_num,
+                data_fallback=dt_mod,
+                caminho_db=caminho_db,
+            )
+            edicoes_indexadas.add(chave_ed)
+            indexados += 1
+            secoes_proc += stat["secoes_processadas"]
+            novas += stat["novas"]
+            atualizadas += stat["atualizadas"]
+            total_banco = stat["total_banco"]
+            if on_progresso:
+                on_progresso(pos, total_validos, nome, "indexado")
+        except Exception as exc:
+            erros += 1
+            arquivos_com_erro.append(nome)
+            logger.warning(
+                f"[yellow]⚠ [Memória Drive] Falha ao indexar '{escape(nome)}': {escape(str(exc))}[/yellow]"
+            )
+            if on_progresso:
+                on_progresso(pos, total_validos, nome, "erro")
+
+    log_detalhe.info(
+        f"[cyan]☁ [Memória Drive] {encontrados_drive} arquivo(s) no Drive · {len(validos)} episódio(s) · "
+        f"{pulados} pulado(s) · {indexados} indexado(s) · {erros} erro(s)[/cyan]"
+    )
+    return {
+        "encontrados_drive": encontrados_drive,
+        "episodios_validos": total_validos,
+        "ignorados": ignorados,
+        "pulados": pulados,
+        "indexados": indexados,
+        "erros": erros,
+        "secoes_processadas": secoes_proc,
+        "novas": novas,
+        "atualizadas": atualizadas,
+        "total_banco": total_banco,
+        "arquivos_com_erro": arquivos_com_erro,
+    }

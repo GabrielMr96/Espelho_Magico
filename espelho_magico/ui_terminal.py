@@ -45,7 +45,7 @@ except Exception:  # pragma: no cover - fallback defensivo se Rich não estiver 
         return str(texto)
 
 
-VERSAO_ORQUESTRADOR = "v4.1"
+VERSAO_ORQUESTRADOR = "v4.1.1"
 
 ETAPAS_UI_NOMES = (
     "Coleta/Fontes",
@@ -370,6 +370,56 @@ class UITerminal:
         painel = PainelProgresso(self, configs, total_etapas=total_etapas)
         with painel:
             yield painel
+
+    @contextmanager
+    def iniciar_progresso_simples(self, descricao, total=None):
+        """Barra de progresso simples (Rich em TTY, texto puro em ``--sem-ui``) com restauração segura."""
+        if not self.modo_rich or Progress is None or self.console is None:
+            self._escrever_plain(f"[INFO] {descricao}...")
+
+            def _avancar_plain(atual=None, total_itens=None, detalhe=""):
+                alvo_tot = total_itens if total_itens is not None else total
+                prog_txt = f"{atual}/{alvo_tot}" if (atual is not None and alvo_tot) else (str(atual) if atual is not None else "")
+                partes = [p for p in (prog_txt, remover_ansi(detalhe)) if p]
+                if partes:
+                    self._escrever_plain(f"  - {' · '.join(partes)}")
+
+            yield _avancar_plain
+            return
+
+        progresso = Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            BarColumn(bar_width=24),
+            TaskProgressColumn(),
+            TimeElapsedColumn(),
+            console=self.console,
+            transient=False,
+        )
+        tid = progresso.add_task(f"[bold cyan]{_rich_escape(descricao)}[/bold cyan]", total=total)
+        progresso.start()
+        try:
+            def _avancar_rich(atual=None, total_itens=None, detalhe=""):
+                kwargs = {}
+                if total_itens is not None:
+                    kwargs["total"] = total_itens
+                if atual is not None:
+                    kwargs["completed"] = atual
+                if detalhe:
+                    kwargs["description"] = (
+                        f"[bold cyan]{_rich_escape(descricao)}[/bold cyan] [dim]·[/dim] {_rich_escape(detalhe)}"
+                    )
+                progresso.update(tid, **kwargs)
+
+            yield _avancar_rich
+        except KeyboardInterrupt:
+            self.console.print("[yellow]⚠ Operação interrompida pelo usuário.[/yellow]")
+            raise
+        finally:
+            try:
+                progresso.stop()
+            except Exception:
+                pass
 
     def construir_tabela_resumo_final(self, resultados, total_segundos):
         """Monta a tabela resumo de execução com as 7 colunas operacionais."""

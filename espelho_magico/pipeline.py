@@ -52,7 +52,7 @@ from .deduplicacao import (
     registrar_noticias_extraidas,
 )
 from .drive_client import upload_para_drive
-from .gmail_client import autenticar_google, buscar_emails, marcar_como_lido
+from .gmail_client import ErroEscopoDrive, autenticar_drive_leitura, autenticar_google, buscar_emails, marcar_como_lido
 from .grounding import enriquecer_vinculos_entidades_detalhado
 from .html_cleaner import limpar_linhas, preparar_conteudo
 from .kit_publicacao import gerar_e_salvar_kit_publicacao, limpar_pasta_kits_temporarios
@@ -67,6 +67,7 @@ from .llm import (
 from .log import console, contexto_grupo, escape, log_arquivo, log_detalhe, logger
 from .memoria_editorial import (
     indexar_diretorios_memoria,
+    indexar_drive_memoria,
     indexar_markdown_memoria,
     injetar_callbacks_memoria_detalhado,
 )
@@ -1751,9 +1752,80 @@ def executar_saude(caminho=None, sem_ui=False):
     return 0
 
 
-def executar_indexar_memoria(pastas=None, caminho_db=None, sem_ui=False):
-    """Popula `memoria_editorial.db` de forma idempotente a partir dos Markdowns existentes."""
+def executar_indexar_memoria(
+    pastas=None,
+    caminho_db=None,
+    sem_ui=False,
+    usar_drive=False,
+    pasta_drive=None,
+    forcar=False,
+    interativo=True,
+    drive_service=None,
+):
+    """Popula ``memoria_editorial.db`` de forma idempotente a partir de pastas locais ou do Google Drive."""
     ui = UITerminal(sem_ui=sem_ui)
+    if usar_drive:
+        ui.mostrar_cabecalho(
+            modo="Indexação da Memória via Drive (--indexar-memoria --drive)",
+            detalhes=f"Pasta Drive: {pasta_drive}" if pasta_drive else None,
+        )
+        servico_drive = drive_service
+        if servico_drive is None:
+            try:
+                servico_drive = autenticar_drive_leitura(interativo=interativo)
+            except (ErroEscopoDrive, FileNotFoundError) as exc_auth:
+                ui.mostrar_renderable(
+                    Panel(f"[bold red]{escape(str(exc_auth))}[/bold red]", title="✖ Permissão do Google Drive", border_style="red", expand=False),
+                    fallback_texto=f"ERRO Permissão do Google Drive: {exc_auth}",
+                )
+                return 1
+            except Exception as exc_auth:
+                ui.mostrar_renderable(
+                    Panel(f"[bold red]Falha na autenticação do Drive: {escape(str(exc_auth))}[/bold red]", title="✖ Google Drive", border_style="red", expand=False),
+                    fallback_texto=f"ERRO Google Drive: {exc_auth}",
+                )
+                return 1
+
+        try:
+            with ui.iniciar_progresso_simples("Indexando episódios do Google Drive") as avancar:
+                def _cb_prog(pos, tot, nome, estado):
+                    rot = {"indexado": "indexado", "pulado": "pulado (já no banco)", "erro": "erro"}.get(estado, estado)
+                    avancar(atual=pos, total_itens=tot, detalhe=f"{nome} [{rot}]")
+
+                resumo = indexar_drive_memoria(
+                    servico_drive,
+                    pasta_id=pasta_drive,
+                    forcar=forcar,
+                    caminho_db=caminho_db,
+                    on_progresso=_cb_prog,
+                )
+        except Exception as exc_drv:
+            ui.mostrar_renderable(
+                Panel(f"[bold red]Erro ao listar arquivos do Google Drive: {escape(str(exc_drv))}[/bold red]", title="✖ Memória Editorial (Drive)", border_style="red", expand=False),
+                fallback_texto=f"ERRO ao listar arquivos do Google Drive: {exc_drv}",
+            )
+            return 1
+
+        linhas_res = [
+            f"• Encontrados no Drive: {resumo['encontrados_drive']} ({resumo['episodios_validos']} episódio(s) válido(s), {resumo['ignorados']} ignorado(s))",
+            f"• Pulados (já no banco): {resumo['pulados']}",
+            f"• Baixados/Indexados (em memória): {resumo['indexados']} (+{resumo['novas']} novas, {resumo['atualizadas']} atualizadas · {resumo['secoes_processadas']} seções)",
+        ]
+        if resumo["erros"]:
+            linhas_res.append(f"• Erros parciais: {resumo['erros']} ({', '.join(resumo['arquivos_com_erro'][:3])})")
+        linhas_res.append(f"• Total final na memória: {resumo['total_banco']} seções")
+        msg = "\n".join(linhas_res)
+        ui.mostrar_renderable(
+            Panel(
+                msg,
+                title="🧠 Memória Editorial · Google Drive (SQLite FTS5)",
+                border_style="yellow" if resumo["erros"] else "green",
+                expand=False,
+            ),
+            fallback_texto=msg,
+        )
+        return 0
+
     alvos = [p for p in (pastas or []) if str(p).strip()] or None
     ui.mostrar_cabecalho(modo="Indexação da Memória Editorial (--indexar-memoria)")
     resumo = indexar_diretorios_memoria(pastas=alvos, caminho_db=caminho_db)

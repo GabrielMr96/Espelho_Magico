@@ -1,4 +1,5 @@
 import base64
+import json
 import re
 import threading
 import time
@@ -90,6 +91,75 @@ def autenticar_google():
     gmail_service = build("gmail", "v1", credentials=creds, cache_discovery=False)
     registrar_oauth(True)
     return drive_service, gmail_service
+
+
+class ErroEscopoDrive(RuntimeError):
+    """Sinaliza ausência de credencial/escopo somente leitura (drive.readonly) para indexação do Drive."""
+
+
+def _token_tem_escopo(token_path, escopo):
+    """Verifica sem efeitos colaterais se ``token.json`` já possui o escopo mínimo (ou equivalente amplo)."""
+    try:
+        if not token_path or not token_path.exists():
+            return False
+        dados = json.loads(token_path.read_text(encoding="utf-8"))
+        if not isinstance(dados, dict):
+            return False
+        escopos = dados.get("scopes") or []
+        if isinstance(escopos, str):
+            escopos = escopos.split()
+        conjunto = {str(s).strip() for s in escopos if str(s).strip()}
+        return escopo in conjunto or "https://www.googleapis.com/auth/drive" in conjunto
+    except Exception:
+        return False
+
+
+def autenticar_drive_leitura(interativo=True):
+    """Retorna ``drive_service`` com escopo Least Privilege ``drive.readonly`` apenas quando ``--drive`` é acionado."""
+    escopo_ro = config.GOOGLE_DRIVE_READONLY_SCOPE
+    escopos_leitura = config.GOOGLE_SCOPES_DRIVE_LEITURA
+    creds = None
+
+    if _token_tem_escopo(config.TOKEN_PATH, escopo_ro):
+        try:
+            creds = Credentials.from_authorized_user_file(str(config.TOKEN_PATH), escopos_leitura)
+        except Exception as e:
+            logger.warning(f"Erro ao ler token.json para leitura do Drive: {escape(str(e))}")
+            creds = None
+
+        if creds and not creds.valid and creds.expired and creds.refresh_token:
+            try:
+                creds.refresh(Request(session=_montar_retry(requests.Session())))
+                config.TOKEN_PATH.write_text(creds.to_json(), encoding="utf-8")
+            except Exception as e:
+                registrar_oauth(False, erro=str(e))
+                logger.warning(f"Erro ao renovar token do Drive: {escape(str(e))}.")
+                creds = None
+
+    if not creds or not creds.valid:
+        if not interativo:
+            raise ErroEscopoDrive(
+                "O token.json atual ainda não possui o escopo 'drive.readonly' (ou expirou). "
+                "Execute `python orquestrador.py --indexar-memoria --drive` em um terminal interativo "
+                "para autorizar a leitura do histórico no Google Drive."
+            )
+        if not config.CREDENTIALS_PATH.exists():
+            raise ErroEscopoDrive(
+                f"O arquivo credentials.json é obrigatório para autenticar o Drive "
+                f"(procurado em {config.CREDENTIALS_PATH})."
+            )
+        logger.info(
+            "[yellow]🔐 Autorizando escopo mínimo somente leitura do Google Drive (drive.readonly) "
+            "para indexação da memória...[/yellow]"
+        )
+        flow = InstalledAppFlow.from_client_secrets_file(str(config.CREDENTIALS_PATH), escopos_leitura)
+        _montar_retry(flow.oauth2session)
+        creds = flow.run_local_server(port=0, timeout_seconds=300)
+        config.TOKEN_PATH.write_text(creds.to_json(), encoding="utf-8")
+
+    drive_service = build("drive", "v3", credentials=creds, cache_discovery=False)
+    registrar_oauth(True)
+    return drive_service
 
 
 # --- Parsing MIME --------------------------------------------------------------

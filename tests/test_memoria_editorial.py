@@ -1,12 +1,22 @@
+import io
+import json
 import sqlite3
 
+import pytest
+from rich.console import Console
+
 import orquestrador
+from espelho_magico import config
+from espelho_magico.gmail_client import ErroEscopoDrive, _token_tem_escopo, autenticar_drive_leitura
 from espelho_magico.memoria_editorial import (
+    eh_arquivo_episodio_valido,
     indexar_diretorios_memoria,
+    indexar_drive_memoria,
     indexar_markdown_memoria,
     injetar_callbacks_memoria_detalhado,
 )
 from espelho_magico.pipeline import ConfigGrupo, Opcoes, Pipeline, executar_indexar_memoria
+from espelho_magico.ui_terminal import UITerminal
 from espelho_magico.validacao import (
     _analisar_integridade,
     _numeros,
@@ -235,3 +245,222 @@ def test_memoria_integracao_pipeline_sem_memoria_e_cli(tmp_path):
     assert args.sem_memoria is True
     assert args.indexar_memoria == [str(pipe_sem.pasta_saida)]
     assert executar_indexar_memoria(pastas=[str(pipe_sem.pasta_saida)], caminho_db=db, sem_ui=True) == 0
+
+
+class _FakeReq:
+    def __init__(self, fn):
+        self._fn = fn
+
+    def execute(self, num_retries=0):
+        return self._fn()
+
+
+class _FakeFilesResource:
+    def __init__(self, paginas, conteudos, falhar_ids=None):
+        self.paginas = paginas
+        self.conteudos = conteudos
+        self.falhar_ids = set(falhar_ids or ())
+        self.chamadas_list = []
+        self.downloads = []
+
+    def list(self, **kwargs):
+        self.chamadas_list.append(kwargs)
+        tok = kwargs.get("pageToken") or ""
+        return _FakeReq(lambda: self.paginas[tok])
+
+    def get_media(self, fileId):
+        self.downloads.append(fileId)
+        if fileId in self.falhar_ids:
+            def _boom():
+                raise RuntimeError(f"429 rate limit simulado em {fileId}")
+            return _FakeReq(_boom)
+        return _FakeReq(lambda: self.conteudos[fileId])
+
+
+class _FakeDriveService:
+    def __init__(self, paginas, conteudos, falhar_ids=None):
+        self._files = _FakeFilesResource(paginas, conteudos, falhar_ids=falhar_ids)
+
+    def files(self):
+        return self._files
+
+
+def test_memoria_drive_paginacao_filtro_skip_forcar_e_resiliencia(tmp_path):
+    db = tmp_path / "memoria_drive.db"
+    pasta_local_vazia = tmp_path / "pasta_sem_downloads"
+    pasta_local_vazia.mkdir()
+
+    # Filtro de nomes de episódio vs ruído
+    assert eh_arquivo_episodio_valido("Boletim Fora de Ordem #345")[0] is True
+    assert eh_arquivo_episodio_valido("The Out of Order Dispatch #90.md")[0] is True
+    assert eh_arquivo_episodio_valido("_dry_run_Boletim #345.md")[0] is False
+    assert eh_arquivo_episodio_valido("Boletim Fora de Ordem #345_kit.txt")[0] is False
+    assert eh_arquivo_episodio_valido("README.md")[0] is False
+    assert eh_arquivo_episodio_valido("Rascunho aleatorio #12.md")[0] is False
+
+    paginas = {
+        "": {
+            "files": [
+                {"id": "f1", "name": "Controle Quebrado #275", "mimeType": "text/markdown", "modifiedTime": "2026-10-10T10:00:00Z"},
+                {"id": "f_dry", "name": "_dry_run_Gol Contra #210.md", "mimeType": "text/markdown"},
+                {"id": "f_doc", "name": "BASE_CONHECIMENTO_ORQUESTRADOR.md", "mimeType": "text/markdown"},
+            ],
+            "nextPageToken": "p2",
+        },
+        "p2": {
+            "files": [
+                {"id": "f2", "name": "Alucinação Sintética #190.md", "mimeType": "text/markdown", "modifiedTime": "2026-10-18T12:00:00Z"},
+                {"id": "f_kit", "name": "Boletim Fora de Ordem #344_kit.txt", "mimeType": "text/plain"},
+            ],
+        },
+    }
+    conteudos = {
+        "f1": (
+            "# Controle Quebrado #275 — sábado, 10 de outubro de 2026\n\n"
+            "## Rockstar Games ajusta cronograma de GTA VI\n\n"
+            "A Rockstar Games manteve a janela de lançamento de GTA VI com foco no PlayStation 5 Pro.\n"
+        ).encode("utf-8"),
+        "f2": (
+            "# Alucinação Sintética #190 — domingo, 18 de outubro de 2026\n\n"
+            "## OpenAI amplia parceria com Microsoft no Azure\n\n"
+            "A OpenAI expandiu servidores com chips dedicados para treinar a próxima família de modelos.\n"
+        ).encode("utf-8"),
+    }
+    drive = _FakeDriveService(paginas, conteudos)
+
+    eventos_prog = []
+    st1 = indexar_drive_memoria(
+        drive,
+        pasta_id="pasta_central_caos",
+        forcar=False,
+        caminho_db=db,
+        on_progresso=lambda pos, tot, nome, est: eventos_prog.append((pos, tot, nome, est)),
+        sleep_fn=lambda _s: None,
+    )
+
+    assert len(drive._files.chamadas_list) == 2
+    assert "'pasta_central_caos' in parents" in drive._files.chamadas_list[0]["q"]
+    assert st1["encontrados_drive"] == 5
+    assert st1["episodios_validos"] == 2
+    assert st1["ignorados"] == 3
+    assert st1["indexados"] == 2
+    assert st1["pulados"] == 0
+    assert st1["erros"] == 0
+    assert st1["total_banco"] == 2
+    assert drive._files.downloads == ["f1", "f2"]
+    assert list(pasta_local_vazia.iterdir()) == []  # 100% em memória, nenhum arquivo baixado em disco
+    assert eventos_prog == [
+        (1, 2, "Controle Quebrado #275", "indexado"),
+        (2, 2, "Alucinação Sintética #190.md", "indexado"),
+    ]
+
+    # 2ª execução sem --forcar: pula os 2 já indexados sem chamar get_media novamente
+    drive._files.downloads.clear()
+    st2 = indexar_drive_memoria(drive, pasta_id="pasta_central_caos", forcar=False, caminho_db=db, sleep_fn=lambda _s: None)
+    assert st2["pulados"] == 2
+    assert st2["indexados"] == 0
+    assert st2["total_banco"] == 2
+    assert drive._files.downloads == []
+
+    # Com --forcar: rebaixa e reindexa de forma idempotente sem duplicar registros
+    st3 = indexar_drive_memoria(drive, pasta_id="pasta_central_caos", forcar=True, caminho_db=db, sleep_fn=lambda _s: None)
+    assert st3["pulados"] == 0
+    assert st3["indexados"] == 2
+    assert st3["atualizadas"] == 2
+    assert st3["novas"] == 0
+    assert st3["total_banco"] == 2
+    assert drive._files.downloads == ["f1", "f2"]
+
+    # Erro persistente em 1 arquivo não aborta o lote restante
+    paginas_err = {
+        "": {
+            "files": [
+                {"id": "f_bad", "name": "Boletim Fora de Ordem #340.md", "mimeType": "text/markdown"},
+                {"id": "f_ok", "name": "Gol Contra #212.md", "mimeType": "text/markdown"},
+            ]
+        }
+    }
+    conteudos_err = {
+        "f_ok": (
+            "# Gol Contra #212 — quarta-feira, 21 de outubro de 2026\n\n"
+            "## Palmeiras avança na Copa Libertadores\n\n"
+            "O Palmeiras venceu fora de casa pela Copa Libertadores com atuação segura de Estêvão.\n"
+        ).encode("utf-8"),
+    }
+    drive_err = _FakeDriveService(paginas_err, conteudos_err, falhar_ids={"f_bad"})
+    st_err = indexar_drive_memoria(drive_err, forcar=False, caminho_db=db, sleep_fn=lambda _s: None)
+    assert st_err["erros"] == 1
+    assert st_err["indexados"] == 1
+    assert st_err["arquivos_com_erro"] == ["Boletim Fora de Ordem #340.md"]
+    assert st_err["total_banco"] == 3
+
+
+def test_memoria_drive_oauth_escopo_minimo_cli_e_ui(tmp_path, monkeypatch, capsys):
+    # 1) Least Privilege no OAuth: token antigo sem drive.readonly levanta ErroEscopoDrive amigável sem traceback
+    token_sem_ro = tmp_path / "token.json"
+    token_sem_ro.write_text(json.dumps({"scopes": list(config.GOOGLE_SCOPES)}), encoding="utf-8")
+    monkeypatch.setattr(config, "TOKEN_PATH", token_sem_ro)
+
+    assert _token_tem_escopo(token_sem_ro, config.GOOGLE_DRIVE_READONLY_SCOPE) is False
+    with pytest.raises(ErroEscopoDrive) as exc_info:
+        autenticar_drive_leitura(interativo=False)
+    assert "drive.readonly" in str(exc_info.value)
+
+    # executar_indexar_memoria com ErroEscopoDrive retorna 1 de forma limpa (sem exceção não tratada)
+    rc_err = executar_indexar_memoria(
+        caminho_db=tmp_path / "mem_oauth.db",
+        sem_ui=True,
+        usar_drive=True,
+        interativo=False,
+    )
+    assert rc_err == 1
+    out_err = capsys.readouterr().out
+    assert "drive.readonly" in out_err
+    assert "\x1b[" not in out_err
+
+    # 2) Token com drive.readonly é reconhecido positivamente
+    token_com_ro = tmp_path / "token_ro.json"
+    token_com_ro.write_text(json.dumps({"scopes": list(config.GOOGLE_SCOPES_DRIVE_LEITURA)}), encoding="utf-8")
+    assert _token_tem_escopo(token_com_ro, config.GOOGLE_DRIVE_READONLY_SCOPE) is True
+
+    # 3) CLI --indexar-memoria --drive --pasta-drive --forcar + Rich & Plain UI
+    args = orquestrador.parse_args(["--indexar-memoria", "--drive", "--pasta-drive", "folder_123", "--forcar"])
+    assert args.indexar_memoria == []
+    assert args.drive is True
+    assert args.pasta_drive == "folder_123"
+    assert args.forcar is True
+
+    drive_mock = _FakeDriveService(
+        paginas={
+            "": {"files": [{"id": "fx", "name": "Fechamento de Caixa #185.md", "mimeType": "text/markdown"}]}
+        },
+        conteudos={
+            "fx": (
+                "# Fechamento de Caixa #185 — segunda-feira, 19 de outubro de 2026\n\n"
+                "## Petrobras define dividendos extraordinários de R$ 10 bilhões\n\n"
+                "O conselho da Petrobras aprovou distribuição de R$ 10 bilhões em proventos ao mercado.\n"
+            ).encode("utf-8")
+        },
+    )
+    rc_ok = executar_indexar_memoria(
+        caminho_db=tmp_path / "mem_ui.db",
+        sem_ui=True,
+        usar_drive=True,
+        pasta_drive="folder_123",
+        drive_service=drive_mock,
+    )
+    assert rc_ok == 0
+    out_plain = capsys.readouterr().out
+    assert "\x1b[" not in out_plain
+    assert "Fechamento de Caixa #185.md" in out_plain
+    assert "Total final na memória: 1" in out_plain
+
+    # Modo Rich de progresso simples
+    cons = Console(file=io.StringIO(), record=True, width=120, force_terminal=True, color_system="truecolor")
+    ui_rich = UITerminal(console=cons, modo_rich=True)
+    with ui_rich.iniciar_progresso_simples("Indexando Drive") as avancar:
+        avancar(atual=1, total_itens=2, detalhe="Fechamento #185 [indexado]")
+        avancar(atual=2, total_itens=2, detalhe="Gol Contra #218 [pulado]")
+    txt_rich = cons.export_text()
+    assert "Indexando Drive" in txt_rich
+    assert "Gol Contra #218" in txt_rich

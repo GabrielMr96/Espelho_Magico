@@ -90,6 +90,8 @@ GOOGLE_SCOPES = [
     "https://www.googleapis.com/auth/drive.file",
     "https://www.googleapis.com/auth/gmail.modify",
 ]
+GOOGLE_DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
+GOOGLE_SCOPES_DRIVE_LEITURA = [*GOOGLE_SCOPES, GOOGLE_DRIVE_READONLY_SCOPE]
 GMAIL_LABEL = os.environ.get("GMAIL_LABEL", "Espelho_Magico")
 DRIVE_FOLDER_ID = os.environ.get("DRIVE_FOLDER_ID") or None
 

@@ -5,6 +5,7 @@ Exemplos:
     python orquestrador.py --status
     python orquestrador.py --saude
     python orquestrador.py --indexar-memoria
+    python orquestrador.py --indexar-memoria --drive
     python orquestrador.py --auditar
     python orquestrador.py --metricas
     python orquestrador.py --so-rss
@@ -69,6 +70,12 @@ def parse_args(argv=None):
                         help="Valida e renderiza os prompts modulares de todos os programas (ou dos informados).")
     parser.add_argument("--indexar-memoria", nargs="*", default=None, metavar="PASTA",
                         help="Indexa os arquivos Markdown existentes em memoria_editorial.db (SQLite FTS5, idempotente).")
+    parser.add_argument("--drive", action="store_true",
+                        help="Usado com --indexar-memoria: varre e indexa episódios históricos direto do Google Drive (em memória).")
+    parser.add_argument("--pasta-drive", default=None, metavar="ID",
+                        help="ID da pasta do Google Drive a varrer com --indexar-memoria --drive (sobrescreve DRIVE_FOLDER_ID).")
+    parser.add_argument("--forcar", action="store_true",
+                        help="Com --indexar-memoria --drive, rebaixa e reindexa mesmo edições já presentes no banco.")
     parser.add_argument("-v", "--verbose", action="store_true",
                         help="Exibe no terminal todos os logs detalhados de tentativas/modelos e tabelas completas de verificação.")
     parser.add_argument("--sem-som", action="store_true",
@@ -99,7 +106,14 @@ def main(argv=None):
         if args.renderizar_prompts is not None:
             return executar_renderizar_prompts(alvos=args.renderizar_prompts, sem_ui=args.sem_ui)
         if args.indexar_memoria is not None:
-            return executar_indexar_memoria(pastas=args.indexar_memoria, sem_ui=args.sem_ui)
+            return executar_indexar_memoria(
+                pastas=args.indexar_memoria,
+                sem_ui=args.sem_ui,
+                usar_drive=args.drive,
+                pasta_drive=args.pasta_drive,
+                forcar=args.forcar,
+                interativo=interativo_disponivel() and not args.sem_interacao,
+            )
         opcoes = Opcoes(
             dry_run=args.dry_run,
             unificar=args.unificar,
