@@ -47,6 +47,7 @@ def _isolar_artefatos_locais(tmp_path, monkeypatch):
     from espelho_magico import config
 
     monkeypatch.setattr(config, "LOG_PATH", tmp_path / "espelho_magico_teste.log")
+    monkeypatch.setattr(config, "CACHE_PARTES_DIR", tmp_path / "cache_partes_teste")
     monkeypatch.setattr(config, "CACHE_MODELOS_404_PATH", tmp_path / "cache_modelos_404_teste.json")
     monkeypatch.setattr(config, "METRICAS_PATH", tmp_path / "metricas_teste.jsonl")
     monkeypatch.setattr(config, "SAUDE_RUNTIME_PATH", tmp_path / "saude_runtime_teste.json")
@@ -58,8 +59,11 @@ def _isolar_artefatos_locais(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ASSETS_DIR", tmp_path / "assets_teste")
     monkeypatch.setattr(config, "POS_PRODUCAO_PROCESSADOS_PATH", tmp_path / "pos_producao_processados_teste.json")
     monkeypatch.setattr(config, "DOWNLOADS_DIR", tmp_path / "downloads_teste")
-    monkeypatch.setattr(config, "CONTROLE_EDICOES_PATH", tmp_path / "controle_edicoes_teste.json")
+    monkeypatch.setattr(config, "CONTROLE_GOL_PATH", tmp_path / "controle_gol_teste.json")
     monkeypatch.setattr(config, "CONTROLE_AGENDA_GOL_PATH", tmp_path / "controle_agenda_gol_teste.json")
+    monkeypatch.setattr(config, "CONTROLE_NOTICIAS_PATH", tmp_path / "controle_noticias_teste.json")
+    monkeypatch.setattr(config, "CONTROLE_FONTES_PATH", tmp_path / "controle_fontes_teste.json")
+    monkeypatch.setattr(config, "CONTROLE_EDICOES_PATH", tmp_path / "controle_edicoes_teste.json")
     monkeypatch.setattr(config, "HISTORICO_PAUTAS_PATH", tmp_path / "historico_pautas_teste.json")
     monkeypatch.setattr(config, "HISTORICO_DINAMICAS_PATH", tmp_path / "historico_dinamicas_teste.json")
     monkeypatch.setenv("DESATIVAR_GROUNDING_ENTIDADES", "1")
