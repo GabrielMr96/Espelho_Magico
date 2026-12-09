@@ -65,37 +65,43 @@ def parse_args(argv=None):
                         help="Exibe no terminal todos os logs detalhados de tentativas/modelos e tabelas completas de verificação.")
     parser.add_argument("--sem-som", action="store_true",
                         help="Desativa o aviso sonoro discreto ao finalizar a execução.")
+    parser.add_argument("--sem-ui", "--plain", dest="sem_ui", action="store_true",
+                        help="Desativa painel interativo, spinners e cores ANSI (modo texto puro).")
     return parser.parse_args(argv)
 
 
 def main(argv=None):
     args = parse_args(argv)
-    configurar_logging(verbose=args.verbose)
-    if args.status:
-        return executar_status()
-    if args.metricas is not None:
-        return executar_metricas(dias=args.metricas)
-    if args.auditar is not None:
-        return executar_auditar(alvos=args.auditar)
-    if args.desfazer:
-        return executar_desfazer(args.desfazer)
-    if args.renderizar_prompts is not None:
-        return executar_renderizar_prompts(alvos=args.renderizar_prompts)
-    opcoes = Opcoes(
-        dry_run=args.dry_run,
-        unificar=args.unificar,
-        grupos=args.grupo,
-        interativo=interativo_disponivel() and not args.sem_interacao,
-        max_workers=args.max_workers,
-        ia=args.ia,
-        urls=args.url,
-        verificar_web=not args.sem_web,
-        forcar_pares=args.forcar_pares,
-        verbose=args.verbose,
-        so_rss=args.so_rss,
-        sem_som=args.sem_som,
-    )
-    return executar(opcoes)
+    configurar_logging(verbose=args.verbose, sem_ui=args.sem_ui)
+    try:
+        if args.status:
+            return executar_status(sem_ui=args.sem_ui)
+        if args.metricas is not None:
+            return executar_metricas(dias=args.metricas, sem_ui=args.sem_ui)
+        if args.auditar is not None:
+            return executar_auditar(alvos=args.auditar, sem_ui=args.sem_ui)
+        if args.desfazer:
+            return executar_desfazer(args.desfazer, sem_ui=args.sem_ui)
+        if args.renderizar_prompts is not None:
+            return executar_renderizar_prompts(alvos=args.renderizar_prompts, sem_ui=args.sem_ui)
+        opcoes = Opcoes(
+            dry_run=args.dry_run,
+            unificar=args.unificar,
+            grupos=args.grupo,
+            interativo=interativo_disponivel() and not args.sem_interacao,
+            max_workers=args.max_workers,
+            ia=args.ia,
+            urls=args.url,
+            verificar_web=not args.sem_web,
+            forcar_pares=args.forcar_pares,
+            verbose=args.verbose,
+            so_rss=args.so_rss,
+            sem_som=args.sem_som,
+            sem_ui=args.sem_ui,
+        )
+        return executar(opcoes)
+    except KeyboardInterrupt:
+        return 130
 
 
 if __name__ == "__main__":

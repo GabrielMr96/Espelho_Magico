@@ -11,7 +11,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from rich.panel import Panel
-from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn, TimeElapsedColumn
 
 from . import config, futebol
 from .agenda_gol import (
@@ -90,6 +89,7 @@ from .ui import (
     tabela_resumo as _tabela_resumo,
     tocar_sinal_conclusao,
 )
+from .ui_terminal import ETAPAS_UI, UITerminal
 from .validacao import (
     AVISO,
     aplicar_dupla_verificacao,
@@ -125,7 +125,7 @@ from .web_sources import (
     ultima_data_extraida_local,
 )
 
-ETAPAS_GRUPO = 6  # pré-limpeza · IA · consolidação · dupla verificação · salvar · Drive/concluído
+ETAPAS_GRUPO = ETAPAS_UI  # Coleta · Pré-limpeza HTML · Extração LLM · Consolidação · Grounding · Validação & QA · Gravação
 _CACHE_EXPIRACAO_HORAS = 48
 
 _INSTRUCAO_PARTE = (
@@ -163,6 +163,7 @@ class Opcoes:
     verbose: bool = False
     so_rss: bool = False
     sem_som: bool = False
+    sem_ui: bool = False
 
 
 @dataclass
@@ -202,6 +203,12 @@ class ResultadoGrupo:
     drive_id: str = ""
     caminho_prompt: str = ""
     prompt_podcast: str = ""
+    fontes: int = 0
+    grounding_injetados: int = 0
+    grounding_corrigidos: int = 0
+    grounding_resumo: str = "—"
+    qa_erros: int = 0
+    qa_avisos: int = 0
 
     def __str__(self):
         return self.mensagem
@@ -276,11 +283,12 @@ def _remover_cache_partes(pasta_cache, chave):
 # --- Pipeline ----------------------------------------------------------------
 
 class Pipeline:
-    def __init__(self, opcoes, extrator, drive_service, gmail_service):
+    def __init__(self, opcoes, extrator, drive_service, gmail_service, ui=None):
         self.opcoes = opcoes
         self.extrator = extrator
         self.drive = drive_service
         self.gmail = gmail_service
+        self.ui = ui or UITerminal(sem_ui=getattr(opcoes, "sem_ui", False))
         self.prompt_base = carregar_prompt("espelho_magico")
         try:
             self.prompt_base_en = carregar_prompt("espelho_magico_en")
@@ -308,13 +316,27 @@ class Pipeline:
         self._lock_pendentes = threading.Lock()
         self._nao_iniciados = 0
         self._progress = None
+        self._progresso_ui = None
         self._tarefas = {}
         self._tls_extracao = threading.local()
 
     # -- painel de progresso por programa --
-    def _etapa(self, cfg, texto, passo=None):
-        """Atualiza a linha do programa no painel de progresso (ex.: '🤖 parte 2/3 · 3.6-flash')."""
-        if not self._progress or cfg is None:
+    def _etapa(self, cfg, texto, passo=None, etapa=None, nivel="info"):
+        """Atualiza a linha do programa no painel de progresso (ex.: 'Extração LLM · 3.5-flash')."""
+        if cfg is None:
+            return
+        if self._progresso_ui is not None:
+            etapa_lbl = etapa or texto
+            detalhe_lbl = texto if etapa else ""
+            self._progresso_ui.atualizar_etapa(
+                cfg.nome_final,
+                etapa_lbl,
+                detalhe=detalhe_lbl,
+                passo=passo,
+                nivel=nivel,
+            )
+            return
+        if not self._progress:
             return
         tarefa = self._tarefas.get(cfg.nome_final)
         if tarefa is None:
@@ -325,6 +347,14 @@ class Pipeline:
         self._progress.update(tarefa, **dados)
         if passo is not None and passo >= ETAPAS_GRUPO:
             self._progress.stop_task(tarefa)
+
+    def _concluir_etapa(self, cfg, resumo="", status="ok"):
+        if cfg is None:
+            return
+        if self._progresso_ui is not None:
+            self._progresso_ui.concluir(cfg.nome_final, resumo=resumo, status=status)
+            return
+        self._etapa(cfg, resumo, ETAPAS_GRUPO)
 
     # -- etapa interativa (sequencial) --
     def _perguntar(self, mensagem):
@@ -729,7 +759,7 @@ class Pipeline:
             f"→ revisando com modelo principal...[/cyan]"
         )
         self._tls_extracao.prefixo_etapa = "🔄 2ª passagem"
-        self._etapa(cfg, "🔄 2ª passagem (modelo principal)")
+        self._etapa(cfg, "2ª passagem (modelo principal)", passo=2, etapa="Extração LLM", nivel="aviso")
         prompt_rev = f"{prompt_base}\n\n{_INSTRUCAO_SEGUNDA_PASSAGEM}"
         if hasattr(self.extrator, "resetar_modelos_usados"):
             self.extrator.resetar_modelos_usados()
@@ -786,11 +816,11 @@ class Pipeline:
                     texto_parte = item_cache["texto"]
                     modelos_parte = list(item_cache.get("modelos") or [])
                     retomadas += 1
-                    self._etapa(cfg, f"♻ parte {idx}/{len(partes)} (cache)")
+                    self._etapa(cfg, f"parte {idx}/{len(partes)} (cache)", passo=2, etapa="Extração LLM")
                     log_detalhe.info(f"[cyan]♻ Parte {idx}/{len(partes)} retomada do cache local[/cyan]")
                 else:
-                    self._tls_extracao.prefixo_etapa = f"🤖 parte {idx}/{len(partes)}"
-                    self._etapa(cfg, f"🤖 parte {idx}/{len(partes)}")
+                    self._tls_extracao.prefixo_etapa = f"parte {idx}/{len(partes)}"
+                    self._etapa(cfg, f"parte {idx}/{len(partes)}", passo=2, etapa="Extração LLM")
                     log_detalhe.info(f"[cyan]🤖 Parte {idx}/{len(partes)} → IA[/cyan]")
                     texto_parte, modelos_parte = self._extrair_unico(parte, prompt_parte, rotulo_parte)
                     if not texto_parte:
@@ -903,20 +933,40 @@ class Pipeline:
         telemetria = {"retries": 0}
 
         def _on_llm_evento(evento, **dados):
-            prefixo = getattr(self._tls_extracao, "prefixo_etapa", "🤖 IA")
+            prefixo = getattr(self._tls_extracao, "prefixo_etapa", "")
+            prefixo_curto = "" if prefixo in ("", "🤖 IA") else f"{prefixo} · "
             modelo = encurtar_nome_modelo(dados.get("modelo", ""))
             if evento == "tentando":
-                sufixo_r = f" [dim]· {telemetria['retries']} retry[/dim]" if telemetria["retries"] else ""
-                self._etapa(cfg, f"{prefixo} [dim]·[/dim] [cyan]{escape(modelo)}[/cyan]{sufixo_r}")
+                sufixo_r = f" ({telemetria['retries']} retry)" if telemetria["retries"] else ""
+                det = f"{prefixo_curto}{modelo}{sufixo_r}".strip(" ·")
+                self._etapa(cfg, det, passo=2, etapa="Extração LLM", nivel="info")
             elif evento == "retry":
                 telemetria["retries"] += 1
                 motivo = dados.get("motivo", "")
-                self._etapa(cfg, f"{prefixo} [dim]·[/dim] [yellow]⚠ {escape(motivo)} ({telemetria['retries']})[/yellow]")
+                self._etapa(
+                    cfg,
+                    f"{prefixo_curto}⚠ {motivo} ({telemetria['retries']})",
+                    passo=2,
+                    etapa="Extração LLM",
+                    nivel="aviso",
+                )
             elif evento == "split":
-                self._etapa(cfg, f"{prefixo} [dim]·[/dim] [yellow]✂ auto-split ({escape(modelo)})[/yellow]")
+                self._etapa(
+                    cfg,
+                    f"{prefixo_curto}✂ auto-split ({modelo})",
+                    passo=2,
+                    etapa="Extração LLM",
+                    nivel="aviso",
+                )
             elif evento == "aguardando":
                 segs = dados.get("segundos", 0)
-                self._etapa(cfg, f"{prefixo} [dim]·[/dim] [yellow]⏳ aguardando {segs:.0f}s[/yellow]")
+                self._etapa(
+                    cfg,
+                    f"{prefixo_curto}⏳ aguardando {segs:.0f}s",
+                    passo=2,
+                    etapa="Extração LLM",
+                    nivel="aviso",
+                )
 
         if hasattr(self.extrator, "definir_callback_evento"):
             self.extrator.definir_callback_evento(_on_llm_evento)
@@ -935,11 +985,11 @@ class Pipeline:
             f"\n[bold blue]▶ Iniciando {escape(cfg.nome_final)}[/bold blue] "
             f"[dim]({n_emails} e-mail(s){' · unificados' if cfg.unificar else ''})[/dim]"
         )
-        self._etapa(cfg, "✂ pré-limpeza do HTML", 0)
+        self._etapa(cfg, f"{n_emails} fonte(s)", passo=0, etapa="Coleta/Fontes")
 
         resultados_futebol, data_futebol = "", None
         if cfg.chave == config.PREFIXO_FUTEBOL:
-            self._etapa(cfg, "⚽ buscando placares na ESPN")
+            self._etapa(cfg, "placares ESPN + agenda", passo=0, etapa="Coleta/Fontes")
             resultados_futebol, data_futebol = futebol.coletar_resultados()
             try:
                 resultados_futebol, _info_agenda = resolver_resultados_agenda_anterior_detalhado(
@@ -1002,17 +1052,19 @@ class Pipeline:
                         for email_item in emails_so_duplicados:
                             if email_item.get("id"):
                                 marcar_como_lido(self.gmail, email_item["id"])
-                self._etapa(cfg, "[yellow]⏭ ignorado (notícias repetidas)[/yellow]", ETAPAS_GRUPO)
+                self._concluir_etapa(cfg, "ignorado (notícias repetidas)", status="ignorado")
                 return ResultadoGrupo(
                     nome,
                     "ignorado",
                     f"⏭️ {cfg.nome_final} ignorado (apenas notícias repetidas)",
                     "Ignorado: apenas notícias repetidas",
                     time.time() - inicio,
+                    fontes=n_emails,
                 )
 
         textos, emails_ok, entradas, itens_extraidos_ok, fontes_preparadas = [], [], [], [], []
         chaves_fontes = cfg.chaves_fontes or [cfg.chave]
+        self._etapa(cfg, f"{len(emails_para_extrair)} edição(ões)", passo=1, etapa="Pré-limpeza HTML")
         if cfg.unificar and len(emails_para_extrair) >= 2:
             def _rotulo_edicao(idx, item):
                 fk = (item.get("fonte_chave") or "").strip()
@@ -1029,8 +1081,8 @@ class Pipeline:
             combinado = f"<documento_entrada>\n{partes_edicoes}\n</documento_entrada>"
             entradas.append(combinado)
             log_detalhe.info(f"[cyan]🤖 Enviando {len(emails_para_extrair)} e-mails agrupados para extração unificada...[/cyan]")
-            self._tls_extracao.prefixo_etapa = "🤖 IA (unificado)"
-            self._etapa(cfg, "🤖 extraindo com IA (unificado)", 1)
+            self._tls_extracao.prefixo_etapa = "unificado"
+            self._etapa(cfg, "enviando lote unificado", passo=2, etapa="Extração LLM")
             prompt_grupo = self._montar_prompt(
                 cfg.chave,
                 unificar=True,
@@ -1058,8 +1110,8 @@ class Pipeline:
                 conteudo = self._preparar(email_item, idioma=idioma)
                 entradas.append(conteudo)
                 sufixo = f" · e-mail {i + 1}/{n_ext}" if n_ext > 1 else ""
-                self._tls_extracao.prefixo_etapa = f"🤖 IA{sufixo}"
-                self._etapa(cfg, f"🤖 extraindo com IA{sufixo}", 1)
+                self._tls_extracao.prefixo_etapa = f"e-mail {i + 1}/{n_ext}" if n_ext > 1 else ""
+                self._etapa(cfg, f"extraindo{sufixo}".strip(), passo=2, etapa="Extração LLM")
                 texto = self._extrair(conteudo, prompt_grupo, email_item["assunto"], cfg)
                 if texto:
                     textos.append(texto)
@@ -1071,13 +1123,14 @@ class Pipeline:
 
         if not textos:
             logger.error(f"[bold red]✖ Falha ao gerar texto para {escape(cfg.nome_final)}[/bold red]")
-            self._etapa(cfg, "[red]✖ falha na IA[/red]", ETAPAS_GRUPO)
+            self._concluir_etapa(cfg, "falha na extração LLM", status="erro")
             return ResultadoGrupo(
                 nome,
                 "erro",
                 f"❌ Erro ao gerar {cfg.nome_final}",
                 "Falha na IA (e-mails continuam não lidos)",
                 time.time() - inicio,
+                fontes=n_emails,
             )
 
         corpo_editorial = sanitizar_markdown_final(SEPARADOR.join(textos), consolidar=False, idioma=idioma)
@@ -1094,13 +1147,14 @@ class Pipeline:
                             marcar_como_lido(self.gmail, email_item["id"])
             for ck in getattr(self._tls_extracao, "chaves_cache_grupo", []):
                 _remover_cache_partes(self.pasta_cache_partes, ck)
-            self._etapa(cfg, "[yellow]⏭ ignorado (sem notícias)[/yellow]", ETAPAS_GRUPO)
+            self._concluir_etapa(cfg, "ignorado (sem notícias)", status="ignorado")
             return ResultadoGrupo(
                 nome,
                 "ignorado",
                 f"⏭️ {cfg.nome_final} ignorado (e-mail promocional/administrativo ou repetido sem novidades)",
                 "Ignorado: sem notícias novas",
                 time.time() - inicio,
+                fontes=n_emails,
             )
 
         if resultados_futebol and "## RESULTADOS RECENTES" in resultados_futebol:
@@ -1108,7 +1162,7 @@ class Pipeline:
         else:
             final = corpo_editorial
 
-        self._etapa(cfg, "🔗 consolidando pautas do mesmo assunto", 2)
+        self._etapa(cfg, "agrupando e deduplicando", passo=3, etapa="Consolidação & Realinhamento")
         final, info_consol = consolidar_secoes_mesmo_assunto_detalhado(final)
         subsecoes_consol = len(info_consol["secoes_concatenadas"])
         if info_consol["secoes_concatenadas"] or info_consol["bullets_absorvidos"]:
@@ -1119,16 +1173,16 @@ class Pipeline:
                 partes_log.append(f"{len(info_consol['bullets_absorvidos'])} bullet(s) curto(s) absorvido(s)")
             log_detalhe.info(f"[cyan]🔗 Consolidação de pautas: {', '.join(partes_log)} (sem perda de conteúdo)[/cyan]")
 
-        self._etapa(cfg, "🔎 dupla verificação (regras e cobertura)", 3)
-        self._tls_extracao.prefixo_etapa = "🔎 verificação"
+        self._etapa(cfg, "integridade e cobertura", passo=5, etapa="Validação & QA")
+        self._tls_extracao.prefixo_etapa = "verificação"
         log_detalhe.info("[cyan]🔎 Dupla verificação: conferindo estrutura, cobertura das pautas e idioma...[/cyan]")
 
         def notificar_verificacao(evento, regra, **dados):
             rotulo = escape(f"[{regra}]")
             if evento == "ia_inicio":
-                etapa_msg = dados.get("etapa") or f"🔧 IA · {escape(regra)}"
+                etapa_msg = dados.get("etapa") or f"IA · {regra}"
                 self._tls_extracao.prefixo_etapa = etapa_msg
-                self._etapa(cfg, etapa_msg)
+                self._etapa(cfg, etapa_msg, passo=5, etapa="Validação & QA", nivel="aviso")
                 log_detalhe.info(
                     f"[cyan]🔎 Dupla verificação {rotulo}:[/cyan] "
                     f"encontrado {escape(dados.get('encontrado', ''))} → {escape(dados.get('acao', 'corrigindo com IA...'))}"
@@ -1253,6 +1307,8 @@ class Pipeline:
                     f"enxugada(s) ({kb_a:.1f} KB → {kb_d:.1f} KB, 100% das pautas e números preservados)[/cyan]"
                 )
         # Grounding cirúrgico de vínculos de entidades (fail-open, ativado por padrão para Gol Contra)
+        self._etapa(cfg, "verificando vínculos", passo=4, etapa="Grounding de Entidades")
+        info_grounding = {}
         try:
             final, info_grounding = enriquecer_vinculos_entidades_detalhado(
                 final,
@@ -1275,6 +1331,29 @@ class Pipeline:
                 relatorio.add("Vínculos (causalidade)", AVISO, encontrado=msg_c)
         except Exception as exc_gr:
             logger.warning(f"[yellow]⚠ Erro no grounding de entidades (fail-open): {escape(str(exc_gr))}[/yellow]")
+
+        gr_inj = len(info_grounding.get("injetados") or [])
+        gr_corr = len(info_grounding.get("corrigidos") or [])
+        gr_conf = len(info_grounding.get("confirmados_iguais") or [])
+        if gr_inj or gr_corr:
+            partes_g = []
+            if gr_inj:
+                partes_g.append(f"+{gr_inj}")
+            if gr_corr:
+                partes_g.append(f"{gr_corr} corr")
+            grounding_resumo = " / ".join(partes_g)
+            gr_nivel = "aviso" if info_grounding.get("alertas_causalidade") else "ok"
+        elif gr_conf:
+            grounding_resumo = f"{gr_conf} ok"
+            gr_nivel = "ok"
+        elif info_grounding.get("acionado"):
+            grounding_resumo = "0"
+            gr_nivel = "info"
+        else:
+            grounding_resumo = "0"
+            gr_nivel = "dim"
+        self._etapa(cfg, grounding_resumo, passo=4, etapa="Grounding de Entidades", nivel=gr_nivel)
+
         # Reaplica normalização TTS e ordem padronizada após compactação/reparo (pautas -> giros/agenda -> Voz dos Ouvintes)
         final = normalizar_tts(final, idioma=idioma)
         try:
@@ -1284,9 +1363,24 @@ class Pipeline:
         final = aplicar_cabecalho_edicao(final, cfg.nome_final, idioma=idioma)
         final = escapar_cifroes_moeda_markdown(final)
 
+        qa_erros, qa_avisos = 0, 0
+        try:
+            qa_res = auditar_markdown_qa(
+                final,
+                nome=nome,
+                idioma=idioma,
+                alertas_grounding=info_grounding.get("alertas_causalidade"),
+            )
+            qa_erros = sum(1 for a in qa_res["alertas"] if a["nivel"] == "erro")
+            qa_avisos = sum(1 for a in qa_res["alertas"] if a["nivel"] == "aviso")
+        except Exception:
+            pass
+        nivel_qa = "erro" if qa_erros else ("aviso" if (qa_avisos or relatorio.tem_aviso) else "ok")
+        self._etapa(cfg, f"{qa_erros} erro(s), {qa_avisos} aviso(s)", passo=5, etapa="Validação & QA", nivel=nivel_qa)
+
         tabela_verif = renderizar_verificacao_se_preciso(relatorio, nome, verbose=self.opcoes.verbose)
         if tabela_verif is not None:
-            console.print(tabela_verif)
+            self.ui.mostrar_renderable(tabela_verif)
         log_arquivo.info(f"Dupla verificação · {nome} · {relatorio.resumo}\n{relatorio.como_texto()}")
 
         noticias = contar_noticias(final)
@@ -1296,7 +1390,7 @@ class Pipeline:
             houve_revisao=bool(getattr(self._tls_extracao, "revisado_com_sucesso", False)),
         )
 
-        self._etapa(cfg, "💾 salvando Markdown", 4)
+        self._etapa(cfg, f"{kb} · {noticias} notícia(s)", passo=6, etapa="Gravação do .md")
         self.pasta_saida.mkdir(parents=True, exist_ok=True)
         caminho = self.pasta_saida / cfg.nome_final
         caminho.write_text(final + "\n", encoding="utf-8")
@@ -1339,17 +1433,23 @@ class Pipeline:
             segundos=0.0,
             noticias=noticias,
             verificacao=relatorio.resumo,
-            tem_aviso=relatorio.tem_aviso or erro_prompt,
+            tem_aviso=relatorio.tem_aviso or erro_prompt or (qa_erros + qa_avisos > 0),
             caracteres=len(final),
             subsecoes=subsecoes_consol,
             modelo=modelo_fmt,
             drive_id="",
             caminho_prompt=caminho_prompt_str,
             prompt_podcast=prompt_podcast_txt,
+            fontes=n_emails,
+            grounding_injetados=gr_inj,
+            grounding_corrigidos=gr_corr,
+            grounding_resumo=grounding_resumo,
+            qa_erros=qa_erros,
+            qa_avisos=qa_avisos,
         )
         if self.opcoes.dry_run:
             log_detalhe.info("[dim]🧪 Dry-run: sem upload, sem marcar e-mails e sem atualizar controle do futebol[/dim]")
-            self._etapa(cfg, f"[green]✔ concluído · {kb} · {relatorio.resumo} (dry-run)[/green]", ETAPAS_GRUPO)
+            self._concluir_etapa(cfg, f"concluído · {kb} · dry-run", status="dry")
             base["segundos"] = time.time() - inicio
             return ResultadoGrupo(nome, "dry", f"🧪 {cfg.nome_final} gerado em modo dry-run", "Gerado (dry-run, sem Drive)", **base)
 
@@ -1421,8 +1521,8 @@ class Pipeline:
                 if email_item.get("id"):
                     marcar_como_lido(self.gmail, email_item["id"])
 
-        cor_fim = "yellow" if relatorio.tem_aviso else "green"
-        self._etapa(cfg, f"[{cor_fim}]✔ concluído · {kb} · {relatorio.resumo}[/{cor_fim}]", ETAPAS_GRUPO)
+        status_fim = "parcial" if (len(emails_ok) + len(emails_so_duplicados)) < n_emails else "ok"
+        self._concluir_etapa(cfg, f"concluído · {kb} · QA {qa_erros}/{qa_avisos}", status="parcial" if relatorio.tem_aviso else status_fim)
         base["segundos"] = time.time() - inicio
         processados = len(emails_ok) + len(emails_so_duplicados)
         parcial = processados < n_emails
@@ -1471,66 +1571,58 @@ class Pipeline:
                     logger.warning(f"[yellow]⚠ Erro ao limpar prompts temporários ({escape(str(exc_limp))}).[/yellow]")
         workers = max(1, min(self.opcoes.max_workers or config.MAX_WORKERS, len(configs)))
         self._nao_iniciados = len(configs)
-        console.rule(f"[bold cyan]④ Extração com IA · {len(configs)} programa(s) · {workers} em paralelo[/bold cyan]")
+        self.ui.mostrar_regra(f"④ Extração com IA · {len(configs)} programa(s) · {workers} em paralelo")
 
         resultados = []
-        with Progress(
-            SpinnerColumn(style="cyan"),
-            TextColumn("{task.description}"),
-            BarColumn(bar_width=20, style="dim", complete_style="cyan", finished_style="green"),
-            TaskProgressColumn(),
-            TimeElapsedColumn(),
-            console=console,
-        ) as progress:
-            self._progress = progress
-            self._tarefas = {
-                cfg.nome_final: progress.add_task(
-                    f"[bold]{escape(Path(cfg.nome_final).stem)}[/bold] [dim]· ⏳ na fila[/dim]", total=ETAPAS_GRUPO
-                )
-                for cfg in configs
-            }
-            with concurrent.futures.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="grupo") as executor:
-                futuros = {executor.submit(self.processar_grupo, cfg): cfg for cfg in configs}
-                for futuro in concurrent.futures.as_completed(futuros):
-                    cfg = futuros[futuro]
-                    try:
-                        res_item = futuro.result()
-                        resultados.append(res_item)
-                        if not self.opcoes.dry_run and res_item.status in ("ok", "parcial", "erro"):
-                            try:
-                                registrar_metrica(res_item, caminho=self.caminho_metricas)
-                            except Exception:
-                                pass
-                    except Exception as e:
-                        logger.exception(f"Erro crítico no grupo {cfg.titulo_base}")
-                        self._etapa(cfg, "[red]✖ erro crítico[/red]", ETAPAS_GRUPO)
-                        res_err = ResultadoGrupo(
-                            Path(cfg.nome_final).stem, "erro", f"❌ Erro crítico no grupo {cfg.titulo_base}: {e}",
-                            f"Erro crítico: {e}",
-                        )
-                        resultados.append(res_err)
-                        if not self.opcoes.dry_run:
-                            try:
-                                registrar_metrica(res_err, caminho=self.caminho_metricas)
-                            except Exception:
-                                pass
-            self._progress = None
+        with self.ui.iniciar_execucao_programas(configs, total_etapas=ETAPAS_GRUPO) as progresso:
+            self._progresso_ui = progresso
+            try:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="grupo") as executor:
+                    futuros = {executor.submit(self.processar_grupo, cfg): cfg for cfg in configs}
+                    for futuro in concurrent.futures.as_completed(futuros):
+                        cfg = futuros[futuro]
+                        try:
+                            res_item = futuro.result()
+                            resultados.append(res_item)
+                            if not self.opcoes.dry_run and res_item.status in ("ok", "parcial", "erro"):
+                                try:
+                                    registrar_metrica(res_item, caminho=self.caminho_metricas)
+                                except Exception:
+                                    pass
+                        except Exception as e:
+                            logger.exception(f"Erro crítico no grupo {cfg.titulo_base}")
+                            self._concluir_etapa(cfg, "erro crítico", status="erro")
+                            res_err = ResultadoGrupo(
+                                Path(cfg.nome_final).stem, "erro", f"❌ Erro crítico no grupo {cfg.titulo_base}: {e}",
+                                f"Erro crítico: {e}",
+                                fontes=len(cfg.emails or []),
+                            )
+                            resultados.append(res_err)
+                            if not self.opcoes.dry_run:
+                                try:
+                                    registrar_metrica(res_err, caminho=self.caminho_metricas)
+                                except Exception:
+                                    pass
+            finally:
+                self._progresso_ui = None
         return resultados
 
 
 # --- Comandos auxiliares (--status, --desfazer, --metricas, --auditar) ---
 
-def executar_status():
+def executar_status(sem_ui=False):
     """Exibe painel instantâneo de diagnóstico dos programas sem chamar APIs externas."""
-    console.print()
-    console.print(painel_status())
+    ui = UITerminal(sem_ui=sem_ui)
+    ui.mostrar_cabecalho(modo="Status (--status)")
+    ui.mostrar_renderable(painel_status())
     return 0
 
 
-def executar_metricas(dias=30, caminho=None):
+def executar_metricas(dias=30, caminho=None, sem_ui=False):
     """Exibe tabela histórica de telemetria (`metricas_execucao.jsonl`)."""
-    console.print()
-    console.print(painel_metricas(dias=dias, caminho=caminho))
+    ui = UITerminal(sem_ui=sem_ui)
+    ui.mostrar_cabecalho(modo=f"Métricas ({dias} dias)")
+    ui.mostrar_renderable(painel_metricas(dias=dias, caminho=caminho))
     return 0
 
 
@@ -1567,24 +1659,29 @@ def _selecionar_arquivos_md(alvos=None, pasta_resultados=None):
     )
 
 
-def executar_auditar(alvos=None, pasta_resultados=None):
+def executar_auditar(alvos=None, pasta_resultados=None, sem_ui=False):
     """Executa pré-auditoria QA (`--auditar`) nos Markdowns de hoje ou informados."""
+    ui = UITerminal(sem_ui=sem_ui)
     arquivos = _selecionar_arquivos_md(alvos=alvos, pasta_resultados=pasta_resultados)
+    ui.mostrar_cabecalho(modo="Auditoria (--auditar)", total_programas=len(arquivos))
     if not arquivos:
-        console.print(Panel("[yellow]Nenhum arquivo Markdown encontrado para auditar.[/yellow]", border_style="yellow", expand=False))
+        ui.mostrar_renderable(
+            Panel("[yellow]Nenhum arquivo Markdown encontrado para auditar.[/yellow]", border_style="yellow", expand=False),
+            fallback_texto="Nenhum arquivo Markdown encontrado para auditar.",
+        )
         return 1
     relatorios = []
     for arq in arquivos:
         md = arq.read_text(encoding="utf-8")
         relatorios.append(auditar_markdown_qa(md, nome=arq.stem))
-    console.print()
-    console.print(tabela_auditoria_qa(relatorios))
+    ui.mostrar_renderable(tabela_auditoria_qa(relatorios))
     tem_erro = any(any(a["nivel"] == "erro" for a in r["alertas"]) for r in relatorios)
     return 2 if tem_erro else 0
 
 
-def executar_renderizar_prompts(alvos=None, caminho_template=None, caminho_programas=None, caminho_dinamicas=None):
+def executar_renderizar_prompts(alvos=None, caminho_template=None, caminho_programas=None, caminho_dinamicas=None, sem_ui=False):
     """Valida todas as combinações das roletas para os prompts modulares sem alterar o estado de produção."""
+    ui = UITerminal(sem_ui=sem_ui)
     try:
         resumo = validar_todas_combinacoes_prompts(
             alvos=alvos,
@@ -1593,29 +1690,33 @@ def executar_renderizar_prompts(alvos=None, caminho_template=None, caminho_progr
             caminho_dinamicas=caminho_dinamicas,
         )
     except ErroRenderizacaoPrompt as exc:
-        console.print(Panel(f"[bold red]{escape(str(exc))}[/bold red]", title="✖ Prompts modulares", border_style="red", expand=False))
+        ui.mostrar_cabecalho(modo="Validação de Prompts (--renderizar-prompts)")
+        ui.mostrar_renderable(Panel(f"[bold red]{escape(str(exc))}[/bold red]", title="✖ Prompts modulares", border_style="red", expand=False))
         return 1
     except Exception as exc:
         logger.exception("Erro inesperado ao renderizar prompts modulares")
-        console.print(Panel(f"[bold red]{escape(str(exc))}[/bold red]", title="✖ Prompts modulares", border_style="red", expand=False))
+        ui.mostrar_cabecalho(modo="Validação de Prompts (--renderizar-prompts)")
+        ui.mostrar_renderable(Panel(f"[bold red]{escape(str(exc))}[/bold red]", title="✖ Prompts modulares", border_style="red", expand=False))
         return 1
 
+    ui.mostrar_cabecalho(modo="Validação de Prompts (--renderizar-prompts)", total_programas=len(resumo))
     linhas = [
         f"✔ [bold]{escape(nome)}[/bold]: {info['min']:,}–{info['max']:,} chars ({info['combos']} combos) · 0 chaves pendentes"
         for nome, info in resumo.items()
     ]
-    console.print()
-    console.print(Panel("\n".join(linhas), title="🎙 Prompts modulares & roleta validados", border_style="green", expand=False))
+    ui.mostrar_renderable(Panel("\n".join(linhas), title="🎙 Prompts modulares & roleta validados", border_style="green", expand=False))
     return 0
 
 
-def executar_desfazer(filtros):
+def executar_desfazer(filtros, sem_ui=False):
     """Reverte o controle de última data/URL em `controle_fontes.json` para o(s) programa(s) indicado(s)."""
+    ui = UITerminal(sem_ui=sem_ui)
+    ui.mostrar_cabecalho(modo="Reversão de Fonte (--desfazer)")
     todas = []
     for f in filtros:
         todas.extend(desfazer_controle_fonte(f))
     if not todas:
-        console.print(
+        ui.mostrar_renderable(
             Panel(
                 f"[yellow]Nenhuma fonte registrada em controle_fontes.json corresponde a: {escape(', '.join(filtros))}[/yellow]",
                 title="↩ Desfazer",
@@ -1633,8 +1734,7 @@ def executar_desfazer(filtros):
             f"↩ [bold]{escape(item['titulo'])}[/bold] [dim]({escape(item['chave'])})[/dim]: "
             f"[yellow]{escape(item['data_anterior'])}[/yellow] → [green]{escape(item['data_nova'])}[/green]{det_url}"
         )
-    console.print()
-    console.print(Panel("\n".join(linhas), title="↩ Controle de fontes revertido", border_style="cyan", expand=False))
+    ui.mostrar_renderable(Panel("\n".join(linhas), title="↩ Controle de fontes revertido", border_style="cyan", expand=False))
     return 0
 
 
@@ -1642,8 +1742,15 @@ def executar(opcoes):
     inicio = time.time()
     _limpar_cache_partes_antigo(config.CACHE_PARTES_DIR)
 
-    console.print()
-    console.print(_painel_configuracao(opcoes))
+    ui = UITerminal(sem_ui=getattr(opcoes, "sem_ui", False))
+    modo_partes = ["Dry-Run" if opcoes.dry_run else "Extração"]
+    if opcoes.so_rss:
+        modo_partes.append("--so-rss")
+    if opcoes.urls:
+        modo_partes.append("--url")
+    det_filtro = ", ".join(opcoes.grupos) if opcoes.grupos else None
+    ui.mostrar_cabecalho(modo=" · ".join(modo_partes), detalhes=det_filtro)
+    ui.mostrar_renderable(_painel_configuracao(opcoes))
 
     if not config.GEMINI_API_KEYS and config.IA_PADRAO != "perplexity":
         logger.error("[bold red]Erro:[/bold red] Nenhuma GEMINI_API_KEY encontrada no .env.")
@@ -1660,7 +1767,7 @@ def executar(opcoes):
 
     rss_standby = []
     if opcoes.urls:
-        console.rule("[bold cyan]① Coleta · baixando edição(ões) pela URL[/bold cyan]")
+        ui.mostrar_regra("① Coleta · baixando edição(ões) pela URL")
         emails = []
         for u in opcoes.urls:
             try:
@@ -1669,7 +1776,7 @@ def executar(opcoes):
                 logger.error(f"[bold red]Falha ao baixar URL '{escape(u)}': {escape(str(e))}[/bold red]")
                 return 1
     elif opcoes.so_rss:
-        console.rule("[bold cyan]① Coleta · feeds RSS oficiais (--so-rss)[/bold cyan]")
+        ui.mostrar_regra("① Coleta · feeds RSS oficiais (--so-rss)")
         emails = buscar_edicoes_faltantes_na_web(
             [],
             config.RESULTADOS_DIR,
@@ -1679,11 +1786,11 @@ def executar(opcoes):
             standby_rss=rss_standby,
         )
     else:
-        console.rule("[bold cyan]① Coleta · e-mails não lidos no Gmail[/bold cyan]")
+        ui.mostrar_regra("① Coleta · e-mails não lidos no Gmail")
         emails = buscar_emails(gmail_service)
         logger.info(f"[bold]📬 {len(emails)} e-mail(s) não lido(s) encontrado(s)[/bold]")
         if opcoes.verificar_web and config.VERIFICAR_FONTES_WEB:
-            console.rule("[bold cyan]② Dupla verificação paralela · sites e feeds RSS oficiais[/bold cyan]")
+            ui.mostrar_regra("② Dupla verificação paralela · sites e feeds RSS oficiais")
             emails.extend(
                 buscar_edicoes_faltantes_na_web(
                     emails,
@@ -1696,15 +1803,15 @@ def executar(opcoes):
 
     if not emails:
         if rss_standby:
-            console.print()
-            console.print(_painel_standby([], rss_standby=rss_standby))
+            ui.mostrar_renderable(_painel_standby([], rss_standby=rss_standby))
         else:
-            console.print(
+            ui.mostrar_renderable(
                 Panel(
                     "[yellow]Nada para processar agora: nenhum e-mail novo e todas as fontes em dia.[/yellow]",
                     border_style="yellow",
                     expand=False,
-                )
+                ),
+                fallback_texto="Nada para processar agora: nenhum e-mail novo e todas as fontes em dia.",
             )
         return 0
 
@@ -1713,27 +1820,25 @@ def executar(opcoes):
     except ValueError as e:
         logger.error(f"[bold red]Erro de configuração da IA:[/bold red] {escape(str(e))}")
         return 1
-    pipeline = Pipeline(opcoes, extrator, drive_service, gmail_service)
-    console.rule("[bold cyan]③ Planejamento · agrupando por programa e numerando edições[/bold cyan]")
+    pipeline = Pipeline(opcoes, extrator, drive_service, gmail_service, ui=ui)
+    ui.mostrar_regra("③ Planejamento · agrupando por programa e numerando edições")
     configs = pipeline.preparar_grupos(emails)
     if pipeline.em_standby or rss_standby:
-        console.print()
-        console.print(_painel_standby(pipeline.em_standby, rss_standby=rss_standby))
+        ui.mostrar_renderable(_painel_standby(pipeline.em_standby, rss_standby=rss_standby))
     if not configs:
         if not pipeline.em_standby and not rss_standby:
             logger.info("[yellow]Nenhum grupo corresponde aos filtros informados.[/yellow]")
         return 0
-    console.print()
-    console.print(_tabela_plano(configs))
+    ui.mostrar_renderable(_tabela_plano(configs))
 
     resultados = pipeline.executar(configs)
 
     total = time.time() - inicio
-    console.rule("[bold cyan]⑤ Resumo[/bold cyan]")
-    console.print(_tabela_resumo(resultados, total))
+    ui.mostrar_regra("⑤ Resumo")
+    ui.mostrar_resumo_final(resultados, total)
     log_arquivo.info("Resumo: " + " | ".join(r.mensagem for r in resultados) + f" | tempo total {total:.0f}s")
     if any(r.tem_aviso for r in resultados):
-        console.print("[yellow]⚠ Há avisos na dupla verificação: vale abrir o(s) arquivo(s) marcados em amarelo antes de gerar o podcast.[/yellow]")
+        ui.mostrar_evento("Há avisos na dupla verificação/QA: vale revisar antes de gerar o podcast.", nivel="aviso")
 
     codigo_saida = 0 if all(r.status != "erro" for r in resultados) else 2
     if config.NOTIFICAR_SOM and not opcoes.sem_som and not opcoes.dry_run and opcoes.interativo:

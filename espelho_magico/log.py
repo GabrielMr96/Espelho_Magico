@@ -1,5 +1,7 @@
-"""Logging unificado: console (Rich, com cores) + arquivo rotativo (texto puro)."""
+"""Logging unificado: console (Rich ou texto puro com --sem-ui) + arquivo rotativo (texto puro)."""
 import logging
+import os
+import re
 import sys
 import threading
 from contextlib import contextmanager
@@ -12,8 +14,16 @@ from rich.text import Text
 
 from . import config
 
-if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
-    sys.stdout.reconfigure(encoding="utf-8")
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        if _stream is not None and hasattr(_stream, "reconfigure") and (
+            not getattr(_stream, "encoding", None) or _stream.encoding.lower() != "utf-8"
+        ):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+_RE_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 console = Console()
 logger = logging.getLogger("espelho_magico")
@@ -75,14 +85,15 @@ class _FiltroTelaVerbose(logging.Filter):
 
 
 class _FormatterSemMarkup(logging.Formatter):
-    """Remove as tags de cor do Rich antes de gravar no arquivo."""
+    """Remove as tags de cor do Rich e escapes ANSI antes de gravar no arquivo ou em modo plain."""
 
     def format(self, record):
         texto = super().format(record)
         try:
-            return Text.from_markup(texto).plain
+            plano = Text.from_markup(texto).plain
         except Exception:
-            return texto
+            plano = texto
+        return _RE_ANSI.sub("", plano)
 
 
 _configurado = False
@@ -98,7 +109,7 @@ def eh_verbose():
     return _verbose
 
 
-def configurar_logging(verbose=False):
+def configurar_logging(verbose=False, sem_ui=False):
     global _configurado
     definir_verbose(verbose)
     if _configurado:
@@ -115,14 +126,19 @@ def configurar_logging(verbose=False):
 
     filtro_ctx = _FiltroContexto()
 
-    tela = RichHandler(
-        console=console,
-        markup=True,
-        show_time=False,
-        show_path=False,
-        show_level=False,
-        rich_tracebacks=True,
-    )
+    usar_plain = bool(sem_ui or os.environ.get("NO_COLOR", "").strip() or os.environ.get("PYTEST_CURRENT_TEST"))
+    if usar_plain:
+        tela = logging.StreamHandler(sys.stdout)
+        tela.setFormatter(_FormatterSemMarkup("%(message)s"))
+    else:
+        tela = RichHandler(
+            console=console,
+            markup=True,
+            show_time=False,
+            show_path=False,
+            show_level=False,
+            rich_tracebacks=True,
+        )
     tela.setLevel(logging.INFO)
     tela.addFilter(_FiltroTelaVerbose())
 
