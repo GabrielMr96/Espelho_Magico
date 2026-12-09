@@ -75,6 +75,10 @@ _RE_HIFEN_QUEBRADO_GROUNDING = re.compile(
     r"\b[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}\s+\((?:[^()\n]|\([^()\n]*\)){2,70}\)-[A-Za-zÀ-ÿ]{2,}\b",
     re.U,
 )
+_RE_BLOCO_MEMORIA_CENTRAL = re.compile(
+    r"^>[ \t]*\*\*Mem[óo]ria Central do Caos:\*\*[^\n]*$",
+    re.I | re.M,
+)
 _RE_GERADO_EM = re.compile(r"^\s*(?:Gerado|Generated)\s+(?:em|on|at)\b.*$", re.I | re.M)
 _RE_TEMPO_LEITURA = re.compile(
     r"^\s*\d+(?:\s*[–-]\s*\d+)?\s*(?:min|minutos?|minutes?)(?:\s+de\s+leitura)?\s*$",
@@ -772,6 +776,7 @@ def _filtrar_para_integridade(texto, eh_entrada=False):
         texto, _ = remover_ruido_residual(texto)
         texto = remover_enquetes_e_feedback_newsletter(texto)
         texto = filtrar_paragrafos_enquete_audiencia(texto)
+    texto = _RE_BLOCO_MEMORIA_CENTRAL.sub(" ", texto)
     texto = _RE_GERADO_EM.sub(" ", texto)
     texto = _RE_TEMPO_LEITURA.sub(" ", texto)
     texto = _RE_HORA.sub(" ", texto)
@@ -795,7 +800,8 @@ def _extensos_no_texto(texto):
 
 
 def _numeros(texto):
-    texto = re.sub(r"\\\$", "$", texto or "")
+    texto = _RE_BLOCO_MEMORIA_CENTRAL.sub(" ", texto or "")
+    texto = re.sub(r"\\\$", "$", texto)
     texto = _RE_URL_TEXTO.sub(" ", texto)
     mapa = {}
     for bruto in _RE_NUMERO.findall(texto):
@@ -2533,13 +2539,14 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None):
             })
 
     # 6b) Citações isoladas de veículos entre parênteses no fim de frase/parágrafo: (The Guardian), (Exame), (NeoFeed), (InfoMoney).
+    texto_sem_blocos_meta = _RE_BLOCO_MEMORIA_CENTRAL.sub(" ", texto)
     rx_cit_veic = compilar_regex_citacao_veiculo()
-    cits_veic = [m.group(0).strip() for m in rx_cit_veic.finditer(texto)]
+    cits_veic = [m.group(0).strip() for m in rx_cit_veic.finditer(texto_sem_blocos_meta)]
     if cits_veic:
         alertas.append({"nivel": "aviso", "codigo": "citacao_veiculo_parentese", "msg": f"Crédito(s) de veículo no fim de parágrafo: {', '.join(cits_veic[:3])}"})
 
     # 6c) Marcadores residuais de descrição de imagem / alt-text ('[Descrição da Imagem: ...]', '[Imagem: ...]', '[Foto: ...]').
-    imgs_res = [m.group(0).strip() for m in _RE_IMG_DESC.finditer(texto)]
+    imgs_res = [m.group(0).strip() for m in _RE_IMG_DESC.finditer(texto_sem_blocos_meta)]
     if imgs_res:
         amostra_img = imgs_res[0][:60] + ("..." if len(imgs_res[0]) > 60 else "")
         alertas.append({
@@ -2549,7 +2556,7 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None):
         })
 
     # 6d) Artefatos de grounding: parêntese aninhado '(A (B))' ou injeção quebrando nome com hífen 'Saint (...)-Germain'.
-    texto_sem_links_codigo = re.sub(r"```[\s\S]*?```|`[^`\n]+`|\[[^\]]+\]\([^)]+\)", " ", texto)
+    texto_sem_links_codigo = re.sub(r"```[\s\S]*?```|`[^`\n]+`|\[[^\]]+\]\([^)]+\)", " ", texto_sem_blocos_meta)
     achados_gr = [
         m.group(0).strip() for m in _RE_PARENTESE_ANINHADO_GROUNDING.finditer(texto_sem_links_codigo)
     ] + [

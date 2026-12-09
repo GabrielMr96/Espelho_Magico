@@ -1,0 +1,813 @@
+"""Memória editorial de longo prazo com SQLite + FTS5 (v4.1, 100% offline).
+
+Indexa cada seção ``##`` dos arquivos Markdown gerados em ``memoria_editorial.db``
+(ignorado pelo Git) e injeta callbacks factuais de alta relevância antes da
+gravação de novos episódios, inclusive cruzando programas diferentes da rede
+Central do Caos.
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+import datetime
+import logging
+from pathlib import Path
+import re
+import sqlite3
+from typing import Any
+import unicodedata
+
+from . import config
+from .validacao import dividir_secoes, juntar_secoes
+
+logger = logging.getLogger("EspelhoMagico")
+
+LIMITE_RESUMO_CHARS = 180
+MAX_ENTIDADES_SECAO = 16
+SCORE_MINIMO_CALLBACK = 3.0
+
+_MESES_MAP = {
+    "janeiro": 1, "jan": 1, "january": 1,
+    "fevereiro": 2, "fev": 2, "feb": 2, "february": 2,
+    "março": 3, "marco": 3, "mar": 3, "march": 3,
+    "abril": 4, "abr": 4, "apr": 4, "april": 4,
+    "maio": 5, "mai": 5, "may": 5,
+    "junho": 6, "jun": 6, "june": 6,
+    "julho": 7, "jul": 7, "july": 7,
+    "agosto": 8, "ago": 8, "aug": 8, "august": 8,
+    "setembro": 9, "set": 9, "sep": 9, "sept": 9, "september": 9,
+    "outubro": 10, "out": 10, "oct": 10, "october": 10,
+    "novembro": 11, "nov": 11, "november": 11,
+    "dezembro": 12, "dez": 12, "dec": 12, "december": 12,
+}
+
+_RE_SECAO_ESTRUTURAL = re.compile(
+    r"^(?:"
+    r"resultados?\s+recentes|agenda(?:\s+do\s+dia)?|giro\s+de\s+not[íi]cias|"
+    r"tour\s+de\s+manchetes|quick\s+takes|headlines|markets|fechamento\s+de\s+mercado|"
+    r"cota[çc][õo]es|agenda\s+econ[ôo]mica|hoje\s+eu\s+aprendi|today\s+i\s+learned|"
+    r"aspas?\s+do\s+dia|quote\s+of\s+the\s+day|enquete\s+do\s+dia|daily\s+poll|"
+    r"voz\s+dos\s+ouvintes|listener\s+feedback|ia\s+por\s+a[íi]"
+    r")\b",
+    re.I,
+)
+
+_RE_BLOCKQUOTE_META = re.compile(
+    r"^>[ \t]*\*\*(?:Mem[óo]ria Central do Caos|V[íi]nculos confirmados)[^*]*\*\*[^\n]*$",
+    re.I | re.M,
+)
+
+_STOPWORDS_ENTIDADE = {
+    "a", "o", "as", "os", "um", "uma", "uns", "umas", "de", "da", "do", "das", "dos",
+    "em", "no", "na", "nos", "nas", "por", "para", "pelo", "pela", "pelos", "pelas",
+    "com", "sem", "sob", "sobre", "entre", "apos", "antes", "durante", "desde", "contra",
+    "e", "ou", "mas", "porem", "contudo", "todavia", "entao", "como", "que", "quem",
+    "onde", "quando", "porque", "se", "ja", "ainda", "tambem", "mais", "menos", "muito",
+    "muita", "muitos", "muitas", "todo", "toda", "todos", "todas", "este", "esta",
+    "estes", "estas", "esse", "essa", "esses", "essas", "aquele", "aquela", "isso",
+    "isto", "aquilo", "seu", "sua", "seus", "suas", "nosso", "nossa", "novo", "nova",
+    "novos", "novas", "grande", "grandes", "primeiro", "primeira", "segundo", "terceiro",
+    "segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo", "monday",
+    "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "the", "and",
+    "for", "from", "with", "into", "onto", "that", "this", "these", "those", "after",
+    "before", "during", "against", "about", "under", "over", "its", "their", "his",
+    "her", "will", "would", "could", "should", "may", "might", "has", "have", "had",
+    "was", "were", "are", "been", "being", "not", "but", "yet", "new", "first",
+    "january", "february", "march", "april", "june", "july", "august", "september",
+    "october", "november", "december", "janeiro", "fevereiro", "marco", "abril",
+    "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+}
+
+_TERMOS_GENERICOS_MEMORIA = {
+    "governo", "mercado", "mercados", "jogo", "jogos", "game", "games", "ia", "ai",
+    "brasil", "brazil", "mundo", "world", "pais", "paises", "estado", "estados",
+    "economia", "economy", "empresa", "empresas", "companhia", "companhias",
+    "startup", "startups", "tecnologia", "technology", "tech", "filme", "filmes",
+    "serie", "series", "cinema", "streaming", "futebol", "time", "times", "clube",
+    "clubes", "equipe", "equipes", "jogador", "jogadores", "atleta", "atletas",
+    "tecnico", "treinador", "presidente", "ministro", "secretario", "governador",
+    "congresso", "senado", "camara", "justica", "tribunal", "banco", "bancos",
+    "juros", "taxa", "taxas", "inflacao", "dolar", "euro", "real", "reais",
+    "bilhao", "bilhoes", "milhao", "milhoes", "credito", "consumidor", "acao",
+    "acoes", "investimento", "investimentos", "receita", "lucro", "prejuizo",
+    "venda", "vendas", "compra", "acordo", "projeto", "plano", "sistema", "rede",
+    "redes", "plataforma", "plataformas", "dados", "pesquisa", "estudo", "relatorio",
+    "analise", "crise", "corte", "cortes", "alta", "queda", "alta", "alta", "lei",
+    "imposto", "impostos", "tarifa", "tarifas", "eleicao", "eleicoes", "politica",
+    "saude", "energia", "educacao", "ciencia", "seguranca", "ataque", "vazamento",
+    "usuario", "usuarios", "cliente", "clientes", "modelo", "modelos", "versao",
+    "atualizacao", "lancamento", "temporada", "episodio", "edicao", "capitulo",
+    "noticia", "noticias", "reportagem", "fonte", "fontes", "hoje", "ontem",
+    "amanha", "semana", "semanas", "mes", "meses", "ano", "anos", "dia", "dias",
+    "grupo", "setor", "industria", "mercado financeiro", "banco central", "casa branca",
+    "estados unidos", "uniao europeia", "inteligencia artificial", "central do caos",
+    "boletim", "fechamento", "controle", "pipoca", "hackeando", "alucinacao",
+    "diagnostico", "dispatch", "out of order", "eua", "usa", "ue", "onu", "tv",
+    "pc", "us", "br", "pt", "en", "r$", "us$",
+}
+
+_RE_TITULO_H1 = re.compile(r"^#\s+(.+?)\s*$", re.M)
+_RE_PROG_ED = re.compile(r"^(.*?)\s+#(\d+)\b")
+_RE_DATA_PT = re.compile(
+    r"\b(\d{1,2})\s+de\s+([a-zA-ZçÇãÃéÉêÊóÓôÔúÚ]+)\s+de\s+(\d{4})\b",
+    re.I,
+)
+_RE_DATA_EN = re.compile(
+    r"\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),\s*(\d{4})\b",
+    re.I,
+)
+_RE_DATA_BARRA = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
+_RE_DATA_ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+
+_RE_FRASE_PROPRIA = re.compile(
+    r"\b[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9.-]*(?:[ \t]+(?:de|da|do|dos|das|of|the|and|&|for|e)[ \t]+|[ \t]+)[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9.-]*(?:(?:[ \t]+(?:de|da|do|dos|das|of|the|and|&|for|e)[ \t]+|[ \t]+)[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9.-]*){0,2}\b"
+)
+_RE_IDENTIFICADOR = re.compile(
+    r"\b(?:[A-Z]{2,}[A-Za-z0-9.-]*|[A-Z][a-z]+[A-Z][A-Za-z0-9]*)\b"
+)
+_RE_PALAVRA_CAPITALIZADA = re.compile(r"\b[A-ZÀ-Ý][a-zà-ÿ0-9]{2,}\b")
+
+
+def _normalizar_ascii(texto: str) -> str:
+    bruto = unicodedata.normalize("NFD", str(texto or ""))
+    sem_acentos = "".join(ch for ch in bruto if unicodedata.category(ch) != "Mn")
+    return re.sub(r"\s+", " ", sem_acentos).strip().lower()
+
+
+def _caminho_efetivo(caminho_db: Path | str | None = None) -> Path:
+    return Path(caminho_db) if caminho_db is not None else Path(config.MEMORIA_EDITORIAL_PATH)
+
+
+@contextmanager
+def _abrir_conexao(caminho_db: Path | str | None = None):
+    alvo = _caminho_efetivo(caminho_db)
+    alvo.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(alvo), timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+        except sqlite3.Error:
+            pass
+        inicializar_banco_memoria(conn)
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def inicializar_banco_memoria(conn: sqlite3.Connection) -> None:
+    """Cria tabelas, índices e FTS5 idempotentes para a memória editorial."""
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS secoes_memoria (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            chave_unica TEXT NOT NULL UNIQUE,
+            programa TEXT NOT NULL,
+            edicao INTEGER,
+            data_iso TEXT NOT NULL,
+            titulo_secao TEXT NOT NULL,
+            entidades_chave TEXT NOT NULL,
+            resumo_1_linha TEXT NOT NULL,
+            arquivo_origem TEXT NOT NULL DEFAULT '',
+            indexado_em TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_secoes_memoria_data ON secoes_memoria (data_iso);
+        CREATE INDEX IF NOT EXISTS idx_secoes_memoria_prog ON secoes_memoria (programa);
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS secoes_memoria_fts USING fts5(
+            programa,
+            titulo_secao,
+            entidades_chave,
+            resumo_1_linha,
+            content='secoes_memoria',
+            content_rowid='id',
+            tokenize='unicode61 remove_diacritics 2'
+        );
+
+        CREATE TRIGGER IF NOT EXISTS secoes_memoria_ai AFTER INSERT ON secoes_memoria BEGIN
+            INSERT INTO secoes_memoria_fts(rowid, programa, titulo_secao, entidades_chave, resumo_1_linha)
+            VALUES (new.id, new.programa, new.titulo_secao, new.entidades_chave, new.resumo_1_linha);
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS secoes_memoria_ad AFTER DELETE ON secoes_memoria BEGIN
+            INSERT INTO secoes_memoria_fts(secoes_memoria_fts, rowid, programa, titulo_secao, entidades_chave, resumo_1_linha)
+            VALUES ('delete', old.id, old.programa, old.titulo_secao, old.entidades_chave, old.resumo_1_linha);
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS secoes_memoria_au AFTER UPDATE ON secoes_memoria BEGIN
+            INSERT INTO secoes_memoria_fts(secoes_memoria_fts, rowid, programa, titulo_secao, entidades_chave, resumo_1_linha)
+            VALUES ('delete', old.id, old.programa, old.titulo_secao, old.entidades_chave, old.resumo_1_linha);
+            INSERT INTO secoes_memoria_fts(rowid, programa, titulo_secao, entidades_chave, resumo_1_linha)
+            VALUES (new.id, new.programa, new.titulo_secao, new.entidades_chave, new.resumo_1_linha);
+        END;
+        """
+    )
+
+
+def extrair_data_iso(texto: str, fallback: datetime.date | str | None = None) -> str | None:
+    """Extrai data ``YYYY-MM-DD`` de cabeçalho/texto PT, EN, DD/MM/AAAA ou ISO."""
+    alvo = str(texto or "")
+    m_pt = _RE_DATA_PT.search(alvo)
+    if m_pt:
+        dia, mes_nome, ano = int(m_pt.group(1)), m_pt.group(2).lower(), int(m_pt.group(3))
+        mes = _MESES_MAP.get(mes_nome) or _MESES_MAP.get(_normalizar_ascii(mes_nome))
+        if mes:
+            try:
+                return datetime.date(ano, mes, dia).isoformat()
+            except ValueError:
+                pass
+    m_en = _RE_DATA_EN.search(alvo)
+    if m_en:
+        mes_nome, dia, ano = m_en.group(1).lower(), int(m_en.group(2)), int(m_en.group(3))
+        mes = _MESES_MAP.get(mes_nome)
+        if mes:
+            try:
+                return datetime.date(ano, mes, dia).isoformat()
+            except ValueError:
+                pass
+    m_bar = _RE_DATA_BARRA.search(alvo)
+    if m_bar:
+        dia, mes, ano = int(m_bar.group(1)), int(m_bar.group(2)), int(m_bar.group(3))
+        try:
+            return datetime.date(ano, mes, dia).isoformat()
+        except ValueError:
+            pass
+    m_iso = _RE_DATA_ISO.search(alvo)
+    if m_iso:
+        try:
+            return datetime.date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))).isoformat()
+        except ValueError:
+            pass
+
+    if isinstance(fallback, datetime.date):
+        return fallback.isoformat()
+    if isinstance(fallback, str) and fallback.strip():
+        return extrair_data_iso(fallback, fallback=None)
+    return None
+
+
+def _extrair_metadados_md(
+    md: str,
+    nome_arquivo: str = "",
+    programa: str = "",
+    edicao: int | None = None,
+    data_iso: str | None = None,
+    data_fallback: datetime.date | str | None = None,
+) -> tuple[str, int | None, str]:
+    m_h1 = _RE_TITULO_H1.search(md or "")
+    h1 = m_h1.group(1).strip() if m_h1 else ""
+    stem = Path(nome_arquivo).stem.strip() if nome_arquivo else ""
+
+    prog_out = (programa or "").strip()
+    ed_out = edicao
+    for fonte in (h1, stem):
+        if not fonte:
+            continue
+        m_pe = _RE_PROG_ED.match(fonte)
+        if m_pe:
+            if not prog_out:
+                prog_out = m_pe.group(1).strip()
+            if ed_out is None:
+                ed_out = int(m_pe.group(2))
+            break
+
+    data_out = data_iso or extrair_data_iso(h1) or extrair_data_iso((md or "")[:400]) or extrair_data_iso(stem, fallback=data_fallback)
+    if not data_out:
+        data_out = datetime.date.today().isoformat()
+    return prog_out or "Programa Desconhecido", ed_out, data_out
+
+
+def _limpar_markdown_inline(texto: str) -> str:
+    s = (texto or "").replace("\\$", "$")
+    s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
+    s = re.sub(r"[*_`]+", "", s)
+    s = re.sub(r"\s+", " ", s)
+    return s.strip()
+
+
+def extrair_resumo_1_linha(corpo: str, limite: int = LIMITE_RESUMO_CHARS) -> str:
+    """Extrai a primeira frase factual limpa (<= 180 chars) do corpo da seção sem inventar fatos."""
+    sem_meta = _RE_BLOCKQUOTE_META.sub("", corpo or "")
+    linhas_limpas: list[str] = []
+    for ln in sem_meta.splitlines():
+        s = ln.strip()
+        if not s or s == "---" or s.startswith("#") or s.startswith(">"):
+            continue
+        if s.startswith("- ") or s.startswith("* "):
+            s = s[2:].strip()
+        s = _limpar_markdown_inline(s)
+        if len(s) >= 20:
+            linhas_limpas.append(s)
+            if len(" ".join(linhas_limpas)) >= limite:
+                break
+
+    bloco = " ".join(linhas_limpas).strip()
+    if not bloco:
+        return ""
+
+    # Separa na primeira pontuação terminal real, evitando quebrar decimais (US$ 1.5) ou siglas (Dr.)
+    m_fim = re.search(
+        r"(?<!\bDr)(?<!\bSr)(?<!\bSra)(?<!\bvs)(?<!\d)[.!?](?=\s+[A-ZÀ-Ý0-9\"“(]|$)",
+        bloco,
+    )
+    frase = bloco[: m_fim.start()].strip() if m_fim else bloco
+    if len(frase) <= limite:
+        return frase.rstrip(".")
+
+    corte = frase[: max(20, limite - 3)]
+    espaco = corte.rfind(" ")
+    if espaco > int(limite * 0.5):
+        corte = corte[:espaco]
+    return corte.rstrip(" ,;:-.") + "..."
+
+
+def _termo_especifico_valido(termo: str) -> bool:
+    norm = _normalizar_ascii(termo)
+    if not norm or norm in _STOPWORDS_ENTIDADE or norm in _TERMOS_GENERICOS_MEMORIA:
+        return False
+    palavras = [p for p in re.split(r"[\s/:-]+", norm) if p]
+    if not palavras:
+        return False
+    if len(palavras) == 1:
+        p = palavras[0]
+        if len(p) < 3 and not any(ch.isdigit() for ch in p):
+            return False
+        if p.isdigit():
+            return False
+        return p not in _STOPWORDS_ENTIDADE and p not in _TERMOS_GENERICOS_MEMORIA
+
+    significativas = [
+        p for p in palavras
+        if p not in _STOPWORDS_ENTIDADE and p not in _TERMOS_GENERICOS_MEMORIA and (len(p) >= 2)
+    ]
+    return len(significativas) >= 1
+
+
+def extrair_entidades_chave(titulo_secao: str, corpo: str) -> list[str]:
+    """Extrai entidades e siglas específicas para busca FTS5 com bloqueio de termos genéricos."""
+    texto_limpo = _RE_BLOCKQUOTE_META.sub(" ", f"{titulo_secao}\n\n{corpo or ''}")
+    texto_limpo = _limpar_markdown_inline(texto_limpo)
+
+    vistos_norm: set[str] = set()
+    entidades: list[str] = []
+
+    def _adicionar(bruto: str) -> None:
+        cand = re.sub(r"^[.,;:\"'(\[]+|[.,;:\"'?\])]+$", "", (bruto or "").strip())
+        # Remove conectores soltos no início/fim de frases multi-palavra
+        cand = re.sub(r"^(?:De|Da|Do|Dos|Das|The|Of|And|In|On|No|Na|Em|Por)\s+", "", cand, flags=re.I)
+        if not cand or not _termo_especifico_valido(cand):
+            return
+        norm = _normalizar_ascii(cand)
+        if norm in vistos_norm:
+            return
+        vistos_norm.add(norm)
+        entidades.append(cand)
+
+    for m in _RE_FRASE_PROPRIA.finditer(texto_limpo):
+        _adicionar(m.group(0))
+
+    for m in _RE_IDENTIFICADOR.finditer(texto_limpo):
+        _adicionar(m.group(0))
+
+    # Palavras capitalizadas no título ou repetidas >= 2x no corpo (captura OpenAI, Anthropic, Nvidia, Petrobras etc.)
+    for m in _RE_PALAVRA_CAPITALIZADA.finditer(_limpar_markdown_inline(titulo_secao)):
+        _adicionar(m.group(0))
+
+    cont_cap: dict[str, tuple[int, str]] = {}
+    for m in _RE_PALAVRA_CAPITALIZADA.finditer(texto_limpo):
+        pal = m.group(0)
+        norm = _normalizar_ascii(pal)
+        qtd, amostra = cont_cap.get(norm, (0, pal))
+        cont_cap[norm] = (qtd + 1, amostra)
+    for norm, (qtd, amostra) in sorted(cont_cap.items(), key=lambda x: -x[1][0]):
+        if qtd >= 2:
+            _adicionar(amostra)
+
+    return entidades[:MAX_ENTIDADES_SECAO]
+
+
+def _eh_secao_indexavel(titulo: str, corpo: str) -> bool:
+    tit = (titulo or "").strip()
+    if not tit or _RE_SECAO_ESTRUTURAL.match(tit):
+        return False
+    corpo_sem_meta = _RE_BLOCKQUOTE_META.sub("", corpo or "").strip()
+    return len(corpo_sem_meta) >= 40
+
+
+def extrair_secoes_para_memoria(
+    md: str,
+    nome_arquivo: str = "",
+    programa: str = "",
+    edicao: int | None = None,
+    data_iso: str | None = None,
+    data_fallback: datetime.date | str | None = None,
+) -> list[dict[str, Any]]:
+    """Extrai registros estruturados de cada seção ``##`` editorial de um Markdown."""
+    prog, ed, dt_iso = _extrair_metadados_md(
+        md,
+        nome_arquivo=nome_arquivo,
+        programa=programa,
+        edicao=edicao,
+        data_iso=data_iso,
+        data_fallback=data_fallback,
+    )
+    _, secoes = dividir_secoes(md or "")
+    registros: list[dict[str, Any]] = []
+    for sec in secoes:
+        titulo = (sec.get("titulo") or "").strip()
+        corpo = "\n".join(sec.get("linhas", [])[1:]).strip()
+        if not _eh_secao_indexavel(titulo, corpo):
+            continue
+        resumo = extrair_resumo_1_linha(corpo)
+        if len(resumo) < 25:
+            continue
+        entidades = extrair_entidades_chave(titulo, corpo)
+        if not entidades:
+            continue
+        chave_unica = f"{_normalizar_ascii(prog)}|{ed or 0}|{dt_iso}|{_normalizar_ascii(titulo)}"
+        registros.append(
+            {
+                "chave_unica": chave_unica,
+                "programa": prog,
+                "edicao": ed,
+                "data_iso": dt_iso,
+                "titulo_secao": titulo,
+                "entidades_chave": " | ".join(entidades),
+                "resumo_1_linha": resumo,
+                "arquivo_origem": str(nome_arquivo or ""),
+            }
+        )
+    return registros
+
+
+def indexar_markdown_memoria(
+    md: str,
+    nome_arquivo: str = "",
+    programa: str = "",
+    edicao: int | None = None,
+    data_iso: str | None = None,
+    data_fallback: datetime.date | str | None = None,
+    caminho_db: Path | str | None = None,
+) -> dict[str, int]:
+    """Indexa de forma idempotente as seções ``##`` de um Markdown em ``memoria_editorial.db``."""
+    registros = extrair_secoes_para_memoria(
+        md,
+        nome_arquivo=nome_arquivo,
+        programa=programa,
+        edicao=edicao,
+        data_iso=data_iso,
+        data_fallback=data_fallback,
+    )
+    agora_iso = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    novas = 0
+    atualizadas = 0
+    with _abrir_conexao(caminho_db) as conn:
+        for r in registros:
+            existe = conn.execute(
+                "SELECT 1 FROM secoes_memoria WHERE chave_unica = ?",
+                (r["chave_unica"],),
+            ).fetchone()
+            conn.execute(
+                """
+                INSERT INTO secoes_memoria (
+                    chave_unica, programa, edicao, data_iso, titulo_secao,
+                    entidades_chave, resumo_1_linha, arquivo_origem, indexado_em
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(chave_unica) DO UPDATE SET
+                    entidades_chave = excluded.entidades_chave,
+                    resumo_1_linha = excluded.resumo_1_linha,
+                    arquivo_origem = excluded.arquivo_origem,
+                    indexado_em = excluded.indexado_em
+                """,
+                (
+                    r["chave_unica"],
+                    r["programa"],
+                    r["edicao"],
+                    r["data_iso"],
+                    r["titulo_secao"],
+                    r["entidades_chave"],
+                    r["resumo_1_linha"],
+                    r["arquivo_origem"],
+                    agora_iso,
+                ),
+            )
+            if existe:
+                atualizadas += 1
+            else:
+                novas += 1
+        total_banco = conn.execute("SELECT COUNT(*) FROM secoes_memoria").fetchone()[0]
+    return {
+        "secoes_processadas": len(registros),
+        "novas": novas,
+        "atualizadas": atualizadas,
+        "total_banco": int(total_banco),
+    }
+
+
+def indexar_diretorios_memoria(
+    pastas: list[Path | str] | None = None,
+    caminho_db: Path | str | None = None,
+) -> dict[str, int]:
+    """Varre arquivos ``.md`` de edições existentes nas pastas alvo e popula a memória de forma idempotente."""
+    alvos = [Path(p) for p in pastas] if pastas else [Path(config.RESULTADOS_DIR)]
+    arquivos: list[Path] = []
+    vistos_arq: set[Path] = set()
+    for pasta in alvos:
+        if pasta.is_file() and pasta.suffix.lower() == ".md":
+            res_p = pasta.resolve()
+            if res_p not in vistos_arq:
+                vistos_arq.add(res_p)
+                arquivos.append(pasta)
+            continue
+        if not pasta.exists():
+            continue
+        for arq in sorted(pasta.rglob("*.md")):
+            if any(part.startswith("_dry_run") or part.startswith(".") for part in arq.parts):
+                continue
+            res_p = arq.resolve()
+            if res_p not in vistos_arq:
+                vistos_arq.add(res_p)
+                arquivos.append(arq)
+
+    arquivos_lidos = 0
+    secoes_proc = 0
+    novas = 0
+    atualizadas = 0
+    total_banco = 0
+
+    for arq in arquivos:
+        try:
+            md = arq.read_text(encoding="utf-8")
+        except Exception:
+            continue
+        # Ignora arquivos .md auxiliares/documentais sem #<Edição> nem no nome nem no H1
+        m_h1 = _RE_TITULO_H1.search(md)
+        h1 = m_h1.group(1) if m_h1 else ""
+        if not (_RE_PROG_ED.match(arq.stem) or _RE_PROG_ED.match(h1)):
+            continue
+        try:
+            dt_fallback = datetime.date.fromtimestamp(arq.stat().st_mtime)
+        except Exception:
+            dt_fallback = None
+        stat = indexar_markdown_memoria(
+            md,
+            nome_arquivo=arq.name,
+            data_fallback=dt_fallback,
+            caminho_db=caminho_db,
+        )
+        arquivos_lidos += 1
+        secoes_proc += stat["secoes_processadas"]
+        novas += stat["novas"]
+        atualizadas += stat["atualizadas"]
+        total_banco = stat["total_banco"]
+
+    if arquivos_lidos == 0:
+        with _abrir_conexao(caminho_db) as conn:
+            total_banco = int(conn.execute("SELECT COUNT(*) FROM secoes_memoria").fetchone()[0])
+
+    return {
+        "arquivos_lidos": arquivos_lidos,
+        "secoes_processadas": secoes_proc,
+        "novas": novas,
+        "atualizadas": atualizadas,
+        "total_banco": total_banco,
+    }
+
+
+def _tokens_especificos(entidades: list[str]) -> set[str]:
+    tokens: set[str] = set()
+    for ent in entidades:
+        norm = _normalizar_ascii(ent)
+        if not norm:
+            continue
+        if _termo_especifico_valido(ent):
+            tokens.add(norm)
+        for pedaco in re.split(r"[\s/:-]+", norm):
+            if _termo_especifico_valido(pedaco):
+                tokens.add(pedaco)
+    return tokens
+
+
+def _pontuar_correspondencia(
+    entidades_consulta: list[str],
+    candidato: sqlite3.Row,
+) -> float:
+    titulo_cand_norm = _normalizar_ascii(candidato["titulo_secao"])
+    ent_cand_lista = [e.strip() for e in str(candidato["entidades_chave"] or "").split("|") if e.strip()]
+    ent_cand_norm = {_normalizar_ascii(e) for e in ent_cand_lista}
+    resumo_cand_norm = _normalizar_ascii(candidato["resumo_1_linha"])
+    alvo_principal = f"{titulo_cand_norm} {' '.join(ent_cand_norm)}"
+
+    tokens_cand_principais = _tokens_especificos(ent_cand_lista + [candidato["titulo_secao"]])
+
+    score = 0.0
+    vistos_match: set[str] = set()
+    for ent in entidades_consulta:
+        norm = _normalizar_ascii(ent)
+        if not norm or norm in vistos_match or not _termo_especifico_valido(ent):
+            continue
+        palavras = [p for p in re.split(r"[\s/:-]+", norm) if p]
+        eh_frase = len(palavras) >= 2
+        if eh_frase:
+            if re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", alvo_principal):
+                score += 5.0
+                vistos_match.add(norm)
+                continue
+            if re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", resumo_cand_norm):
+                score += 3.2
+                vistos_match.add(norm)
+                continue
+        else:
+            if norm in ent_cand_norm or norm in tokens_cand_principais or re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", titulo_cand_norm):
+                score += 3.0
+                vistos_match.add(norm)
+                continue
+            if re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", resumo_cand_norm):
+                score += 1.5
+                vistos_match.add(norm)
+    return score
+
+
+def _montar_query_fts5(entidades: list[str]) -> str:
+    termos_fts: list[str] = []
+    vistos: set[str] = set()
+    for ent in entidades:
+        if not _termo_especifico_valido(ent):
+            continue
+        limpo = re.sub(r"[\"'*():^]", " ", ent).strip()
+        limpo = re.sub(r"\s+", " ", limpo)
+        norm = _normalizar_ascii(limpo)
+        if not limpo or norm in vistos:
+            continue
+        vistos.add(norm)
+        termos_fts.append(f'"{limpo}"')
+        if len(termos_fts) >= 8:
+            break
+    return " OR ".join(termos_fts)
+
+
+def buscar_callback_secao(
+    titulo_secao: str,
+    corpo_secao: str,
+    programa_atual: str = "",
+    edicao_atual: int | None = None,
+    data_atual_iso: str | None = None,
+    caminho_db: Path | str | None = None,
+    chaves_ja_usadas: set[str] | None = None,
+) -> tuple[dict[str, Any] | None, float]:
+    """Busca no FTS5 o melhor registro histórico (>= 1 dia atrás) para uma seção ``##``."""
+    alvo_db = _caminho_efetivo(caminho_db)
+    if not alvo_db.exists() or not _eh_secao_indexavel(titulo_secao, corpo_secao):
+        return None, 0.0
+
+    entidades = extrair_entidades_chave(titulo_secao, corpo_secao)
+    query_fts = _montar_query_fts5(entidades)
+    if not query_fts:
+        return None, 0.0
+
+    data_ref = data_atual_iso or datetime.date.today().isoformat()
+    prog_norm = _normalizar_ascii(programa_atual)
+    usadas = chaves_ja_usadas or set()
+
+    with _abrir_conexao(alvo_db) as conn:
+        try:
+            linhas = conn.execute(
+                """
+                SELECT m.id, m.chave_unica, m.programa, m.edicao, m.data_iso,
+                       m.titulo_secao, m.entidades_chave, m.resumo_1_linha,
+                       bm25(secoes_memoria_fts, 0.5, 3.0, 4.0, 1.0) AS rank
+                FROM secoes_memoria_fts
+                JOIN secoes_memoria m ON m.id = secoes_memoria_fts.rowid
+                WHERE secoes_memoria_fts MATCH ?
+                  AND julianday(?) - julianday(m.data_iso) >= 1.0
+                ORDER BY rank ASC, m.data_iso DESC
+                LIMIT 15
+                """,
+                (query_fts, data_ref),
+            ).fetchall()
+        except sqlite3.Error as exc:
+            logger.debug(f"[Memória] Consulta FTS5 ignorada ({exc}).")
+            return None, 0.0
+
+    melhor: dict[str, Any] | None = None
+    melhor_chave_ord: tuple[float, int, str] = (0.0, 0, "")
+    for row in linhas:
+        if row["chave_unica"] in usadas:
+            continue
+        if (
+            prog_norm
+            and edicao_atual is not None
+            and _normalizar_ascii(row["programa"]) == prog_norm
+            and row["edicao"] == edicao_atual
+        ):
+            continue
+        score = _pontuar_correspondencia(entidades, row)
+        if score < SCORE_MINIMO_CALLBACK:
+            continue
+        # Bônus discreto de desempate para data mais recente (cross-programa ou histórico recente relevante)
+        chave_ord = (round(score, 2), 1 if _normalizar_ascii(row["programa"]) != prog_norm else 0, str(row["data_iso"]))
+        if chave_ord > melhor_chave_ord:
+            melhor_chave_ord = chave_ord
+            melhor = dict(row)
+
+    return melhor, melhor_chave_ord[0]
+
+
+def formatar_callback_memoria(registro: dict[str, Any]) -> str:
+    """Formata o blockquote padronizado e factual de callback da memória editorial."""
+    programa = str(registro.get("programa") or "Programa").strip()
+    edicao = registro.get("edicao")
+    ed_str = f" #{int(edicao)}" if edicao is not None else ""
+    data_iso = str(registro.get("data_iso") or "")
+    try:
+        dt_br = datetime.date.fromisoformat(data_iso[:10]).strftime("%d/%m/%Y")
+    except Exception:
+        dt_br = data_iso or "data anterior"
+    resumo = str(registro.get("resumo_1_linha") or "").strip().rstrip(".")
+    return f"> **Memória Central do Caos:** assunto já comentado no {programa}{ed_str} ({dt_br}) — {resumo}."
+
+
+def injetar_callbacks_memoria_detalhado(
+    md: str,
+    programa: str = "",
+    edicao: int | None = None,
+    data_iso: str | None = None,
+    caminho_db: Path | str | None = None,
+    max_callbacks: int | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Injeta no máximo 1 callback por seção ``##`` e até ``max_callbacks`` (padrão 3) no documento."""
+    teto = config.MEMORIA_EDITORIAL_MAX_CALLBACKS if max_callbacks is None else max(0, int(max_callbacks))
+    info: dict[str, Any] = {"injetados": [], "acionado": False}
+    alvo_db = _caminho_efetivo(caminho_db)
+    if teto == 0 or not (md or "").strip() or not alvo_db.exists():
+        return md, info
+
+    prog_meta, ed_meta, dt_meta = _extrair_metadados_md(
+        md,
+        programa=programa,
+        edicao=edicao,
+        data_iso=data_iso,
+    )
+    preambulo, secoes = dividir_secoes(md)
+    if not secoes:
+        return md, info
+
+    info["acionado"] = True
+    candidatos: list[tuple[float, int, dict[str, Any]]] = []
+    chaves_usadas: set[str] = set()
+
+    for idx, sec in enumerate(secoes):
+        titulo = (sec.get("titulo") or "").strip()
+        corpo_linhas = sec.get("linhas", [])[1:]
+        corpo = "\n".join(corpo_linhas)
+        if _RE_BLOCKQUOTE_META.search(corpo) and "memória central do caos" in corpo.lower():
+            continue
+        reg, score = buscar_callback_secao(
+            titulo,
+            corpo,
+            programa_atual=prog_meta,
+            edicao_atual=ed_meta,
+            data_atual_iso=dt_meta,
+            caminho_db=alvo_db,
+            chaves_ja_usadas=chaves_usadas,
+        )
+        if reg is not None:
+            chaves_usadas.add(reg["chave_unica"])
+            candidatos.append((score, idx, reg))
+
+    if not candidatos:
+        return md, info
+
+    # Prioriza os matches mais fortes respeitando o teto global (max_callbacks = 3)
+    selecionados = sorted(candidatos, key=lambda x: (-x[0], x[1]))[:teto]
+    por_indice = {idx: (score, reg) for score, idx, reg in selecionados}
+
+    for idx, (score, reg) in sorted(por_indice.items()):
+        sec = secoes[idx]
+        linhas_sec = list(sec.get("linhas") or [])
+        if not linhas_sec:
+            continue
+        cab = linhas_sec[0]
+        resto = list(linhas_sec[1:])
+        while resto and not resto[0].strip():
+            resto.pop(0)
+        cb_linha = formatar_callback_memoria(reg)
+        sec["linhas"] = [cab, "", cb_linha, ""] + resto if resto else [cab, "", cb_linha]
+        info["injetados"].append(
+            {
+                "secao": sec.get("titulo", ""),
+                "origem_programa": reg["programa"],
+                "origem_edicao": reg["edicao"],
+                "origem_data_iso": reg["data_iso"],
+                "score": round(score, 2),
+                "callback": cb_linha,
+            }
+        )
+
+    return juntar_secoes(preambulo, secoes), info

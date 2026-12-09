@@ -44,6 +44,9 @@ temp_kits/
 .cache_modelos_404.json
 metricas_execucao.jsonl
 saude_runtime.json
+memoria_editorial.db
+memoria_editorial.db-wal
+memoria_editorial.db-shm
 espn_page.json
 controle_gol.json
 controle_agenda_gol_contra.json

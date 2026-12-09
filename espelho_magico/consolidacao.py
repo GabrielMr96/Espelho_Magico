@@ -4248,3 +4248,10 @@ def reconciliar_conflitos_factuais(
         permitir_placar_resultados_externos=permitir_placar_resultados_externos,
     )
     return novo
+
+
+def injetar_callbacks_memoria_detalhado(*args, **kwargs):
+    """Atalho de consolidação para ``memoria_editorial.injetar_callbacks_memoria_detalhado``."""
+    from .memoria_editorial import injetar_callbacks_memoria_detalhado as _impl
+
+    return _impl(*args, **kwargs)

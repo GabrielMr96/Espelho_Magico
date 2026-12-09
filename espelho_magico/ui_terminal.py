@@ -45,7 +45,7 @@ except Exception:  # pragma: no cover - fallback defensivo se Rich não estiver 
         return str(texto)
 
 
-VERSAO_ORQUESTRADOR = "v4.0"
+VERSAO_ORQUESTRADOR = "v4.1"
 
 ETAPAS_UI_NOMES = (
     "Coleta/Fontes",

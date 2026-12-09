@@ -43,6 +43,7 @@ CACHE_MODELOS_404_PATH = BASE_DIR / ".cache_modelos_404.json"
 CACHE_MODELOS_404_TTL_SEG = _env_int("CACHE_MODELOS_404_TTL_SEG", 86400)
 METRICAS_PATH = BASE_DIR / "metricas_execucao.jsonl"
 SAUDE_RUNTIME_PATH = BASE_DIR / "saude_runtime.json"
+MEMORIA_EDITORIAL_PATH = Path(os.environ.get("MEMORIA_EDITORIAL_PATH") or (BASE_DIR / "memoria_editorial.db"))
 CONTROLE_GOL_PATH = BASE_DIR / "controle_gol.json"
 CONTROLE_AGENDA_GOL_PATH = BASE_DIR / "controle_agenda_gol_contra.json"
 CONTROLE_NOTICIAS_PATH = BASE_DIR / "controle_noticias.json"
@@ -153,6 +154,8 @@ PROMPT_SAIDA_SUFIXO = os.environ.get("PROMPT_SAIDA_SUFIXO", ".prompt.txt").strip
 GERAR_KIT_PUBLICACAO = _env_bool("GERAR_KIT_PUBLICACAO", True)
 KIT_SAIDA_SUFIXO = os.environ.get("KIT_SAIDA_SUFIXO", "_kit.txt").strip() or "_kit.txt"
 KIT_TIMEOUT_SEGUNDOS = _env_int("KIT_TIMEOUT_SEGUNDOS", 45)
+MEMORIA_EDITORIAL_ATIVO = _env_bool("MEMORIA_EDITORIAL_ATIVO", True)
+MEMORIA_EDITORIAL_MAX_CALLBACKS = _env_int("MEMORIA_EDITORIAL_MAX_CALLBACKS", 3)
 
 # --- Grounding cirúrgico e resultados (100% gratuito RSS+Gemini JSON por padrão) ---
 USAR_GOOGLE_SEARCH_NATIVO = _env_bool(

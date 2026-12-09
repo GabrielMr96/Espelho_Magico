@@ -65,6 +65,11 @@ from .llm import (
     verificar_completude,
 )
 from .log import console, contexto_grupo, escape, log_arquivo, log_detalhe, logger
+from .memoria_editorial import (
+    indexar_diretorios_memoria,
+    indexar_markdown_memoria,
+    injetar_callbacks_memoria_detalhado,
+)
 from .prompt_renderer import (
     ErroRenderizacaoPrompt,
     limpar_pasta_prompts_temporarios,
@@ -167,6 +172,7 @@ class Opcoes:
     sem_som: bool = False
     sem_ui: bool = False
     sem_kit: bool = False
+    sem_memoria: bool = False
 
 
 @dataclass
@@ -318,6 +324,10 @@ class Pipeline:
         self.pasta_kits_temp = config.TEMP_KITS_DIR
         self.gerar_kit = bool(config.GERAR_KIT_PUBLICACAO and not getattr(opcoes, "sem_kit", False))
         self.sufixo_kit = config.KIT_SAIDA_SUFIXO
+        self.caminho_memoria_editorial = config.MEMORIA_EDITORIAL_PATH
+        self.usar_memoria_editorial = bool(
+            config.MEMORIA_EDITORIAL_ATIVO and not getattr(opcoes, "sem_memoria", False)
+        )
         self.pares_fontes = config.PARES_FONTES
         self.em_standby = []
         self._hoje_ref = None
@@ -1369,6 +1379,22 @@ class Pipeline:
         except Exception as exc_ord:
             logger.warning(f"[yellow]⚠ Erro ao garantir ordem final do Markdown ({escape(str(exc_ord))}).[/yellow]")
         final = aplicar_cabecalho_edicao(final, cfg.nome_final, idioma=idioma)
+        if self.usar_memoria_editorial:
+            try:
+                m_ed_cb = re.search(r"#(\d+)", cfg.nome_final or "")
+                ed_cb = int(m_ed_cb.group(1)) if m_ed_cb else None
+                final, info_mem = injetar_callbacks_memoria_detalhado(
+                    final,
+                    programa=cfg.titulo_base,
+                    edicao=ed_cb,
+                    caminho_db=self.caminho_memoria_editorial,
+                )
+                if info_mem.get("injetados"):
+                    log_detalhe.info(
+                        f"[cyan]🧠 Memória editorial: {len(info_mem['injetados'])} callback(s) injetado(s)[/cyan]"
+                    )
+            except Exception as exc_mem:
+                logger.warning(f"[yellow]⚠ Erro na memória editorial (fail-open): {escape(str(exc_mem))}[/yellow]")
         final = escapar_cifroes_moeda_markdown(final)
 
         qa_erros, qa_avisos = 0, 0
@@ -1480,6 +1506,21 @@ class Pipeline:
             self._concluir_etapa(cfg, f"concluído · {kb} · dry-run · Pulado", status="dry")
             base["segundos"] = time.time() - inicio
             return ResultadoGrupo(nome, "dry", f"🧪 {cfg.nome_final} gerado em modo dry-run", "Gerado (dry-run, sem Drive)", **base)
+
+        if self.usar_memoria_editorial:
+            try:
+                stat_mem = indexar_markdown_memoria(
+                    final,
+                    nome_arquivo=cfg.nome_final,
+                    programa=cfg.titulo_base,
+                    caminho_db=self.caminho_memoria_editorial,
+                )
+                if stat_mem.get("secoes_processadas"):
+                    log_detalhe.info(
+                        f"[dim]  🧠 Memória editorial atualizada: {stat_mem['secoes_processadas']} seção(ões) indexada(s)[/dim]"
+                    )
+            except Exception as exc_mem_idx:
+                logger.warning(f"[yellow]⚠ Erro ao indexar memória editorial (fail-open): {escape(str(exc_mem_idx))}[/yellow]")
 
         if self.gerar_kit and self.extrator:
             self._etapa(cfg, "gerando kit", passo=7, etapa="Kit de Publicação")
@@ -1707,6 +1748,25 @@ def executar_saude(caminho=None, sem_ui=False):
     diag = diagnosticar_saude(caminho=caminho)
     ui.mostrar_cabecalho(modo="Monitor de Saúde (--saude)")
     ui.mostrar_painel_saude_completo(diag)
+    return 0
+
+
+def executar_indexar_memoria(pastas=None, caminho_db=None, sem_ui=False):
+    """Popula `memoria_editorial.db` de forma idempotente a partir dos Markdowns existentes."""
+    ui = UITerminal(sem_ui=sem_ui)
+    alvos = [p for p in (pastas or []) if str(p).strip()] or None
+    ui.mostrar_cabecalho(modo="Indexação da Memória Editorial (--indexar-memoria)")
+    resumo = indexar_diretorios_memoria(pastas=alvos, caminho_db=caminho_db)
+    msg = (
+        f"✔ Arquivos varridos: {resumo['arquivos_lidos']} · "
+        f"Seções processadas: {resumo['secoes_processadas']} "
+        f"(+{resumo['novas']} novas, {resumo['atualizadas']} atualizadas) · "
+        f"Total no banco: {resumo['total_banco']}"
+    )
+    ui.mostrar_renderable(
+        Panel(msg, title="🧠 Memória Editorial (SQLite FTS5)", border_style="green", expand=False),
+        fallback_texto=msg,
+    )
     return 0
 
 
