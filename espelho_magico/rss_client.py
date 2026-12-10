@@ -307,7 +307,7 @@ def coletar_feed_rss(
             if not eh_lixo_seo_rss(art.get("url", ""), art.get("titulo", ""))
         ]
         coletados = agrupar_materias_rss_pre_llm(coletados)
-        coletados = aplicar_teto_global_rss(coletados, max_itens=15)
+        coletados = aplicar_teto_global_rss(coletados, max_itens=24)
 
     if not coletados:
         logger.info(f"[dim]  ✔ [RSS] Nenhuma notícia nova para '{escape(titulo_base)}' ({len(urls)} feed(s)).[/dim]")
