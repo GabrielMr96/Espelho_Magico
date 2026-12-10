@@ -295,6 +295,20 @@ def coletar_feed_rss(
                 data_item_mais_recente=data_mais_recente,
             )
 
+    if coletados:
+        from .web_sources import (
+            agrupar_materias_rss_pre_llm,
+            aplicar_teto_global_rss,
+            eh_lixo_seo_rss,
+        )
+
+        coletados = [
+            art for art in coletados
+            if not eh_lixo_seo_rss(art.get("url", ""), art.get("titulo", ""))
+        ]
+        coletados = agrupar_materias_rss_pre_llm(coletados)
+        coletados = aplicar_teto_global_rss(coletados, max_itens=10)
+
     if not coletados:
         logger.info(f"[dim]  ✔ [RSS] Nenhuma notícia nova para '{escape(titulo_base)}' ({len(urls)} feed(s)).[/dim]")
         return []

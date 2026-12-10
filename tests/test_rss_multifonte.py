@@ -128,3 +128,70 @@ def test_teto_global_10_blocos_com_4_feeds_e_100_mais_itens():
     assert sum(1 for c in cortados if c.get("fontes_agrupadas") == 2) == 2
     dominios_presentes = {c["url"].split("/")[2] for c in cortados}
     assert len(dominios_presentes) == 4
+
+
+def test_fluxo_real_coletar_feed_rss_aplica_blacklist_agrupamento_e_teto_10():
+    from espelho_magico.rss_client import coletar_feed_rss
+
+    def _montar_xml(itens_xml):
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">'
+            "<channel><title>Feed</title>"
+            + "".join(itens_xml)
+            + "</channel></rss>"
+        )
+
+    def _item(tit, url, corpo):
+        return (
+            f"<item><title>{tit}</title><link>{url}</link>"
+            "<pubDate>Thu, 10 Dec 2026 14:00:00 +0000</pubDate>"
+            f"<content:encoded><![CDATA[<p>{corpo}</p>]]></content:encoded></item>"
+        )
+
+    franquias_a = ["Cyberpunk", "Zelda", "Mario", "Halo", "Kratos", "Sonic", "Minecraft", "Fortnite", "Valorant", "Starfield", "Doom", "Metroid"]
+    franquias_b = ["Persona", "Metaphor", "Balatro", "Hades", "Hollow", "Silksong", "Control", "Alan", "Returnal", "Astro", "Pikmin", "Splatoon"]
+
+    xml_feed1 = _montar_xml(
+        [
+            _item("Melhor mouse em 2026", "https://feed1.com/melhor-mouse", "Lixo SEO"),
+            _item("Guia de Compra: teclado gamer", "https://feed1.com/guia-teclado", "Lixo SEO"),
+            _item("Esquenta 12.12 com descontos", "https://feed1.com/esquenta", "Lixo SEO"),
+            _item("Ataque hacker paralisa sistema bancário nacional", "https://feed1.com/ataque", "Contexto feed 1."),
+        ]
+        + [_item(f"{franquias_a[i]} estreia", f"https://feed1.com/a-{i}", f"Corpo A{i}") for i in range(12)]
+    )
+    xml_feed2 = _montar_xml(
+        [
+            _item("Sistema bancário nacional sofre ataque hacker grave", "https://feed2.com/ataque-2", "Detalhes feed 2."),
+            _item("Ofertas de jogos por menos de R$ 10", "https://feed2.com/ofertas", "Lixo SEO"),
+        ]
+        + [_item(f"{franquias_b[i]} vence", f"https://feed2.com/b-{i}", f"Corpo B{i}") for i in range(12)]
+    )
+
+    def fake_get(url, **_kwargs):
+        txt = xml_feed1 if "feed1.com" in url else xml_feed2
+        return type("Resp", (), {"status_code": 200, "text": txt, "content": txt.encode("utf-8")})()
+
+    cfg_rss = {
+        "tipo": "rss",
+        "urls": ["https://feed1.com/rss", "https://feed2.com/rss"],
+        "max_paginas": 1,
+        "janela_dias": 2,
+    }
+    emails = coletar_feed_rss(
+        "notícias de games",
+        "Controle Quebrado",
+        cfg_rss,
+        get=fake_get,
+        agora=datetime.datetime(2026, 12, 10, 17, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=-3))),
+    )
+    assert len(emails) == 1
+    html_out = emails[0]["conteudo_html"]
+    assert html_out.count("<article ") == 10
+    assert "Melhor mouse em 2026" not in html_out
+    assert "Guia de Compra" not in html_out
+    assert "Esquenta 12.12" not in html_out
+    assert "Ofertas de jogos" not in html_out
+    assert "--- FONTE ADICIONAL:" in html_out
+    assert "Detalhes feed 2." in html_out
