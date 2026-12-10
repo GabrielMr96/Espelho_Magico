@@ -2920,3 +2920,291 @@ def compactar_mega_edicao_detalhado(
     info["acionada"] = True
     info["bytes_depois"] = len(novo_md.encode("utf-8"))
     return novo_md, info
+
+
+# --- Saneamento estrutural + Auto-correção cirúrgica de listas extensas ---
+
+_RE_SEPARADOR_ORFAO = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
+_RE_VALOR_CURTO_UNIDADE = re.compile(r"(?:(?:R|US)?\$\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*%)", re.I)
+
+PROMPT_REESTRUTURACAO_LISTA = {
+    "pt": (
+        "Você é um editor jornalístico de precisão. Reorganize APENAS o trecho de lista extensa abaixo "
+        "(informado com o título da seção apenas como contexto) para que fique natural e fluido para leitura em podcast:\n"
+        "- Quebre em subgrupos `###` curtos (NO MÁXIMO 5 bullets por subgrupo) OU converta em 2 a 3 parágrafos jornalísticos corridos.\n"
+        "- PROIBIDO repetir o título `##` principal ou criar novos `##`.\n"
+        "- PROIBIDO alterar, omitir, arredondar ou inventar QUALQUER número, valor, percentual, moeda, data, nome próprio ou fato.\n"
+        "- PROIBIDO criar tabelas (`|`), cercas ``` ou diálogos de apresentadores. Devolva SOMENTE o trecho reorganizado."
+    ),
+    "en": (
+        "You are a precision news editor. Reorganize ONLY the long bullet list snippet below "
+        "(section heading provided purely for context) so it flows naturally for podcast audio:\n"
+        "- Split into short `###` subgroups (AT MOST 5 bullets per subgroup) OR rewrite as 2 to 3 smooth journalistic paragraphs.\n"
+        "- FORBIDDEN to repeat the parent `##` heading or create new `##` headings.\n"
+        "- FORBIDDEN to alter, omit, round, or invent ANY number, figure, percentage, currency, date, proper name, or fact.\n"
+        "- FORBIDDEN to emit tables (`|`), ``` fences, or host dialogue. Return ONLY the reorganized snippet."
+    ),
+}
+
+
+def sanitizar_markdown_estrutural(texto):
+    """Remove determinísticamente cabeçalhos `##` e `###` vazios (0 tokens LLM) e normaliza quebras."""
+    if not texto or not texto.strip():
+        return texto
+
+    linhas = texto.splitlines()
+    for _ in range(5):
+        nova_lista = []
+        alterado = False
+        em_codigo = False
+        i = 0
+        total = len(linhas)
+        while i < total:
+            linha = linhas[i]
+            if linha.strip().startswith("```"):
+                em_codigo = not em_codigo
+                nova_lista.append(linha)
+                i += 1
+                continue
+            if not em_codigo:
+                mc = _RE_CABECALHO_SEC.match(linha)
+                if mc and len(mc.group(1)) in (2, 3):
+                    nivel = len(mc.group(1))
+                    j = i + 1
+                    while j < total:
+                        lj = linhas[j]
+                        if lj.strip().startswith("```"):
+                            break
+                        if not lj.strip() or _RE_SEPARADOR_ORFAO.match(lj):
+                            j += 1
+                            continue
+                        break
+                    if j >= total:
+                        alterado = True
+                        i = j
+                        continue
+                    mc_prox = _RE_CABECALHO_SEC.match(linhas[j])
+                    if mc_prox and len(mc_prox.group(1)) <= nivel:
+                        alterado = True
+                        i = j
+                        continue
+            nova_lista.append(linha)
+            i += 1
+        linhas = nova_lista
+        if not alterado:
+            break
+
+    while linhas and (not linhas[-1].strip() or _RE_SEPARADOR_ORFAO.match(linhas[-1])):
+        linhas.pop()
+
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(linhas)).strip()
+
+
+def encontrar_blocos_lista_extensa(texto, min_bullets=10):
+    """Localiza blocos contíguos com `>= min_bullets` itens, mantendo o título `##`/`###` de contexto."""
+    if not texto or not texto.strip():
+        return []
+    linhas = texto.splitlines()
+    blocos = []
+    em_codigo = False
+    titulo_h2 = ""
+    titulo_h3 = ""
+    inicio_seq = None
+
+    def _fechar_seq(fim_idx):
+        if inicio_seq is not None and (fim_idx - inicio_seq) >= min_bullets:
+            blocos.append({
+                "inicio": inicio_seq,
+                "fim": fim_idx,
+                "qtd_bullets": fim_idx - inicio_seq,
+                "titulo_h2": titulo_h2,
+                "titulo_h3": titulo_h3,
+                "bloco": "\n".join(linhas[inicio_seq:fim_idx]),
+            })
+
+    for idx, linha in enumerate(linhas):
+        if linha.strip().startswith("```"):
+            _fechar_seq(idx)
+            inicio_seq = None
+            em_codigo = not em_codigo
+            continue
+        if em_codigo:
+            continue
+        mc = _RE_CABECALHO_SEC.match(linha)
+        if mc:
+            _fechar_seq(idx)
+            inicio_seq = None
+            nivel = len(mc.group(1))
+            tit = mc.group(2).strip()
+            if nivel == 2:
+                titulo_h2 = tit
+                titulo_h3 = ""
+            elif nivel == 3:
+                titulo_h3 = tit
+            elif nivel == 1:
+                titulo_h2 = ""
+                titulo_h3 = ""
+            continue
+        if _RE_BULLET.match(linha):
+            if inicio_seq is None:
+                inicio_seq = idx
+        else:
+            _fechar_seq(idx)
+            inicio_seq = None
+
+    _fechar_seq(len(linhas))
+    return blocos
+
+
+def _maior_sequencia_bullets(texto):
+    seq_max, seq_cur = 0, 0
+    for linha in (texto or "").splitlines():
+        if _RE_BULLET.match(linha):
+            seq_cur += 1
+            seq_max = max(seq_max, seq_cur)
+        else:
+            seq_cur = 0
+    return seq_max
+
+
+def validar_bloco_lista_reescrito(bloco_orig, candidato, titulo_h2="", max_bullets_permitidos=6):
+    """Aceita a reescrita SOMENTE se reduzir a lista, não criar `##` novos e preservar 100% dos números e entidades."""
+    cand = _limpar_cercas_compact(candidato)
+    if not cand or _RE_VAZAMENTO_ROTEIRO_COMPACT.search(cand):
+        return None
+
+    linhas_cand = cand.splitlines()
+    while linhas_cand and not linhas_cand[0].strip():
+        linhas_cand.pop(0)
+    if linhas_cand and linhas_cand[0].startswith("## "):
+        tit_cand = linhas_cand[0][3:].strip()
+        if not titulo_h2 or SequenceMatcher(None, _sem_acento(titulo_h2), _sem_acento(tit_cand)).ratio() >= 0.70:
+            linhas_cand.pop(0)
+            while linhas_cand and not linhas_cand[0].strip():
+                linhas_cand.pop(0)
+    cand_norm = "\n".join(linhas_cand).strip()
+    if not cand_norm:
+        return None
+
+    # Proibido criar cabeçalhos `#` ou `##` novos dentro do miolo
+    if any(re.match(r"^#{1,2}\s+\S", l) for l in cand_norm.splitlines()):
+        return None
+
+    # Proibido introduzir tabelas ou URLs ausentes no bloco original
+    if any(_RE_SEPARADOR_TABELA.match(l) for l in cand_norm.splitlines()) and not any(
+        _RE_SEPARADOR_TABELA.match(l) for l in bloco_orig.splitlines()
+    ):
+        return None
+    if re.search(r"https?://|www\.", cand_norm) and not re.search(r"https?://|www\.", bloco_orig):
+        return None
+
+    # A lista extensa precisa ter sido efetivamente quebrada/reduzida
+    if _maior_sequencia_bullets(cand_norm) > max_bullets_permitidos:
+        return None
+
+    # Proporção de tamanho razoável (evita truncamento ou alucinação longa)
+    if len(cand_norm) < max(80, int(len(bloco_orig) * 0.50)) or len(cand_norm) > int(len(bloco_orig) * 2.2):
+        return None
+
+    # Remove apenas marcadores iniciais de bullet (-, *, 1.) ao extrair números de conteúdo
+    orig_sem_marc = re.sub(r"(?m)^\s*(?:[-*•]|\d+[.)])\s+", "", bloco_orig)
+    nums_orig = set(_numeros(orig_sem_marc))
+    nums_cand = set(_numeros(cand_norm)) | _extensos_no_texto(cand_norm)
+    if nums_orig - nums_cand:
+        return None
+
+    # Checagem extra para números curtos com moeda ou percentual (ex.: 5%, R$ 5)
+    orig_sem_esc = re.sub(r"\\\$", "$", orig_sem_marc)
+    unidades_orig = {re.sub(r"\s+", "", m.group(0)).lower() for m in _RE_VALOR_CURTO_UNIDADE.finditer(orig_sem_esc)}
+    if unidades_orig:
+        cand_sem_esp = re.sub(r"\s+", "", re.sub(r"\\\$", "$", cand_norm)).lower()
+        for un in unidades_orig:
+            un_alt = un.replace(".", ",") if "." in un else un.replace(",", ".")
+            if un not in cand_sem_esp and un_alt not in cand_sem_esp:
+                return None
+
+    # Preservação >= 80% de entidades-chave / âncoras próprias
+    _, ents_orig = _ancoras_pauta(orig_sem_marc)
+    _, ents_cand = _ancoras_pauta(cand_norm)
+    limpo_cand = _sem_acento(_limpar_md_pauta(cand_norm))
+    if len(ents_orig) >= 3:
+        hits = sum(1 for e in ents_orig if e in ents_cand or (len(e) >= 4 and e in limpo_cand))
+        if hits / len(ents_orig) < 0.80:
+            return None
+
+    return cand_norm
+
+
+def reestruturar_listas_extensas_detalhado(
+    texto,
+    idioma="pt",
+    reestruturar=None,
+    min_bullets=10,
+    max_bullets_permitidos=6,
+):
+    """Auto-corrige cirurgicamente apenas blocos com listas extensas, com gate de integridade e fallback."""
+    info = {
+        "acionada": False,
+        "blocos_detectados": 0,
+        "blocos_corrigidos": 0,
+        "blocos_rejeitados": 0,
+        "blocos_falhos": 0,
+        "chamadas_ia": 0,
+        "secoes_afetadas": [],
+    }
+    if not texto or not texto.strip():
+        return texto, info
+
+    blocos = encontrar_blocos_lista_extensa(texto, min_bullets=min_bullets)
+    info["blocos_detectados"] = len(blocos)
+    if not blocos or not reestruturar:
+        return texto, info
+
+    lang_key = "en" if idioma == "en" else "pt"
+    prompt = PROMPT_REESTRUTURACAO_LISTA[lang_key]
+    linhas = texto.splitlines()
+
+    # Substituição de baixo para cima para preservar os índices dos blocos anteriores
+    for blk in reversed(blocos):
+        ctx_linhas = []
+        if blk["titulo_h2"]:
+            ctx_linhas.append(f"Seção: {blk['titulo_h2']}" if lang_key == "pt" else f"Section: {blk['titulo_h2']}")
+        if blk["titulo_h3"]:
+            ctx_linhas.append(f"Subseção: {blk['titulo_h3']}" if lang_key == "pt" else f"Subsection: {blk['titulo_h3']}")
+        ctx_linhas.append("")
+        ctx_linhas.append(blk["bloco"])
+        entrada_bloco = "\n".join(ctx_linhas).strip()
+
+        try:
+            info["chamadas_ia"] += 1
+            resp = reestruturar(entrada_bloco, prompt)
+        except Exception:
+            info["blocos_falhos"] += 1
+            continue
+
+        validado = validar_bloco_lista_reescrito(
+            blk["bloco"],
+            resp,
+            titulo_h2=blk["titulo_h2"],
+            max_bullets_permitidos=max_bullets_permitidos,
+        )
+        if not validado:
+            info["blocos_rejeitados"] += 1
+            continue
+
+        novas_linhas = validado.splitlines()
+        if blk["inicio"] > 0 and linhas[blk["inicio"] - 1].strip():
+            novas_linhas = [""] + novas_linhas
+        if blk["fim"] < len(linhas) and linhas[blk["fim"]].strip():
+            novas_linhas = novas_linhas + [""]
+        linhas[blk["inicio"]:blk["fim"]] = novas_linhas
+        info["blocos_corrigidos"] += 1
+        if blk["titulo_h2"] and blk["titulo_h2"] not in info["secoes_afetadas"]:
+            info["secoes_afetadas"].append(blk["titulo_h2"])
+
+    if not info["blocos_corrigidos"]:
+        return texto, info
+
+    info["acionada"] = True
+    novo_texto = re.sub(r"\n{3,}", "\n\n", "\n".join(linhas)).strip()
+    return novo_texto, info

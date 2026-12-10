@@ -111,8 +111,11 @@ from .validacao import (
     auditar_markdown_qa,
     compactar_mega_edicao_detalhado,
     contar_noticias,
+    encontrar_blocos_lista_extensa,
+    reestruturar_listas_extensas_detalhado,
     renderizar_relatorio,
     reorganizar_bloco_final,
+    sanitizar_markdown_estrutural,
 )
 from .web_sources import (
     _ALIASES_PREFIXO,
@@ -1403,6 +1406,45 @@ class Pipeline:
                     )
             except Exception as exc_mem:
                 logger.warning(f"[yellow]⚠ Erro na memória editorial (fail-open): {escape(str(exc_mem))}[/yellow]")
+        final = sanitizar_markdown_estrutural(final)
+
+        if self.extrator:
+            try:
+                qa_pre = auditar_markdown_qa(
+                    final,
+                    nome=nome,
+                    idioma=idioma,
+                    alertas_grounding=info_grounding.get("alertas_causalidade"),
+                )
+                tem_lista_qa = any(a.get("codigo") == "lista_longa" for a in (qa_pre.get("alertas") or []))
+            except Exception:
+                tem_lista_qa = False
+            if tem_lista_qa or encontrar_blocos_lista_extensa(final, min_bullets=10):
+                try:
+                    def reestruturar_lista_aux(conteudo, prompt):
+                        return self._extrair_auxiliar(
+                            conteudo, prompt, apenas_tier_principal=False, preferir_leve=True
+                        )
+
+                    final, info_listas = reestruturar_listas_extensas_detalhado(
+                        final,
+                        idioma=idioma,
+                        reestruturar=reestruturar_lista_aux,
+                        min_bullets=10,
+                    )
+                    if info_listas.get("blocos_corrigidos"):
+                        final = sanitizar_markdown_estrutural(final)
+                        log_detalhe.info(
+                            f"[cyan]🧩 Auto-correção estrutural: {info_listas['blocos_corrigidos']} "
+                            f"lista(s) extensa(s) reorganizada(s) com 100% dos dados preservados[/cyan]"
+                        )
+                    elif info_listas.get("blocos_rejeitados") or info_listas.get("blocos_falhos"):
+                        log_detalhe.info(
+                            "[dim]↪ Auto-correção de lista extensa mantida no original pelo gate de segurança.[/dim]"
+                        )
+                except Exception as exc_lst:
+                    logger.warning(f"[yellow]⚠ Erro ao reestruturar lista extensa (fail-open): {escape(str(exc_lst))}[/yellow]")
+
         final = escapar_cifroes_moeda_markdown(final)
 
         qa_erros, qa_avisos = 0, 0

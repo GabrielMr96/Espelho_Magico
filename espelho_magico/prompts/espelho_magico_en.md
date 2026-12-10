@@ -38,5 +38,5 @@ Transform `<documento_entrada>` into a clean, complete Markdown script ready for
 <formato_markdown>
 - Output ONLY clean Markdown (no ``` fences, no commentary).
 - Mandatory single `# Month DD, YYYY` on line 1 (from `<metadados>` if missing in body; never repeat `#`).
-- Order: 1) Grouped main stories (`##` / `###`) + `## Markets`; 2) `## Quick Picks` / briefs / schedules. Headings `##` clear without trailing punctuation (`?`, `!`, `.`, `:`), 1 blank line around headings and lists.
+- Order: 1) Grouped main stories (`##` / `###`) + `## Markets`; 2) `## Quick Picks` / briefs / schedules. Never generate continuous blocks with more than 6 consecutive bullets: group large sets (market indicators, releases, short notes) into short `###` subsections (max 4–5 bullets each) or natural spoken paragraphs for podcast delivery. Headings `##` clear without trailing punctuation (`?`, `!`, `.`, `:`), 1 blank line around headings and lists.
 </formato_markdown>

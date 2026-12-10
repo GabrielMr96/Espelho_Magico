@@ -41,5 +41,5 @@ Converta `<documento_entrada>` em Markdown completo, limpo e pronto para locuç�
 <formato_markdown>
 - Entregue SOMENTE o Markdown limpo (sem cercas ``` e sem comentários).
 - Linha 1 obrigatória e única com `#`: `# DD de mês de AAAA` (use `<metadados>` se faltar no corpo; proibido repetir `#`).
-- Ordem padrão: 1) Matérias principais agrupadas (`##` / `###`) + `## Fechamento de Mercado`; 2) Giros, Notas Curtas e Agendas (`##`). Nunca use `### Resumo` / `### Contexto` genéricos; formate rankings numerados como lista de bullets. Títulos `##` claros e sem pontuação final (`?`, `!`, `.`, `:`), com 1 linha em branco antes e depois de títulos e listas.
+- Ordem padrão: 1) Matérias principais agrupadas (`##` / `###`) + `## Fechamento de Mercado`; 2) Giros, Notas Curtas e Agendas (`##`). Nunca use `### Resumo` / `### Contexto` genéricos; formate rankings numerados como lista de bullets. Proibido gerar blocos contínuos com mais de 6 bullets seguidos: quando houver muitos itens (indicadores financeiros, lançamentos ou notas curtas), agrupe em subseções `###` curtas (máx. 4–5 bullets cada) ou condense em parágrafos corridos naturais para podcast. Títulos `##` claros e sem pontuação final (`?`, `!`, `.`, `:`), com 1 linha em branco antes e depois de títulos e listas.
 </formato_markdown>
