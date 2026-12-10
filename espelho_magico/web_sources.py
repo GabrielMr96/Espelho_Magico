@@ -6,6 +6,7 @@ import json
 import re
 import threading
 import time
+import unicodedata
 import urllib.parse
 from pathlib import Path
 
@@ -419,8 +420,14 @@ def buscar_email_de_url(url, filtros_grupo=None, mapeamento=None, get=requests.g
     return _montar_item_de_html(url, resposta.text, filtros_grupo, mapeamento, data_forcada=data_forcada)
 
 
-_BLACKLIST_SEO_URL_SUBSTRS = ("/ofertas", "/cupons", "/guias")
-_BLACKLIST_SEO_TITULO_SUBSTRS = ("guia de compras", "melhores ", "onde assistir", "review:")
+_BLACKLIST_SEO_URL_SUBSTRS = ("/ofertas", "/cupons", "/guias", "/achados")
+_BLACKLIST_SEO_TERMOS_NORM = (
+    "oferta", "ofertas", "cupom", "cupons", "promocao", "promocoes",
+    "desconto", "esquenta", "12.12", "menor preco", "por menos de",
+    "abaixo de r$", "guia de", "guia:", "melhor ", "melhores ",
+    "como escolher", "como criar", "passo a passo", "onde assistir",
+    "review:", "o que tem no seu celular",
+)
 _STOPWORDS_RSS_AGRUP = {
     "para", "pela", "pelo", "como", "mais", "sobre", "entre", "apos", "antes",
     "contra", "ainda", "novo", "nova", "novos", "novas", "pode", "sera", "foram",
@@ -429,13 +436,21 @@ _STOPWORDS_RSS_AGRUP = {
 }
 
 
+def _norm_sem_acento_rss(texto):
+    sem_ac = "".join(
+        ch for ch in unicodedata.normalize("NFKD", (texto or "").strip().lower())
+        if not unicodedata.combining(ch)
+    )
+    return re.sub(r"\s+", " ", sem_ac).strip()
+
+
 def eh_lixo_seo_rss(url, titulo=""):
-    """Retorna True se URL ou título bater com a blacklist editorial anti-lixo de SEO."""
-    u_low = (url or "").strip().lower()
-    t_low = (titulo or "").strip().lower()
-    if any(p in u_low for p in _BLACKLIST_SEO_URL_SUBSTRS):
+    """Retorna True se URL ou título (normalizados sem acento) baterem com a blacklist anti-lixo SEO/ofertas."""
+    u_norm = _norm_sem_acento_rss(url)
+    t_norm = _norm_sem_acento_rss(titulo)
+    if any(p in u_norm for p in _BLACKLIST_SEO_URL_SUBSTRS):
         return True
-    if any(p in t_low for p in _BLACKLIST_SEO_TITULO_SUBSTRS):
+    if any(p in t_norm or p in u_norm for p in _BLACKLIST_SEO_TERMOS_NORM):
         return True
     return False
 
@@ -504,6 +519,48 @@ def agrupar_materias_rss_pre_llm(itens):
         principal["fontes_agrupadas"] = len(g["itens"])
         saida.append(principal)
     return saida
+
+
+def aplicar_teto_global_rss(itens, max_itens=10):
+    """Aplica corte global rígido (<= max_itens) priorizando agrupados (2+ feeds) e round-robin entre feeds."""
+    lista = list(itens or [])
+    teto = int(max_itens or 10)
+    if len(lista) <= teto:
+        return lista
+
+    agrupados = [it for it in lista if int(it.get("fontes_agrupadas") or 1) >= 2]
+    simples = [it for it in lista if int(it.get("fontes_agrupadas") or 1) < 2]
+
+    selecionados = agrupados[:teto]
+    restante = teto - len(selecionados)
+    if restante <= 0:
+        return selecionados
+
+    # Round-robin por feed/origem para nenhum único feed monopolizar os slots restantes
+    por_feed = {}
+    ordem_feeds = []
+    for it in simples:
+        u = str(it.get("url") or it.get("link") or it.get("remetente") or "")
+        m_dom = re.search(r"https?://([^/]+)", u, re.I)
+        feed_k = m_dom.group(1).lower() if m_dom else (str(it.get("remetente") or "padrao").lower())
+        if feed_k not in por_feed:
+            por_feed[feed_k] = []
+            ordem_feeds.append(feed_k)
+        por_feed[feed_k].append(it)
+
+    while restante > 0 and ordem_feeds:
+        proximos_feeds = []
+        for fk in ordem_feeds:
+            if restante <= 0:
+                break
+            fila = por_feed[fk]
+            if fila:
+                selecionados.append(fila.pop(0))
+                restante -= 1
+            if fila:
+                proximos_feeds.append(fk)
+        ordem_feeds = proximos_feeds
+    return selecionados
 
 
 def carregar_controle_fontes(caminho=None):
@@ -1472,8 +1529,9 @@ def buscar_edicoes_faltantes_na_web(
                     agora=agora_brt,
                 )
                 urls_wm = set((controle_fontes.get(chave_low) or {}).get("urls") or ())
-                novos, _ = filtrar_itens_rss_seo_e_watermark(novos, urls_vistas=urls_wm, max_itens=10)
+                novos, _ = filtrar_itens_rss_seo_e_watermark(novos, urls_vistas=urls_wm, max_itens=0)
                 novos = agrupar_materias_rss_pre_llm(novos)
+                novos = aplicar_teto_global_rss(novos, max_itens=10)
                 for n in novos:
                     n.setdefault("origem", "rss")
                 return novos

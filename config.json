@@ -159,7 +159,7 @@
       "urls": [
         "https://tecnoblog.net/feed/",
         "https://manualdousuario.net/feed/",
-        "https://www.bleepingcomputer.com/feed/"
+        "https://feeds.feedburner.com/TheHackersNews"
       ],
       "hora_minima": "16:50",
       "max_paginas": 3,

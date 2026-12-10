@@ -10,6 +10,7 @@ if str(RAIZ) not in sys.path:
 from espelho_magico import config
 from espelho_magico.web_sources import (
     agrupar_materias_rss_pre_llm,
+    aplicar_teto_global_rss,
     eh_lixo_seo_rss,
     filtrar_itens_rss_seo_e_watermark,
 )
@@ -19,7 +20,7 @@ def test_feeds_rss_novos_e_gol_contra_sabado_tarde():
     assert config.FONTES_WEB["notícias de segurança"]["urls"] == [
         "https://tecnoblog.net/feed/",
         "https://manualdousuario.net/feed/",
-        "https://www.bleepingcomputer.com/feed/",
+        "https://feeds.feedburner.com/TheHackersNews",
     ]
     assert config.FONTES_WEB["notícias de games"]["urls"] == [
         "https://www.adrenaline.com.br/feed/",
@@ -44,13 +45,23 @@ def test_feeds_rss_novos_e_gol_contra_sabado_tarde():
 
 
 def test_blacklist_seo_watermark_24h_e_teto_10_materias():
-    assert eh_lixo_seo_rss("https://site.com/ofertas/ssd-barato", "SSD em promoção") is True
+    for tit in (
+        "Guia de mouses Razer",
+        "Melhor mouse em 2026",
+        "Esquenta 12.12",
+        "Promoções de Fim de Ano na PlayStation Store",
+        "Ofertas de jogos por menos de R$ 10",
+        "Guia de compras: notebooks 2026",
+        "Melhores jogos do ano",
+        "Onde assistir ao jogo hoje",
+        "Review: Elden Ring",
+        "O que tem no seu celular hoje",
+    ):
+        assert eh_lixo_seo_rss("https://site.com/noticia", tit) is True, f"Deveria bloquear: {tit}"
+    assert eh_lixo_seo_rss("https://site.com/ofertas/ssd-barato", "SSD") is True
     assert eh_lixo_seo_rss("https://site.com/cupons/amazon", "Cupons") is True
     assert eh_lixo_seo_rss("https://site.com/guias/pc", "Guia de PC") is True
-    assert eh_lixo_seo_rss("https://site.com/noticia", "Guia de compras: notebooks 2026") is True
-    assert eh_lixo_seo_rss("https://site.com/noticia", "Melhores jogos do ano") is True
-    assert eh_lixo_seo_rss("https://site.com/noticia", "Onde assistir ao jogo hoje") is True
-    assert eh_lixo_seo_rss("https://site.com/noticia", "Review: Elden Ring") is True
+    assert eh_lixo_seo_rss("https://site.com/achados/tech", "Achados") is True
     assert eh_lixo_seo_rss("https://site.com/noticia", "Falha crítica no Chrome afeta milhões") is False
 
     itens = [
@@ -97,3 +108,23 @@ def test_agrupamento_pre_llm_funde_mesmo_assunto_de_multiplos_feeds():
     assert "Contexto brasileiro" in agrupados[0]["conteudo_html"]
     assert "CVE-2026-9999" in agrupados[0]["conteudo_html"]
     assert "console portátil retrô" in agrupados[1]["assunto"].lower()
+
+
+def test_teto_global_10_blocos_com_4_feeds_e_100_mais_itens():
+    itens_100 = []
+    dominios = ("adrenaline.com.br", "br.ign.com", "videogameschronicle.com", "insider-gaming.com")
+    for idx in range(108):
+        dom = dominios[idx % 4]
+        itens_100.append({
+            "assunto": f"Notícia exclusiva {idx} de {dom}",
+            "url": f"https://{dom}/news-{idx}",
+            "conteudo_html": f"<p>Corpo {idx}</p>",
+            "fontes_agrupadas": 2 if idx in (5, 42) else 1,
+        })
+
+    cortados = aplicar_teto_global_rss(itens_100, max_itens=10)
+    assert len(cortados) == 10
+    # Prioriza os 2 agrupados e distribui os demais entre os 4 feeds (sem monopólio)
+    assert sum(1 for c in cortados if c.get("fontes_agrupadas") == 2) == 2
+    dominios_presentes = {c["url"].split("/")[2] for c in cortados}
+    assert len(dominios_presentes) == 4
