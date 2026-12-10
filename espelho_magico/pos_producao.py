@@ -354,9 +354,9 @@ def montar_comando_podcast(
     """Monta comando FFmpeg de podcast com margem conservadora nas pontas, loudnorm Spotify e extras opcionais."""
     filtro_voz = (
         "aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo,"
-        "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-50dB:start_silence=0.18,"
+        "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-55dB:start_silence=0.20,"
         "areverse,"
-        "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-50dB:start_silence=0.18,"
+        "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-55dB:start_silence=0.28,"
         "areverse,"
         "loudnorm=I=-16:TP=-1.5:LRA=11"
     )
@@ -402,7 +402,7 @@ def montar_comando_podcast(
         idx_trilha = idx
         cmd.extend(["-stream_loop", "-1", "-i", str(trilha_podcast)])
         idx += 1
-        vol_db = (volume_trilha_db or config.PODCAST_TRILHA_VOLUME_DB or "-24dB").strip()
+        vol_db = (volume_trilha_db or config.PODCAST_TRILHA_VOLUME_DB or "-27dB").strip()
         partes_filter.append(f"[{idx_voz}:a]{filtro_voz},asplit=2[voice][voice_sc]")
         fade_out_trilha = ""
         trim_trilha = ""

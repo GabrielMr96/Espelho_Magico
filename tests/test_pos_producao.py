@@ -117,7 +117,8 @@ def test_pos_producao_montagem_filtros_podcast_com_e_sem_vinhetas(tmp_path):
     cmd_simples = montar_comando_podcast(origem, destino)
     af_idx = cmd_simples.index("-af") + 1
     filtro = cmd_simples[af_idx]
-    assert "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-50dB:start_silence=0.18" in filtro
+    assert "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-55dB:start_silence=0.20" in filtro
+    assert "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-55dB:start_silence=0.28" in filtro
     assert "areverse" in filtro
     assert "loudnorm=I=-16:TP=-1.5:LRA=11" in filtro
     assert "afade" not in filtro
@@ -133,7 +134,7 @@ def test_pos_producao_montagem_filtros_podcast_com_e_sem_vinhetas(tmp_path):
     assert "[vf]" in fc
     assert "acrossfade" not in fc
     assert "[1:a]aresample=44100" in fc
-    assert "start_silence=0.18" in fc
+    assert "start_threshold=-55dB:start_silence=0.28" in fc
     assert "concat=n=3:v=0:a=1[aout]" in fc
     assert "loudnorm=I=-16:TP=-1.5:LRA=11" in fc
 
@@ -173,6 +174,12 @@ def test_pos_producao_podcast_trilha_opcional_e_vazia(tmp_path, monkeypatch):
     escolhida = selecionar_trilha_podcast_aleatoria(assets_dir, nome_arquivo=origem.stem, rng=random.Random(2))
     assert escolhida == trilha_bol
     assert isinstance(config.PODCAST_TRILHA_VOLUME_DB, str) and config.PODCAST_TRILHA_VOLUME_DB.endswith("dB")
+
+    # Fallback padrão sem override explícito usa -27dB
+    monkeypatch.setattr(config, "PODCAST_TRILHA_VOLUME_DB", "")
+    cmd_default_vol = montar_comando_podcast(origem, pasta_out / "def.mp3", trilha_podcast=trilha_bol)
+    assert "volume=-27dB" in cmd_default_vol[cmd_default_vol.index("-filter_complex") + 1]
+    assert 'os.environ.get("PODCAST_TRILHA_VOLUME_DB", "-27dB")' in (Path(config.PACKAGE_DIR) / "config.py").read_text(encoding="utf-8")
 
     monkeypatch.setattr(config, "PODCAST_TRILHA_VOLUME_DB", "-26dB")
     cmds_com_trilha = []

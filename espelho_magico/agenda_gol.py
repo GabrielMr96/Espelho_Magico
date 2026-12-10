@@ -51,6 +51,41 @@ _RE_PLACAR_COMPLETO = re.compile(
     re.I,
 )
 
+_ALIASES_COMPETICAO = {
+    "champions league": ("uefa champions league", "UEFA Champions League"),
+    "uefa champions league": ("uefa champions league", "UEFA Champions League"),
+    "liga dos campeoes": ("uefa champions league", "UEFA Champions League"),
+    "liga dos campeoes da uefa": ("uefa champions league", "UEFA Champions League"),
+    "europa league": ("uefa europa league", "UEFA Europa League"),
+    "uefa europa league": ("uefa europa league", "UEFA Europa League"),
+    "liga europa": ("uefa europa league", "UEFA Europa League"),
+    "conference league": ("uefa conference league", "UEFA Conference League"),
+    "uefa conference league": ("uefa conference league", "UEFA Conference League"),
+    "libertadores": ("copa libertadores", "Copa Libertadores"),
+    "copa libertadores": ("copa libertadores", "Copa Libertadores"),
+    "conmebol libertadores": ("copa libertadores", "Copa Libertadores"),
+    "libertadores da america": ("copa libertadores", "Copa Libertadores"),
+    "sul americana": ("copa sul americana", "Copa Sul-Americana"),
+    "sul-americana": ("copa sul americana", "Copa Sul-Americana"),
+    "copa sul americana": ("copa sul americana", "Copa Sul-Americana"),
+    "copa sul-americana": ("copa sul americana", "Copa Sul-Americana"),
+    "conmebol sudamericana": ("copa sul americana", "Copa Sul-Americana"),
+    "sudamericana": ("copa sul americana", "Copa Sul-Americana"),
+    "brasileirao": ("brasileirao serie a", "Brasileirão Série A"),
+    "brasileirao serie a": ("brasileirao serie a", "Brasileirão Série A"),
+    "campeonato brasileiro": ("brasileirao serie a", "Brasileirão Série A"),
+    "serie a brasileirao": ("brasileirao serie a", "Brasileirão Série A"),
+    "premier league": ("premier league", "Premier League"),
+    "campeonato ingles": ("premier league", "Premier League"),
+    "la liga": ("la liga", "La Liga"),
+    "laliga": ("la liga", "La Liga"),
+    "campeonato espanhol": ("la liga", "La Liga"),
+    "bundesliga": ("bundesliga", "Bundesliga"),
+    "campeonato alemao": ("bundesliga", "Bundesliga"),
+    "ligue 1": ("ligue 1", "Ligue 1"),
+    "campeonato frances": ("ligue 1", "Ligue 1"),
+}
+
 _ALIASES_PADRAO_AGENDA = {
     "psg": "paris saint germain",
     "paris saint germain": "paris saint germain",
@@ -144,6 +179,50 @@ def normalizar_time_agenda(nome):
     sem_sufixo = re.sub(r"\b(?:fc|sc|ec|ac|cf|as|club|clube|cp)\b", " ", limpo)
     sem_sufixo = re.sub(r"\s+", " ", sem_sufixo).strip()
     return mapa.get(sem_sufixo, sem_sufixo or limpo)
+
+
+def normalizar_competicao_agenda(competicao):
+    """Retorna `(chave_canonica, titulo_canonico)` unificando aliases de competição (ex.: Champions League)."""
+    bruto = re.sub(r"\s+", " ", (competicao or "").strip()).strip(" —–-:")
+    if not bruto:
+        return "outros", "Outros"
+    chave_busca = re.sub(r"[^a-z0-9]+", " ", _norm(bruto)).strip()
+    if chave_busca in _ALIASES_COMPETICAO:
+        return _ALIASES_COMPETICAO[chave_busca]
+    return _norm(bruto), bruto
+
+
+def _times_equivalentes(nome_a, nome_b):
+    """Retorna True se dois nomes de equipe representam o mesmo clube (ex.: 'Atlético' e 'Atlético de Madrid')."""
+    na = normalizar_time_agenda(nome_a)
+    nb = normalizar_time_agenda(nome_b)
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    ta = na.split()
+    tb = nb.split()
+    if len(ta) == len(tb):
+        return False
+    curto, longo = (ta, tb) if len(ta) < len(tb) else (tb, ta)
+    return len(curto) >= 1 and len(curto[0]) >= 4 and longo[:len(curto)] == curto
+
+
+def confrontos_equivalentes(m1, v1, m2, v2):
+    """Retorna True quando dois confrontos referem-se ao mesmo jogo (tolerando abreviação em um dos times)."""
+    c1 = chave_confronto(m1, v1)
+    c2 = chave_confronto(m2, v2)
+    if c1 and c2 and c1 == c2:
+        return True
+    na1, nb1 = normalizar_time_agenda(m1), normalizar_time_agenda(v1)
+    na2, nb2 = normalizar_time_agenda(m2), normalizar_time_agenda(v2)
+    if not (na1 and nb1 and na2 and nb2):
+        return False
+    if (na1 == na2 and _times_equivalentes(v1, v2)) or (nb1 == nb2 and _times_equivalentes(m1, m2)):
+        return True
+    if (na1 == nb2 and _times_equivalentes(v1, m2)) or (nb1 == na2 and _times_equivalentes(m1, v2)):
+        return True
+    return False
 
 
 def chave_confronto(mandante, visitante):
@@ -338,16 +417,24 @@ def carregar_agenda_anterior(data_atual=None, caminho=None, max_dias_atras=None)
     return candidatos[0]
 
 
-def extrair_confrontos_espn(resultados_espn_md):
-    """Extrai pares canônicos de confronto já cobertos pelo Markdown retornado da ESPN."""
-    cobertos = set()
+def extrair_pares_espn(resultados_espn_md):
+    """Extrai pares `(mandante, visitante)` originais presentes no bloco da ESPN."""
+    pares = []
     if not resultados_espn_md:
-        return cobertos
+        return pares
     for linha in str(resultados_espn_md).splitlines():
         m = _RE_LINHA_PLACAR_ESPN.match(linha)
         if not m:
             continue
-        ch = chave_confronto(m.group(1), m.group(4))
+        pares.append((m.group(1).strip(), m.group(4).strip()))
+    return pares
+
+
+def extrair_confrontos_espn(resultados_espn_md):
+    """Extrai pares canônicos de confronto já cobertos pelo Markdown retornado da ESPN."""
+    cobertos = set()
+    for mandante, visitante in extrair_pares_espn(resultados_espn_md):
+        ch = chave_confronto(mandante, visitante)
         if ch:
             cobertos.add(ch)
     return cobertos
@@ -355,12 +442,18 @@ def extrair_confrontos_espn(resultados_espn_md):
 
 def cruzar_agenda_com_espn(jogos_agenda, resultados_espn_md):
     """Divide `jogos_agenda` em `(cobertos_espn, lacunas)` sem duplicar confrontos."""
-    chaves_espn = extrair_confrontos_espn(resultados_espn_md)
+    pares_espn = extrair_pares_espn(resultados_espn_md)
+    chaves_espn = {ch for m, v in pares_espn if (ch := chave_confronto(m, v))}
     cobertos = []
     lacunas = []
     for jogo in jogos_agenda or []:
-        ch = chave_confronto(jogo.get("mandante", ""), jogo.get("visitante", ""))
-        if ch and ch in chaves_espn:
+        mj = jogo.get("mandante", "")
+        vj = jogo.get("visitante", "")
+        ch = chave_confronto(mj, vj)
+        ja_coberto = (ch and ch in chaves_espn) or any(
+            confrontos_equivalentes(mj, vj, me, ve) for me, ve in pares_espn
+        )
+        if ja_coberto:
             cobertos.append(jogo)
         else:
             lacunas.append(jogo)
@@ -872,37 +965,165 @@ def _formatar_linha_placar(item):
     return f"{item['mandante']} {p} {item['visitante']}"
 
 
+def _pontuacao_completude_jogo(mandante, visitante):
+    return (len((mandante or "").strip()) + len((visitante or "").strip()), len((mandante or "").split()) + len((visitante or "").split()))
+
+
+def consolidar_bloco_resultados_recentes(markdown_resultados):
+    """Unifica subseções de competição por alias canônico e deduplica confrontos equivalentes mantendo nomes completos."""
+    texto = str(markdown_resultados or "")
+    if "## RESULTADOS RECENTES" not in texto:
+        return texto
+
+    linhas = texto.splitlines()
+    saida = []
+    i = 0
+    total = len(linhas)
+
+    while i < total:
+        ln = linhas[i]
+        if not ln.strip().startswith("## RESULTADOS RECENTES"):
+            saida.append(ln)
+            i += 1
+            continue
+
+        header_bloco = ln
+        j = i + 1
+        while j < total and not linhas[j].strip().startswith("## "):
+            j += 1
+        bloco_linhas = linhas[i + 1 : j]
+        i = j
+
+        # Separa eventual rodapé '---' ao fim do bloco
+        tem_sep_final = False
+        while bloco_linhas and not bloco_linhas[-1].strip():
+            bloco_linhas.pop()
+        if bloco_linhas and bloco_linhas[-1].strip() == "---":
+            tem_sep_final = True
+            bloco_linhas.pop()
+            while bloco_linhas and not bloco_linhas[-1].strip():
+                bloco_linhas.pop()
+
+        preambulo = []
+        ordem_grupos = []
+        grupos = {}
+        grupo_atual = None
+        jogos_vistos = []
+
+        for bl in bloco_linhas:
+            st = bl.strip()
+            if st.startswith("### "):
+                comp_norm, comp_tit = normalizar_competicao_agenda(st[4:].strip())
+                if comp_norm not in grupos:
+                    grupos[comp_norm] = {"titulo": comp_tit, "linhas": []}
+                    ordem_grupos.append(comp_norm)
+                elif comp_tit and grupos[comp_norm]["titulo"] != comp_tit and comp_norm in {v[0] for v in _ALIASES_COMPETICAO.values()}:
+                    grupos[comp_norm]["titulo"] = comp_tit
+                grupo_atual = comp_norm
+                continue
+
+            if grupo_atual is None:
+                if st:
+                    preambulo.append(bl)
+                continue
+
+            if not st:
+                continue
+
+            m_pl = _RE_LINHA_PLACAR_ESPN.match(st)
+            if m_pl:
+                m_nome = m_pl.group(1).strip()
+                p1, p2 = m_pl.group(2), m_pl.group(3)
+                v_nome = m_pl.group(4).strip()
+                linha_fmt = f"- {m_nome} {p1} x {p2} {v_nome}"
+                pont = _pontuacao_completude_jogo(m_nome, v_nome)
+                dup = next(
+                    (
+                        prev for prev in jogos_vistos
+                        if confrontos_equivalentes(m_nome, v_nome, prev["mandante"], prev["visitante"])
+                    ),
+                    None,
+                )
+                if dup is not None:
+                    if pont > dup["pontuacao"]:
+                        grupos[dup["grupo"]]["linhas"][dup["idx"]] = linha_fmt
+                        dup["mandante"] = m_nome
+                        dup["visitante"] = v_nome
+                        dup["pontuacao"] = pont
+                    continue
+                idx_inserido = len(grupos[grupo_atual]["linhas"])
+                grupos[grupo_atual]["linhas"].append(linha_fmt)
+                jogos_vistos.append({
+                    "grupo": grupo_atual,
+                    "idx": idx_inserido,
+                    "mandante": m_nome,
+                    "visitante": v_nome,
+                    "pontuacao": pont,
+                })
+            else:
+                grupos[grupo_atual]["linhas"].append(bl)
+
+        reconstruido = [header_bloco]
+        if preambulo:
+            reconstruido.append("")
+            reconstruido.extend(preambulo)
+        for comp_norm in ordem_grupos:
+            grp = grupos[comp_norm]
+            if not grp["linhas"]:
+                continue
+            reconstruido.append("")
+            reconstruido.append(f"### {grp['titulo']}")
+            reconstruido.append("")
+            reconstruido.extend(grp["linhas"])
+        if tem_sep_final:
+            reconstruido.append("")
+            reconstruido.append("---")
+        saida.extend(reconstruido)
+
+    res = re.sub(r"\n{3,}", "\n\n", "\n".join(saida)).strip()
+    return (res + "\n") if texto.endswith("\n") else res
+
+
 def mesclar_resultados_no_bloco_espn(resultados_espn_md, resultados_complementares, data_agenda):
     """Mescla placares confirmados da agenda anterior no bloco de resultados agrupado por competição."""
+    base_inicial = consolidar_bloco_resultados_recentes(resultados_espn_md or "")
     if not resultados_complementares:
-        return resultados_espn_md or ""
+        return base_inicial
 
     dt_ref = _coerce_data(data_agenda)
-    chaves_espn = extrair_confrontos_espn(resultados_espn_md)
+    pares_espn = extrair_pares_espn(base_inicial)
+    chaves_espn = {ch for m, v in pares_espn if (ch := chave_confronto(m, v))}
 
     por_comp = {}
     ordem_comps = []
     for item in resultados_complementares:
-        ch = chave_confronto(item["mandante"], item["visitante"])
+        mi, vi = item["mandante"], item["visitante"]
+        ch = chave_confronto(mi, vi)
         if not ch or ch in chaves_espn:
             continue
-        comp = item.get("competicao") or "Outros"
-        comp_norm = _norm(comp)
+        pont_item = _pontuacao_completude_jogo(mi, vi)
+        equiv_espn = [
+            (me, ve) for me, ve in pares_espn
+            if confrontos_equivalentes(mi, vi, me, ve)
+        ]
+        if equiv_espn and all(pont_item <= _pontuacao_completude_jogo(me, ve) for me, ve in equiv_espn):
+            continue
+        comp_norm, comp_tit = normalizar_competicao_agenda(item.get("competicao") or "Outros")
         if comp_norm not in por_comp:
-            por_comp[comp_norm] = {"titulo": comp, "linhas": []}
+            por_comp[comp_norm] = {"titulo": comp_tit, "linhas": []}
             ordem_comps.append(comp_norm)
         por_comp[comp_norm]["linhas"].append(f"- {_formatar_linha_placar(item)}")
 
     if not por_comp:
-        return resultados_espn_md or ""
+        return base_inicial
 
-    base = (resultados_espn_md or "").strip()
+    base = base_inicial.strip()
     if "## RESULTADOS RECENTES" not in base:
         linhas = [f"## RESULTADOS RECENTES ({dt_ref:%d/%m/%Y})"]
         for c_norm in sorted(ordem_comps, key=lambda cn: prioridade_competicao(por_comp[cn]["titulo"])):
             linhas.append(f"\n### {por_comp[c_norm]['titulo']}")
             linhas.extend(por_comp[c_norm]["linhas"])
-        return "\n".join(linhas) + "\n"
+        return consolidar_bloco_resultados_recentes("\n".join(linhas) + "\n")
 
     # Mescla no bloco ## RESULTADOS RECENTES correspondente à data (ou no último bloco existente)
     linhas_base = base.splitlines()
@@ -925,25 +1146,23 @@ def mesclar_resultados_no_bloco_espn(resultados_espn_md, resultados_complementar
     bloco = linhas_base[alvo_header_idx:fim_bloco]
     depois_bloco = linhas_base[fim_bloco:]
 
-    # Mapeia subseções ### existentes dentro do bloco selecionado
+    # Mapeia subseções ### existentes dentro do bloco selecionado usando chave canônica
     subs_existentes = {}
-    sub_atual_norm = None
     bloco_com_injecao = []
-    for idx, ln in enumerate(bloco):
+    for ln in bloco:
         st = ln.strip()
         if st.startswith("### "):
-            sub_atual_norm = _norm(st[4:])
-            subs_existentes[sub_atual_norm] = len(bloco_com_injecao)
+            sub_norm, _ = normalizar_competicao_agenda(st[4:])
+            subs_existentes.setdefault(sub_norm, len(bloco_com_injecao))
         bloco_com_injecao.append(ln)
 
-    # Insere jogos em subseções existentes de trás pra frente e guarda os novos
+    # Insere jogos em subseções existentes e guarda os novos
     novos_grupos = []
     insercoes_por_idx = {}
     for c_norm in ordem_comps:
         grupo = por_comp[c_norm]
         if c_norm in subs_existentes:
             pos_sub = subs_existentes[c_norm]
-            # Acha o fim da subseção
             fim_sub = len(bloco_com_injecao)
             for j in range(pos_sub + 1, len(bloco_com_injecao)):
                 if bloco_com_injecao[j].strip().startswith(("### ", "## ")):
@@ -974,7 +1193,7 @@ def mesclar_resultados_no_bloco_espn(resultados_espn_md, resultados_complementar
             bloco_com_injecao.extend(grupo["linhas"])
 
     resultado_linhas = [*antes_bloco, *bloco_com_injecao, *depois_bloco]
-    return "\n".join(resultado_linhas).rstrip() + "\n"
+    return consolidar_bloco_resultados_recentes("\n".join(resultado_linhas).rstrip() + "\n")
 
 
 def resolver_resultados_agenda_anterior_detalhado(

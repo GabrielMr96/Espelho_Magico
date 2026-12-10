@@ -2452,6 +2452,63 @@ _RE_TITULO_INGLES_PT = re.compile(
     re.I | re.M,
 )
 
+_RE_EN_PREP_THE_VAZAMENTO = re.compile(
+    r"(?<![A-Za-zÀ-ÿ-])\b(?:of|in|on|for|to|with|from|at|by|and|is|was|are|were)\s+the\s+[a-zà-ÿ]{3,}\b"
+)
+_RE_EN_THE_LOWER_VAZAMENTO = re.compile(
+    r"(?<![A-Za-zÀ-ÿ-])\bthe\s+[a-zà-ÿ]{3,}\b"
+)
+_WHITELIST_EN_VAZAMENTO = {
+    "the news", "the biz", "the stories", "the shift", "the briefing",
+    "the verge", "the guardian", "the athletic", "the economist", "the intercept",
+    "state of the art", "out of the box", "over the top", "top of the line",
+    "on the record", "off the record", "behind the scenes", "by the way",
+    "in the wild", "on the fly", "under the hood", "off the shelf", "around the clock",
+}
+
+
+def _detectar_vazamento_ingles_pt(texto):
+    """Detecta vazamentos óbvios de artigos/conectivos em inglês em prosa PT-BR, ignorando títulos e aspas."""
+    if not texto or not str(texto).strip():
+        return []
+    linhas_prosa = [
+        ln for ln in str(texto).splitlines()
+        if ln.strip() and not ln.lstrip().startswith("#")
+    ]
+    corpo = "\n".join(linhas_prosa)
+    corpo = _RE_BLOCO_MEMORIA_CENTRAL.sub(" ", corpo)
+    corpo = re.sub(r"```[\s\S]*?```|`[^`\n]+`", " ", corpo)
+    corpo = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", corpo)
+    corpo = _RE_URL_TEXTO.sub(" ", corpo)
+    corpo = re.sub(r'"[^"\n]{1,180}"|“[^”\n]{1,180}”', " ", corpo)
+    corpo = re.sub(r"(?:^|\s)(?:'[^'\n]{2,140}'|‘[^’\n]{2,140}’)(?=\s|[.,;:!?]|$)", " ", corpo)
+    corpo = re.sub(r"\*\*|\*|__|_", "", corpo)
+
+    achados = []
+    vistos = set()
+    spans_cobertos = []
+
+    for rx in (_RE_EN_PREP_THE_VAZAMENTO, _RE_EN_THE_LOWER_VAZAMENTO):
+        for m in rx.finditer(corpo):
+            ini, fim = m.span()
+            if any(not (fim <= s or ini >= e) for s, e in spans_cobertos):
+                continue
+            trecho = re.sub(r"\s+", " ", m.group(0)).strip()
+            low = trecho.lower()
+            if low in _WHITELIST_EN_VAZAMENTO or any(w in low for w in _WHITELIST_EN_VAZAMENTO):
+                continue
+            # Evita pegar expressão whitelist quando só casou 'the <palavra>' dentro de '<prep> the <palavra>'
+            ctx_ini = max(0, ini - 16)
+            ctx_fim = min(len(corpo), fim + 16)
+            janela = re.sub(r"\s+", " ", corpo[ctx_ini:ctx_fim].lower())
+            if any(w in janela for w in _WHITELIST_EN_VAZAMENTO):
+                continue
+            spans_cobertos.append((ini, fim))
+            if low not in vistos:
+                vistos.add(low)
+                achados.append(trecho)
+    return achados
+
 
 def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None):
     """Executa pré-auditoria estrutural e de densidade para NotebookLM (usada em `--auditar`).
@@ -2523,11 +2580,18 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None):
     if teasers:
         alertas.append({"nivel": "aviso", "codigo": "teaser_vazio", "msg": f"{len(teasers)} teaser(s) sem fato em giro ({teasers[0]}...)"})
 
-    # 5) Cabeçalhos em inglês em MD português
+    # 5) Cabeçalhos e vazamento de inglês em MD português
     if idioma != "en":
         tits_en = [m.group(0).strip() for m in _RE_TITULO_INGLES_PT.finditer(texto)]
         if tits_en:
             alertas.append({"nivel": "aviso", "codigo": "titulo_en_em_pt", "msg": f"Cabeçalho(s) em inglês em MD PT: {', '.join(tits_en)}"})
+        vazamentos_en = _detectar_vazamento_ingles_pt(texto)
+        if vazamentos_en:
+            alertas.append({
+                "nivel": "aviso",
+                "codigo": "vazamento_ingles_pt",
+                "msg": f"Possível vazamento de inglês em texto PT-BR: {', '.join(repr(v) for v in vazamentos_en[:3])}",
+            })
 
     # 6) Audiência/enquete interna de newsletter residual (Voz dos Ouvintes / Listener Feedback / imparcialidade)
     for s in secoes:

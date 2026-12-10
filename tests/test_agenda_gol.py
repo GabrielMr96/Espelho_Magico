@@ -406,3 +406,62 @@ def test_agenda_padrao_nao_chama_google_search_quando_rss_vazio(monkeypatch):
     )
     assert itens == [] and prov == ""
     assert chamadas_gs == []
+
+
+def test_consolidacao_competicoes_e_deduplicacao_confrontos_gol_contra_219():
+    from espelho_magico.agenda_gol import (
+        confrontos_equivalentes,
+        consolidar_bloco_resultados_recentes,
+        cruzar_agenda_com_espn,
+        mesclar_resultados_no_bloco_espn,
+        normalizar_competicao_agenda,
+    )
+
+    assert normalizar_competicao_agenda("Champions League") == ("uefa champions league", "UEFA Champions League")
+    assert normalizar_competicao_agenda("UEFA Champions League") == ("uefa champions league", "UEFA Champions League")
+    assert confrontos_equivalentes("PSV", "Atlético", "PSV", "Atlético de Madrid") is True
+    # Não deve confundir clubes com nomes distintos
+    assert confrontos_equivalentes("Atlético-MG", "Flamengo", "Athletico-PR", "Flamengo") is False
+    assert confrontos_equivalentes("Real Madrid", "Inter", "Real Betis", "Inter") is False
+
+    espn_md = (
+        "## RESULTADOS RECENTES (09/12/2026)\n\n"
+        "### UEFA Champions League\n"
+        "- Arsenal 2 x 4 Real Madrid\n"
+        "- PSV 1 x 1 Atlético\n"
+    )
+    complementares = [
+        {"competicao": "Champions League", "mandante": "Real Betis", "visitante": "Como", "placar": "0 x 0"},
+        {"competicao": "Champions League", "mandante": "PSV", "visitante": "Atlético de Madrid", "placar": "1 x 1"},
+    ]
+
+    mesclado = mesclar_resultados_no_bloco_espn(espn_md, complementares, datetime.date(2026, 12, 9))
+    assert mesclado.count("### UEFA Champions League") == 1
+    assert "### Champions League" not in mesclado
+    assert "- Arsenal 2 x 4 Real Madrid" in mesclado
+    assert "- Real Betis 0 x 0 Como" in mesclado
+    # Deduplica PSV x Atlético preservando a versão mais completa (Atlético de Madrid)
+    assert "- PSV 1 x 1 Atlético de Madrid" in mesclado
+    assert "- PSV 1 x 1 Atlético\n" not in mesclado
+
+    # Cruzamento da agenda reconhece abreviação da ESPN e evita busca redundante
+    cobertos, lacunas = cruzar_agenda_com_espn(
+        [{"competicao": "Champions League", "mandante": "PSV", "visitante": "Atlético de Madrid"}],
+        espn_md,
+    )
+    assert len(cobertos) == 1 and lacunas == []
+
+    # Consolidação direta de bloco já montado com duas subseções duplicadas
+    bruto = (
+        "## RESULTADOS RECENTES (09/12/2026)\n\n"
+        "### UEFA Champions League\n\n"
+        "- PSV 1 x 1 Atlético\n\n"
+        "### Champions League\n\n"
+        "- Real Betis 0 x 0 Como\n"
+        "- PSV 1 x 1 Atlético de Madrid\n"
+    )
+    consolidado = consolidar_bloco_resultados_recentes(bruto)
+    assert consolidado.count("### UEFA Champions League") == 1
+    assert "### Champions League" not in consolidado
+    assert "- PSV 1 x 1 Atlético de Madrid" in consolidado
+    assert consolidado.count("PSV 1 x 1") == 1

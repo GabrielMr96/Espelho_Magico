@@ -202,3 +202,36 @@ def test_prompts_extracao_e_unificacao_proibem_lista_acima_de_6_bullets():
     assert "more than 6 consecutive bullets" in en_txt
     assert "4–5 bullets" in en_txt
     assert "mais de 6 bullets seguidos" in unif_txt
+
+
+def test_qa_detecta_vazamento_ingles_em_pt_sem_falso_positivo_em_titulos():
+    md_vazado = (
+        "# Boletim Fora de Ordem #345 — 10 de dezembro de 2026\n\n"
+        "## Polícia Federal aponta novos indícios\n\n"
+        "Segundo relatório citado pelo The New York Times durante a cobertura do The Game Awards "
+        "e de Onimusha: Way of the Sword, a obra Lord of the Rings inspirou o modelo citado como \"in the dark\".\n\n"
+        "Agora, the material deve seguir para a Procuradoria-Geral da República, onde haverá nova disputa in the mercado.\n\n"
+        "Fontes como the news já haviam antecipado a apuração sem falhas.\n"
+    )
+    qa_pt = auditar_markdown_qa(md_vazado, nome="Boletim Fora de Ordem #345", idioma="pt")
+    alertas_en = [a for a in qa_pt["alertas"] if a["codigo"] == "vazamento_ingles_pt"]
+    assert len(alertas_en) == 1
+    assert "the material" in alertas_en[0]["msg"]
+    assert "in the mercado" in alertas_en[0]["msg"]
+    assert "New York Times" not in alertas_en[0]["msg"]
+    assert "Game Awards" not in alertas_en[0]["msg"]
+    assert "Lord of the" not in alertas_en[0]["msg"]
+    assert "the news" not in alertas_en[0]["msg"]
+
+    # Mesmo texto com idioma="en" não dispara vazamento_ingles_pt
+    qa_en = auditar_markdown_qa(md_vazado, nome="The Out of Order Dispatch #92", idioma="en")
+    assert not any(a["codigo"] == "vazamento_ingles_pt" for a in qa_en["alertas"])
+
+    # Texto limpo apenas com títulos em inglês (sem prosa vazada) tem 0 alertas vazamento_ingles_pt
+    md_limpo = (
+        "# Boletim #346 — 10 de dezembro de 2026\n\n"
+        "## Cobertura Internacional\n\n"
+        "O jornal The New York Times e a equipe do The Game Awards publicaram dados completos sobre The Last of Us.\n"
+    )
+    qa_limpo = auditar_markdown_qa(md_limpo, nome="Boletim #346", idioma="pt")
+    assert not any(a["codigo"] == "vazamento_ingles_pt" for a in qa_limpo["alertas"])

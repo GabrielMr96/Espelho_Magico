@@ -14,6 +14,7 @@ from rich.panel import Panel
 
 from . import config, futebol
 from .agenda_gol import (
+    consolidar_bloco_resultados_recentes,
     extrair_agenda_do_markdown,
     extrair_data_markdown,
     resolver_resultados_agenda_anterior_detalhado,
@@ -1187,6 +1188,7 @@ class Pipeline:
             )
 
         if resultados_futebol and "## RESULTADOS RECENTES" in resultados_futebol:
+            resultados_futebol = consolidar_bloco_resultados_recentes(resultados_futebol)
             final = sanitizar_markdown_final(inserir_apos_h1(corpo_editorial, resultados_futebol), consolidar=False, idioma=idioma)
         else:
             final = corpo_editorial
