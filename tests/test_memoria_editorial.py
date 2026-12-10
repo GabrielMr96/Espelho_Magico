@@ -205,7 +205,7 @@ def test_memoria_integracao_pipeline_sem_memoria_e_cli(tmp_path):
     )
 
     # 1) Execução padrão injeta callback da edição antiga e indexa a nova edição #305
-    pipe = Pipeline(Opcoes(dry_run=False, interativo=False, sem_ui=True, sem_kit=True), ExtratorFake(), None, None)
+    pipe = Pipeline(Opcoes(dry_run=False, interativo=False, sem_ui=True), ExtratorFake(), None, None)
     pipe.pasta_saida = tmp_path / "res1"
     pipe.pasta_historico = pipe.pasta_saida
     pipe.caminho_memoria_editorial = db
@@ -225,7 +225,7 @@ def test_memoria_integracao_pipeline_sem_memoria_e_cli(tmp_path):
 
     # 2) --sem-memoria desativa a injeção
     pipe_sem = Pipeline(
-        Opcoes(dry_run=False, interativo=False, sem_ui=True, sem_kit=True, sem_memoria=True),
+        Opcoes(dry_run=False, interativo=False, sem_ui=True, sem_memoria=True),
         ExtratorFake(),
         None,
         None,

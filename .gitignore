@@ -39,7 +39,6 @@ token.json
 # Output e Cache do Script (Arquivos locais e temporários)
 resultados_markdown/
 temp_prompts/
-temp_kits/
 fila_edicao/
 prontos_publicacao/
 assets/trilhas_podcast/

@@ -56,7 +56,6 @@ from .drive_client import upload_para_drive
 from .gmail_client import ErroEscopoDrive, autenticar_drive_leitura, autenticar_google, buscar_emails, marcar_como_lido
 from .grounding import enriquecer_vinculos_entidades_detalhado
 from .html_cleaner import limpar_linhas, preparar_conteudo
-from .kit_publicacao import gerar_e_salvar_kit_publicacao, limpar_pasta_kits_temporarios
 from .llm import (
     Extrator,
     FalhaExtracao,
@@ -183,7 +182,6 @@ class Opcoes:
     so_rss: bool = False
     sem_som: bool = False
     sem_ui: bool = False
-    sem_kit: bool = False
     sem_memoria: bool = False
 
 
@@ -230,8 +228,6 @@ class ResultadoGrupo:
     grounding_resumo: str = "—"
     qa_erros: int = 0
     qa_avisos: int = 0
-    caminho_kit: str = ""
-    kit_status: str = ""
 
     def __str__(self):
         return self.mensagem
@@ -333,9 +329,6 @@ class Pipeline:
         self.caminho_historico_dinamicas = config.HISTORICO_DINAMICAS_PATH
         self.salvar_prompt = config.SALVAR_PROMPT_RENDERIZADO
         self.sufixo_prompt = config.PROMPT_SAIDA_SUFIXO
-        self.pasta_kits_temp = config.TEMP_KITS_DIR
-        self.gerar_kit = bool(config.GERAR_KIT_PUBLICACAO and not getattr(opcoes, "sem_kit", False))
-        self.sufixo_kit = config.KIT_SAIDA_SUFIXO
         self.caminho_memoria_editorial = config.MEMORIA_EDITORIAL_PATH
         self.usar_memoria_editorial = bool(
             config.MEMORIA_EDITORIAL_ATIVO and not getattr(opcoes, "sem_memoria", False)
@@ -1548,14 +1541,10 @@ class Pipeline:
             grounding_resumo=grounding_resumo,
             qa_erros=qa_erros,
             qa_avisos=qa_avisos,
-            caminho_kit="",
-            kit_status="",
         )
         if self.opcoes.dry_run:
             log_detalhe.info("[dim]🧪 Dry-run: sem upload, sem marcar e-mails e sem atualizar controle do futebol[/dim]")
-            base["kit_status"] = "pulado"
-            self._etapa(cfg, "Pulado", passo=7, etapa="Kit de Publicação", nivel="dim")
-            self._concluir_etapa(cfg, f"concluído · {kb} · dry-run · Pulado", status="dry")
+            self._concluir_etapa(cfg, f"concluído · {kb} · dry-run", status="dry")
             base["segundos"] = time.time() - inicio
             return ResultadoGrupo(nome, "dry", f"🧪 {cfg.nome_final} gerado em modo dry-run", "Gerado (dry-run, sem Drive)", **base)
 
@@ -1573,37 +1562,6 @@ class Pipeline:
                     )
             except Exception as exc_mem_idx:
                 logger.warning(f"[yellow]⚠ Erro ao indexar memória editorial (fail-open): {escape(str(exc_mem_idx))}[/yellow]")
-
-        if self.gerar_kit and self.extrator:
-            self._etapa(cfg, "gerando kit", passo=7, etapa="Kit de Publicação")
-            try:
-                arq_kit, _kit_txt = gerar_e_salvar_kit_publicacao(
-                    final,
-                    chamar_llm=lambda c, p: self._extrair_auxiliar(
-                        c,
-                        p,
-                        apenas_tier_principal=False,
-                        timeout_override=config.KIT_TIMEOUT_SEGUNDOS,
-                        preferir_leve=True,
-                    ),
-                    pasta_saida=self.pasta_kits_temp,
-                    nome_arquivo_md=cfg.nome_final,
-                    programa=cfg.titulo_base,
-                    idioma=idioma,
-                    sufixo=self.sufixo_kit,
-                )
-                base["caminho_kit"] = str(arq_kit)
-                base["kit_status"] = "ok"
-                self._etapa(cfg, "Kit OK", passo=7, etapa="Kit de Publicação", nivel="ok")
-            except Exception as exc_kit:
-                base["kit_status"] = "erro"
-                logger.warning(
-                    f"[yellow]⚠ Falha ao gerar Kit de Publicação de {escape(cfg.titulo_base)} (fail-open): {escape(str(exc_kit))}[/yellow]"
-                )
-                self._etapa(cfg, "Falhou (fail-open)", passo=7, etapa="Kit de Publicação", nivel="aviso")
-        else:
-            base["kit_status"] = "pulado"
-            self._etapa(cfg, "Pulado", passo=7, etapa="Kit de Publicação", nivel="dim")
 
         if dedup_ativo and (itens_extraidos_ok or inicializado_agora):
             registrar_noticias_extraidas(
@@ -1674,11 +1632,9 @@ class Pipeline:
                     marcar_como_lido(self.gmail, email_item["id"])
 
         status_fim = "parcial" if (len(emails_ok) + len(emails_so_duplicados)) < n_emails else "ok"
-        rotulo_kit = {"ok": "Kit OK", "pulado": "Pulado", "erro": "Kit falhou"}.get(base["kit_status"], "")
-        sufixo_kit_etapa = f" · {rotulo_kit}" if rotulo_kit else ""
         self._concluir_etapa(
             cfg,
-            f"concluído · {kb} · QA {qa_erros}/{qa_avisos}{sufixo_kit_etapa}",
+            f"concluído · {kb} · QA {qa_erros}/{qa_avisos}",
             status="parcial" if relatorio.tem_aviso else status_fim,
         )
         base["segundos"] = time.time() - inicio
@@ -1727,16 +1683,6 @@ class Pipeline:
                     )
                 except Exception as exc_limp:
                     logger.warning(f"[yellow]⚠ Erro ao limpar prompts temporários ({escape(str(exc_limp))}).[/yellow]")
-            if not self.opcoes.dry_run and self.gerar_kit:
-                try:
-                    limpar_pasta_kits_temporarios(
-                        self.pasta_kits_temp,
-                        modo_lote=modo_lote,
-                        programas_atuais=programas_atuais,
-                        sufixo=self.sufixo_kit,
-                    )
-                except Exception as exc_kit_limp:
-                    logger.warning(f"[yellow]⚠ Erro ao limpar kits temporários ({escape(str(exc_kit_limp))}).[/yellow]")
         workers = max(1, min(self.opcoes.max_workers or config.MAX_WORKERS, len(configs)))
         self._nao_iniciados = len(configs)
         self.ui.mostrar_regra(f"④ Extração com IA · {len(configs)} programa(s) · {workers} em paralelo")

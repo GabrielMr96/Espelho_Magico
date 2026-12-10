@@ -102,9 +102,6 @@ CONSOLIDACAO = _CONFIG.get("consolidacao", {})
 _PASTA_PROMPTS_TEMP_CFG = (_CONFIG.get("pasta_prompts_temporarios") or "temp_prompts").strip() or "temp_prompts"
 _TEMP_PROMPTS_BRUTO = Path(os.environ.get("TEMP_PROMPTS_DIR") or _PASTA_PROMPTS_TEMP_CFG)
 TEMP_PROMPTS_DIR = _TEMP_PROMPTS_BRUTO if _TEMP_PROMPTS_BRUTO.is_absolute() else (BASE_DIR / _TEMP_PROMPTS_BRUTO)
-_PASTA_KITS_TEMP_CFG = (_CONFIG.get("pasta_kits_temporarios") or "temp_kits").strip() or "temp_kits"
-_TEMP_KITS_BRUTO = Path(os.environ.get("TEMP_KITS_DIR") or _PASTA_KITS_TEMP_CFG)
-TEMP_KITS_DIR = _TEMP_KITS_BRUTO if _TEMP_KITS_BRUTO.is_absolute() else (BASE_DIR / _TEMP_KITS_BRUTO)
 
 # --- Google ------------------------------------------------------------------
 GOOGLE_SCOPES = [
@@ -174,9 +171,6 @@ COMPACTAR_MEGA_EDICAO_BYTES = _env_int("COMPACTAR_MEGA_EDICAO_BYTES", 30000)
 COMPACTAR_SECAO_MIN_CHARS = _env_int("COMPACTAR_SECAO_MIN_CHARS", 1800)
 SALVAR_PROMPT_RENDERIZADO = _env_bool("SALVAR_PROMPT_RENDERIZADO", True)
 PROMPT_SAIDA_SUFIXO = os.environ.get("PROMPT_SAIDA_SUFIXO", ".prompt.txt").strip() or ".prompt.txt"
-GERAR_KIT_PUBLICACAO = _env_bool("GERAR_KIT_PUBLICACAO", True)
-KIT_SAIDA_SUFIXO = os.environ.get("KIT_SAIDA_SUFIXO", "_kit.txt").strip() or "_kit.txt"
-KIT_TIMEOUT_SEGUNDOS = _env_int("KIT_TIMEOUT_SEGUNDOS", 45)
 MEMORIA_EDITORIAL_ATIVO = _env_bool("MEMORIA_EDITORIAL_ATIVO", True)
 MEMORIA_EDITORIAL_MAX_CALLBACKS = _env_int("MEMORIA_EDITORIAL_MAX_CALLBACKS", 3)
 

@@ -28,7 +28,6 @@ def test_todos_caminhos_runtime_isolados_no_pytest(tmp_path):
         "HISTORICO_DINAMICAS_PATH",
         "POS_PRODUCAO_PROCESSADOS_PATH",
         "TEMP_PROMPTS_DIR",
-        "TEMP_KITS_DIR",
         "FILA_EDICAO_DIR",
         "PRONTOS_PUBLICACAO_DIR",
     )
@@ -47,16 +46,21 @@ def test_pipeline_dry_run_false_nao_contamina_controle_fontes_ou_noticias_da_rai
     hash_noticias_antes = _sha256(raiz_noticias)
 
     class ExtratorFake:
+        def __init__(self):
+            self.chamadas = 0
+
         def extrair(self, _conteudo, _prompt, **_kwargs):
+            self.chamadas += 1
             return (
                 "# 09 de dezembro de 2026\n\n"
                 "## Capcom anuncia nova expansão de Onimusha para consoles\n\n"
                 + ("A Capcom detalhou hoje a nova expansão de Onimusha com lançamento em 2027. " * 3)
             )
 
+    extrator = ExtratorFake()
     pipe = Pipeline(
-        Opcoes(dry_run=False, interativo=False, sem_ui=True, sem_kit=True, sem_memoria=True),
-        ExtratorFake(),
+        Opcoes(dry_run=False, interativo=False, sem_ui=True, sem_memoria=True),
+        extrator,
         None,
         None,
     )
@@ -101,6 +105,8 @@ def test_pipeline_dry_run_false_nao_contamina_controle_fontes_ou_noticias_da_rai
     assert "notícias de games" in dados_fontes_tmp
     assert "boletim" in dados_fontes_tmp
 
-    # Arquivos de produção da raiz permanecem 100% intocados
+    # Arquivos de produção da raiz permanecem 100% intocados (e sem criação de temp_kits/)
+    assert extrator.chamadas == 2
+    assert not (config.BASE_DIR / "temp_kits").exists()
     assert _sha256(raiz_fontes) == hash_fontes_antes
     assert _sha256(raiz_noticias) == hash_noticias_antes

@@ -53,7 +53,6 @@ def _isolar_artefatos_locais(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "SAUDE_RUNTIME_PATH", tmp_path / "saude_runtime_teste.json")
     monkeypatch.setattr(config, "MEMORIA_EDITORIAL_PATH", tmp_path / "memoria_editorial_teste.db")
     monkeypatch.setattr(config, "TEMP_PROMPTS_DIR", tmp_path / "temp_prompts_teste")
-    monkeypatch.setattr(config, "TEMP_KITS_DIR", tmp_path / "temp_kits_teste")
     monkeypatch.setattr(config, "FILA_EDICAO_DIR", tmp_path / "fila_edicao_teste")
     monkeypatch.setattr(config, "PRONTOS_PUBLICACAO_DIR", tmp_path / "prontos_publicacao_teste")
     monkeypatch.setattr(config, "ASSETS_DIR", tmp_path / "assets_teste")

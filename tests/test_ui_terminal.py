@@ -62,7 +62,6 @@ def test_ui_terminal_modo_rich_cabecalho_etapas_e_tabela_final():
             qa_avisos=1,
             tem_aviso=True,
             drive_id="abc123",
-            kit_status="ok",
         ),
         ResultadoGrupo(
             nome="Gol Contra #219",
@@ -94,7 +93,8 @@ def test_ui_terminal_modo_rich_cabecalho_etapas_e_tabela_final():
     assert "Gol Contra" in texto_saida
     assert "#219" in texto_saida
     assert "1m05s" in texto_saida
-    assert "Kit OK" in re.sub(r"[│\s]+", " ", texto_saida)
+    assert "Kit OK" not in texto_saida
+    assert "Kit de Publicação" not in ETAPAS_UI_NOMES
 
     # Em KeyboardInterrupt, Progress encerra de forma limpa e emite aviso sem travar o terminal
     with pytest.raises(KeyboardInterrupt):
@@ -128,7 +128,6 @@ def test_ui_terminal_fallback_plain_non_tty_sem_ui_e_no_color(monkeypatch):
             grounding_resumo="+1",
             qa_erros=0,
             qa_avisos=0,
-            kit_status="pulado",
         )
     ]
     ui_plain.mostrar_resumo_final(res, total_segundos=18.0)
@@ -140,9 +139,9 @@ def test_ui_terminal_fallback_plain_non_tty_sem_ui_e_no_color(monkeypatch):
     assert "Pré-limpeza HTML" in saida
     assert "Extração LLM" in saida
     assert "Gravação do .md" in saida
-    assert "Kit de Publicação" in saida
+    assert "Kit de Publicação" not in saida
+    assert "Kit: Pulado" not in saida
     assert "Ata de Reunião | #136 | 2 | +1 | 0/0 | 18s" in saida
-    assert "Kit: Pulado" in saida
 
     # 2) NO_COLOR=1 e --sem-ui / --plain sempre desabilitam Rich mesmo quando forcar_rich=True ou TTY
     monkeypatch.setenv("NO_COLOR", "1")
