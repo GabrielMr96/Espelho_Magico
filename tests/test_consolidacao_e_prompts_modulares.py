@@ -1321,7 +1321,7 @@ def test_v32_prompts_divulgacao_spotify_e_reels_padrao_anti_ia():
     assert "PROIBIDO citar enquete ou voto" in leg
     assert "#podcastbrasil" in leg
 
-    assert "35s–48s falados (LIMITE RÍGIDO: máx. 105 palavras" in vid
+    assert "45s–58s falados (LIMITE RÍGIDO: máx. 135 palavras" in vid
     assert "ZERO palavrões pesados no áudio" in vid
     assert "menores/crianças" in vid
 

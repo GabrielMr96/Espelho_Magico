@@ -697,7 +697,7 @@ def test_prompt_video_curto_nao_censura_marcas_e_trava_fidelidade_factual():
     assert "Não dê nome à apresentadora" in txt
     assert "empresas, marcas, obras e figuras das notícias" in txt
     assert "da linha 1" in txt
-    assert "máx. 105 palavras" in txt
+    assert "máx. 135 palavras" in txt
     assert "ANTI-SHADOWBAN DE ÁUDIO" in txt
     assert "menores/crianças" in txt
     assert "segundo relatos / investigado / alegou" in txt
