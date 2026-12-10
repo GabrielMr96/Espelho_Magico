@@ -30,8 +30,8 @@
     },
     "Gol Contra": {
       "turno": "manha",
-      "dias_semana": ["seg", "ter", "qua", "qui", "sex"],
-      "turnos_por_dia": {}
+      "dias_semana": ["seg", "ter", "qua", "qui", "sex", "sab"],
+      "turnos_por_dia": {"sab": "tarde"}
     },
     "Diagnóstico Sincero": {
       "turno": "manha",
@@ -128,7 +128,11 @@
     },
     "tns sports": {
       "tipo": "thenews",
-      "arquivo_url": "https://thenews.com.br/newsletter/sports"
+      "arquivo_url": "https://thenews.com.br/newsletter/sports",
+      "rss_urls_sabado": [
+        "https://trivela.com.br/feed/",
+        "https://ge.globo.com/rss/ge/futebol/"
+      ]
     },
     "tns business": {
       "tipo": "thenews",
@@ -153,7 +157,9 @@
     "notícias de segurança": {
       "tipo": "rss",
       "urls": [
-        "https://tecnoblog.net/tema/seguranca-e-privacidade/feed/"
+        "https://tecnoblog.net/feed/",
+        "https://manualdousuario.net/feed/",
+        "https://www.bleepingcomputer.com/feed/"
       ],
       "hora_minima": "16:50",
       "max_paginas": 3,
@@ -175,7 +181,10 @@
     "notícias de games": {
       "tipo": "rss",
       "urls": [
-        "https://ovicio.com.br/category/games/feed/"
+        "https://www.adrenaline.com.br/feed/",
+        "https://br.ign.com/feed.xml",
+        "https://www.videogameschronicle.com/feed/",
+        "https://insider-gaming.com/feed/"
       ],
       "hora_minima": "16:50",
       "max_paginas": 5,

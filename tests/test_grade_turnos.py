@@ -36,7 +36,7 @@ def test_grade_config_json_completa_e_override_gol_contra_sabado():
         "Boletim Fora de Ordem": ("manha", ["seg", "ter", "qua", "qui", "sex", "sab", "dom"]),
         "Fechamento de Caixa": ("manha", ["seg", "ter", "qua", "qui", "sex"]),
         "The Out of Order Dispatch": ("manha", ["seg", "ter", "qua", "qui", "sex"]),
-        "Gol Contra": ("manha", ["seg", "ter", "qua", "qui", "sex"]),
+        "Gol Contra": ("manha", ["seg", "ter", "qua", "qui", "sex", "sab"]),
         "Diagnóstico Sincero": ("manha", ["seg", "sex"]),
         "Ata de Reunião": ("manha", ["ter", "qui", "sex"]),
         "Alucinação Sintética": ("manha", ["ter", "qui"]),
@@ -69,16 +69,18 @@ def test_deteccao_automatica_turno_por_horario_e_filtro_semanal():
     assert config.detectar_turno_atual(datetime.datetime(2026, 12, 10, 13, 0)) == "tarde"
     assert config.detectar_turno_atual(datetime.datetime(2026, 12, 10, 18, 45)) == "tarde"
 
-    # Sábado (12/12/2026): manhã só Boletim; tarde os 3 da tarde
+    # Sábado (12/12/2026): manhã só Boletim; tarde os 3 da tarde + Gol Contra
     sab = datetime.date(2026, 12, 12)
     assert config.listar_programas_na_grade(data=sab, turno="manha") == ["Boletim Fora de Ordem"]
     assert config.listar_programas_na_grade(data=sab, turno="tarde") == [
+        "Gol Contra",
         "Hackeando o Problema",
         "Controle Quebrado",
         "Pipoca Vencida",
     ]
     assert config.listar_programas_na_grade(data=sab, turno="todos") == [
         "Boletim Fora de Ordem",
+        "Gol Contra",
         "Hackeando o Problema",
         "Controle Quebrado",
         "Pipoca Vencida",

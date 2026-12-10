@@ -724,7 +724,27 @@ class Pipeline:
 
             emails_grupo.sort(key=_chave_cronologica_email)
             unificar = self._decidir_unificar(titulo_base, emails_grupo, forcar_auto=False)
-            configs.append(ConfigGrupo(chave, emails_grupo, titulo_base, nome_final, unificar, chaves_fontes=[chave]))
+            ctx_rss = ""
+            if any(e.get("origem") == "rss" for e in emails_grupo):
+                hoje_rss = self._hoje_ref or (self._agora_ref.date() if self._agora_ref else datetime.date.today())
+                ctx_rss = montar_contexto_edicao_anterior(
+                    self.pasta_historico,
+                    titulo_base,
+                    hoje_rss,
+                    janela_dias=7,
+                    caminho_historico=self.caminho_historico_pautas,
+                )
+            configs.append(
+                ConfigGrupo(
+                    chave,
+                    emails_grupo,
+                    titulo_base,
+                    nome_final,
+                    unificar,
+                    chaves_fontes=[chave],
+                    contexto_edicao_anterior=ctx_rss,
+                )
+            )
         return configs
 
     # -- extração --

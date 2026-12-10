@@ -419,6 +419,93 @@ def buscar_email_de_url(url, filtros_grupo=None, mapeamento=None, get=requests.g
     return _montar_item_de_html(url, resposta.text, filtros_grupo, mapeamento, data_forcada=data_forcada)
 
 
+_BLACKLIST_SEO_URL_SUBSTRS = ("/ofertas", "/cupons", "/guias")
+_BLACKLIST_SEO_TITULO_SUBSTRS = ("guia de compras", "melhores ", "onde assistir", "review:")
+_STOPWORDS_RSS_AGRUP = {
+    "para", "pela", "pelo", "como", "mais", "sobre", "entre", "apos", "antes",
+    "contra", "ainda", "novo", "nova", "novos", "novas", "pode", "sera", "foram",
+    "com", "sem", "uma", "uns", "das", "dos", "que", "por", "the", "and", "for",
+    "with", "from", "that", "this", "into", "over", "after", "about",
+}
+
+
+def eh_lixo_seo_rss(url, titulo=""):
+    """Retorna True se URL ou título bater com a blacklist editorial anti-lixo de SEO."""
+    u_low = (url or "").strip().lower()
+    t_low = (titulo or "").strip().lower()
+    if any(p in u_low for p in _BLACKLIST_SEO_URL_SUBSTRS):
+        return True
+    if any(p in t_low for p in _BLACKLIST_SEO_TITULO_SUBSTRS):
+        return True
+    return False
+
+
+def filtrar_itens_rss_seo_e_watermark(itens, urls_vistas=None, max_itens=10):
+    """Remove lixo SEO, URLs já coletadas (watermark 24h) e aplica teto rígido de matérias."""
+    vistas = {normalizar_chave_url(u) or str(u).strip().lower() for u in (urls_vistas or ()) if u}
+    filtrados = []
+    novas_urls = set()
+    for it in itens or []:
+        url_it = it.get("url") or it.get("link") or ""
+        tit_it = it.get("assunto") or it.get("titulo") or ""
+        if eh_lixo_seo_rss(url_it, tit_it):
+            continue
+        chave_u = normalizar_chave_url(url_it) or str(url_it).strip().lower()
+        if chave_u and (chave_u in vistas or chave_u in novas_urls):
+            continue
+        if chave_u:
+            novas_urls.add(chave_u)
+        filtrados.append(it)
+        if max_itens and len(filtrados) >= int(max_itens):
+            break
+    return filtrados, novas_urls
+
+
+def _tokens_titulo_rss(titulo):
+    limpo = re.sub(r"[^a-z0-9]+", " ", config._norm_chave_grade(titulo or "")).strip()
+    return {t for t in limpo.split() if len(t) >= 4 and t not in _STOPWORDS_RSS_AGRUP}
+
+
+def agrupar_materias_rss_pre_llm(itens):
+    """Agrupa itens de múltiplos feeds sobre o mesmo assunto num único bloco para fusão no LLM."""
+    if not itens or len(itens) < 2:
+        return list(itens or [])
+    grupos = []
+    for it in itens:
+        tit = it.get("assunto") or it.get("titulo") or ""
+        toks = _tokens_titulo_rss(tit)
+        alvo = None
+        if toks:
+            for g in grupos:
+                comuns = toks & g["tokens"]
+                uniao = toks | g["tokens"]
+                jaccard = (len(comuns) / len(uniao)) if uniao else 0.0
+                if len(comuns) >= 2 and jaccard >= 0.40:
+                    alvo = g
+                    break
+        if alvo is None:
+            grupos.append({"tokens": set(toks), "itens": [dict(it)]})
+        else:
+            alvo["tokens"] |= toks
+            alvo["itens"].append(dict(it))
+
+    saida = []
+    for g in grupos:
+        if len(g["itens"]) == 1:
+            saida.append(g["itens"][0])
+            continue
+        principal = dict(g["itens"][0])
+        partes_html = [principal.get("conteudo_html") or ""]
+        for extra in g["itens"][1:]:
+            tit_ex = extra.get("assunto") or extra.get("titulo") or "Fonte adicional"
+            corpo_ex = extra.get("conteudo_html") or ""
+            partes_html.append(f"\n<hr><p><strong>--- FONTE ADICIONAL: {tit_ex} ---</strong></p>\n{corpo_ex}")
+        principal["conteudo_html"] = "\n".join(p for p in partes_html if p)
+        principal["fontes_agrupadas"] = len(g["itens"])
+        saida.append(principal)
+    return saida
+
+
 def carregar_controle_fontes(caminho=None):
     """Lê `controle_fontes.json` com a última data e URLs já extraídas por fonte."""
     arq = Path(caminho) if caminho else config.CONTROLE_FONTES_PATH
@@ -1275,6 +1362,22 @@ def buscar_edicoes_faltantes_na_web(
         eh_pareada = chave_low in fontes_pareadas
         esperado_dia = 2 if chave == "the news" else 1
         if tipo != "rss":
+            if chave_low == "tns sports" and agora_brt.weekday() == 5 and len(emails_grupo) == 0 and cfg_web.get("rss_urls_sabado"):
+                cfg_sab = {**cfg_web, "urls": list(cfg_web["rss_urls_sabado"]), "tipo": "rss"}
+                tarefas.append({
+                    "ordem": ordem_idx,
+                    "chave": chave,
+                    "chave_low": chave_low,
+                    "titulo_base": titulo_base,
+                    "cfg_web": cfg_sab,
+                    "tipo": "rss",
+                    "emails_grupo": emails_grupo,
+                    "ultima_data": None,
+                    "eh_pareada": False,
+                    "esperado_dia": 1,
+                    "urls_processadas": set(),
+                })
+                continue
             if len(emails_grupo) >= esperado_dia:
                 continue
             if not eh_pareada and esperado_dia == 1 and titulo_base in titulos_presentes:
@@ -1368,6 +1471,9 @@ def buscar_edicoes_faltantes_na_web(
                     get=get,
                     agora=agora_brt,
                 )
+                urls_wm = set((controle_fontes.get(chave_low) or {}).get("urls") or ())
+                novos, _ = filtrar_itens_rss_seo_e_watermark(novos, urls_vistas=urls_wm, max_itens=10)
+                novos = agrupar_materias_rss_pre_llm(novos)
                 for n in novos:
                     n.setdefault("origem", "rss")
                 return novos
