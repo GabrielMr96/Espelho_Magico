@@ -52,6 +52,7 @@ POS_PRODUCAO_PROCESSADOS_PATH = Path(
 )
 DOWNLOADS_DIR = Path(os.environ.get("DOWNLOADS_DIR") or (Path.home() / "Downloads"))
 REEL_TRILHA_VOLUME_DB = os.environ.get("REEL_TRILHA_VOLUME_DB", "-10dB").strip() or "-10dB"
+PODCAST_TRILHA_VOLUME_DB = os.environ.get("PODCAST_TRILHA_VOLUME_DB", "-24dB").strip() or "-24dB"
 CONTROLE_GOL_PATH = BASE_DIR / "controle_gol.json"
 CONTROLE_AGENDA_GOL_PATH = BASE_DIR / "controle_agenda_gol_contra.json"
 CONTROLE_NOTICIAS_PATH = BASE_DIR / "controle_noticias.json"

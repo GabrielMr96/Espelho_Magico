@@ -1967,8 +1967,13 @@ def executar_pos_producao(
             det = f" ({', '.join(extras)})" if extras else ""
             linhas_out.append(f"  ✔ {Path(r['destino']).name}{det}")
         else:
+            extras_pod = []
             vin = " + ".join(x for x, b in (("abertura", r.get("usou_abertura")), ("fecho", r.get("usou_fecho"))) if b)
-            det = f" (vinheta: {vin})" if vin else ""
+            if vin:
+                extras_pod.append(f"vinheta: {vin}")
+            if r.get("trilha_podcast"):
+                extras_pod.append("trilha: ON")
+            det = f" ({', '.join(extras_pod)})" if extras_pod else ""
             linhas_out.append(f"  ✔ {Path(r['destino']).name}{det}")
     for err in resumo["erros"]:
         linhas_out.append(f"  ✖ {err['arquivo']}: {err['erro']}")

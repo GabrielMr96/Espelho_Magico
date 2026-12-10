@@ -262,11 +262,20 @@ def _primeiro_arquivo_existente(pasta: Path, stem: str, extensoes: tuple[str, ..
     return None
 
 
+def _listar_trilhas_pasta(trilhas_dir: Path) -> list[Path]:
+    if not trilhas_dir.exists():
+        return []
+    return [
+        arq
+        for arq in sorted(trilhas_dir.rglob("*"), key=lambda p: str(p).lower())
+        if arq.is_file() and arq.suffix.lower() in EXTENSOES_TRILHA
+    ]
+
+
 def descobrir_assets(assets_dir: Path | str | None = None) -> dict[str, Any]:
     """Mapeia vinhetas, card final e trilhas opcionais dentro de ``assets/``."""
     base = Path(assets_dir) if assets_dir is not None else Path(config.ASSETS_DIR)
     vinhetas_dir = base / "vinhetas"
-    trilhas_dir = base / "trilhas"
 
     abertura = _primeiro_arquivo_existente(vinhetas_dir, "abertura", (".mp3", ".wav", ".m4a")) if vinhetas_dir.exists() else None
     fecho = _primeiro_arquivo_existente(vinhetas_dir, "fecho", (".mp3", ".wav", ".m4a")) if vinhetas_dir.exists() else None
@@ -275,11 +284,8 @@ def descobrir_assets(assets_dir: Path | str | None = None) -> dict[str, Any]:
         if base.exists()
         else None
     )
-    trilhas: list[Path] = []
-    if trilhas_dir.exists():
-        for arq in sorted(trilhas_dir.rglob("*"), key=lambda p: str(p).lower()):
-            if arq.is_file() and arq.suffix.lower() in EXTENSOES_TRILHA:
-                trilhas.append(arq)
+    trilhas = _listar_trilhas_pasta(base / "trilhas")
+    trilhas_podcast = _listar_trilhas_pasta(base / "trilhas_podcast")
 
     return {
         "assets_dir": base,
@@ -287,7 +293,27 @@ def descobrir_assets(assets_dir: Path | str | None = None) -> dict[str, Any]:
         "vinheta_fecho": fecho,
         "card_final": card_final,
         "trilhas": trilhas,
+        "trilhas_podcast": trilhas_podcast,
     }
+
+
+def _selecionar_trilha_da_lista(
+    trilhas: list[Path],
+    pasta_raiz_nome: str,
+    nome_arquivo: str = "",
+    rng: random.Random | None = None,
+) -> Path | None:
+    if not trilhas:
+        return None
+    nome_low = re.sub(r"[^a-z0-9]+", " ", (nome_arquivo or "").lower()).strip()
+    preferidas = []
+    for t in trilhas:
+        pasta_pai = re.sub(r"[^a-z0-9]+", " ", t.parent.name.lower()).strip()
+        if pasta_pai and pasta_pai != pasta_raiz_nome and pasta_pai in nome_low:
+            preferidas.append(t)
+    pool = preferidas or trilhas
+    ger = rng or random.Random()
+    return ger.choice(pool)
 
 
 def selecionar_trilha_aleatoria(
@@ -297,18 +323,22 @@ def selecionar_trilha_aleatoria(
 ) -> Path | None:
     """Seleciona 1 trilha aleatória em ``assets/trilhas/``, priorizando subpasta correspondente ao programa."""
     info = descobrir_assets(assets_dir)
-    trilhas: list[Path] = list(info["trilhas"])
-    if not trilhas:
-        return None
-    nome_low = re.sub(r"[^a-z0-9]+", " ", (nome_arquivo or "").lower()).strip()
-    preferidas = []
-    for t in trilhas:
-        pasta_pai = re.sub(r"[^a-z0-9]+", " ", t.parent.name.lower()).strip()
-        if pasta_pai and pasta_pai != "trilhas" and pasta_pai in nome_low:
-            preferidas.append(t)
-    pool = preferidas or trilhas
-    ger = rng or random.Random()
-    return ger.choice(pool)
+    return _selecionar_trilha_da_lista(list(info["trilhas"]), "trilhas", nome_arquivo=nome_arquivo, rng=rng)
+
+
+def selecionar_trilha_podcast_aleatoria(
+    assets_dir: Path | str | None = None,
+    nome_arquivo: str = "",
+    rng: random.Random | None = None,
+) -> Path | None:
+    """Seleciona 1 trilha aleatória opcional em ``assets/trilhas_podcast/`` para fundo sutil de podcast."""
+    info = descobrir_assets(assets_dir)
+    return _selecionar_trilha_da_lista(
+        list(info["trilhas_podcast"]),
+        "trilhas podcast",
+        nome_arquivo=nome_arquivo,
+        rng=rng,
+    )
 
 
 def montar_comando_podcast(
@@ -316,17 +346,21 @@ def montar_comando_podcast(
     destino: Path | str,
     vinheta_abertura: Path | str | None = None,
     vinheta_fecho: Path | str | None = None,
+    trilha_podcast: Path | str | None = None,
+    volume_trilha_db: str | None = None,
+    duracao_podcast: float | None = None,
     ffmpeg_bin: str = "ffmpeg",
 ) -> list[str]:
-    """Monta comando FFmpeg de podcast: remove silêncio nas pontas + loudnorm Spotify (-16 LUFS) + vinhetas opcionais."""
+    """Monta comando FFmpeg de podcast com margem conservadora nas pontas, loudnorm Spotify e extras opcionais."""
     filtro_voz = (
-        "silenceremove=start_periods=1:start_duration=0.3:start_threshold=-45dB,"
+        "aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo,"
+        "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-50dB:start_silence=0.18,"
         "areverse,"
-        "silenceremove=start_periods=1:start_duration=0.3:start_threshold=-45dB,"
+        "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-50dB:start_silence=0.18,"
         "areverse,"
         "loudnorm=I=-16:TP=-1.5:LRA=11"
     )
-    if not vinheta_abertura and not vinheta_fecho:
+    if not vinheta_abertura and not vinheta_fecho and not trilha_podcast:
         return [
             ffmpeg_bin,
             "-y",
@@ -354,32 +388,64 @@ def montar_comando_podcast(
     if vinheta_abertura:
         cmd.extend(["-i", str(vinheta_abertura)])
         partes_filter.append(
-            f"[{idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,loudnorm=I=-16:TP=-1.5:LRA=11[va]"
+            f"[{idx}:a]aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo,"
+            "loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.15[va]"
         )
         labels_concat.append("[va]")
         idx += 1
 
+    idx_voz = idx
     cmd.extend(["-i", str(origem)])
-    partes_filter.append(
-        f"[{idx}:a]{filtro_voz},aformat=sample_rates=44100:channel_layouts=stereo[vp]"
-    )
-    labels_concat.append("[vp]")
     idx += 1
+
+    if trilha_podcast:
+        idx_trilha = idx
+        cmd.extend(["-stream_loop", "-1", "-i", str(trilha_podcast)])
+        idx += 1
+        vol_db = (volume_trilha_db or config.PODCAST_TRILHA_VOLUME_DB or "-24dB").strip()
+        partes_filter.append(f"[{idx_voz}:a]{filtro_voz},asplit=2[voice][voice_sc]")
+        fade_out_trilha = ""
+        trim_trilha = ""
+        if duracao_podcast and duracao_podcast > 2.5:
+            dur_tr = round(float(duracao_podcast), 3)
+            st_out = max(0.0, round(dur_tr - 2.0, 3))
+            trim_trilha = f"atrim=0:{dur_tr:.3f},asetpts=PTS-STARTPTS,"
+            fade_out_trilha = f",afade=t=out:st={st_out:.3f}:d=2.0"
+        partes_filter.append(
+            f"[{idx_trilha}:a]{trim_trilha}aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo,"
+            f"loudnorm=I=-16:TP=-1.5:LRA=11,volume={vol_db},afade=t=in:st=0:d=1.5{fade_out_trilha}[bg_base]"
+        )
+        partes_filter.append(
+            "[bg_base][voice_sc]sidechaincompress=threshold=0.04:ratio=2.5:attack=40:release=350:makeup=1[bg_duck]"
+        )
+        partes_filter.append(
+            "[voice][bg_duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+            "aformat=sample_rates=44100:channel_layouts=stereo[vp]"
+        )
+    else:
+        partes_filter.append(f"[{idx_voz}:a]{filtro_voz}[vp]")
+    labels_concat.append("[vp]")
 
     if vinheta_fecho:
         cmd.extend(["-i", str(vinheta_fecho)])
         partes_filter.append(
-            f"[{idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.3[vf]"
+            f"[{idx}:a]aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo,"
+            "loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.3[vf]"
         )
         labels_concat.append("[vf]")
         idx += 1
 
-    partes_filter.append(f"{''.join(labels_concat)}concat=n={len(labels_concat)}:v=0:a=1[aout]")
+    if len(labels_concat) > 1:
+        partes_filter.append(f"{''.join(labels_concat)}concat=n={len(labels_concat)}:v=0:a=1[aout]")
+        mapa_audio = "[aout]"
+    else:
+        mapa_audio = "[vp]"
+
     cmd.extend([
         "-filter_complex",
         ";".join(partes_filter),
         "-map",
-        "[aout]",
+        mapa_audio,
         "-c:a",
         "libmp3lame",
         "-b:a",
@@ -582,7 +648,9 @@ def processar_podcast(
     pasta_saida_podcasts: Path | str,
     assets_info: dict[str, Any],
     ffmpeg_bin: str = "ffmpeg",
+    ffprobe_bin: str = "ffprobe",
     run_fn=subprocess.run,
+    rng: random.Random | None = None,
 ) -> dict[str, Any]:
     """Executa pós-produção de um episódio completo de podcast."""
     arq_in = Path(origem)
@@ -590,11 +658,25 @@ def processar_podcast(
     pasta_out.mkdir(parents=True, exist_ok=True)
     destino = pasta_out / f"{arq_in.stem}_pronto.mp3"
 
+    trilha_podcast = selecionar_trilha_podcast_aleatoria(
+        assets_info.get("assets_dir"),
+        nome_arquivo=arq_in.stem,
+        rng=rng,
+    )
+    duracao_pod = None
+    if trilha_podcast:
+        try:
+            duracao_pod = obter_duracao_midia(arq_in, ffprobe_bin=ffprobe_bin, run_fn=run_fn)
+        except Exception:
+            duracao_pod = None
+
     cmd = montar_comando_podcast(
         arq_in,
         destino,
         vinheta_abertura=assets_info.get("vinheta_abertura"),
         vinheta_fecho=assets_info.get("vinheta_fecho"),
+        trilha_podcast=trilha_podcast,
+        duracao_podcast=duracao_pod,
         ffmpeg_bin=ffmpeg_bin,
     )
     proc = run_fn(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -607,6 +689,7 @@ def processar_podcast(
         "destino": str(destino),
         "usou_abertura": bool(assets_info.get("vinheta_abertura")),
         "usou_fecho": bool(assets_info.get("vinheta_fecho")),
+        "trilha_podcast": str(trilha_podcast) if trilha_podcast else None,
     }
 
 
@@ -696,7 +779,15 @@ def executar_lote_pos_producao(
         try:
             hash_arq = calcular_hash_arquivo(arq)
             if tipo == "podcast":
-                res = processar_podcast(arq, pasta_pod, assets_info, ffmpeg_bin=ffmpeg_bin, run_fn=run_fn)
+                res = processar_podcast(
+                    arq,
+                    pasta_pod,
+                    assets_info,
+                    ffmpeg_bin=ffmpeg_bin,
+                    ffprobe_bin=ffprobe_bin,
+                    run_fn=run_fn,
+                    rng=rng,
+                )
                 podcasts_ok += 1
             else:
                 res = processar_reel(

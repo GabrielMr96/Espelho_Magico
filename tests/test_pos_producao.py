@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 import orquestrador
+from espelho_magico import config
 from espelho_magico.pipeline import executar_pos_producao
 from espelho_magico.pos_producao import (
     ErroFFmpegAusente,
@@ -22,9 +23,11 @@ from espelho_magico.pos_producao import (
     montar_comando_podcast,
     montar_comando_reel,
     parsear_selecao_menu,
+    processar_podcast,
     registrar_processado,
     salvar_processados,
     selecionar_trilha_aleatoria,
+    selecionar_trilha_podcast_aleatoria,
     verificar_ffmpeg,
 )
 
@@ -114,9 +117,11 @@ def test_pos_producao_montagem_filtros_podcast_com_e_sem_vinhetas(tmp_path):
     cmd_simples = montar_comando_podcast(origem, destino)
     af_idx = cmd_simples.index("-af") + 1
     filtro = cmd_simples[af_idx]
-    assert "silenceremove=start_periods=1:start_duration=0.3:start_threshold=-45dB" in filtro
+    assert "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-50dB:start_silence=0.18" in filtro
     assert "areverse" in filtro
     assert "loudnorm=I=-16:TP=-1.5:LRA=11" in filtro
+    assert "afade" not in filtro
+    assert "acrossfade" not in " ".join(cmd_simples)
     assert "sidechaincompress" not in " ".join(cmd_simples)
 
     abertura = tmp_path / "abertura.mp3"
@@ -126,11 +131,76 @@ def test_pos_producao_montagem_filtros_podcast_com_e_sem_vinhetas(tmp_path):
     assert "[va]" in fc
     assert "[vp]" in fc
     assert "[vf]" in fc
+    assert "acrossfade" not in fc
+    assert "[1:a]aresample=44100" in fc
+    assert "start_silence=0.18" in fc
     assert "concat=n=3:v=0:a=1[aout]" in fc
     assert "loudnorm=I=-16:TP=-1.5:LRA=11" in fc
 
 
-def test_pos_producao_montagem_filtros_reel_silencedetect_ducking_e_card(tmp_path):
+def test_pos_producao_podcast_trilha_opcional_e_vazia(tmp_path, monkeypatch):
+    origem = tmp_path / "Boletim Fora de Ordem #346.m4a"
+    origem.write_bytes(b"audio-ep")
+    pasta_out = tmp_path / "out_pod"
+    assets_dir = tmp_path / "assets"
+    (assets_dir / "vinhetas").mkdir(parents=True)
+    abertura = assets_dir / "vinhetas" / "abertura.mp3"
+    fecho = assets_dir / "vinhetas" / "fecho.mp3"
+    abertura.write_bytes(b"v-ab")
+    fecho.write_bytes(b"v-fe")
+
+    # 1) Pasta trilhas_podcast vazia/inexistente -> mantém comportamento sem trilha
+    assert selecionar_trilha_podcast_aleatoria(assets_dir, nome_arquivo=origem.stem) is None
+    cmds_sem_trilha = []
+
+    def run_ok(cmd, **_kwargs):
+        cmds_sem_trilha.append(cmd)
+        Path(cmd[-1]).write_bytes(b"ok")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    res_sem = processar_podcast(origem, pasta_out, descobrir_assets(assets_dir), run_fn=run_ok)
+    assert res_sem["trilha_podcast"] is None
+    assert "sidechaincompress" not in " ".join(cmds_sem_trilha[0])
+
+    # 2) Com assets/trilhas_podcast/ preenchida (e subpasta por programa) + PODCAST_TRILHA_VOLUME_DB
+    (assets_dir / "trilhas_podcast" / "boletim fora de ordem").mkdir(parents=True)
+    trilha_bol = assets_dir / "trilhas_podcast" / "boletim fora de ordem" / "lofi_noticias.mp3"
+    trilha_bol.write_bytes(b"lofi")
+    (assets_dir / "trilhas_podcast" / "generica.mp3").write_bytes(b"gen")
+
+    info = descobrir_assets(assets_dir)
+    assert len(info["trilhas_podcast"]) == 2
+    escolhida = selecionar_trilha_podcast_aleatoria(assets_dir, nome_arquivo=origem.stem, rng=random.Random(2))
+    assert escolhida == trilha_bol
+    assert isinstance(config.PODCAST_TRILHA_VOLUME_DB, str) and config.PODCAST_TRILHA_VOLUME_DB.endswith("dB")
+
+    monkeypatch.setattr(config, "PODCAST_TRILHA_VOLUME_DB", "-26dB")
+    cmds_com_trilha = []
+
+    def run_com_probe(cmd, **_kwargs):
+        cmds_com_trilha.append(cmd)
+        if cmd[0] == "ffprobe":
+            return SimpleNamespace(returncode=0, stdout="180.0\n", stderr="")
+        Path(cmd[-1]).write_bytes(b"ok-trilha")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    res_com = processar_podcast(origem, pasta_out, info, run_fn=run_com_probe, rng=random.Random(2))
+    assert res_com["trilha_podcast"] == str(trilha_bol)
+    cmd_ff = next(c for c in cmds_com_trilha if c[0] == "ffmpeg")
+    cmd_str = " ".join(cmd_ff)
+    assert "-stream_loop -1" in cmd_str
+    fc = cmd_ff[cmd_ff.index("-filter_complex") + 1]
+    assert "loudnorm=I=-16:TP=-1.5:LRA=11" in fc
+    assert "volume=-26dB" in fc
+    assert "sidechaincompress=threshold=0.04:ratio=2.5:attack=40:release=350:makeup=1" in fc
+    assert "amix=inputs=2:duration=first:dropout_transition=0:normalize=0" in fc
+    assert "concat=n=3:v=0:a=1[aout]" in fc
+    # Trilha fica restrita ao stream [vp], sem tocar junto com [va] nem [vf]
+    assert fc.index("[vp]") < fc.index("concat=n=3")
+
+
+def test_pos_producao_montagem_filtros_reel_silencedetect_ducking_e_card(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "REEL_TRILHA_VOLUME_DB", "-10dB")
     video = tmp_path / "Gol Contra #218.mp4"
     destino = tmp_path / "Gol Contra #218_pronto.mp4"
     assets_dir = tmp_path / "assets"

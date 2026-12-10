@@ -42,6 +42,7 @@ temp_prompts/
 temp_kits/
 fila_edicao/
 prontos_publicacao/
+assets/trilhas_podcast/
 pos_producao_processados.json
 .cache_partes/
 .cache_modelos_404.json
