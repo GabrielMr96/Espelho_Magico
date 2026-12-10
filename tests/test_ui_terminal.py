@@ -10,9 +10,15 @@ from rich.console import Console
 from rich.table import Table
 
 import orquestrador
-from espelho_magico.log import _FormatterSemMarkup
+from espelho_magico.log import _FormatterSemMarkup, console as log_console
 from espelho_magico.pipeline import ResultadoGrupo
-from espelho_magico.ui_terminal import ETAPAS_UI_NOMES, VERSAO_ORQUESTRADOR, UITerminal, detectar_modo_rich
+from espelho_magico.ui_terminal import (
+    ETAPAS_UI_NOMES,
+    VERSAO_ORQUESTRADOR,
+    UITerminal,
+    _sanitizar_linha_progresso,
+    detectar_modo_rich,
+)
 
 
 def test_ui_terminal_modo_rich_cabecalho_etapas_e_tabela_final():
@@ -169,3 +175,53 @@ def test_log_arquivo_sem_ansi_nem_markup_rich(tmp_path):
     assert "\x1b[" not in conteudo
     assert "[bold green]" not in conteudo
     assert "✔ Boletim #345 salvo OK ANSI AVISO" in conteudo
+
+
+def test_painel_progresso_anti_wrap_rich_pre_registro_e_sanitizacao_emojis():
+    from rich.progress import BarColumn, SpinnerColumn, TextColumn
+
+    # Sem console/stream explícito em modo_rich, reutiliza exatamente o log.console do RichHandler
+    ui_compartilhada = UITerminal(modo_rich=True)
+    assert ui_compartilhada.console is log_console
+
+    cons = Console(file=io.StringIO(), record=True, width=60, force_terminal=True, color_system="truecolor")
+    ui = UITerminal(console=cons, modo_rich=True)
+    configs = [
+        SimpleNamespace(nome_final="Pipoca Vencida #303.md", titulo_base="Pipoca Vencida"),
+        SimpleNamespace(nome_final="The Out of Order Dispatch #92.md", titulo_base="The Out of Order Dispatch"),
+    ]
+
+    with ui.iniciar_execucao_programas(configs) as prog:
+        pr = prog._progress
+        assert pr is not None
+        assert pr.expand is True
+        assert 4 <= pr.live.refresh_per_second <= 6
+        assert len(pr.tasks) == 2  # Todas as tasks já pré-registradas antes do trabalho das threads
+
+        spin_col = next(c for c in pr.columns if isinstance(c, SpinnerColumn))
+        desc_col = next(c for c in pr.columns if isinstance(c, TextColumn))
+        bar_col = next(c for c in pr.columns if isinstance(c, BarColumn))
+
+        table_col_desc = desc_col.get_table_column()
+        assert table_col_desc.no_wrap is True
+        assert table_col_desc.overflow == "ellipsis"
+        assert table_col_desc.ratio == 1
+        assert bar_col.bar_width == 20
+        assert spin_col.spinner.name == "line"
+
+        prog.atualizar_etapa(
+            "The Out of Order Dispatch #92.md",
+            "Extração LLM",
+            detalhe="🔄 2ª passagem · ⏳ aguardando 21s ☁ texto longo\ncom quebra",
+            passo=2,
+            nivel="aviso",
+        )
+        desc_salva = pr.tasks[1].description
+        assert "🔄" not in desc_salva
+        assert "⏳" not in desc_salva
+        assert "☁" not in desc_salva
+        assert "\n" not in desc_salva
+
+    # Garantir sanitização direta preservando acentos
+    limpo = _sanitizar_linha_progresso("🔄 2ª pass. · ⏳ aguardando 15s\n☁ enviando ao Drive")
+    assert limpo == "2ª pass. · aguardando 15s enviando ao Drive"

@@ -27,13 +27,14 @@ try:
         TextColumn,
         TimeElapsedColumn,
     )
-    from rich.table import Table
+    from rich.table import Column, Table
     from rich.text import Text
 
     _RICH_DISPONIVEL = True
 except Exception:  # pragma: no cover - fallback defensivo se Rich não estiver disponível
     _RICH_DISPONIVEL = False
     box = None
+    Column = None
     Console = None
     Group = None
     Panel = None
@@ -43,6 +44,12 @@ except Exception:  # pragma: no cover - fallback defensivo se Rich não estiver 
 
     def _rich_escape(texto):
         return str(texto)
+
+
+try:
+    from .log import console as _log_console
+except Exception:  # pragma: no cover
+    _log_console = None
 
 
 VERSAO_ORQUESTRADOR = "v4.2"
@@ -60,6 +67,51 @@ ETAPAS_UI_NOMES = (
 ETAPAS_UI = len(ETAPAS_UI_NOMES)
 
 _RE_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+_RE_EMOJI_PROGRESSO = re.compile(
+    "["
+    "\U0001F1E0-\U0001FAFF"
+    "\u2300-\u23FF"
+    "\u2600-\u269F"
+    "\u26A0-\u26FF"
+    "\u2700-\u2713"
+    "\u2715"
+    "\u2717-\u27BF"
+    "\u2B50\u2B55\uFE0F\u200D"
+    "]+",
+    flags=re.UNICODE,
+)
+
+
+def _sanitizar_linha_progresso(texto):
+    """Garante texto em linha única sem emojis de largura ambígua para o Rich Live no Windows/VS Code."""
+    limpo = _RE_EMOJI_PROGRESSO.sub("", str(texto or ""))
+    limpo = re.sub(r"[\r\n\t]+", " ", limpo)
+    return re.sub(r" {2,}", " ", limpo).strip()
+
+
+def _criar_progresso_rich(console):
+    """Cria `Progress` com coluna de descrição `ratio=1, no_wrap=True, overflow='ellipsis'` e `expand=True`."""
+    def _col_fixa():
+        return Column(no_wrap=True) if Column is not None else None
+
+    col_desc = Column(ratio=1, no_wrap=True, overflow="ellipsis") if Column is not None else None
+    return Progress(
+        SpinnerColumn(spinner_name="line", style="cyan", table_column=_col_fixa()),
+        TextColumn("{task.description}", table_column=col_desc),
+        BarColumn(
+            bar_width=20,
+            style="dim",
+            complete_style="cyan",
+            finished_style="green",
+            table_column=_col_fixa(),
+        ),
+        TaskProgressColumn(table_column=_col_fixa()),
+        TimeElapsedColumn(table_column=_col_fixa()),
+        console=console,
+        expand=True,
+        refresh_per_second=5,
+        transient=False,
+    )
 _CORES_NIVEL = {
     "ok": "green",
     "aviso": "yellow",
@@ -172,23 +224,15 @@ class PainelProgresso:
 
     def __enter__(self):
         if self.ui.modo_rich and Progress is not None:
-            self._progress = Progress(
-                SpinnerColumn(style="cyan"),
-                TextColumn("{task.description}"),
-                BarColumn(bar_width=20, style="dim", complete_style="cyan", finished_style="green"),
-                TaskProgressColumn(),
-                TimeElapsedColumn(),
-                console=self.ui.console,
-                transient=False,
-            )
-            self._progress.start()
+            self._progress = _criar_progresso_rich(self.ui.console)
             for cfg in self.configs:
                 prog, ed = _separar_programa_edicao(getattr(cfg, "nome_final", "") or getattr(cfg, "titulo_base", ""))
-                rotulo = f"{prog} {ed}".strip() if ed != "—" else prog
+                rotulo = _sanitizar_linha_progresso(f"{prog} {ed}".strip() if ed != "—" else prog)
                 self._tarefas[cfg.nome_final] = self._progress.add_task(
                     f"[bold]{_rich_escape(rotulo)}[/bold] [dim]· na fila[/dim]",
                     total=self.total_etapas,
                 )
+            self._progress.start()
         self._ativo = True
         return self
 
@@ -213,13 +257,14 @@ class PainelProgresso:
         """Atualiza etapa atual, detalhe e barra de progresso de um programa."""
         cor = _CORES_NIVEL.get(nivel, "cyan")
         prog, ed = _separar_programa_edicao(chave)
-        rotulo = f"{prog} {ed}".strip() if ed != "—" else prog
-        detalhe_limpo = str(detalhe or "").strip()
+        rotulo = _sanitizar_linha_progresso(f"{prog} {ed}".strip() if ed != "—" else prog)
+        etapa_limpa = _sanitizar_linha_progresso(etapa)
+        detalhe_limpo = _sanitizar_linha_progresso(detalhe)
 
         with self._lock:
             if self._progress is not None and chave in self._tarefas:
                 tid = self._tarefas[chave]
-                desc = f"[bold]{_rich_escape(rotulo)}[/bold] [dim]·[/dim] [{cor}]{_rich_escape(etapa)}[/{cor}]"
+                desc = f"[bold]{_rich_escape(rotulo)}[/bold] [dim]·[/dim] [{cor}]{_rich_escape(etapa_limpa)}[/{cor}]"
                 if detalhe_limpo:
                     desc += f" [dim]·[/dim] {detalhe_limpo}"
                 kwargs = {"description": desc}
@@ -229,7 +274,7 @@ class PainelProgresso:
                 return
 
             detalhe_plain = remover_ansi(Text.from_markup(detalhe_limpo).plain if (_RICH_DISPONIVEL and detalhe_limpo) else detalhe_limpo)
-            etapa_plain = remover_ansi(etapa)
+            etapa_plain = remover_ansi(etapa_limpa)
             assinatura = (etapa_plain, detalhe_plain)
             if self._ultimo_plain.get(chave) == assinatura:
                 return
@@ -243,10 +288,10 @@ class PainelProgresso:
         """Finaliza a tarefa do programa no painel com ícone e cor por status."""
         nivel = "ok" if status in ("ok", "dry") else ("erro" if status == "erro" else "aviso")
         cor = _CORES_NIVEL[nivel]
-        icone = _ICONE_NIVEL[nivel] if status != "ignorado" else "⏭"
+        icone = {"ok": "✔", "aviso": "!", "erro": "✖"}[nivel] if status != "ignorado" else "--"
         prog, ed = _separar_programa_edicao(chave)
-        rotulo = f"{prog} {ed}".strip() if ed != "—" else prog
-        resumo_limpo = str(resumo or "").strip()
+        rotulo = _sanitizar_linha_progresso(f"{prog} {ed}".strip() if ed != "—" else prog)
+        resumo_limpo = _sanitizar_linha_progresso(resumo)
 
         with self._lock:
             if self._progress is not None and chave in self._tarefas:
@@ -275,7 +320,7 @@ class UITerminal:
         if console is not None:
             self.console = console
         elif self.modo_rich and Console is not None:
-            self.console = Console(file=self._stream, soft_wrap=True)
+            self.console = _log_console if (stream is None and _log_console is not None) else Console(file=self._stream)
         else:
             self.console = None
 
@@ -387,16 +432,9 @@ class UITerminal:
             yield _avancar_plain
             return
 
-        progresso = Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            BarColumn(bar_width=24),
-            TaskProgressColumn(),
-            TimeElapsedColumn(),
-            console=self.console,
-            transient=False,
-        )
-        tid = progresso.add_task(f"[bold cyan]{_rich_escape(descricao)}[/bold cyan]", total=total)
+        desc_limpa = _sanitizar_linha_progresso(descricao)
+        progresso = _criar_progresso_rich(self.console)
+        tid = progresso.add_task(f"[bold cyan]{_rich_escape(desc_limpa)}[/bold cyan]", total=total)
         progresso.start()
         try:
             def _avancar_rich(atual=None, total_itens=None, detalhe=""):
@@ -405,9 +443,10 @@ class UITerminal:
                     kwargs["total"] = total_itens
                 if atual is not None:
                     kwargs["completed"] = atual
-                if detalhe:
+                det_limpo = _sanitizar_linha_progresso(detalhe)
+                if det_limpo:
                     kwargs["description"] = (
-                        f"[bold cyan]{_rich_escape(descricao)}[/bold cyan] [dim]·[/dim] {_rich_escape(detalhe)}"
+                        f"[bold cyan]{_rich_escape(desc_limpa)}[/bold cyan] [dim]·[/dim] {_rich_escape(det_limpo)}"
                     )
                 progresso.update(tid, **kwargs)
 

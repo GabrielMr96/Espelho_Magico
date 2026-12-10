@@ -784,7 +784,7 @@ class Pipeline:
             f"[cyan]🔄 Segunda passagem ({escape(rotulo)}): extraída por modelo leve ({escape(modelos_str)}) "
             f"→ revisando com modelo principal...[/cyan]"
         )
-        self._tls_extracao.prefixo_etapa = "🔄 2ª passagem"
+        self._tls_extracao.prefixo_etapa = "2ª pass."
         self._etapa(cfg, "2ª passagem (modelo principal)", passo=2, etapa="Extração LLM", nivel="aviso")
         prompt_rev = f"{prompt_base}\n\n{_INSTRUCAO_SEGUNDA_PASSAGEM}"
         if hasattr(self.extrator, "resetar_modelos_usados"):
@@ -971,7 +971,7 @@ class Pipeline:
                 motivo = dados.get("motivo", "")
                 self._etapa(
                     cfg,
-                    f"{prefixo_curto}⚠ {motivo} ({telemetria['retries']})",
+                    f"{prefixo_curto}retry {motivo} ({telemetria['retries']})",
                     passo=2,
                     etapa="Extração LLM",
                     nivel="aviso",
@@ -979,7 +979,7 @@ class Pipeline:
             elif evento == "split":
                 self._etapa(
                     cfg,
-                    f"{prefixo_curto}✂ auto-split ({modelo})",
+                    f"{prefixo_curto}auto-split ({modelo})",
                     passo=2,
                     etapa="Extração LLM",
                     nivel="aviso",
@@ -988,7 +988,7 @@ class Pipeline:
                 segs = dados.get("segundos", 0)
                 self._etapa(
                     cfg,
-                    f"{prefixo_curto}⏳ aguardando {segs:.0f}s",
+                    f"{prefixo_curto}aguardando {segs:.0f}s",
                     passo=2,
                     etapa="Extração LLM",
                     nivel="aviso",
@@ -1588,7 +1588,7 @@ class Pipeline:
             except Exception as exc_salva_ag:
                 logger.warning(f"[yellow]⚠ Erro ao salvar agenda do dia (fail-open): {escape(str(exc_salva_ag))}[/yellow]")
 
-        self._etapa(cfg, "☁ enviando ao Drive e marcando e-mails", 5)
+        self._etapa(cfg, "enviando ao Drive e marcando e-mails", 5)
         registrar_fontes_processadas(emails_ok + emails_so_duplicados, cfg.chave, self.caminho_controle_fontes)
         m_ed = re.search(r"#(\d+)\.md$", cfg.nome_final or "")
         if m_ed:
