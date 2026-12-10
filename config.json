@@ -15,6 +15,50 @@
     "peak": "The Out of Order Dispatch"
   },
 
+  "grade_programas": {
+    "Boletim Fora de Ordem": {
+      "turno": "manha",
+      "dias_semana": ["seg", "ter", "qua", "qui", "sex", "sab", "dom"]
+    },
+    "Fechamento de Caixa": {
+      "turno": "manha",
+      "dias_semana": ["seg", "ter", "qua", "qui", "sex"]
+    },
+    "The Out of Order Dispatch": {
+      "turno": "manha",
+      "dias_semana": ["seg", "ter", "qua", "qui", "sex"]
+    },
+    "Gol Contra": {
+      "turno": "manha",
+      "dias_semana": ["seg", "ter", "qua", "qui", "sex"],
+      "turnos_por_dia": {}
+    },
+    "Diagnóstico Sincero": {
+      "turno": "manha",
+      "dias_semana": ["seg", "sex"]
+    },
+    "Ata de Reunião": {
+      "turno": "manha",
+      "dias_semana": ["ter", "qui", "sex"]
+    },
+    "Alucinação Sintética": {
+      "turno": "manha",
+      "dias_semana": ["ter", "qui"]
+    },
+    "Hackeando o Problema": {
+      "turno": "tarde",
+      "dias_semana": ["seg", "ter", "qua", "qui", "sex", "sab", "dom"]
+    },
+    "Controle Quebrado": {
+      "turno": "tarde",
+      "dias_semana": ["seg", "ter", "qua", "qui", "sex", "sab", "dom"]
+    },
+    "Pipoca Vencida": {
+      "turno": "tarde",
+      "dias_semana": ["seg", "ter", "qua", "qui", "sex", "sab", "dom"]
+    }
+  },
+
   "pares_fontes": [
     {
       "titulo": "Fechamento de Caixa",

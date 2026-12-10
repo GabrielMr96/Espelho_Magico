@@ -77,7 +77,9 @@ def parse_args(argv=None):
     parser.add_argument("--pasta-drive", default=None, metavar="ID",
                         help="ID da pasta do Google Drive a varrer com --indexar-memoria --drive (sobrescreve DRIVE_FOLDER_ID).")
     parser.add_argument("--forcar", action="store_true",
-                        help="Com --indexar-memoria --drive ou --pos-producao, força reprocessamento de itens já registrados.")
+                        help="Força reprocessamento: ignora trava de edição já gerada hoje na extração e reprocessa itens em --indexar-memoria/--pos-producao.")
+    parser.add_argument("--turno", choices=("manha", "tarde", "todos"), default=None,
+                        help="Seleciona turno da grade semanal (manha, tarde ou todos; padrão: automático <13h=manha, >=13h=tarde).")
     parser.add_argument("--pos-producao", action="store_true",
                         help="Executa pós-produção local FFmpeg em podcasts (.m4a/.mp3) e Reels (.mp4) de fila_edicao/.")
     parser.add_argument("--downloads", action="store_true",
@@ -143,6 +145,9 @@ def main(argv=None):
             sem_som=args.sem_som,
             sem_ui=args.sem_ui,
             sem_memoria=args.sem_memoria,
+            turno=args.turno or "",
+            forcar=args.forcar,
+            respeitar_grade=True,
         )
         return executar(opcoes)
     except KeyboardInterrupt:

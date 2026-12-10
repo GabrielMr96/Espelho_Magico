@@ -134,6 +134,7 @@ from .web_sources import (
     maior_edicao_existente,
     montar_contexto_edicao_anterior,
     nome_fallback,
+    programa_ja_gerado_hoje,
     registrar_edicao_processada,
     registrar_fontes_processadas,
     registrar_historico_pautas,
@@ -183,6 +184,9 @@ class Opcoes:
     sem_som: bool = False
     sem_ui: bool = False
     sem_memoria: bool = False
+    turno: str = ""
+    forcar: bool = False
+    respeitar_grade: bool = False
 
 
 @dataclass
@@ -334,8 +338,11 @@ class Pipeline:
             config.MEMORIA_EDITORIAL_ATIVO and not getattr(opcoes, "sem_memoria", False)
         )
         self.pares_fontes = config.PARES_FONTES
+        self.grade_programas = config.GRADE_PROGRAMAS
         self.em_standby = []
+        self.ignorados_grade = []
         self._hoje_ref = None
+        self._agora_ref = None
         self._lock_pendentes = threading.Lock()
         self._nao_iniciados = 0
         self._progress = None
@@ -431,9 +438,53 @@ class Pipeline:
             return resposta.strip().lower() == "s"
         return False
 
-    def _preparar_grupos_pareados(self, grupos, prox_por_titulo):
+    def _resolver_turno_efetivo(self):
+        """Retorna o turno ativo ('manha'|'tarde'|'todos') ou None quando a grade não se aplica."""
+        turno_opt = (getattr(self.opcoes, "turno", "") or "").strip().lower()
+        if turno_opt:
+            return turno_opt
+        if not getattr(self.opcoes, "respeitar_grade", False):
+            return None
+        if self.opcoes.grupos or self.opcoes.urls:
+            return None
+        return config.detectar_turno_atual(self._agora_ref)
+
+    def _registrar_ignorado_grade(self, titulo_base, motivo):
+        self.ignorados_grade.append((titulo_base, motivo))
+        logger.info(f"[dim]⏭ {escape(titulo_base)} ignorado ({escape(motivo)})[/dim]")
+
+    def _deve_ignorar_por_grade_ou_duplicata(self, titulo_base, chaves_fontes, turno_efetivo):
+        """Retorna motivo para ignorar o programa por grade/turno ou duplicata no dia; '' se liberado."""
+        hoje = self._hoje_ref or (self._agora_ref.date() if self._agora_ref else datetime.date.today())
+        if turno_efetivo is not None:
+            elegivel, motivo_grade = config.programa_elegivel_na_grade(
+                titulo_base,
+                data=hoje,
+                turno=turno_efetivo,
+                grade=self.grade_programas,
+            )
+            if not elegivel:
+                return motivo_grade
+
+        filtragem_explicita = bool(self.opcoes.grupos or self.opcoes.urls)
+        grade_ativa = getattr(self.opcoes, "respeitar_grade", False) or bool(getattr(self.opcoes, "turno", ""))
+        if grade_ativa and not filtragem_explicita and not getattr(self.opcoes, "forcar", False):
+            ja_gerado, motivo_dup = programa_ja_gerado_hoje(
+                titulo_base,
+                chaves_fontes=chaves_fontes,
+                hoje=hoje,
+                pasta_saida=self.pasta_saida,
+                pasta_historico=self.pasta_historico,
+                caminho_controle_edicoes=self.caminho_controle_edicoes,
+                caminho_controle_fontes=self.caminho_controle_fontes,
+            )
+            if ja_gerado:
+                return f"{motivo_dup} · use --forcar para refazer"
+        return ""
+
+    def _preparar_grupos_pareados(self, grupos, prox_por_titulo, turno_efetivo=None):
         """Agrupa fontes pareadas (ex.: tns money+moneydrops, techdrops+tns business), aplicando stand by e dedup."""
-        hoje = self._hoje_ref or datetime.date.today()
+        hoje = self._hoje_ref or (self._agora_ref.date() if self._agora_ref else datetime.date.today())
         configs_par = []
         chaves_consumidas = set()
 
@@ -451,6 +502,10 @@ class Pipeline:
                     dt_item = _extrair_data_item(e) or hoje
                     itens.append((f, e, dt_item))
             if not itens or not self._corresponde_filtro(fontes_par, titulo_base):
+                continue
+            motivo_ig = self._deve_ignorar_por_grade_ou_duplicata(titulo_base, fontes_par, turno_efetivo)
+            if motivo_ig:
+                self._registrar_ignorado_grade(titulo_base, motivo_ig)
                 continue
 
             ordem_fonte = {f: idx for idx, f in enumerate(fontes_par)}
@@ -636,9 +691,11 @@ class Pipeline:
 
     def preparar_grupos(self, emails):
         self.em_standby = []
+        self.ignorados_grade = []
+        turno_efetivo = self._resolver_turno_efetivo()
         grupos = agrupar_emails(emails, config.MAPEAMENTO_PREFIXOS)
         prox_por_titulo = {}
-        configs, chaves_pareadas = self._preparar_grupos_pareados(grupos, prox_por_titulo)
+        configs, chaves_pareadas = self._preparar_grupos_pareados(grupos, prox_por_titulo, turno_efetivo=turno_efetivo)
 
         for chave, emails_grupo in grupos.items():
             if chave.lower() in chaves_pareadas:
@@ -651,6 +708,11 @@ class Pipeline:
                 titulo_base, nome_final = nome_fallback(chave)
 
             if not self._corresponde_filtro([chave], titulo_base):
+                continue
+
+            motivo_ig = self._deve_ignorar_por_grade_ou_duplicata(titulo_base, [chave], turno_efetivo)
+            if motivo_ig:
+                self._registrar_ignorado_grade(titulo_base, motivo_ig)
                 continue
 
             if self._aguardar_edicao_night_sozinha(chave, titulo_base, emails_grupo):
@@ -2124,6 +2186,20 @@ def executar(opcoes):
             logger.error(f"[bold red]Falha na autenticação do Google: {escape(str(e))}[/bold red]")
             return 1
 
+    turno_web = (getattr(opcoes, "turno", "") or "").strip().lower() or (
+        config.detectar_turno_atual()
+        if (getattr(opcoes, "respeitar_grade", False) and not opcoes.grupos and not opcoes.urls)
+        else ""
+    )
+    permitidos_web = (
+        config.listar_programas_na_grade(
+            data=datetime.datetime.now(_FUSO_BRT).date(),
+            turno=turno_web,
+        )
+        if (turno_web and not opcoes.grupos and not opcoes.urls)
+        else None
+    )
+
     rss_standby = []
     if opcoes.urls:
         ui.mostrar_regra("① Coleta · baixando edição(ões) pela URL")
@@ -2143,6 +2219,7 @@ def executar(opcoes):
             forcar_pares=True,
             so_rss=True,
             standby_rss=rss_standby,
+            programas_permitidos=permitidos_web,
         )
     else:
         ui.mostrar_regra("① Coleta · e-mails não lidos no Gmail")
@@ -2157,6 +2234,7 @@ def executar(opcoes):
                     opcoes.grupos,
                     forcar_pares=opcoes.forcar_pares,
                     standby_rss=rss_standby,
+                    programas_permitidos=permitidos_web,
                 )
             )
 
@@ -2184,8 +2262,11 @@ def executar(opcoes):
     configs = pipeline.preparar_grupos(emails)
     if pipeline.em_standby or rss_standby:
         ui.mostrar_renderable(_painel_standby(pipeline.em_standby, rss_standby=rss_standby))
+    if pipeline.ignorados_grade:
+        resumo_ig = ", ".join(f"{t} ({m})" for t, m in pipeline.ignorados_grade)
+        ui.mostrar_evento(f"Ignorados pela grade/duplicata: {resumo_ig}", nivel="info")
     if not configs:
-        if not pipeline.em_standby and not rss_standby:
+        if not pipeline.em_standby and not rss_standby and not pipeline.ignorados_grade:
             logger.info("[yellow]Nenhum grupo corresponde aos filtros informados.[/yellow]")
         return 0
     ui.mostrar_renderable(_tabela_plano(configs))

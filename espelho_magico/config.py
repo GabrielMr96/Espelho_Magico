@@ -1,6 +1,8 @@
 """Configuração central: caminhos absolutos, variáveis de ambiente e config.json."""
+import datetime
 import json
 import os
+import unicodedata
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -84,6 +86,80 @@ with open(CONFIG_JSON_PATH, "r", encoding="utf-8") as _f:
     _CONFIG = json.load(_f)
 
 MAPEAMENTO_PREFIXOS = _CONFIG["mapeamento_prefixos"]
+GRADE_PROGRAMAS = _CONFIG.get("grade_programas", {})
+DIAS_SEMANA_SIGLAS = ("seg", "ter", "qua", "qui", "sex", "sab", "dom")
+TURNO_HORA_CORTE = 13
+_ALIAS_TITULO_GRADE = {
+    "ata da reuniao": "ata de reuniao",
+}
+
+
+def _norm_chave_grade(texto):
+    sem_ac = "".join(
+        ch for ch in unicodedata.normalize("NFKD", (texto or "").strip().lower())
+        if not unicodedata.combining(ch)
+    )
+    norm = " ".join(sem_ac.split())
+    return _ALIAS_TITULO_GRADE.get(norm, norm)
+
+
+def detectar_turno_atual(agora=None):
+    """Retorna 'manha' antes das 13h locais e 'tarde' a partir das 13h."""
+    ref = agora if agora is not None else datetime.datetime.now()
+    return "manha" if ref.hour < TURNO_HORA_CORTE else "tarde"
+
+
+def sigla_dia_semana(data=None):
+    """Retorna sigla ('seg'..'dom') para `datetime.date` ou `datetime.datetime`."""
+    if data is None:
+        dt = datetime.date.today()
+    elif isinstance(data, datetime.datetime):
+        dt = data.date()
+    else:
+        dt = data
+    return DIAS_SEMANA_SIGLAS[dt.weekday()]
+
+
+def obter_regra_grade(titulo_base, grade=None):
+    """Busca regra de grade do programa por título canônico (tolerante a acentos/alias)."""
+    mapa = GRADE_PROGRAMAS if grade is None else (grade or {})
+    alvo = _norm_chave_grade(titulo_base)
+    if not alvo or not mapa:
+        return None
+    for nome, regra in mapa.items():
+        if _norm_chave_grade(nome) == alvo and isinstance(regra, dict):
+            return regra
+    return None
+
+
+def programa_elegivel_na_grade(titulo_base, data=None, turno="todos", grade=None):
+    """Verifica se o programa roda no dia/turno informados. Retorna `(elegivel, motivo_se_nao)`."""
+    regra = obter_regra_grade(titulo_base, grade=grade)
+    if not regra:
+        return True, ""
+    dia = sigla_dia_semana(data)
+    dias_cfg = [str(d).strip().lower() for d in (regra.get("dias_semana") or []) if str(d).strip()]
+    if dias_cfg and dia not in dias_cfg:
+        return False, f"fora da grade de {dia}"
+    turnos_dia = {str(k).strip().lower(): str(v).strip().lower() for k, v in (regra.get("turnos_por_dia") or {}).items()}
+    turno_prog = (turnos_dia.get(dia) or regra.get("turno") or "").strip().lower()
+    turno_sel = (turno or "").strip().lower()
+    if turno_sel and turno_sel != "todos" and turno_prog and turno_prog != turno_sel:
+        return False, f"turno '{turno_prog}' (rodando turno '{turno_sel}')"
+    return True, ""
+
+
+def listar_programas_na_grade(data=None, turno="todos", grade=None):
+    """Lista os títulos da grade elegíveis na data e turno informados."""
+    mapa = GRADE_PROGRAMAS if grade is None else (grade or {})
+    saida = []
+    for nome in mapa:
+        ok, _ = programa_elegivel_na_grade(nome, data=data, turno=turno, grade=mapa)
+        if ok:
+            saida.append(nome)
+    return saida
+
+
 PARES_FONTES = _CONFIG.get("pares_fontes", [])
 PREFIXO_FUTEBOL = _CONFIG.get("prefixo_futebol", "tns sports")
 PREFIXOS_INGLES = {p.lower() for p in _CONFIG.get("prefixos_ingles", ["peak"])}

@@ -90,8 +90,9 @@ def carregar_controle_edicoes(caminho=None):
         titulo = str(chave or "").strip()
         if not titulo:
             continue
+        bruto_num = valor.get("numero") if isinstance(valor, dict) else valor
         try:
-            num = int(valor)
+            num = int(bruto_num)
         except (TypeError, ValueError):
             continue
         if num > 0:
@@ -228,6 +229,66 @@ def ultima_data_extraida_local(pasta, titulo_base):
         except Exception:
             continue
     return max(datas) if datas else None
+
+
+def programa_ja_gerado_hoje(
+    titulo_base,
+    chaves_fontes=None,
+    *,
+    hoje=None,
+    pasta_saida=None,
+    pasta_historico=None,
+    caminho_controle_edicoes=None,
+    caminho_controle_fontes=None,
+):
+    """Verifica se `titulo_base` já teve edição gerada na data de hoje (artefato `.md`, `controle_edicoes` ou `controle_fontes`)."""
+    dt_hoje = hoje or datetime.date.today()
+    if isinstance(dt_hoje, datetime.datetime):
+        dt_hoje = dt_hoje.date()
+    iso_hoje = dt_hoje.isoformat()
+    titulo = (titulo_base or "").strip()
+    if not titulo:
+        return False, ""
+
+    pastas_visto = set()
+    for p in (pasta_saida, pasta_historico):
+        if not p:
+            continue
+        p_path = Path(p)
+        chave_p = str(p_path.resolve()) if p_path.exists() else str(p_path)
+        if chave_p in pastas_visto:
+            continue
+        pastas_visto.add(chave_p)
+        if p_path.exists() and ultima_data_extraida_local(p_path, titulo) == dt_hoje:
+            return True, f"já gerado hoje ({dt_hoje:%d/%m}) · arquivo .md existente"
+
+    arq_ed = Path(caminho_controle_edicoes) if caminho_controle_edicoes else None
+    if arq_ed and arq_ed.exists():
+        try:
+            dados_ed = json.loads(arq_ed.read_text(encoding="utf-8"))
+        except Exception:
+            dados_ed = {}
+        if isinstance(dados_ed, dict):
+            alvo_norm = config._norm_chave_grade(titulo)
+            for k, val in dados_ed.items():
+                if config._norm_chave_grade(k) == alvo_norm and isinstance(val, dict):
+                    if str(val.get("ultima_data") or "").strip()[:10] == iso_hoje:
+                        return True, f"já gerado hoje ({dt_hoje:%d/%m}) · registrado no controle de edições"
+
+    arq_ft = Path(caminho_controle_fontes) if caminho_controle_fontes else None
+    if arq_ft and arq_ft.exists():
+        controle_ft = carregar_controle_fontes(arq_ft)
+        titulo_norm = config._norm_chave_grade(titulo)
+        chaves_alvo = {str(c).strip().lower() for c in (chaves_fontes or []) if str(c).strip()}
+        for pref, dest in (config.MAPEAMENTO_PREFIXOS or {}).items():
+            if config._norm_chave_grade(dest) == titulo_norm:
+                chaves_alvo.add(pref.strip().lower())
+        for ch_f in chaves_alvo:
+            reg = controle_ft.get(ch_f) or {}
+            if str(reg.get("ultima_data") or "").strip()[:10] == iso_hoje:
+                return True, f"já gerado hoje ({dt_hoje:%d/%m}) · registrado no controle de fontes"
+
+    return False, ""
 
 
 def _data_para_rfc2822(data_date):
@@ -1130,6 +1191,7 @@ def buscar_edicoes_faltantes_na_web(
     so_rss=False,
     standby_rss=None,
     max_workers_web=6,
+    programas_permitidos=None,
 ):
     """Dupla verificação paralela: para cada fonte externa sem e-mail não lido hoje (e feeds RSS nativos),
     checa nos sites/feeds oficiais se há edições ou notícias mais recentes que o controle local.
@@ -1180,6 +1242,12 @@ def buscar_edicoes_faltantes_na_web(
     alvo_desc = "feeds RSS oficiais" if so_rss else "sites e feeds oficiais"
     logger.info(f"[cyan]🔎 [Web] Verificando nos {alvo_desc} se há edições ou notícias novas...[/cyan]")
 
+    permitidos_norm = (
+        {config._norm_chave_grade(p) for p in programas_permitidos if p}
+        if programas_permitidos is not None
+        else None
+    )
+
     rss_aguardando_hora = []
     rss_ja_extraidos_hoje = []
     tarefas = []
@@ -1200,6 +1268,8 @@ def buscar_edicoes_faltantes_na_web(
             if not any(f.lower() in termo for f in filtros_grupo for termo in termos_match):
                 continue
             forcado_filtro = True
+        elif permitidos_norm is not None and config._norm_chave_grade(titulo_base) not in permitidos_norm:
+            continue
 
         emails_grupo = grupos_map.get(chave, [])
         eh_pareada = chave_low in fontes_pareadas

@@ -155,6 +155,16 @@ def painel_configuracao(opcoes):
     grade.add_row("💾 Saída", destino)
     if opcoes.grupos:
         grade.add_row("🎯 Filtro", ", ".join(opcoes.grupos))
+    turno_cfg = (getattr(opcoes, "turno", "") or "").strip().lower()
+    if getattr(opcoes, "respeitar_grade", False) or turno_cfg:
+        if opcoes.grupos or opcoes.urls:
+            turno_desc = "bypass (filtro explícito)"
+        else:
+            turno_eff = turno_cfg or config.detectar_turno_atual()
+            turno_desc = f"{turno_eff}" + (" (auto)" if not turno_cfg else "")
+            if getattr(opcoes, "forcar", False):
+                turno_desc += " · --forcar (permite refazer edição de hoje)"
+        grade.add_row("🗓  Grade", turno_desc)
 
     badges = []
     if opcoes.dry_run:
