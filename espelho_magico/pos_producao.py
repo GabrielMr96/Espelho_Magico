@@ -493,8 +493,9 @@ def detectar_fim_fala_reel(
     ffmpeg_bin: str = "ffmpeg",
     run_fn=subprocess.run,
     margem_seg: float = MARGEM_CORTE_REEL_SEG,
+    corte_final_segundos: float | None = None,
 ) -> tuple[float, bool]:
-    """Detecta silêncio final via ``silencedetect`` e calcula ponto de corte (fim_fala + 0.4s)."""
+    """Combina detecção de silêncio final (fim_fala + 0.4s) e corte fixo da vinheta do NotebookLM."""
     cmd = [
         ffmpeg_bin,
         "-i",
@@ -518,12 +519,35 @@ def detectar_fim_fala_reel(
     elif starts and ends and ends[-1] >= (duracao_total - 0.35):
         fim_fala = starts[-1]
 
-    if fim_fala is None:
+    piso = min(duracao_total, 3.0)
+    corte_silencio: float | None = None
+    if fim_fala is not None:
+        cand_sil = min(duracao_total, max(piso, round(fim_fala + margem_seg, 3)))
+        if cand_sil < (duracao_total - 0.15):
+            corte_silencio = cand_sil
+
+    corte_fixo = (
+        max(0.0, float(config.REEL_CORTE_FINAL_SEGUNDOS))
+        if corte_final_segundos is None
+        else max(0.0, float(corte_final_segundos))
+    )
+    corte_vinheta: float | None = None
+    if corte_fixo > 0.0:
+        limite_vinheta = round(duracao_total - corte_fixo, 3)
+        if limite_vinheta < 3.0:
+            logger.warning(
+                f"[yellow]⚠ [Pós-produção] Corte fixo de {corte_fixo:.2f}s ignorado em '{Path(caminho).name}': "
+                f"vídeo curto ({duracao_total:.2f}s) ficaria abaixo do mínimo de 3.0s.[/yellow]"
+            )
+        else:
+            corte_vinheta = limite_vinheta
+
+    candidatos = [c for c in (corte_silencio, corte_vinheta) if c is not None]
+    if not candidatos:
         return duracao_total, False
 
-    piso = min(duracao_total, 3.0)
-    corte = min(duracao_total, max(piso, round(fim_fala + margem_seg, 3)))
-    houve_corte = corte < (duracao_total - 0.15)
+    corte = round(max(piso, min(duracao_total, min(candidatos))), 3)
+    houve_corte = corte < (duracao_total - 0.05)
     return (corte if houve_corte else duracao_total), houve_corte
 
 
@@ -594,6 +618,7 @@ def montar_comando_reel(
         )
         filtros.append(
             "[voice][bg_duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+            f"afade=t=out:st={fade_st:.3f}:d=0.35,"
             "aformat=sample_rates=44100:channel_layouts=stereo[a_main]"
         )
     else:
@@ -601,7 +626,7 @@ def montar_comando_reel(
             f"[0:a]atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
             "aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo,"
             "loudnorm=I=-16:TP=-1.5:LRA=11,"
-            f"afade=t=out:st={max(0.0, round(dur - 0.25, 3)):.3f}:d=0.25[a_main]"
+            f"afade=t=out:st={fade_st:.3f}:d=0.35[a_main]"
         )
 
     if card_path and idx_card is not None:
@@ -701,8 +726,9 @@ def processar_reel(
     ffprobe_bin: str = "ffprobe",
     run_fn=subprocess.run,
     rng: random.Random | None = None,
+    corte_final_segundos: float | None = None,
 ) -> dict[str, Any]:
-    """Executa pós-produção de um Reel/Short: detecção de silêncio final + auto-ducking + card final."""
+    """Executa pós-produção de um Reel/Short: detecção de silêncio final + corte da vinheta + auto-ducking + card final."""
     arq_in = Path(origem)
     pasta_out = Path(pasta_saida_reels)
     pasta_out.mkdir(parents=True, exist_ok=True)
@@ -714,6 +740,7 @@ def processar_reel(
         duracao_orig,
         ffmpeg_bin=ffmpeg_bin,
         run_fn=run_fn,
+        corte_final_segundos=corte_final_segundos,
     )
     trilha = selecionar_trilha_aleatoria(assets_info.get("assets_dir"), nome_arquivo=arq_in.stem, rng=rng)
     card_final = assets_info.get("card_final")
@@ -747,6 +774,7 @@ def executar_lote_pos_producao(
     pasta_saida_base: Path | str | None = None,
     assets_dir: Path | str | None = None,
     caminho_registro: Path | str | None = None,
+    corte_final_segundos: float | None = None,
     ffmpeg_bin: str | None = None,
     ffprobe_bin: str | None = None,
     run_fn=subprocess.run,
@@ -791,7 +819,14 @@ def executar_lote_pos_producao(
                 podcasts_ok += 1
             else:
                 res = processar_reel(
-                    arq, pasta_reels, assets_info, ffmpeg_bin=ffmpeg_bin, ffprobe_bin=ffprobe_bin, run_fn=run_fn, rng=rng
+                    arq,
+                    pasta_reels,
+                    assets_info,
+                    ffmpeg_bin=ffmpeg_bin,
+                    ffprobe_bin=ffprobe_bin,
+                    run_fn=run_fn,
+                    rng=rng,
+                    corte_final_segundos=corte_final_segundos,
                 )
                 reels_ok += 1
             registrar_processado(registro, arq, res["destino"], tipo, hash_arquivo=hash_arq)

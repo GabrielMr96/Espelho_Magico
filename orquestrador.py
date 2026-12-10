@@ -82,6 +82,8 @@ def parse_args(argv=None):
                         help="Executa pós-produção local FFmpeg em podcasts (.m4a/.mp3) e Reels (.mp4) de fila_edicao/.")
     parser.add_argument("--downloads", action="store_true",
                         help="Usado com --pos-producao: lista takes novos de hoje em Downloads para seleção interativa.")
+    parser.add_argument("--corte-final", type=float, default=None, metavar="SEGUNDOS",
+                        help="Usado com --pos-producao: segundos cortados do final dos Reels para remover a vinheta do NotebookLM (0 desativa; padrão: REEL_CORTE_FINAL_SEGUNDOS).")
     parser.add_argument("-v", "--verbose", action="store_true",
                         help="Exibe no terminal todos os logs detalhados de tentativas/modelos e tabelas completas de verificação.")
     parser.add_argument("--sem-som", action="store_true",
@@ -124,6 +126,7 @@ def main(argv=None):
             return executar_pos_producao(
                 usar_downloads=args.downloads,
                 forcar=args.forcar,
+                corte_final_segundos=args.corte_final,
                 sem_ui=args.sem_ui,
                 interativo=interativo_disponivel() and not args.sem_interacao,
             )

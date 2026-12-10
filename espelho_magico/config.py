@@ -25,6 +25,17 @@ def _env_int(nome, padrao):
         return padrao
 
 
+def _env_float(nome, padrao, minimo=0.0):
+    val = os.environ.get(nome)
+    if val is None or not str(val).strip():
+        return max(minimo, float(padrao))
+    try:
+        num = float(str(val).strip().replace(",", "."))
+        return max(minimo, num)
+    except (TypeError, ValueError):
+        return max(minimo, float(padrao))
+
+
 def _env_lista(nome):
     return [v.strip() for v in os.environ.get(nome, "").split(",") if v.strip()]
 
@@ -53,6 +64,7 @@ POS_PRODUCAO_PROCESSADOS_PATH = Path(
 DOWNLOADS_DIR = Path(os.environ.get("DOWNLOADS_DIR") or (Path.home() / "Downloads"))
 REEL_TRILHA_VOLUME_DB = os.environ.get("REEL_TRILHA_VOLUME_DB", "-10dB").strip() or "-10dB"
 PODCAST_TRILHA_VOLUME_DB = os.environ.get("PODCAST_TRILHA_VOLUME_DB", "-24dB").strip() or "-24dB"
+REEL_CORTE_FINAL_SEGUNDOS = _env_float("REEL_CORTE_FINAL_SEGUNDOS", 2.8, minimo=0.0)
 CONTROLE_GOL_PATH = BASE_DIR / "controle_gol.json"
 CONTROLE_AGENDA_GOL_PATH = BASE_DIR / "controle_agenda_gol_contra.json"
 CONTROLE_NOTICIAS_PATH = BASE_DIR / "controle_noticias.json"

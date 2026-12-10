@@ -333,3 +333,116 @@ def test_pos_producao_lote_assets_vazios_resiliencia_e_cli(tmp_path, capsys):
     out_cli = capsys.readouterr().out
     assert "\x1b[" not in out_cli
     assert "Ata de Reunião #136_pronto.mp3" in out_cli
+
+
+def test_pos_producao_reel_corte_fixo_combinado_override_e_trava_video_curto(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(config, "REEL_CORTE_FINAL_SEGUNDOS", 2.8)
+    video = tmp_path / "Boletim #346_corte.mp4"
+    video.write_bytes(b"video")
+    destino = tmp_path / "out.mp4"
+    trilha = tmp_path / "trilha.mp3"
+    trilha.write_bytes(b"mp3")
+    card = tmp_path / "card_final.png"
+    card.write_bytes(b"png")
+
+    # 1) Sem silêncio detectado (vinheta com som do NotebookLM): aplica corte fixo de 2.8s (45.0 -> 42.2)
+    dur_fixo, cortou_fixo = detectar_fim_fala_reel(
+        video,
+        duracao_total=45.0,
+        run_fn=lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    assert cortou_fixo is True
+    assert dur_fixo == 42.2
+
+    # fade=t=out e afade=t=out sincronizados na nova duração cortada (42.2s -> st=41.850), com e sem trilha
+    cmd_com = montar_comando_reel(video, destino, duracao_corte=dur_fixo, trilha=trilha, card_final=card)
+    fc_com = cmd_com[cmd_com.index("-filter_complex") + 1]
+    assert "trim=0:42.200" in fc_com
+    assert "atrim=0:42.200" in fc_com
+    assert "fade=t=out:st=41.850:d=0.35" in fc_com
+    assert "afade=t=out:st=41.850:d=0.35" in fc_com
+    assert "[v_main][a_main][v_card][a_card]concat=n=2:v=1:a=1[v_out][a_out]" in fc_com
+
+    cmd_sem = montar_comando_reel(video, destino, duracao_corte=dur_fixo)
+    fc_sem = cmd_sem[cmd_sem.index("-filter_complex") + 1]
+    assert "fade=t=out:st=41.850:d=0.35" in fc_sem
+    assert "afade=t=out:st=41.850:d=0.35[a_main]" in fc_sem
+
+    # 2) Combinação com silencedetect: escolhe sempre min(fim_fala + 0.4, duracao - 2.8)
+    dur_sil_menor, cortou_sil_menor = detectar_fim_fala_reel(
+        video,
+        duracao_total=45.0,
+        run_fn=lambda *_a, **_kw: SimpleNamespace(
+            returncode=0, stdout="", stderr="[silencedetect] silence_start: 40.0\n"
+        ),
+    )
+    assert cortou_sil_menor is True
+    assert dur_sil_menor == 40.4
+
+    dur_vinheta_menor, cortou_vinheta_menor = detectar_fim_fala_reel(
+        video,
+        duracao_total=45.0,
+        run_fn=lambda *_a, **_kw: SimpleNamespace(
+            returncode=0, stdout="", stderr="[silencedetect] silence_start: 43.0\n"
+        ),
+    )
+    assert cortou_vinheta_menor is True
+    assert dur_vinheta_menor == 42.2
+
+    # 3) Override com 0 desativa corte fixo (via parâmetro, CLI e executar_pos_producao)
+    dur_zero, cortou_zero = detectar_fim_fala_reel(
+        video,
+        duracao_total=45.0,
+        run_fn=lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout="", stderr=""),
+        corte_final_segundos=0.0,
+    )
+    assert cortou_zero is False
+    assert dur_zero == 45.0
+
+    args_zero = orquestrador.parse_args(["--pos-producao", "--corte-final", "0"])
+    assert args_zero.corte_final == 0.0
+    args_custom = orquestrador.parse_args(["--pos-producao", "--corte-final", "3.2"])
+    assert args_custom.corte_final == 3.2
+
+    fila = tmp_path / "fila"
+    fila.mkdir()
+    reel_fila = fila / "Teste #1.mp4"
+    reel_fila.write_bytes(b"v")
+    cmds_exec = []
+
+    def run_exec(cmd, **_kw):
+        cmds_exec.append(cmd)
+        if cmd[0] == "ffprobe":
+            return SimpleNamespace(returncode=0, stdout="45.0\n", stderr="")
+        if "silencedetect=noise=-38dB:d=0.5" in cmd:
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        Path(cmd[-1]).write_bytes(b"out")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    rc_zero = executar_pos_producao(
+        corte_final_segundos=0.0,
+        sem_ui=True,
+        interativo=False,
+        pasta_fila=fila,
+        pasta_saida=tmp_path / "out_zero",
+        pasta_assets=tmp_path / "assets_vazio",
+        caminho_registro=tmp_path / "reg_zero.json",
+        run_fn=run_exec,
+        which_fn=lambda b: b,
+    )
+    assert rc_zero == 0
+    cmd_ff_zero = next(c for c in cmds_exec if c[0] == "ffmpeg" and "-filter_complex" in c)
+    assert "trim=0:45.000" in cmd_ff_zero[cmd_ff_zero.index("-filter_complex") + 1]
+
+    # 4) Trava de segurança em vídeo curto (< 3.0s após corte): ignora corte fixo e emite WARNING
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="espelho_magico"):
+        dur_curto, cortou_curto = detectar_fim_fala_reel(
+            video,
+            duracao_total=5.0,
+            run_fn=lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout="", stderr=""),
+            corte_final_segundos=2.8,
+        )
+    assert cortou_curto is False
+    assert dur_curto == 5.0
+    assert any(rec.levelname == "WARNING" and "mínimo de 3.0s" in rec.message for rec in caplog.records)

@@ -1894,6 +1894,7 @@ def executar_indexar_memoria(
 def executar_pos_producao(
     usar_downloads=False,
     forcar=False,
+    corte_final_segundos=None,
     sem_ui=False,
     interativo=True,
     pasta_fila=None,
@@ -1984,6 +1985,7 @@ def executar_pos_producao(
             pasta_saida_base=pasta_saida,
             assets_dir=pasta_assets,
             caminho_registro=caminho_registro,
+            corte_final_segundos=corte_final_segundos,
             ffmpeg_bin=ffmpeg_bin,
             ffprobe_bin=ffprobe_bin,
             run_fn=run_eff,
