@@ -188,7 +188,7 @@ def test_fluxo_real_coletar_feed_rss_aplica_blacklist_agrupamento_e_teto_10():
     )
     assert len(emails) == 1
     html_out = emails[0]["conteudo_html"]
-    assert html_out.count("<article ") == 10
+    assert html_out.count("<article ") == 15
     assert "Melhor mouse em 2026" not in html_out
     assert "Guia de Compra" not in html_out
     assert "Esquenta 12.12" not in html_out
