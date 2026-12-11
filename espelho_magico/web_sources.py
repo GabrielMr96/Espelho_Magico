@@ -454,6 +454,11 @@ _TERMOS_QUENTES_CINEMA = (
 _TERMOS_ENCHIMENTO_RSS = (
     "trilha sonora", "lista de faixas", "primeiras reacoes", "curiosidades",
 )
+_TERMOS_ANCORA_RSS = (
+    "vencedor", "vencedores", "ganhador", "ganhadores", "jogo do ano", "goty",
+    "todos os anuncios", "todos os trailers", "resumo", "lista completa",
+    "premiados", "melhores do ano",
+)
 
 
 def _norm_sem_acento_rss(texto):
@@ -500,6 +505,9 @@ def ranquear_e_camadas_rss(itens, titulo_base="", max_destaques=5, max_giro_char
         for termo in termos_quentes:
             if termo in tit_norm:
                 score += 3
+        for ancora in _TERMOS_ANCORA_RSS:
+            if ancora in tit_norm:
+                score += 15
         for ench in _TERMOS_ENCHIMENTO_RSS:
             if ench in tit_norm:
                 score -= 4
@@ -598,8 +606,14 @@ def aplicar_teto_global_rss(itens, max_itens=10):
     if len(lista) <= teto:
         return lista
 
-    agrupados = [it for it in lista if int(it.get("fontes_agrupadas") or 1) >= 2]
-    simples = [it for it in lista if int(it.get("fontes_agrupadas") or 1) < 2]
+    agrupados = [
+        it for it in lista
+        if it.get("prioridade") == "DESTAQUE" or int(it.get("fontes_agrupadas") or 1) >= 2
+    ]
+    simples = [
+        it for it in lista
+        if it.get("prioridade") != "DESTAQUE" and int(it.get("fontes_agrupadas") or 1) < 2
+    ]
 
     selecionados = agrupados[:teto]
     restante = teto - len(selecionados)

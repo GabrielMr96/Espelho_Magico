@@ -3016,7 +3016,7 @@ def sanitizar_markdown_estrutural(texto):
     if not texto or not texto.strip():
         return texto
 
-    linhas = texto.splitlines()
+    linhas = [ln for ln in texto.splitlines() if not re.match(r"^\s*#{2,3}\s*$", ln)]
     for _ in range(5):
         nova_lista = []
         alterado = False
@@ -3068,7 +3068,7 @@ def encontrar_blocos_lista_extensa(texto, min_bullets=10):
     """Localiza blocos contíguos com `>= min_bullets` itens, mantendo o título `##`/`###` de contexto."""
     if not texto or not texto.strip():
         return []
-    linhas = texto.splitlines()
+    linhas = [ln for ln in texto.splitlines() if not re.match(r"^\s*#{2,3}\s*$", ln)]
     blocos = []
     em_codigo = False
     titulo_h2 = ""
@@ -3226,7 +3226,7 @@ def reestruturar_listas_extensas_detalhado(
 
     lang_key = "en" if idioma == "en" else "pt"
     prompt = PROMPT_REESTRUTURACAO_LISTA[lang_key]
-    linhas = texto.splitlines()
+    linhas = [ln for ln in texto.splitlines() if not re.match(r"^\s*#{2,3}\s*$", ln)]
 
     # Substituição de baixo para cima para preservar os índices dos blocos anteriores
     for blk in reversed(blocos):

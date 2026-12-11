@@ -31,8 +31,8 @@ Converta `<documento_entrada>` em Markdown completo, limpo e pronto para locuç�
 4. PROIBIÇÃO TOTAL DE ENQUETES INTERNAS E AUDIÊNCIA: NUNCA extraia nem crie `## Enquete do Dia`, `## Voz dos Ouvintes`, pesquisas internas da newsletter (`Esquerda`/`Direita`/`Imparcial`, `"enquete com os leitores"`, `"consulta ao público"`, votações de leitores) ou opiniões sobre o jornal/clube. Mantenha normalmente pesquisas reais de institutos externos (Datafolha, Quaest, Ipec, Ipsos, IBGE, FGV).
 5. PAYWALL, REDES E DIÁLOGOS: feche naturalmente a última frase caso haja corte de paywall sem citar assinatura. Remova embeds redundantes de X/Instagram ou frases vazias anunciando resposta sem o conteúdo do post. Converta transcrições teatrais longas (>= 6 falas alternadas) em 1–2 parágrafos objetivos em 3ª pessoa.
 6. FONTES RSS COM MARCADORES DE PRIORIDADE:
-   - `[PRIORIDADE: DESTAQUE]`: gere seção `##` completa e aprofundada em fatos, números e contexto, mas sem copiar listas infladas (não liste dezenas de faixas de trilha sonora nem várias citações longas de críticos — sintetize).
-   - `[PRIORIDADE: GIRO RÁPIDO]`: consolide TODOS os itens em uma **única** seção `## Giro Rápido` no final do arquivo, com 1 bullet de 1 frase objetiva por notícia (proibido criar múltiplas seções de giro ou notas curtas).
+   - `[PRIORIDADE: DESTAQUE]`: APENAS estes itens (máximo 5) podem virar seção `##` própria completa e aprofundada em fatos, números e contexto, mas sem copiar listas infladas (não liste dezenas de faixas de trilha sonora nem várias citações longas de críticos — sintetize).
+   - `[PRIORIDADE: GIRO RÁPIDO]`: consolide TODOS em uma **única** seção `## Giro Rápido` no final do arquivo, com 1 bullet de 1 frase objetiva por notícia (proibido criar seções `##` próprias, proibido gerar `###` vazio ou quebrar o Giro Rápido em vários subblocos).
 </regras_por_secao>
 
 <filtro_anti_ruido>
