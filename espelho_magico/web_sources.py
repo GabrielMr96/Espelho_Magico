@@ -605,6 +605,9 @@ def aplicar_teto_global_rss(itens, max_itens=10):
     teto = int(max_itens or 10)
     if len(lista) <= teto:
         return lista
+    # Lista j\u00e1 ranqueada (camadas DESTAQUE/GIRO_RAPIDO): preserva a ordem e apenas corta a cauda
+    if all(it.get("prioridade") in ("DESTAQUE", "GIRO_RAPIDO") for it in lista):
+        return lista[:teto]
 
     agrupados = [
         it for it in lista

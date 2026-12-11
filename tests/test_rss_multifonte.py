@@ -235,3 +235,41 @@ def test_ranqueamento_camadas_destaques_giro_rapido_e_escopo_hackeando():
     assert ranqueados[-1]["titulo"] == "Curiosidades e trilha sonora de filme"
     assert len(ranqueados[-1]["conteudo_html"]) <= 465
     assert ranqueados[-1]["conteudo_html"].endswith("...</p>")
+
+
+def test_ranqueia_antes_do_teto_15_e_vencedores_sobrevivem_como_destaque():
+    from espelho_magico.validacao import sanitizar_markdown_estrutural
+
+    corpo = "<p>" + ("Detalhes completos da noticia em questao. " * 20) + "</p>"
+    nomes = [
+        "Alfa", "Bravo", "Charlie", "Delta", "Eco", "Foxtrot", "Golf", "Hotel", "India", "Juliet",
+        "Kilo", "Lima", "Mike", "November", "Oscar", "Papa", "Quebec", "Romeo", "Sierra", "Tango",
+        "Uniform", "Victor", "Whiskey", "Xray", "Yankee",
+    ]
+    itens = [
+        {"titulo": f"Estudio {n} confirma novidade interna", "url": f"https://site{i % 4}.com/n-{i}", "conteudo_html": corpo, "fontes_agrupadas": 1}
+        for i, n in enumerate(nomes)
+    ]
+    # Posicao 22 (indice 21): pauta-ancora de premiacao, sem nenhum outro bonus
+    itens[21] = {
+        "titulo": "Vencedores do The Game Awards 2026 e Jogo do Ano",
+        "url": "https://site1.com/vencedores",
+        "conteudo_html": corpo,
+        "fontes_agrupadas": 1,
+    }
+    assert len(itens) >= 25
+
+    ranqueados = ranquear_e_camadas_rss(itens, titulo_base="Controle Quebrado")
+    assert ranqueados[0]["titulo"].startswith("Vencedores do The Game Awards")
+    cortados = aplicar_teto_global_rss(ranqueados, max_itens=15)
+    assert len(cortados) == 15
+    top5 = cortados[:5]
+    assert all(c["prioridade"] == "DESTAQUE" for c in top5)
+    assert any(c["titulo"].startswith("Vencedores do The Game Awards") for c in top5)
+    assert all(c["prioridade"] == "GIRO_RAPIDO" for c in cortados[5:])
+    assert all(len(c["conteudo_html"]) <= 465 for c in cortados[5:])
+
+    # Pos-processamento: heading vazio (### sozinho) e removido
+    limpo = sanitizar_markdown_estrutural("## Giro Rapido\n\n###\n\n- Item um com fato.\n")
+    assert "###" not in limpo
+    assert "- Item um com fato." in limpo
