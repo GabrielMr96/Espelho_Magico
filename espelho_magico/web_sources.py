@@ -436,6 +436,26 @@ _STOPWORDS_RSS_AGRUP = {
 }
 
 
+_BLACKLIST_GAMES_CONSOLE_HACK = (
+    "playstation plus", "ps plus", "xbox game pass", "astro bot", "nintendo switch",
+)
+_TERMOS_QUENTES_TECH = (
+    "cve", "cvss", "zero-day", "vazamento", "anatel", "pl ", "imposto",
+    "ia", "microsoft", "google", "openai", "anthropic", "linux", "apple",
+)
+_TERMOS_QUENTES_GAMES = (
+    "gta", "playstation", "xbox", "nintendo", "steam", "game awards",
+    "remake", "trailer", "ubisoft", "rockstar", "sony",
+)
+_TERMOS_QUENTES_CINEMA = (
+    "trailer", "estreia", "marvel", "dc", "vingadores", "duna",
+    "star wars", "hbo", "netflix", "bilheteria", "oscar",
+)
+_TERMOS_ENCHIMENTO_RSS = (
+    "trilha sonora", "lista de faixas", "primeiras reacoes", "curiosidades",
+)
+
+
 def _norm_sem_acento_rss(texto):
     sem_ac = "".join(
         ch for ch in unicodedata.normalize("NFKD", (texto or "").strip().lower())
@@ -444,15 +464,65 @@ def _norm_sem_acento_rss(texto):
     return re.sub(r"\s+", " ", sem_ac).strip()
 
 
-def eh_lixo_seo_rss(url, titulo=""):
-    """Retorna True se URL ou título (normalizados sem acento) baterem com a blacklist anti-lixo SEO/ofertas."""
+def eh_lixo_seo_rss(url, titulo="", programa=""):
+    """Retorna True se URL ou título (normalizados sem acento) baterem com a blacklist anti-lixo ou escopo cruzado."""
     u_norm = _norm_sem_acento_rss(url)
     t_norm = _norm_sem_acento_rss(titulo)
     if any(p in u_norm for p in _BLACKLIST_SEO_URL_SUBSTRS):
         return True
     if any(p in t_norm or p in u_norm for p in _BLACKLIST_SEO_TERMOS_NORM):
         return True
+    if "hackeando" in _norm_sem_acento_rss(programa):
+        if any(p in t_norm or p in u_norm for p in _BLACKLIST_GAMES_CONSOLE_HACK):
+            return True
     return False
+
+
+def ranquear_e_camadas_rss(itens, titulo_base="", max_destaques=5, max_giro_chars=450):
+    """Ordena blocos RSS por relevância editorial e divide em DESTAQUE (top 5) e GIRO_RAPIDO (truncado)."""
+    lista = [dict(it) for it in (itens or [])]
+    if not lista:
+        return []
+
+    prog_norm = _norm_sem_acento_rss(titulo_base)
+    if "controle" in prog_norm or "game" in prog_norm:
+        termos_quentes = _TERMOS_QUENTES_GAMES
+    elif "pipoca" in prog_norm or "cinema" in prog_norm or "entretenimento" in prog_norm:
+        termos_quentes = _TERMOS_QUENTES_CINEMA
+    else:
+        termos_quentes = _TERMOS_QUENTES_TECH
+
+    pontuados = []
+    for idx, it in enumerate(lista):
+        tit_norm = _norm_sem_acento_rss(it.get("titulo") or it.get("assunto") or "")
+        fontes_agrup = int(it.get("fontes_agrupadas") or 1)
+        score = 10 * max(0, fontes_agrup - 1)
+        for termo in termos_quentes:
+            if termo in tit_norm:
+                score += 3
+        for ench in _TERMOS_ENCHIMENTO_RSS:
+            if ench in tit_norm:
+                score -= 4
+        it["score_editorial"] = score
+        dt_pub = it.get("data_pub")
+        ts_pub = dt_pub.timestamp() if isinstance(dt_pub, datetime.datetime) else float(idx)
+        pontuados.append((score, fontes_agrup, -ts_pub, -idx, it))
+
+    pontuados.sort(key=lambda x: (x[0], x[1], x[2], x[3]), reverse=True)
+    resultado = []
+    for pos, (_, _, _, _, it) in enumerate(pontuados):
+        if pos < int(max_destaques):
+            it["prioridade"] = "DESTAQUE"
+        else:
+            it["prioridade"] = "GIRO_RAPIDO"
+            bruto_html = it.get("conteudo_html") or ""
+            texto_limpo = re.sub(r"<[^>]+>", " ", bruto_html)
+            texto_limpo = re.sub(r"\s+", " ", texto_limpo).strip()
+            if len(texto_limpo) > int(max_giro_chars):
+                texto_limpo = texto_limpo[: int(max_giro_chars)].rstrip(" ,;:") + "..."
+            it["conteudo_html"] = f"<p>{texto_limpo}</p>" if texto_limpo else ""
+        resultado.append(it)
+    return resultado
 
 
 def filtrar_itens_rss_seo_e_watermark(itens, urls_vistas=None, max_itens=10):

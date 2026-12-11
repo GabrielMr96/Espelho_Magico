@@ -149,12 +149,17 @@ def _url_pagina_rss(url_base, pagina):
 
 def montar_html_feed_rss(titulo_base, artigos, agora_brt):
     """Monta um documento HTML limpo compatível com `html_cleaner`, `deduplicacao` e fatiamento por artigo."""
-    ordenados = sorted(
-        artigos,
-        key=lambda a: (
-            a.get("data_pub") or datetime.datetime.min.replace(tzinfo=_FUSO_BRT),
-            a.get("titulo", "").lower(),
-        ),
+    tem_prioridade = any(a.get("prioridade") in ("DESTAQUE", "GIRO_RAPIDO") for a in artigos)
+    ordenados = (
+        list(artigos)
+        if tem_prioridade
+        else sorted(
+            artigos,
+            key=lambda a: (
+                a.get("data_pub") or datetime.datetime.min.replace(tzinfo=_FUSO_BRT),
+                a.get("titulo", "").lower(),
+            ),
+        )
     )
     blocos = []
     for art in ordenados:
@@ -163,8 +168,15 @@ def montar_html_feed_rss(titulo_base, artigos, agora_brt):
         dt_esc = html_lib.escape(art.get("data_hora") or agora_brt.strftime("%d/%m/%Y às %H:%M"))
         cabecalho_h2 = f'<a href="{url_esc}">{tit_esc}</a>' if url_esc else tit_esc
         attr_url = f' data-url="{url_esc}"' if url_esc else ""
+        prio = art.get("prioridade")
+        tag_prio = ""
+        if prio == "DESTAQUE":
+            tag_prio = "<p><strong>[PRIORIDADE: DESTAQUE — matéria completa]</strong></p>\n"
+        elif prio == "GIRO_RAPIDO":
+            tag_prio = "<p><strong>[PRIORIDADE: GIRO RÁPIDO — 1 frase seca]</strong></p>\n"
         blocos.append(
             f"<article{attr_url}>\n"
+            f"{tag_prio}"
             f"<h2>{cabecalho_h2}</h2>\n"
             f"<p>{dt_esc}</p>\n"
             f"<div>{art.get('conteudo_html') or ''}</div>\n"
@@ -300,14 +312,16 @@ def coletar_feed_rss(
             agrupar_materias_rss_pre_llm,
             aplicar_teto_global_rss,
             eh_lixo_seo_rss,
+            ranquear_e_camadas_rss,
         )
 
         coletados = [
             art for art in coletados
-            if not eh_lixo_seo_rss(art.get("url", ""), art.get("titulo", ""))
+            if not eh_lixo_seo_rss(art.get("url", ""), art.get("titulo", ""), programa=titulo_base)
         ]
         coletados = agrupar_materias_rss_pre_llm(coletados)
-        coletados = aplicar_teto_global_rss(coletados, max_itens=24)
+        coletados = aplicar_teto_global_rss(coletados, max_itens=15)
+        coletados = ranquear_e_camadas_rss(coletados, titulo_base=titulo_base)
 
     if not coletados:
         logger.info(f"[dim]  ✔ [RSS] Nenhuma notícia nova para '{escape(titulo_base)}' ({len(urls)} feed(s)).[/dim]")

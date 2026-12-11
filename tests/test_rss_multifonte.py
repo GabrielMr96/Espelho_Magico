@@ -13,6 +13,7 @@ from espelho_magico.web_sources import (
     aplicar_teto_global_rss,
     eh_lixo_seo_rss,
     filtrar_itens_rss_seo_e_watermark,
+    ranquear_e_camadas_rss,
 )
 
 
@@ -188,10 +189,49 @@ def test_fluxo_real_coletar_feed_rss_aplica_blacklist_agrupamento_e_teto_10():
     )
     assert len(emails) == 1
     html_out = emails[0]["conteudo_html"]
-    assert html_out.count("<article ") == 24
+    assert html_out.count("<article ") == 15
+    assert html_out.count("[PRIORIDADE: DESTAQUE — matéria completa]") == 5
+    assert html_out.count("[PRIORIDADE: GIRO RÁPIDO — 1 frase seca]") == 10
     assert "Melhor mouse em 2026" not in html_out
     assert "Guia de Compra" not in html_out
     assert "Esquenta 12.12" not in html_out
     assert "Ofertas de jogos" not in html_out
     assert "--- FONTE ADICIONAL:" in html_out
     assert "Detalhes feed 2." in html_out
+
+
+def test_ranqueamento_camadas_destaques_giro_rapido_e_escopo_hackeando():
+    # Filtro de escopo cruzado: games de console bloqueados no Hackeando, liberados no Controle Quebrado
+    for tit_game in (
+        "Jogos grátis da PlayStation Plus de dezembro",
+        "PS Plus recebe clássico de corrida",
+        "Xbox Game Pass ganha três indies",
+        "Astro Bot vence prêmio de jogo do ano",
+        "Nintendo Switch 2 ganha data de lançamento",
+    ):
+        assert eh_lixo_seo_rss("https://tecnoblog.net/1", tit_game, programa="Hackeando o Problema") is True
+        assert eh_lixo_seo_rss("https://adrenaline.com.br/1", tit_game, programa="Controle Quebrado") is False
+
+    # Ranqueamento: multi-fonte no topo, termos quentes acima de enchimento, top 5 DESTAQUE e demais GIRO_RAPIDO truncados
+    corpo_longo = "<p>" + ("Texto detalhado sobre o ocorrido. " * 30) + "</p>"
+    itens = [
+        {"titulo": "Curiosidades e trilha sonora de filme", "conteudo_html": corpo_longo, "fontes_agrupadas": 1},
+        {"titulo": "Nota simples de empresa local", "conteudo_html": corpo_longo, "fontes_agrupadas": 1},
+        {"titulo": "Nova CVE crítica no Linux e Google", "conteudo_html": corpo_longo, "fontes_agrupadas": 1},
+        {"titulo": "OpenAI anuncia modelo de IA", "conteudo_html": corpo_longo, "fontes_agrupadas": 1},
+        {"titulo": "Vazamento expõe dados na Anatel", "conteudo_html": corpo_longo, "fontes_agrupadas": 1},
+        {"titulo": "Microsoft corrige zero-day", "conteudo_html": corpo_longo, "fontes_agrupadas": 1},
+        {"titulo": "Notícia exclusiva de dois feeds", "conteudo_html": corpo_longo, "fontes_agrupadas": 2},
+    ]
+
+    ranqueados = ranquear_e_camadas_rss(itens, titulo_base="Hackeando o Problema", max_destaques=5, max_giro_chars=450)
+    assert len(ranqueados) == 7
+    # Bloco multi-fonte (score >= 10) fica em 1º lugar
+    assert ranqueados[0]["titulo"] == "Notícia exclusiva de dois feeds"
+    assert ranqueados[0]["prioridade"] == "DESTAQUE"
+    assert len(ranqueados[0]["conteudo_html"]) > 800
+    # Top 5 são DESTAQUE; os 2 últimos (incluindo enchimento com score -4) são GIRO_RAPIDO truncados
+    assert [r["prioridade"] for r in ranqueados] == ["DESTAQUE"] * 5 + ["GIRO_RAPIDO"] * 2
+    assert ranqueados[-1]["titulo"] == "Curiosidades e trilha sonora de filme"
+    assert len(ranqueados[-1]["conteudo_html"]) <= 465
+    assert ranqueados[-1]["conteudo_html"].endswith("...</p>")
