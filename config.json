@@ -604,7 +604,8 @@
     "cache_ttl_horas": 48,
     "nao_pessoas_extras": [],
     "paises_bloqueados_extras": [],
-    "estadios_locais_extras": []
+    "estadios_locais_extras": [],
+    "vinculos_genericos_bloqueados_extras": []
   },
 
   "memoria_editorial": {

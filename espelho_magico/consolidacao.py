@@ -2109,8 +2109,18 @@ def _dividir_intro_e_subsecoes(linhas):
     return intro, subs
 
 
+_RE_SUBSECAO_SECAO_INDEPENDENTE = re.compile(
+    r"^(?:entertainment\s+highlights|cultural\s+highlights|culture\s+highlights|"
+    r"trivia\b|fake\s+headline\s+detector|drop\s+the\s+pin|quiz\b|curiosidades?\b|"
+    r"destaques\s+de\s+entretenimento|destaques\s+culturais)\b",
+    re.I,
+)
+
+
 def _subsecao_eh_pauta_avulsa(tit_h3, corpo_h3, best_q_tit_ancs, pai_tit_ancs):
-    """Detecta `###` que representa obra/pauta autônoma distinta (ex.: Mockbuster Doomsday Avengers)."""
+    """Detecta `###` que representa obra/seção autônoma distinta (ex.: Entertainment Highlights, Trivia, Mockbuster)."""
+    if _RE_SUBSECAO_SECAO_INDEPENDENTE.search((tit_h3 or "").strip()):
+        return True
     if _RE_SUBSECAO_MOCKBUSTER.search(tit_h3 or ""):
         return True
     tit_toks = {
@@ -2559,8 +2569,13 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
     return False
 
 
+_RE_ITEM_SOLTO_NEGRITO_GIRO = re.compile(
+    r"^\s*(\*\*[^*\n]{2,80}:\*\*\s+\S.*|\*\*[^*\n]{2,80}\*\*:\s+\S.*)$"
+)
+
+
 def _normalizar_bullets_e_dedup_bloco_giro(linhas):
-    """Padroniza bullets para `- ` e deduplica itens repetidos/muito similares no mesmo bloco de Giro."""
+    """Padroniza bullets (incluindo itens soltos `**Title:** ...`) para `- ` e deduplica repetições no Giro/Quick Picks."""
     saida = []
     bullets_vistos = []  # (norm_str, tokens_set, idx_saida)
     mudou = False
@@ -2571,14 +2586,19 @@ def _normalizar_bullets_e_dedup_bloco_giro(linhas):
 
     for ln in linhas:
         m_bul = re.match(r"^\s*([-*•–—])\s+(.*)$", ln)
-        if not m_bul:
-            saida.append(ln)
-            continue
-        marcador, conteudo = m_bul.group(1), m_bul.group(2).strip()
-        if not conteudo:
-            mudou = True
-            continue
-        if marcador != "-" or not ln.startswith("- "):
+        if m_bul:
+            marcador, conteudo = m_bul.group(1), m_bul.group(2).strip()
+            if not conteudo:
+                mudou = True
+                continue
+            if marcador != "-" or not ln.startswith("- "):
+                mudou = True
+        else:
+            m_solto = _RE_ITEM_SOLTO_NEGRITO_GIRO.match(ln)
+            if not m_solto:
+                saida.append(ln)
+                continue
+            conteudo = m_solto.group(1).strip()
             mudou = True
         linha_pad = f"- {conteudo}"
         norm_b = _norm_paragrafo(conteudo)
@@ -2630,8 +2650,8 @@ def normalizar_e_deduplicar_giro(texto):
         nonlocal bloco_giro
         if not bloco_giro:
             return
-        antes_b = sum(1 for l in bloco_giro if re.match(r"^\s*[-*•–—]\s+", l))
-        antes_ast = sum(1 for l in bloco_giro if re.match(r"^\s*[*•–—]\s+", l))
+        antes_b = sum(1 for l in bloco_giro if re.match(r"^\s*[-*•–—]\s+", l) or _RE_ITEM_SOLTO_NEGRITO_GIRO.match(l))
+        antes_ast = sum(1 for l in bloco_giro if re.match(r"^\s*[*•–—]\s+", l) or _RE_ITEM_SOLTO_NEGRITO_GIRO.match(l))
         norm_linhas, _ = _normalizar_bullets_e_dedup_bloco_giro(bloco_giro)
         depois_b = sum(1 for l in norm_linhas if re.match(r"^\s*-\s+", l))
         stats["bullets_padronizados"] += antes_ast
@@ -2755,7 +2775,13 @@ def deduplicar_giros_contra_manchetes(texto):
         if not tit or _RE_SECAO_GIRO_MANCHETES.match(tit) or _eh_secao_especial_nao_fundir(tit, linhas=s["linhas"]):
             continue
         h3_tits = [l[4:].strip() for l in s["linhas"][1:] if l.startswith("### ")]
-        fontes_tit = [tit] + h3_tits
+        obras_destacadas = []
+        for ln_sec in s["linhas"][1:]:
+            for m_ob in re.finditer(r"(?<!\*)\*([A-ZÀ-Ý][^*\n]{4,60})\*(?!\*)", ln_sec):
+                obra_txt = m_ob.group(1).strip()
+                if len(re.findall(r"[A-Za-zÀ-ÿ0-9]{3,}", obra_txt)) >= 2:
+                    obras_destacadas.append(obra_txt)
+        fontes_tit = [tit] + h3_tits + obras_destacadas
         for t_ref in fontes_tit:
             toks = _tokens_manchete_distintivos(t_ref)
             ents_tit = _entidades_especificas_texto(t_ref)
@@ -4000,7 +4026,8 @@ PROMPT_RECONCILIACAO_CONFLITOS = {
         "jornalística (sem inventar dados, sem virar roteiro de podcast e sem cercas ```)."
     ),
     "en": (
-        "You are a precision news editor. The Markdown section below merges multiple sources with explicit "
+        "You are a precision news editor. Output MUST be 100% English (NEVER output Portuguese). "
+        "The Markdown section below merges multiple sources with explicit "
         "divergences listed in <conflicts>. Reconcile those contradictions inline (e.g., clarify early preview vs. "
         "official release date, independent estimates, or distinct timeframes), preserving 100% of facts, quotes, "
         "`##` heading, `###` subheadings, and original numbers in objective 3rd-person journalism (no invented data, "

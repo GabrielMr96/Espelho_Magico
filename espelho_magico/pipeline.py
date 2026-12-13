@@ -150,25 +150,49 @@ from .web_sources import (
 ETAPAS_GRUPO = ETAPAS_UI  # Coleta · Pré-limpeza HTML · Extração LLM · Consolidação · Grounding · Validação & QA · Gravação
 _CACHE_EXPIRACAO_HORAS = 48
 
-_INSTRUCAO_PARTE = (
-    "<modo_parte>\n"
-    "Este conteúdo é a PARTE {i} de {n} de uma mesma edição, fatiada por tamanho para caber no limite da IA. "
-    "Extraia normalmente TODAS as notícias desta parte seguindo as regras acima, mas NÃO crie nem extraia nenhuma "
-    "seção de enquete (`## Enquete do Dia` / `## Daily Poll`). "
-    "NUNCA escreva avisos meta como 'A resposta oficial não consta nesta parte da edição' em quizzes/curiosidades: "
-    "se o gabarito não estiver nesta parte, preencha `**Resposta:** ...` diretamente com a resposta factual.\n"
-    "</modo_parte>"
-)
+_INSTRUCAO_PARTE_POR_IDIOMA = {
+    "pt": (
+        "<modo_parte>\n"
+        "Este conteúdo é a PARTE {i} de {n} de uma mesma edição, fatiada por tamanho para caber no limite da IA. "
+        "Extraia normalmente TODAS as notícias desta parte seguindo as regras acima, mas NÃO crie nem extraia nenhuma "
+        "seção de enquete (`## Enquete do Dia` / `## Daily Poll`). "
+        "NUNCA escreva avisos meta como 'A resposta oficial não consta nesta parte da edição' em quizzes/curiosidades: "
+        "se o gabarito não estiver nesta parte, preencha `**Resposta:** ...` diretamente com a resposta factual.\n"
+        "</modo_parte>"
+    ),
+    "en": (
+        "<part_mode>\n"
+        "This input is PART {i} of {n} of the same edition, split by size to fit context limits. "
+        "Output MUST be 100% English — NEVER output Portuguese words or translations. "
+        "Extract ALL news stories from this part following the English rules above, NEVER create reader poll sections "
+        "(`## Daily Poll` / `## Listener Feedback`), and NEVER write meta notes about missing answers in trivia/quizzes: "
+        "write `**Answer:** ...` directly if present or keep clues clean.\n"
+        "</part_mode>"
+    ),
+}
+_INSTRUCAO_PARTE = _INSTRUCAO_PARTE_POR_IDIOMA["pt"]
 
-_INSTRUCAO_SEGUNDA_PASSAGEM = (
-    "<segunda_passagem_revisao>\n"
-    "ATENÇÃO: A primeira tentativa deste trecho precisou usar um modelo leve de fallback. "
-    "Reextraia o conteúdo abaixo do zero com rigor máximo do modelo principal:\n"
-    "- Se este trecho for 100% comercial, cupom de desconto, oferta de Black Friday ou publieditorial sem notícia real, "
-    "responda APENAS com `[SEM_CONTEUDO_EDITORIAL]`.\n"
-    "- Para todas as notícias legítimas, copie 100% dos fatos, números, parágrafos e citações na íntegra (sem resumir).\n"
-    "</segunda_passagem_revisao>"
-)
+_INSTRUCAO_SEGUNDA_PASSAGEM_POR_IDIOMA = {
+    "pt": (
+        "<segunda_passagem_revisao>\n"
+        "ATENÇÃO: A primeira tentativa deste trecho precisou usar um modelo leve de fallback. "
+        "Reextraia o conteúdo abaixo do zero com rigor máximo do modelo principal:\n"
+        "- Se este trecho for 100% comercial, cupom de desconto, oferta de Black Friday ou publieditorial sem notícia real, "
+        "responda APENAS com `[SEM_CONTEUDO_EDITORIAL]`.\n"
+        "- Para todas as notícias legítimas, copie 100% dos fatos, números, parágrafos e citações na íntegra (sem resumir).\n"
+        "</segunda_passagem_revisao>"
+    ),
+    "en": (
+        "<second_pass_review>\n"
+        "ATTENTION: The initial attempt for this excerpt used a lightweight fallback model. "
+        "Re-extract the content below from scratch in 100% English (NEVER output Portuguese):\n"
+        "- If this excerpt is 100% commercial promo, affiliate coupon, or pure native ad with zero editorial news, "
+        "reply ONLY with `[SEM_CONTEUDO_EDITORIAL]`.\n"
+        "- For all legitimate news stories, preserve 100% of facts, figures, paragraphs, and quotes verbatim.\n"
+        "</second_pass_review>"
+    ),
+}
+_INSTRUCAO_SEGUNDA_PASSAGEM = _INSTRUCAO_SEGUNDA_PASSAGEM_POR_IDIOMA["pt"]
 
 
 @dataclass
@@ -323,6 +347,10 @@ class Pipeline:
         except Exception:
             self.prompt_base_en = self.prompt_base
         self.prompt_unificacao = carregar_prompt("unificacao")
+        try:
+            self.prompt_unificacao_en = carregar_prompt("unificacao_en")
+        except Exception:
+            self.prompt_unificacao_en = self.prompt_unificacao
         self.pasta_saida = config.DRY_RUN_DIR if opcoes.dry_run else config.RESULTADOS_DIR
         self.pasta_historico = config.RESULTADOS_DIR
         self.pasta_prompts_temp = (config.TEMP_PROMPTS_DIR / "_dry_run") if opcoes.dry_run else config.TEMP_PROMPTS_DIR
@@ -804,9 +832,12 @@ class Pipeline:
                 dicas.append(f"{prefixo_dica}{dica}")
         if dicas:
             bloco_dicas = "\n\n".join(dicas)
-            partes.append(f"<diretrizes_especificas_desta_fonte>\n{bloco_dicas}\n</diretrizes_especificas_desta_fonte>")
+            if idioma == "en":
+                partes.append(f"<source_specific_guidelines>\n{bloco_dicas}\n</source_specific_guidelines>")
+            else:
+                partes.append(f"<diretrizes_especificas_desta_fonte>\n{bloco_dicas}\n</diretrizes_especificas_desta_fonte>")
         if unificar:
-            partes.append(self.prompt_unificacao)
+            partes.append(self.prompt_unificacao_en if idioma == "en" else self.prompt_unificacao)
         if isinstance(cfg_triagem, dict) and idioma != "en":
             partes.append(
                 "<triagem_editorial>\n"
@@ -818,18 +849,32 @@ class Pipeline:
                 "</triagem_editorial>"
             )
         if contexto_edicao_anterior:
-            partes.append(
-                "<evitar_repeticao_edicao_anterior>\n"
-                "ATENÇÃO — EVITAR REPETIÇÃO COM A EDIÇÃO RECENTE ANTERIOR DESTE PROGRAMA:\n"
-                f"{contexto_edicao_anterior}\n\n"
-                "REGRAS ESTRITAS:\n"
-                "1. Se alguma matéria da fonte de hoje tratar do MESMO fato/acontecimento já coberto nessa edição anterior "
-                "sem novidade relevante, DESCARTE essa matéria repetida por completo (não reescreva nem resuma).\n"
-                "2. Se houver um desdobramento genuinamente novo sobre tema de ontem, extraia APENAS a novidade em si.\n"
-                "3. Extraia na íntegra TODAS as demais notícias inéditas e o quadro inicial ('Hoje eu aprendi', se houver).\n"
-                "4. Se a edição inteira só tiver assuntos repetidos, responda APENAS com `[SEM_CONTEUDO_EDITORIAL]`.\n"
-                "</evitar_repeticao_edicao_anterior>"
-            )
+            if idioma == "en":
+                partes.append(
+                    "<avoid_prior_edition_repetition>\n"
+                    "ATTENTION — AVOID REPEATING STORIES FROM THE MOST RECENT PRIOR EDITION OF THIS SHOW:\n"
+                    f"{contexto_edicao_anterior}\n\n"
+                    "STRICT RULES (Output MUST be 100% English):\n"
+                    "1. If a story in today's source covers the EXACT SAME event already covered in that prior edition "
+                    "with no meaningful update, DISCARD that repeated story completely.\n"
+                    "2. If there is a genuinely new development on yesterday's topic, extract ONLY the new update.\n"
+                    "3. Extract all other unpublished stories in full.\n"
+                    "4. If the entire edition contains only repeated topics, reply ONLY `[SEM_CONTEUDO_EDITORIAL]`.\n"
+                    "</avoid_prior_edition_repetition>"
+                )
+            else:
+                partes.append(
+                    "<evitar_repeticao_edicao_anterior>\n"
+                    "ATENÇÃO — EVITAR REPETIÇÃO COM A EDIÇÃO RECENTE ANTERIOR DESTE PROGRAMA:\n"
+                    f"{contexto_edicao_anterior}\n\n"
+                    "REGRAS ESTRITAS:\n"
+                    "1. Se alguma matéria da fonte de hoje tratar do MESMO fato/acontecimento já coberto nessa edição anterior "
+                    "sem novidade relevante, DESCARTE essa matéria repetida por completo (não reescreva nem resuma).\n"
+                    "2. Se houver um desdobramento genuinamente novo sobre tema de ontem, extraia APENAS a novidade em si.\n"
+                    "3. Extraia na íntegra TODAS as demais notícias inéditas e o quadro inicial ('Hoje eu aprendi', se houver).\n"
+                    "4. Se a edição inteira só tiver assuntos repetidos, responda APENAS com `[SEM_CONTEUDO_EDITORIAL]`.\n"
+                    "</evitar_repeticao_edicao_anterior>"
+                )
         return "\n\n".join(partes)
 
     @staticmethod
@@ -911,7 +956,7 @@ class Pipeline:
                 except TypeError:
                     return self.extrator.extrair(conteudo, prompt)
 
-    def _revisar_parte_rebaixada(self, parte, prompt_base, rotulo, modelos_anteriores, cfg=None):
+    def _revisar_parte_rebaixada(self, parte, prompt_base, rotulo, modelos_anteriores, cfg=None, idioma="pt"):
         """Reextrai uma parte que caiu em modelo leve (lite/gemma) tentando o tier principal."""
         modelos_str = ", ".join(dict.fromkeys(m for m in modelos_anteriores if modelo_eh_inferior(m)))
         log_detalhe.info(
@@ -920,7 +965,8 @@ class Pipeline:
         )
         self._tls_extracao.prefixo_etapa = "2ª pass."
         self._etapa(cfg, "2ª passagem (modelo principal)", passo=2, etapa="Extração LLM", nivel="aviso")
-        prompt_rev = f"{prompt_base}\n\n{_INSTRUCAO_SEGUNDA_PASSAGEM}"
+        lang_key = "en" if str(idioma or "pt").strip().lower().startswith("en") else "pt"
+        prompt_rev = f"{prompt_base}\n\n{_INSTRUCAO_SEGUNDA_PASSAGEM_POR_IDIOMA[lang_key]}"
         if hasattr(self.extrator, "resetar_modelos_usados"):
             self.extrator.resetar_modelos_usados()
         try:
@@ -948,8 +994,9 @@ class Pipeline:
             self._tls_extracao.modelos_grupo = acum
         acum.extend(modelos)
 
-    def _extrair(self, conteudo, prompt, rotulo, cfg=None):
+    def _extrair(self, conteudo, prompt, rotulo, cfg=None, idioma="pt"):
         partes = dividir_conteudo_com_metadados(conteudo, max_chars=config.MAX_CHARS_POR_CHAMADA)
+        lang_key = "en" if str(idioma or "pt").strip().lower().startswith("en") else "pt"
         if len(partes) > 1:
             self._tls_extracao.foi_fatiado = True
             log_detalhe.info(
@@ -969,7 +1016,7 @@ class Pipeline:
             retomadas = 0
             for idx, parte in enumerate(partes, 1):
                 rotulo_parte = f"{rotulo} [parte {idx}/{len(partes)}]"
-                prompt_parte = f"{prompt}\n\n{_INSTRUCAO_PARTE.format(i=idx, n=len(partes))}"
+                prompt_parte = f"{prompt}\n\n{_INSTRUCAO_PARTE_POR_IDIOMA[lang_key].format(i=idx, n=len(partes))}"
 
                 item_cache = cache_partes.get(str(idx))
                 if isinstance(item_cache, dict) and item_cache.get("texto"):
@@ -1004,7 +1051,9 @@ class Pipeline:
             if rebaixadas and config.DUPLA_PASSAGEM_REVISAO:
                 self._tls_extracao.houve_downgrade = True
                 for pos, parte, prompt_parte, rotulo_parte, modelos_parte in rebaixadas:
-                    revisada, modelos_rev = self._revisar_parte_rebaixada(parte, prompt_parte, rotulo_parte, modelos_parte, cfg)
+                    revisada, modelos_rev = self._revisar_parte_rebaixada(
+                        parte, prompt_parte, rotulo_parte, modelos_parte, cfg, idioma=lang_key
+                    )
                     if revisada:
                         extraidas[pos] = revisada
                         if modelos_rev:
@@ -1258,7 +1307,7 @@ class Pipeline:
                 if any(e.get("origem") == "rss" for e, _ in emails_para_extrair)
                 else None,
             )
-            texto = self._extrair(combinado, prompt_grupo, cfg.titulo_base, cfg)
+            texto = self._extrair(combinado, prompt_grupo, cfg.titulo_base, cfg, idioma=idioma)
             if texto:
                 textos.append(texto)
                 for (e, mantidas), prep in zip(emails_para_extrair, prep_lote):
@@ -1283,7 +1332,7 @@ class Pipeline:
                 sufixo = f" · e-mail {i + 1}/{n_ext}" if n_ext > 1 else ""
                 self._tls_extracao.prefixo_etapa = f"e-mail {i + 1}/{n_ext}" if n_ext > 1 else ""
                 self._etapa(cfg, f"extraindo{sufixo}".strip(), passo=2, etapa="Extração LLM")
-                texto = self._extrair(conteudo, prompt_grupo, email_item["assunto"], cfg)
+                texto = self._extrair(conteudo, prompt_grupo, email_item["assunto"], cfg, idioma=idioma)
                 if texto:
                     textos.append(texto)
                     emails_ok.append(email_item)
@@ -1609,6 +1658,7 @@ class Pipeline:
                 idioma=idioma,
                 alertas_grounding=info_grounding.get("alertas_causalidade"),
                 auto_corrigir=True,
+                reparar=reparar_com_ia if self.extrator else None,
             )
             if qa_pre_esc.get("correcoes_aplicadas"):
                 log_detalhe.info(

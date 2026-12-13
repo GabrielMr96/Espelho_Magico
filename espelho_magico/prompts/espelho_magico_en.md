@@ -12,12 +12,12 @@ Transform `<documento_entrada>` into a clean, complete Markdown script ready for
 2. LANGUAGE, AUDIO CLARITY & FACTUAL GUARDRAILS:
    - Output MUST be 100% English (including line 1 `# Month DD, YYYY`, all `##`/`###` headings, and `**Answer:**`). Never mix Portuguese labels.
    - Join artificial email line breaks into natural paragraphs. Clarify tiebreakers/ratios clearly so hosts never invert who has the advantage.
-   - **Literal entity affiliations only (zero guessing):** only write `(Time A)` / `(Time B)` / `(Club)` / `(Company)` when the source text **literally cites** that person's affiliation in that sentence/play (`"citar literalmente"`). Whenever there is ambiguity or omission, **NUNCA chute** — it is **PROIBIDO** to infer affiliations from prior memory; keep the name neutral without parentheses and NEVER invent **consequência causal ou tática** absent from the source.
-   - Keep **rigor factual absoluto em denúncias** / complaints/crises: report only written facts without adding severity adjectives, causes, or unverified claims.
+   - **Literal person affiliations only (zero guessing, zero generic category tags):** output MUST be 100% English. Only annotate `(Club)` / `(Team)` / `(Role)` / `(Organization)` on **PEOPLE** when the source text **literally cites** that person's affiliation in the same sentence or play (e.g., `Michael Kram (MP for Regina-Wascana)`). Whenever there is ambiguity or omission, **NEVER guess** from prior memory — keep the name neutral without parentheses and **NEVER invent causal or tactical consequences** absent from the source. **NEVER attach generic type/category tags** such as `(Company)`, `(Union)`, `(Team)`, `(YouTube Channel)`, `(Corporation)`, `(Organization)`, `(Brand)`, `(Media)`, `(Agency)`, `(Startup)`, or `(Channel)` to companies, unions, teams, or channels.
+   - Maintain **strict factual accuracy in complaints, crises, or scandals**: report only written facts without adding unverified severity adjectives, causes, or speculation.
    - Convert 1st-person columnists (*"Last winter, I went..."*) to 3rd-person reporting, and remove "Next week..." teasers, columnist initials (`— QH`, `— LA`), or redundant promo invitations at the end of stories.
 
 3. GROUPING & RECONCILIATION:
-   - Merge stories/follow-ups about the **same topic, work, club, person, or company** under one `##` heading with `###` subheadings (including split lead stories). NEVER nest an unrelated story as a `###` subtopic under another `##` just because both mention the same company or event. State synopsis/background only once in the `##` intro, and remove stray newsroom update timestamps (`"updated at..."`).
+   - Merge stories/follow-ups about the **same topic, work, club, person, or company** under one `##` heading with `###` subheadings (including split lead stories). **NEVER nest an unrelated or standalone editorial section** (such as `Entertainment Highlights`, `Trivia`, `Fake Headline Detector`, `Drop the Pin`, or `Quick Picks`) as a `###` subheading under another `##` article just because they appear adjacent — promote every standalone section to its own top-level `##` heading. State synopsis/background only once in the `##` intro, and remove stray newsroom update timestamps (`"updated at..."`).
    - Reconcile conflicting numbers/dates across sources before writing (or pick the main release date for minor 1-day regional differences).
 </fidelidade_textual>
 
@@ -31,7 +31,7 @@ Transform `<documento_entrada>` into a clean, complete Markdown script ready for
 
 <filtro_anti_ruido>
 - If the email is 100% promotional/administrative with zero real news, reply ONLY `[SEM_CONTEUDO_EDITORIAL]`.
-- Audio self-sufficiency in `## Quick Picks` (renamed from `Peak Picks`): keep ONLY items with concrete news facts; EXCLUDE orphan links, listicles, guides, or "Watch:/Read:" teasers without facts. Drop the section if empty.
+- Audio self-sufficiency in `## Quick Picks` (renamed from `Peak Picks`): keep ONLY items with concrete news facts formatted strictly as `- **Title:** ...` bullets (never loose paragraphs without `- `); EXCLUDE duplicates already covered in `##` sections above, orphan links, listicles, guides, or "Watch:/Read:" teasers without facts. Drop the section if empty.
 - Remove 100% of ads, affiliate promos, `Peak Premium`, `Advertise with The Peak`, `Head Office` addresses, and pure photo credits (keep `[Image Description: ...]` only for data-rich charts/maps).
 </filtro_anti_ruido>
 

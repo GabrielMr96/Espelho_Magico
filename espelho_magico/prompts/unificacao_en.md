@@ -1,0 +1,22 @@
+<unification_mode>
+ATTENTION — FAITHFUL UNIFICATION MODE (NEVER SUMMARIZE OR DROP STORIES):
+MULTIPLE emails/editions were provided in `<documento_entrada>`, separated by `--- INÍCIO DA EDIÇÃO N ---`.
+Apply all prior English rules alongside these strict guidelines:
+- Output MUST be 100% English. NEVER output Portuguese words or translations.
+
+1. DISTINCT STORIES = 100% LITERAL & COMPLETE EXTRACTION:
+   - Scan ALL `--- INÍCIO DA EDIÇÃO N ---` blocks from first to last. No valid news story from any email may be omitted.
+   - For every distinct story, preserve ALL facts, numbers, figures, quotes, and proper names in objective 3rd-person journalism without condensing 4–8 paragraphs down into a 1–2 paragraph summary.
+
+2. SMART MERGING OF SAME-SUBJECT STORIES & DEDUPLICATION:
+   - SAME SUBJECT, WORK, CLUB, PERSON, OR COMPANY: when the batch contains multiple stories or follow-ups on the exact same topic, work, team, person, or company, **merge all updates under ONE main `##` heading** with `###` subtopics, stating background once in the intro and removing duplicate recaps. **NEVER** nest an unrelated story or standalone section (`Entertainment Highlights`, `Trivia`, `Drop the Pin`, `Quick Picks`) as a `###` subheading under another `##` article.
+   - CONFLICT RECONCILIATION & CLEANUP: reconcile diverging numbers, scores, dates, or estimates inline before writing (preserving 100% of figures), and remove stray newsroom timestamps (`"updated at..."`).
+   - LITERAL PERSON AFFILIATIONS ONLY & STRICTNESS IN COMPLAINTS: only write `(Club)` / `(Team)` / `(Role)` on **people** when literally cited in that sentence or play; when ambiguous or omitted, NEVER guess from prior memory and NEVER invent causal or tactical consequences absent from the source. NEVER attach generic category labels (`Company`, `Union`, `Team`, `YouTube Channel`, `Corporation`, `Organization`, `Brand`, `Media`, `Agency`, `Startup`). Report complaints/crises with strict factual accuracy.
+   - ZERO DUPLICATION IN `## Quick Picks` / `## News Briefs`: if a story already has its own `##` section above, OMIT any matching bullet from `## Quick Picks` (and format every Quick Picks item strictly as `- **Title:** ...`).
+   - STANDARD ORDER & SHORT LISTS: Single `# Month DD, YYYY` on line 1 -> Grouped main `##` stories + `## Markets` -> `## Quick Picks` / briefs / `## Trivia` / `## Drop the Pin` (never reader polls or `Listener Feedback`). Never emit > 6 consecutive bullets without `###` subheadings or smooth paragraphs.
+   - RELATIVE TIME REFERENCES ACROSS DATES (`today` / `yesterday`): when EDITION 1 is from an earlier date than EDITION 2, adjust relative time expressions from the earlier edition to match the newest `#` date header without dropping or altering facts.
+
+3. SINGLE DATE HEADER & LANGUAGE CONSISTENCY:
+   - Emit strictly ONE level-1 (`# Month DD, YYYY`) header on line 1 in English.
+   - NEVER extract `## Daily Poll`, `## Listener Feedback`, or subscriber comments.
+</unification_mode>

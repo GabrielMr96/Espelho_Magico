@@ -1762,4 +1762,184 @@ def test_v49_frente3_espelho_runtime_dir_com_e_sem_env(tmp_path):
         assert com_env[k].parent == rt_custom, f"{k} deveria estar sob ESPELHO_RUNTIME_DIR: {com_env[k]}"
 
 
+def test_v50_frente1_propagacao_idioma_en_e_qa_vazamento_pt():
+    from espelho_magico.validacao import _reparar_integridade_com_ia
+
+    prompts_recebidos = []
+
+    class CapturaExtrator:
+        def extrair(self, _conteudo, prompt, **_kwargs):
+            prompts_recebidos.append(prompt)
+            return "# December 12, 2026\n\n## Story\n\nClean English text."
+
+    pipe = Pipeline(
+        Opcoes(dry_run=True, interativo=False, sem_ui=True, sem_memoria=True),
+        CapturaExtrator(),
+        None,
+        None,
+    )
+    prompt_uni_en = pipe._montar_prompt(
+        "peak",
+        unificar=True,
+        contexto_edicao_anterior="Prior story summary.",
+        idioma="en",
+    )
+    assert "<unification_mode>" in prompt_uni_en
+    assert "<avoid_prior_edition_repetition>" in prompt_uni_en
+    assert "Output MUST be 100% English" in prompt_uni_en
+    assert "<modo_unificacao>" not in prompt_uni_en
+
+    conteudo_grande = "<metadados>\n[Date]\n</metadados>\n\n<documento_entrada>\n" + ("Paragraph sentence here.\n\n" * 900) + "</documento_entrada>"
+    pipe._extrair(conteudo_grande, "BASE_EN", "Dispatch", idioma="en")
+    assert prompts_recebidos
+    assert all("<part_mode>" in p and "100% English" in p for p in prompts_recebidos)
+    assert all("<modo_parte>" not in p for p in prompts_recebidos)
+
+    # _reparar_integridade_com_ia deve enviar instrução e XML 100% em inglês quando idioma == "en"
+    rep_prompts = []
+
+    def fake_rep(conteudo, instrucao):
+        rep_prompts.append((conteudo, instrucao))
+        return "# December 12, 2026\n\n## Guinness Pour\n\nSales hit 350 to 400 pints a month at $12 each."
+
+    md_draft = "# December 12, 2026\n\n## Guinness Pour\n\nSales surged across Toronto pubs."
+    entrada_src = "At Civil Works, Nick Kennedy sells 350 to 400 pints a month at $12 each."
+    _reparar_integridade_com_ia(md_draft, entrada_src, "en", fake_rep)
+    assert rep_prompts
+    cont_en, inst_en = rep_prompts[0]
+    assert "<current_draft>" in cont_en and "<source_excerpts>" in cont_en
+    assert "<rascunho_atual>" not in cont_en
+    assert "Output MUST be 100% English" in inst_en
+
+    # Detector QA simétrico acusa PT-BR em episódio EN e NÃO dá falso positivo em Próspera/Québec/Café
+    md_vazado = (
+        "# December 12, 2026\n\n"
+        "## Libertarian Enclaves in the Caribbean\n\n"
+        "Próspera (Honduras) continues to operate alongside Café Uven in Stockholm and Québec initiatives.\n\n"
+        "## Guinness Economics\n\n"
+        "A Guinness é a única cerveja de pressão no bar Civil Works, vendendo 350 pints por mês.\n\n"
+        "**Polêmica da salada de lagosta:** Nicky Hilton reclamou de uma babá cujo prato custava 40 dólares.\n"
+    )
+    qa_res = auditar_markdown_qa(md_vazado, nome="The Out of Order Dispatch #94", idioma="en")
+    erros_pt = [a for a in qa_res["alertas"] if a["codigo"] == "vazamento_portugues_en"]
+    assert len(erros_pt) == 1 and erros_pt[0]["nivel"] == "erro"
+
+    md_en_limpo = (
+        "# December 12, 2026\n\n"
+        "## Libertarian Enclaves in the Caribbean\n\n"
+        "Próspera (Honduras) continues to operate alongside Café Uven in Stockholm and Québec startups.\n"
+    )
+    qa_limpo = auditar_markdown_qa(md_en_limpo, nome="The Out of Order Dispatch #94", idioma="en")
+    assert not any(a["codigo"] == "vazamento_portugues_en" for a in qa_limpo["alertas"])
+
+    # Reparo automático em inglês via validar_roteiro_md
+    def fake_rep_linhas(payload, instrucao):
+        assert "100% English" in instrucao
+        import re as _re
+
+        blocos = list(_re.finditer(r"(<<<LN_\d+>>>)\s*\n([^\n]*)", payload))
+        resp = []
+        for mb in blocos:
+            marc, linha_txt = mb.group(1), mb.group(2)
+            if "cerveja" in linha_txt:
+                resp.append(f"{marc}\nGuinness is the sole draft beer at Civil Works, selling 350 pints per month.")
+            elif "salada" in linha_txt:
+                resp.append(
+                    f"{marc}\n- **Lobster Salad Controversy:** Nicky Hilton complained about a nanny ordering a \\$40 dish."
+                )
+        return "\n".join(resp)
+
+    md_corr, qa_corr = validar_roteiro_md(
+        md_vazado,
+        programa="The Out of Order Dispatch",
+        nome="The Out of Order Dispatch #94",
+        idioma="en",
+        auto_corrigir=True,
+        reparar=fake_rep_linhas,
+    )
+    assert "cerveja de pressão" not in md_corr
+    assert "Polêmica da salada" not in md_corr
+    assert "Lobster Salad Controversy" in md_corr
+    assert not any(a["codigo"] == "vazamento_portugues_en" for a in qa_corr["alertas"])
+
+
+def test_v50_frente2_grounding_bloqueia_rotulos_genericos_e_preserva_pessoas(monkeypatch):
+    from espelho_magico.grounding import remover_rotulos_genericos_entidades
+
+    monkeypatch.setattr(config, "GROUNDING_VINCULOS_GENERICOS_EXTRAS", ["holding"])
+
+    md_orig = (
+        "# December 12, 2026\n\n"
+        "## Quick Picks\n\n"
+        "- **Brampton Plant:** Unifor and Stellantis (Company) reached a deal.\n"
+        "- **Conservative Resignation:** Michael Kram (MP for Regina-Wascana) stepped down.\n"
+        "- **Amazon Labour Complaint:** Unifor (Union) filed against Amazon (Company).\n"
+        "- **Women’s World Cup:** Canada’s women’s soccer team (Team) faces Italy.\n"
+        "- **MrBeast Analysis:** Study of 105 videos from MrBeast (YouTube Channel).\n"
+        "- **Social Media:** Punch at Ichikawa City Zoo (Japan) died.\n"
+        "- **Corp Note:** Alphabet (Holding) reported earnings.\n"
+    )
+
+    md_limpo, removidos = remover_rotulos_genericos_entidades(md_orig)
+    assert "(Company)" not in md_limpo
+    assert "(Union)" not in md_limpo
+    assert "(Team)" not in md_limpo
+    assert "(YouTube Channel)" not in md_limpo
+    assert "(Holding)" not in md_limpo
+    assert "Stellantis reached" in md_limpo
+    assert "Michael Kram (MP for Regina-Wascana)" in md_limpo
+    assert "Ichikawa City Zoo (Japan)" in md_limpo
+    assert len(removidos) == 6
+
+    md_aplic, det = aplicar_vinculos_entidades(
+        "Unifor and Stellantis reached a deal, while Michael Kram resigned.",
+        [
+            {"nome": "Stellantis", "vinculo": "Company", "confianca": "alta"},
+            {"nome": "Unifor", "vinculo": "Labour Union", "confianca": "alta"},
+            {"nome": "Michael Kram", "vinculo": "MP for Regina-Wascana", "confianca": "alta"},
+        ],
+    )
+    assert "Stellantis (Company)" not in md_aplic
+    assert "Unifor (Labour Union)" not in md_aplic
+    assert "Michael Kram (MP for Regina-Wascana)" in md_aplic
+    assert len(det["ignorados_vinculo_invalido"]) == 2
+
+
+def test_v50_frente3_promocao_h3_desconexo_e_normalizacao_quick_picks():
+    from espelho_magico.consolidacao import realinhar_subsecoes_desalinhadas_detalhado
+
+    md_aninhado = (
+        "# December 12, 2026\n\n"
+        "## The Economics of the Perfect Pour\n\n"
+        "Guinness sales rose 7.7% in 2026 across Canada despite tight restaurant margins.\n\n"
+        "### Entertainment Highlights of 2026\n\n"
+        "- **Film:** *A. Rimbaud*, directed by Patrick Wang.\n"
+        "- **Podcasts:** *Remember Shuffle* released a seven-part series in 2024 on the 2008 financial crisis.\n\n"
+        "### Trivia: Fake Headline Detector\n\n"
+        "- Belgian Prince’s dog kidnapping foiled.\n\n"
+        "**Answer:** The dog headline is fake.\n\n"
+        "## Quick Picks\n\n"
+        "### Sports and Culture\n\n"
+        "- **Senior Spaces:** Cafe Uven requires patrons aged 55 or older.\n\n"
+        "**Lobster Salad Controversy:** Nicky Hilton complained about a \\$40 salad.\n\n"
+        "**Podcast of the Year:** *Remember Shuffle* stands out for its 2024 series on the 2008 financial crisis.\n"
+    )
+
+    realinhado, info_r = realinhar_subsecoes_desalinhadas_detalhado(md_aninhado)
+    assert "## Entertainment Highlights of 2026" in realinhado
+    assert "## Trivia: Fake Headline Detector" in realinhado
+    assert "### Entertainment Highlights of 2026" not in realinhado
+    assert "### Trivia: Fake Headline Detector" not in realinhado
+    assert len(info_r["promovidas"]) == 2
+
+    norm, st_g = normalizar_e_deduplicar_giro(realinhado)
+    assert "- **Lobster Salad Controversy:**" in norm
+    assert st_g["bullets_padronizados"] >= 2
+
+    final = deduplicar_giros_contra_manchetes(norm)
+    assert "- **Lobster Salad Controversy:**" in final
+    assert "Podcast of the Year" not in final
+    assert final.count("Remember Shuffle") == 1
+
+
 

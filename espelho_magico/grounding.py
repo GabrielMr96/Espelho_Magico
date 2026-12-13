@@ -221,6 +221,15 @@ _VINCULOS_GENERICOS_BLOQUEADOS = {
     "cryptocurrency", "asset", "index", "stock",
     "partido politico", "political party", "legenda partidaria", "sigla partidaria",
     "associacao", "instituicao",
+    # Rótulos genéricos de tipo/categoria (EN/PT) — jamais devem anotar empresas, times, sindicatos ou canais
+    "company", "union", "team", "youtube channel", "corporation", "organization",
+    "organisation", "brand", "channel", "media", "government", "agency", "startup",
+    "podcast", "newsletter", "website", "platform", "app", "sports team",
+    "national team", "soccer team", "football team", "labor union", "labour union",
+    "automaker", "retailer", "tech company", "media company",
+    "empresa", "sindicato", "time", "equipe", "clube", "canal", "canal do youtube",
+    "corporacao", "organizacao", "marca", "midia", "governo", "agencia",
+    "plataforma", "veiculo", "portal", "montadora",
 }
 
 _PROMPT_SISTEMA_GROUNDING = (
@@ -373,19 +382,74 @@ def _vinculo_redundante_ou_autoreferencial(nome, vinculo):
 
 
 def _eh_vinculo_generico_bloqueado(vinculo):
-    """Bloqueia rótulos genéricos de categoria (Commodity, Indicador econômico, Índice, Moeda, Ativo...)."""
+    """Bloqueia rótulos genéricos de categoria (Commodity, Indicador, Company, Union, Team, YouTube Channel...)."""
     v_norm = re.sub(r"[^a-z0-9]+", " ", _norm(vinculo)).strip()
     if not v_norm:
         return True
-    if v_norm in _VINCULOS_GENERICOS_BLOQUEADOS:
+    extras = {
+        re.sub(r"[^a-z0-9]+", " ", _norm(x)).strip()
+        for x in (getattr(config, "GROUNDING_VINCULOS_GENERICOS_EXTRAS", None) or ())
+        if _norm(x)
+    }
+    if v_norm in _VINCULOS_GENERICOS_BLOQUEADOS or v_norm in extras:
         return True
     return bool(
         re.match(
             r"^(?:commodity|commodities|indicador(?:\s+econ[oô]mico|\s+macroecon[oô]mico)?|"
-            r"[ií]ndice(?:\s+econ[oô]mico|\s+financeiro|\s+de\s+\w+)?|economic\s+indicator|stock\s+index)\b",
+            r"[ií]ndice(?:\s+econ[oô]mico|\s+financeiro|\s+de\s+\w+)?|economic\s+indicator|stock\s+index|"
+            r"youtube\s+channel|canal\s+do\s+youtube|sports?\s+team|national\s+team|"
+            r"(?:soccer|football)\s+team|labou?r\s+union|tech\s+company|media\s+company)\b",
             v_norm,
         )
     )
+
+
+def remover_rotulos_genericos_entidades(markdown):
+    """Remove rótulos parentéticos genéricos de categoria (`(Company)`, `(Union)`, `(Team)`, `(YouTube Channel)`...).
+
+    Preserva 100% vínculos factuais reais de pessoas (ex.: `(MP for Regina-Wascana)`) e locais (`(Japan)`).
+    Retorna `(markdown_limpo, rotulos_removidos)`.
+    """
+    if not markdown or not str(markdown).strip():
+        return markdown, []
+
+    removidos = []
+    novas_linhas = []
+    em_codigo = False
+    rx_par = re.compile(r"[ \t]*\(([^()\n]{2,55})\)")
+
+    for linha in str(markdown).splitlines():
+        if linha.strip().startswith("```"):
+            em_codigo = not em_codigo
+            novas_linhas.append(linha)
+            continue
+        if em_codigo or "(" not in linha:
+            novas_linhas.append(linha)
+            continue
+
+        spans_links = [
+            (m.start(), m.end())
+            for m in re.finditer(r"\[[^\]]+\]\([^)]+\)|https?://\S+|`[^`\n]+`", linha)
+        ]
+
+        def _substituir_par(match):
+            if _esta_em_spans(match.start(), match.end(), spans_links):
+                return match.group(0)
+            if not re.search(r"[A-Za-zÀ-ÿ0-9*'\"]\s*$", linha[: match.start()]):
+                return match.group(0)
+            conteudo_par = re.sub(r"\s+", " ", match.group(1).strip())
+            if _eh_parentese_protegido_nao_vinculo(conteudo_par):
+                return match.group(0)
+            if _eh_vinculo_generico_bloqueado(conteudo_par):
+                removidos.append(f"({conteudo_par})")
+                return ""
+            return match.group(0)
+
+        nova_l = rx_par.sub(_substituir_par, linha)
+        nova_l = re.sub(r"([ \t]{2,})(?=[A-Za-zÀ-ÿ0-9])", " ", nova_l)
+        novas_linhas.append(nova_l)
+
+    return "\n".join(novas_linhas), removidos
 
 
 _RE_VINCULO_PARENTETICO = re.compile(r"^\s*\(([^)\n]{2,55})\)")
@@ -662,6 +726,9 @@ def _prompt_sistema_rss_por_perfil(perfil="esportes", idioma="pt"):
             "- Respond strictly in English. NEVER output Portuguese words or translations.\n"
             "- Headlines include a [YYYY-MM-DD] tag when available; ALWAYS prioritize the NEWEST headline date "
             "and never use outdated roles or teams.\n"
+            "- Annotate ONLY real factual affiliations of PEOPLE (e.g., `MP for Regina-Wascana`). NEVER annotate companies, "
+            "unions, sports teams, or channels, and NEVER emit generic category tags such as `Company`, `Union`, `Team`, "
+            "`YouTube Channel`, `Corporation`, `Organization`, `Brand`, `Media`, `Agency`, or `Startup`.\n"
             f"{regra_extra}"
             "- Reply EXCLUSIVELY with valid JSON in this exact format:\n"
             '{"entidades": [{"nome": "Exact requested name", "vinculo": "Short English affiliation", "confianca": "alta|media|baixa"}]}\n'
@@ -694,6 +761,8 @@ def _prompt_sistema_rss_por_perfil(perfil="esportes", idioma="pt"):
         f"identifique {alvo_desc} na data de referência.\n"
         "Regras:\n"
         "- Baseie-se prioritariamente nas manchetes com data `[YYYY-MM-DD]` mais recente para não usar cargo/empresa/clube antigo.\n"
+        "- Anote apenas vínculos factuais reais de PESSOAS; NUNCA devolva rótulos genéricos de categoria como "
+        "`Empresa`, `Company`, `Sindicato`, `Union`, `Time`, `Team`, `Canal`, `YouTube Channel`, `Agência` ou `Startup`.\n"
         f"{regra_extra}"
         "- Responda EXCLUSIVAMENTE em JSON válido no formato:\n"
         '{"entidades": [{"nome": "Nome exato consultado", "vinculo": "Vínculo curto", "confianca": "alta|media|baixa"}]}\n'
@@ -711,7 +780,8 @@ def _prompt_sistema_google_search(idioma="pt"):
             "STRICT RULES:\n"
             "1. Respond strictly in English. Output EXCLUSIVELY valid JSON:\n"
             '{"entidades": [{"nome": "...", "vinculo": "...", "confianca": "alta|media|baixa"}]}\n'
-            "2. NEVER include countries, national teams, political parties, or agencies (CSIS, CIA, NATO) as entities.\n"
+            "2. NEVER include countries, national teams, political parties, agencies, or generic category tags "
+            "(Company, Union, Team, YouTube Channel, Brand, Startup) as entities or affiliations.\n"
             "3. Use confianca='alta' only when confirmed unambiguously for the reference date."
         )
     return _PROMPT_SISTEMA_GROUNDING
@@ -1466,6 +1536,15 @@ def enriquecer_vinculos_entidades_detalhado(
         if not programa_habilitado_grounding(programa, programas_habilitados=programas_habilitados):
             info["motivo_skip"] = "programa_nao_habilitado"
             return markdown, info
+
+        markdown_limpo_rot, rot_rem = remover_rotulos_genericos_entidades(markdown)
+        if rot_rem:
+            markdown = markdown_limpo_rot
+            info["rotulos_genericos_removidos"] = rot_rem
+            log_detalhe.info(
+                f"[dim]  🧹 Grounding ({escape(programa)}): removido(s) {len(rot_rem)} rótulo(s) genérico(s) "
+                f"({escape(', '.join(rot_rem[:4]))}).[/dim]"
+            )
 
         candidatos = extrair_entidades_ambiguas(
             markdown,

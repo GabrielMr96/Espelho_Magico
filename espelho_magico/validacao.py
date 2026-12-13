@@ -1401,60 +1401,117 @@ def _reparar_integridade_com_ia(md, entrada, idioma, reparar, contexto_edicao_an
     if not trechos:
         return md, pct_antes, pct_antes, "sem_mudanca", "", faltantes
 
-    lista_ausentes = ", ".join(list(faltantes.values())[:10])
-    alvo_msg = (
-        f"dados/números e/ou pautas da fonte original (ausentes: {lista_ausentes})"
-        if lista_ausentes
-        else f"{len(pautas_relevantes)} pauta(s) editorial(is) da fonte original possivelmente omitida(s)"
-    )
-    regra_anterior = (
-        " NUNCA restaure notícias ou números de pautas repetidas que já foram cobertas na edição anterior "
-        "listada em <edicao_anterior_ja_coberta>."
-        if contexto_edicao_anterior
-        else ""
-    )
-    alvo_ruido = (
-        "exclusivamente publicidade, cupom, oferta comercial, clickbait, rodapé descartável ou pauta repetida "
-        "já coberta na edição anterior"
-        if contexto_edicao_anterior
-        else "exclusivamente publicidade, cupom, oferta comercial, clickbait ou rodapé descartável"
-    )
-    regra_ruido_descartado = (
-        " NUNCA restaure anúncios, patrocínios, cupons de desconto, taxas promocionais de marcas "
-        "(ex.: ARQ, investback), sorteios de iPhone, planos de assinatura (ex.: Peak Premium), promoções/guia de "
-        "compras (ex.: Black Friday), links órfãos/clickbait, mídia kit ou endereços postais."
-        + regra_anterior
-        + f" Se TODOS os trechos/números ausentes em <trechos_fonte> forem {alvo_ruido} "
-        f"(sem nenhuma informação jornalística inédita omitida), "
-        f"responda APENAS com: `{_TOKEN_APENAS_RUIDO} <motivo curto em 1 linha>`."
-    )
-    bloco_anterior = (
-        f"\n\n<edicao_anterior_ja_coberta>\n{contexto_edicao_anterior}\n</edicao_anterior_ja_coberta>"
-        if contexto_edicao_anterior
-        else ""
-    )
-    full_doc = len(md) <= 8500
-    if full_doc:
-        instrucao = (
-            f"A dupla verificação detectou possível omissão de {alvo_msg}. Compare o RASCUNHO ATUAL com os "
-            "TRECHOS DA FONTE e devolva o Markdown COMPLETO restaurando apenas os fatos, pautas e números editoriais "
-            "faltantes (concatenando em seções existentes se tratarem do mesmo assunto, ou criando nova seção ##), "
-            "mantendo o formato limpo de roteiro (título #, seções ##, tópicos em vez de tabelas, sem URLs e sem "
-            "adicionar enquetes ou blocos de audiência)." + regra_ruido_descartado
+    eh_en = str(idioma or "pt").strip().lower().startswith("en")
+    if eh_en:
+        lista_ausentes = ", ".join(list(faltantes.values())[:10])
+        alvo_msg = (
+            f"source numbers/facts and/or stories missing from the draft ({lista_ausentes})"
+            if lista_ausentes
+            else f"{len(pautas_relevantes)} possibly omitted editorial story/stories from the source"
         )
-        conteudo = f"<rascunho_atual>\n{md}\n</rascunho_atual>\n\n<trechos_fonte>\n{trechos}\n</trechos_fonte>{bloco_anterior}"
+        regra_anterior = (
+            " NEVER restore repeated news stories or figures already covered in the prior edition "
+            "listed under <prior_edition_covered>."
+            if contexto_edicao_anterior
+            else ""
+        )
+        alvo_ruido = (
+            "strictly ads, coupons, commercial offers, clickbait, disposable footer promos, or stories already covered in the prior edition"
+            if contexto_edicao_anterior
+            else "strictly ads, coupons, commercial offers, clickbait, or disposable footer promos"
+        )
+        regra_ruido_descartado = (
+            " Output MUST be 100% English — NEVER write, translate, or inject Portuguese text. "
+            "NEVER attach generic category labels like `(Company)`, `(Union)`, `(Team)`, or `(YouTube Channel)`. "
+            "NEVER restore ads, sponsorships, discount coupons, giveaways, subscription pitches (`Peak Premium`), "
+            "shopping guides, orphan links, or mailing addresses."
+            + regra_anterior
+            + f" If ALL missing excerpts/numbers in <source_excerpts> are {alvo_ruido} "
+            "(with zero omitted editorial journalism), "
+            f"reply ONLY with: `{_TOKEN_APENAS_RUIDO} <short 1-line reason>`."
+        )
+        bloco_anterior = (
+            f"\n\n<prior_edition_covered>\n{contexto_edicao_anterior}\n</prior_edition_covered>"
+            if contexto_edicao_anterior
+            else ""
+        )
+        full_doc = len(md) <= 8500
+        if full_doc:
+            instrucao = (
+                f"Quality check detected possible omission of {alvo_msg}. Compare <current_draft> with <source_excerpts> "
+                "and return the COMPLETE Markdown restoring ONLY the missing editorial facts, stories, and numbers "
+                "(merging into existing `##` sections when on the same topic, or adding a standalone `##` section), "
+                "keeping a clean podcast script format (`# Month DD, YYYY`, `##` sections, narrative bullets instead of tables, "
+                "no raw URLs, no reader polls or listener feedback)." + regra_ruido_descartado
+            )
+            conteudo = f"<current_draft>\n{md}\n</current_draft>\n\n<source_excerpts>\n{trechos}\n</source_excerpts>{bloco_anterior}"
+        else:
+            titulos_atuais = "\n".join(f"- {s['titulo']}" for s in dividir_secoes(md)[1] if _eh_secao_noticia(s))
+            instrucao = (
+                f"Quality check detected possible omission of {alvo_msg}. Based on <source_excerpts>, write ONLY the "
+                "`##` sections containing omitted editorial facts/numbers/stories (reusing the exact `##` heading if already "
+                "listed under <extracted_headings>, or creating the missing `##` heading), in clean 100% English podcast format "
+                "(no raw URLs, no Markdown tables)." + regra_ruido_descartado
+            )
+            conteudo = (
+                f"<extracted_headings>\n{titulos_atuais}\n</extracted_headings>\n\n"
+                f"<source_excerpts>\n{trechos}\n</source_excerpts>{bloco_anterior}"
+            )
     else:
-        titulos_atuais = "\n".join(f"- {s['titulo']}" for s in dividir_secoes(md)[1] if _eh_secao_noticia(s))
-        instrucao = (
-            f"A dupla verificação detectou possível omissão de {alvo_msg}. Com base nos TRECHOS DA FONTE, escreva SOMENTE "
-            "as seções ## que contêm os fatos/números/pautas editoriais omitidos (mantendo o mesmo título ## exato "
-            "se já existir na pauta para complementar o trecho faltante, ou criando a seção ## omitida), em formato limpo "
-            "para podcast (sem URLs nem tabelas)." + regra_ruido_descartado
+        lista_ausentes = ", ".join(list(faltantes.values())[:10])
+        alvo_msg = (
+            f"dados/números e/ou pautas da fonte original (ausentes: {lista_ausentes})"
+            if lista_ausentes
+            else f"{len(pautas_relevantes)} pauta(s) editorial(is) da fonte original possivelmente omitida(s)"
         )
-        conteudo = (
-            f"<titulos_ja_extraidos>\n{titulos_atuais}\n</titulos_ja_extraidos>\n\n"
-            f"<trechos_fonte>\n{trechos}\n</trechos_fonte>{bloco_anterior}"
+        regra_anterior = (
+            " NUNCA restaure notícias ou números de pautas repetidas que já foram cobertas na edição anterior "
+            "listada em <edicao_anterior_ja_coberta>."
+            if contexto_edicao_anterior
+            else ""
         )
+        alvo_ruido = (
+            "exclusivamente publicidade, cupom, oferta comercial, clickbait, rodapé descartável ou pauta repetida "
+            "já coberta na edição anterior"
+            if contexto_edicao_anterior
+            else "exclusivamente publicidade, cupom, oferta comercial, clickbait ou rodapé descartável"
+        )
+        regra_ruido_descartado = (
+            " NUNCA restaure anúncios, patrocínios, cupons de desconto, taxas promocionais de marcas "
+            "(ex.: ARQ, investback), sorteios de iPhone, planos de assinatura (ex.: Peak Premium), promoções/guia de "
+            "compras (ex.: Black Friday), links órfãos/clickbait, mídia kit ou endereços postais."
+            + regra_anterior
+            + f" Se TODOS os trechos/números ausentes em <trechos_fonte> forem {alvo_ruido} "
+            f"(sem nenhuma informação jornalística inédita omitida), "
+            f"responda APENAS com: `{_TOKEN_APENAS_RUIDO} <motivo curto em 1 linha>`."
+        )
+        bloco_anterior = (
+            f"\n\n<edicao_anterior_ja_coberta>\n{contexto_edicao_anterior}\n</edicao_anterior_ja_coberta>"
+            if contexto_edicao_anterior
+            else ""
+        )
+        full_doc = len(md) <= 8500
+        if full_doc:
+            instrucao = (
+                f"A dupla verificação detectou possível omissão de {alvo_msg}. Compare o RASCUNHO ATUAL com os "
+                "TRECHOS DA FONTE e devolva o Markdown COMPLETO restaurando apenas os fatos, pautas e números editoriais "
+                "faltantes (concatenando em seções existentes se tratarem do mesmo assunto, ou criando nova seção ##), "
+                "mantendo o formato limpo de roteiro (título #, seções ##, tópicos em vez de tabelas, sem URLs e sem "
+                "adicionar enquetes ou blocos de audiência)." + regra_ruido_descartado
+            )
+            conteudo = f"<rascunho_atual>\n{md}\n</rascunho_atual>\n\n<trechos_fonte>\n{trechos}\n</trechos_fonte>{bloco_anterior}"
+        else:
+            titulos_atuais = "\n".join(f"- {s['titulo']}" for s in dividir_secoes(md)[1] if _eh_secao_noticia(s))
+            instrucao = (
+                f"A dupla verificação detectou possível omissão de {alvo_msg}. Com base nos TRECHOS DA FONTE, escreva SOMENTE "
+                "as seções ## que contêm os fatos/números/pautas editoriais omitidos (mantendo o mesmo título ## exato "
+                "se já existir na pauta para complementar o trecho faltante, ou criando a seção ## omitida), em formato limpo "
+                "para podcast (sem URLs nem tabelas)." + regra_ruido_descartado
+            )
+            conteudo = (
+                f"<titulos_ja_extraidos>\n{titulos_atuais}\n</titulos_ja_extraidos>\n\n"
+                f"<trechos_fonte>\n{trechos}\n</trechos_fonte>{bloco_anterior}"
+            )
 
     try:
         resposta = reparar(conteudo, instrucao)
@@ -1536,7 +1593,8 @@ PROMPT_AUDITORIA_ESTRUTURAL = {
         '{"anexar_ao_anterior": [], "agrupar_mesmo_tema": [], "remover_secoes_comerciais": [], "promover_subtitulos": []}.'
     ),
     "en": (
-        "You are the structural editor for Espelho Mágico. You received a compact outline of `##` sections "
+        "You are the structural editor for Espelho Mágico. Output MUST be 100% English (NEVER output Portuguese). "
+        "You received a compact outline of `##` sections "
         "from an edition that was chunk-split or processed by a fallback model. "
         "Identify ONLY clear structural defects and reply EXCLUSIVELY with valid JSON (no markdown fences, no commentary):\n"
         '{"anexar_ao_anterior": [4], "agrupar_mesmo_tema": [{"principal": 1, "subtopicos": [5, 8]}], '
@@ -2056,12 +2114,20 @@ def aplicar_dupla_verificacao(
             etapa="🔧 removendo ruído com IA",
         )
         try:
-            prompt_ruido = (
-                "Remova chamadas promocionais, de assinatura, cupons ou paywall residuais do Markdown abaixo "
-                "(ex.: " + ", ".join(ruidos[:3]) + "). Se uma seção ## inteira for exclusivamente comercial, "
-                "publieditorial ou cupom de desconto sem valor jornalístico, remova essa seção comercial inteira; "
-                "preserve 100% das notícias jornalísticas legítimas, dados numéricos e demais títulos ##."
-            )
+            if str(idioma or "pt").strip().lower().startswith("en"):
+                prompt_ruido = (
+                    "Remove residual promotional CTAs, subscription pitches, coupons, or paywall notices from the Markdown below "
+                    "(e.g., " + ", ".join(ruidos[:3]) + "). Output MUST be 100% English (NEVER output Portuguese). "
+                    "If an entire `##` section is pure advertising or coupon spam without journalistic value, remove that commercial "
+                    "section; preserve 100% of legitimate news stories, figures, and other `##` headings."
+                )
+            else:
+                prompt_ruido = (
+                    "Remova chamadas promocionais, de assinatura, cupons ou paywall residuais do Markdown abaixo "
+                    "(ex.: " + ", ".join(ruidos[:3]) + "). Se uma seção ## inteira for exclusivamente comercial, "
+                    "publieditorial ou cupom de desconto sem valor jornalístico, remova essa seção comercial inteira; "
+                    "preserve 100% das notícias jornalísticas legítimas, dados numéricos e demais títulos ##."
+                )
             cand_ruido = _higienizar_candidato(reparar(md, prompt_ruido), idioma)
             if (
                 cand_ruido
@@ -2324,6 +2390,94 @@ def _detectar_vazamento_ingles_pt(texto):
     return achados
 
 
+_RE_ROTULO_PT_EM_EN = re.compile(
+    r"^\s*(?:[-*•]\s+)?\*{0,2}(?:pol[êe]mica\s+d[aeo]|podcast\s+do\s+ano|nota\s+d[aeo]|"
+    r"giro\s+(?:de\s+not[íi]cias|r[áa]pido)|resumo\s+do\s+dia)\b",
+    re.I,
+)
+_PT_ESTRITO_INICIO_OU_MINUSCULO = {
+    "não", "nao", "também", "tambem", "após", "apos", "através", "atraves",
+    "então", "entao", "além", "alem", "até", "porém", "porem", "está",
+    "estão", "estao", "foram", "será", "sera", "embora", "apesar", "onde",
+    "para", "pelo", "pela", "pelos", "pelas", "uma", "umas", "uns", "dos",
+    "das", "numa", "num", "numas", "nuns", "disso", "disto", "daquilo",
+    "nesse", "nessa", "neste", "nesta", "desse", "dessa", "deste", "desta",
+    "custava", "custa", "custando", "vende", "vendendo", "dólares", "dolares",
+    "reais", "cerveja", "salada", "polêmica", "polemica", "proprietário",
+    "proprietario", "método", "metodo", "técnica", "tecnica", "público",
+    "publico", "pesquisa", "destaque", "exige", "envolve", "funciona",
+    "enquanto", "agora", "hoje", "ontem", "amanhã", "milhões", "bilhões",
+    "chamariz", "bebida", "copo", "garrafa", "coquetel", "lagosta", "babá",
+    "desculpou", "única", "único", "pressão", "mês", "meses", "ainda",
+    "apenas", "você", "vocês", "já", "só", "dois", "duas", "três",
+    "quatro", "cinco", "seis", "sete", "oito", "nove", "dez",
+}
+_PT_APOIO_LEXICO = _PT_ESTRITO_INICIO_OU_MINUSCULO | {
+    "com", "mas", "que", "mais", "sem", "nos", "nas", "aos", "às",
+    "por", "entre", "sobre", "desde", "são", "vai", "como", "isso",
+    "ponto", "valor", "custo", "crise", "partes", "processo", "minutos",
+    "segundos", "preço", "precos",
+}
+_RE_SUFIXO_PT_INEQUIVOCO = re.compile(
+    r"(?:[çc][ãa]o|[çc][õo]es|ss[ãa]o|[ãa]o|[õo]es|[ãa]es|[áéíóúâêô]vel|[êa]ncia)$"
+)
+
+
+def _detectar_vazamento_portugues_en(texto):
+    """Detecta parágrafos/linhas em português vazados dentro de Markdown `idioma='en'` (zero falsos positivos em nomes próprios)."""
+    if not texto or not str(texto).strip():
+        return []
+    achados = []
+    vistos = set()
+    linhas_raw = str(texto).splitlines()
+    em_codigo = False
+    for idx_l, raw in enumerate(linhas_raw):
+        st = raw.strip()
+        if st.startswith("```"):
+            em_codigo = not em_codigo
+            continue
+        if em_codigo or not st:
+            continue
+        if idx_l == 0 and st.startswith("# "):
+            continue
+        if _RE_BLOCO_MEMORIA_CENTRAL.match(st):
+            continue
+        limpa = re.sub(r"`[^`\n]+`", " ", st)
+        limpa = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", limpa)
+        limpa = _RE_URL_TEXTO.sub(" ", limpa)
+        limpa_sem_md = re.sub(r"^\s*#{1,3}\s+|^\s*[-*•]\s+|\*\*|\*|__|_", " ", limpa).strip()
+        if not limpa_sem_md:
+            continue
+
+        if _RE_ROTULO_PT_EM_EN.match(st):
+            amostra = " ".join(limpa_sem_md.split())[:80]
+            if amostra.lower() not in vistos:
+                vistos.add(amostra.lower())
+                achados.append(amostra)
+            continue
+
+        palavras_raw = re.findall(r"\b[A-Za-zÀ-ÿ]{2,}\b", limpa_sem_md)
+        estr_hits = 0
+        apoio_hits = 0
+        for pos_w, pal in enumerate(palavras_raw):
+            low = pal.lower()
+            if not (pal.islower() or pos_w == 0):
+                continue
+            eh_estrito = (low in _PT_ESTRITO_INICIO_OU_MINUSCULO) or (
+                len(low) >= 4 and bool(_RE_SUFIXO_PT_INEQUIVOCO.search(low))
+            )
+            if eh_estrito:
+                estr_hits += 1
+            if eh_estrito or low in _PT_APOIO_LEXICO:
+                apoio_hits += 1
+        if estr_hits >= 1 and apoio_hits >= 2:
+            amostra = " ".join(limpa_sem_md.split())[:80]
+            if amostra.lower() not in vistos:
+                vistos.add(amostra.lower())
+                achados.append(amostra)
+    return achados
+
+
 def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, programa=""):
     """Executa pré-auditoria estrutural e de densidade para NotebookLM (usada em `--auditar`).
 
@@ -2395,7 +2549,7 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
     if teasers:
         alertas.append({"nivel": "aviso", "codigo": "teaser_vazio", "msg": f"{len(teasers)} teaser(s) sem fato em giro ({teasers[0]}...)"})
 
-    # 5) Cabeçalhos e vazamento de inglês em MD português
+    # 5) Cabeçalhos e vazamento de idioma cruzado (EN em PT / PT em EN)
     if idioma != "en":
         tits_en = [m.group(0).strip() for m in _RE_TITULO_INGLES_PT.finditer(texto)]
         if tits_en:
@@ -2406,6 +2560,14 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
                 "nivel": "aviso",
                 "codigo": "vazamento_ingles_pt",
                 "msg": f"Possível vazamento de inglês em texto PT-BR: {', '.join(repr(v) for v in vazamentos_en[:3])}",
+            })
+    else:
+        vazamentos_pt = _detectar_vazamento_portugues_en(texto)
+        if vazamentos_pt:
+            alertas.append({
+                "nivel": "erro",
+                "codigo": "vazamento_portugues_en",
+                "msg": f"Trecho(s) em português em episódio EN: {', '.join(repr(v) for v in vazamentos_pt[:3])}",
             })
 
     # 6) Audiência/enquete interna de newsletter residual (Voz dos Ouvintes / Listener Feedback / imparcialidade)
@@ -2595,8 +2757,8 @@ PROMPT_COMPACTACAO_SECAO = {
         "- Devolva APENAS a seção Markdown compactada, sem cercas ``` e sem comentários extras."
     ),
     "en": (
-        "You are a precision news editor. Today's edition is oversized and the Markdown section below contains "
-        "verbose filler/SEO padding. Tighten this section into crisp factual journalism (reducing length by roughly "
+        "You are a precision news editor. Output MUST be 100% English (NEVER Portuguese). "
+        "Tighten this section into crisp factual journalism (reducing length by roughly "
         "35% to 50%), following these STRICT rules:\n"
         "- Keep the EXACT original `##` heading on line 1 and ALL existing `###` subheadings "
         "(NEVER drop any story or sub-item).\n"
@@ -2728,7 +2890,8 @@ PROMPT_COMPACTACAO_LOTE = {
         "- Mantenha 3ª pessoa jornalística objetiva (PROIBIDO virar roteiro de podcast). Sem cercas ```."
     ),
     "en": (
-        "You are a precision news editor. Tighten EACH section delimited by `<<<SECAO_k>>>` "
+        "You are a precision news editor. Output MUST be 100% English (NEVER Portuguese). "
+        "Tighten EACH section delimited by `<<<SECAO_k>>>` "
         "(cutting ~35% to 50% of SEO filler/fluff) while keeping the exact same structure:\n"
         "- Return EACH section preceded by its exact `<<<SECAO_k>>>` marker in the original order.\n"
         "- Keep EVERY original `##` heading and ALL `###` subheadings intact.\n"
@@ -2893,7 +3056,8 @@ PROMPT_REESTRUTURACAO_LISTA = {
         "- PROIBIDO criar tabelas (`|`), cercas ``` ou diálogos de apresentadores. Devolva SOMENTE o trecho reorganizado."
     ),
     "en": (
-        "You are a precision news editor. Reorganize ONLY the long bullet list snippet below "
+        "You are a precision news editor. Output MUST be 100% English (NEVER Portuguese). "
+        "Reorganize ONLY the long bullet list snippet below "
         "(section heading provided purely for context) so it flows naturally for podcast audio:\n"
         "- Split into short `###` subgroups (AT MOST 5 bullets per subgroup) OR rewrite as 2 to 3 smooth journalistic paragraphs.\n"
         "- FORBIDDEN to repeat the parent `##` heading or create new `##` headings.\n"
@@ -2982,6 +3146,7 @@ def validar_roteiro_md(
     idioma="pt",
     alertas_grounding=None,
     auto_corrigir=True,
+    reparar=None,
 ):
     """Validador final pré-NotebookLM: checa e auto-corrige datas, `###`, Giro, tags de imagem e escopo.
 
@@ -3102,8 +3267,61 @@ def validar_roteiro_md(
                         f"[yellow]⚠ [validar_roteiro_md] Item(ns) fora de escopo em {escape(prog_alvo)}: "
                         f"{escape(amostra_esc)}[/yellow]"
                     )
-        except Exception as exc:
-            logger.debug(f"[validar_roteiro_md] Checagem de escopo ignorada ({exc}).")
+        except Exception as exc_esc:
+            logger.debug(f"[validar_roteiro_md] Checagem de escopo ignorada ({exc_esc}).")
+
+    # (f) Remover rótulos genéricos de entidade em qualquer programa: (Company), (Union), (Team), (YouTube Channel)...
+    if auto_corrigir:
+        try:
+            from .grounding import remover_rotulos_genericos_entidades
+
+            sem_rot, rot_rem = remover_rotulos_genericos_entidades(atual)
+            if rot_rem and sem_rot != atual:
+                atual = sem_rot
+                correcoes.append(f"rotulos_genericos_removidos ({len(rot_rem)}): {', '.join(rot_rem[:3])}")
+        except Exception as exc_rot:
+            logger.debug(f"[validar_roteiro_md] Limpeza de rótulos genéricos ignorada ({exc_rot}).")
+
+    # (g) Em episódios idioma='en', detectar vazamento PT-BR e reparar apenas as linhas afetadas em inglês
+    if str(idioma or "pt").strip().lower().startswith("en"):
+        vaz_pt = _detectar_vazamento_portugues_en(atual)
+        if vaz_pt:
+            if auto_corrigir and reparar is not None:
+                linhas_doc = atual.splitlines()
+                alvos = []
+                for idx_l, ln in enumerate(linhas_doc):
+                    if _detectar_vazamento_portugues_en(ln):
+                        alvos.append((idx_l, ln))
+                if alvos:
+                    payload = "\n".join(f"<<<LN_{idx_l}>>>\n{ln}" for idx_l, ln in alvos)
+                    prompt_en = (
+                        "Output MUST be 100% English (NEVER Portuguese). Translate and edit ONLY the numbered excerpts "
+                        "below from Portuguese into crisp, objective 3rd-person English journalism matching the rest of the "
+                        "episode. Preserve 100% of proper names, numbers, dates, currencies, bullet formatting (`- **Title:** ...`), "
+                        "and return EACH item prefixed with its exact `<<<LN_k>>>` marker. NEVER attach generic tags like "
+                        "`(Company)`, `(Union)`, `(Team)`, or `(YouTube Channel)`."
+                    )
+                    try:
+                        resp_rep = reparar(payload, prompt_en) or ""
+                        substituidos = {}
+                        blocos = list(re.finditer(r"<<<LN_(\d+)>>>\s*\n?", resp_rep))
+                        for b_i, mb in enumerate(blocos):
+                            idx_ln = int(mb.group(1))
+                            ini_b = mb.end()
+                            fim_b = blocos[b_i + 1].start() if b_i + 1 < len(blocos) else len(resp_rep)
+                            txt_b = resp_rep[ini_b:fim_b].strip()
+                            if txt_b and not _detectar_vazamento_portugues_en(txt_b):
+                                substituidos[idx_ln] = txt_b
+                        if substituidos:
+                            novas_linhas = [substituidos.get(i, ln) for i, ln in enumerate(linhas_doc)]
+                            cand_en = "\n".join(novas_linhas).strip()
+                            if not (set(_numeros(atual)) - set(_numeros(cand_en))):
+                                atual = cand_en
+                                correcoes.append(f"vazamento_pt_reparado_en ({len(substituidos)} trecho(s))")
+                    except Exception as exc_rep_en:
+                        logger.debug(f"[validar_roteiro_md] Reparo EN falhou (fail-open): {exc_rep_en}")
+            if _detectar_vazamento_portugues_en(atual):
+                warnings_rot.append(f"vazamento_portugues_en: {len(_detectar_vazamento_portugues_en(atual))} trecho(s)")
 
     qa_res = auditar_markdown_qa(
         atual,

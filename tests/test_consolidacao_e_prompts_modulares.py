@@ -1591,8 +1591,19 @@ def test_v37_espelho_prompts_enxutos_e_dedup_paragrafos_intra_secao():
     en_txt = (config.PROMPTS_DIR / "espelho_magico_en.md").read_text(encoding="utf-8")
     assert len(pt_txt) <= 12000
     assert len(en_txt) <= 8000
-    for trava in ("(Time A)", "(Time B)", "NUNCA chute", "citar literalmente", "PROIBIDO", "consequência causal ou tática", "rigor factual absoluto em denúncias"):
-        assert trava in en_txt
+    for trava_pt in ("(Time A)", "(Time B)", "NUNCA chute", "citar literalmente", "PROIBIDO", "consequência causal ou tática", "rigor factual absoluto em denúncias"):
+        assert trava_pt in pt_txt
+    for trava_en in (
+        "100% English",
+        "literally cites",
+        "NEVER guess",
+        "NEVER attach generic type/category tags",
+        "NEVER invent causal or tactical consequences",
+        "strict factual accuracy in complaints",
+    ):
+        assert trava_en in en_txt
+    for vazamento_pt in ("(Time A)", "citar literalmente", "NUNCA chute", "PROIBIDO", "consequência causal ou tática", "rigor factual absoluto"):
+        assert vazamento_pt not in en_txt
 
     md_dup = (
         "# 8 de dezembro de 2026\n\n"
