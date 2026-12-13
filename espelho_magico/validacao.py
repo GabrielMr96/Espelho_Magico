@@ -19,6 +19,7 @@ Regras verificadas:
 """
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
@@ -2541,6 +2542,49 @@ def detectar_listas_numeradas_quebradas(texto):
     return quebras
 
 
+_PALAVRAS_FIM_CALLBACK_TRUNCADO = {
+    "a", "as", "o", "os", "um", "uma", "uns", "umas",
+    "de", "da", "do", "das", "dos", "pela", "pelo", "pelas", "pelos",
+    "para", "pra", "com", "sem", "em", "no", "na", "nos", "nas",
+    "ao", "aos", "e", "ou", "mas", "por", "que", "entre", "sobre",
+    "contra", "apos", "antes", "durante", "desde", "ate", "como",
+    "se", "quando", "onde", "seu", "sua", "seus", "suas", "este",
+    "esta", "esse", "essa", "receber", "fazer", "ter", "ser",
+    "of", "the", "in", "on", "at", "to", "for", "by", "with", "from", "and",
+}
+_RE_INFINITIVO_PREP_FINAL_QA = re.compile(r"\b(?:a|para|de|em|por)\s+[a-z]{2,}(?:ar|er|ir)\s*$", re.I)
+
+
+def detectar_callbacks_memoria_truncados(texto):
+    """Detecta blockquotes `> **Memória Central do Caos:**` com final decepado (ex.: `de.`, `pela.`, `a receber.`)."""
+    achados = []
+    for ln in (texto or "").splitlines():
+        s = ln.strip()
+        if not s.startswith(">") or "memória central do caos" not in s.lower():
+            continue
+        trecho = s.split("—", 1)[1].strip() if "—" in s else (s.split(":**", 1)[1].strip() if ":**" in s else s)
+        if not trecho:
+            continue
+        sem_pont_final = re.sub(r"(?:\.\.\.|…|[.?!])+$", "", trecho).strip()
+        if not sem_pont_final:
+            continue
+        if re.search(r"[,;:\-–—(]$", sem_pont_final) or sem_pont_final.count("(") > sem_pont_final.count(")"):
+            achados.append(trecho[-60:])
+            continue
+        ultima = sem_pont_final.rsplit(" ", 1)[-1]
+        ultima_norm = "".join(
+            ch for ch in unicodedata.normalize("NFKD", re.sub(r"^[\"'(\[]+|[\"',;:?!.\])]+$", "", ultima).lower())
+            if not unicodedata.combining(ch)
+        )
+        sem_ac_final = "".join(
+            ch for ch in unicodedata.normalize("NFKD", sem_pont_final.lower())
+            if not unicodedata.combining(ch)
+        )
+        if ultima_norm in _PALAVRAS_FIM_CALLBACK_TRUNCADO or _RE_INFINITIVO_PREP_FINAL_QA.search(sem_ac_final):
+            achados.append(trecho[-60:])
+    return achados
+
+
 def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, programa=""):
     """Executa pré-auditoria estrutural e de densidade para NotebookLM (usada em `--auditar`).
 
@@ -2614,8 +2658,8 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
                 "codigo": "lista_numerada_quebrada",
                 "msg": f"Lista numerada quebrada em '{qb['secao']}': {', '.join(det_qb)}",
             })
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação memoria_callback_truncado ignorada: {exc}")
 
     # 4) Teasers vazios residuais em blocos de giro
     em_giro = False
@@ -2743,8 +2787,8 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
                 "codigo": "data_dia_semana_inconsistente",
                 "msg": f"Dia da semana inconsistente: '{inc['encontrado']}' deveria ser '{inc['corrigido']}' ({inc['data']})",
             })
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação memoria_callback_truncado ignorada: {exc}")
 
     # 8b) Cabeçalhos ### vazios
     linhas_doc = texto.splitlines()
@@ -2779,6 +2823,18 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             "codigo": "descricao_imagem_memoria",
             "msg": f"{len(imgs_mem)} callback(s) de memória contendo marcador de imagem",
         })
+
+    # 8c-2) Callback da Memória Central do Caos truncado em preposição/artigo/conjunção/verbo solto
+    try:
+        cbs_truncados = detectar_callbacks_memoria_truncados(texto)
+        if cbs_truncados:
+            alertas.append({
+                "nivel": "aviso",
+                "codigo": "memoria_callback_truncado",
+                "msg": f"{len(cbs_truncados)} callback(s) de memória truncado(s) no final ({cbs_truncados[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação memoria_callback_truncado ignorada: {exc}")
 
     # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
     if prog_alvo:
@@ -3203,8 +3259,8 @@ def sanitizar_markdown_estrutural(texto):
         from .consolidacao import remover_subsecoes_h3_vazias_ou_duplicadas
 
         resultado, _ = remover_subsecoes_h3_vazias_ou_duplicadas(resultado)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação memoria_callback_truncado ignorada: {exc}")
     return resultado
 
 
@@ -3412,8 +3468,9 @@ def validar_roteiro_md(
         programa=prog_alvo,
     )
     for al_num in qa_res.get("alertas") or []:
-        if al_num.get("codigo") == "lista_numerada_quebrada":
-            warnings_rot.append(f"lista_numerada_quebrada: {al_num.get('msg', '')}")
+        if al_num.get("codigo") in ("lista_numerada_quebrada", "memoria_callback_truncado"):
+            cod = al_num.get("codigo")
+            warnings_rot.append(f"{cod}: {al_num.get('msg', '')}")
             logger.warning(f"[yellow]⚠ [validar_roteiro_md] {escape(al_num.get('msg', ''))}[/yellow]")
     qa_res["correcoes_aplicadas"] = correcoes
     qa_res["warnings_roteiro"] = warnings_rot

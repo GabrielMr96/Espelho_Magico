@@ -484,9 +484,66 @@ _BLACKLIST_GUIAS_GAMES_PADRAO = (
     "melhores builds", "melhor build", "dicas para", "dicas de",
     "passo a passo", "todos os colecionaveis", "trofeus e conquistas",
     "guia de trofeus", "guia de platina", "como pescar", "como usar a camera",
+    "should you help", "should you kill", "should you save", "should you spare",
+    "should you choose", "mission, explained", "mission explained", "mission guide",
+    "quest guide", "side quest", "chapter guide", "ending explained",
+    "all endings", "best choice", "choices guide", "romance guide",
+    "dilema de", "no primeiro capitulo", "no segundo capitulo",
+    "no terceiro capitulo", "no quarto capitulo", "no quinto capitulo",
+    "decisao de ajudar", "decisao de auxilia-lo", "ajudar ou nao",
+    "vale a pena ajudar", "guia da missao", "guia de missao",
+    "como passar", "como vencer", "como derrotar", "como completar",
+    "como resolver", "escolhas do capitulo", "finais possiveis",
+    "todos os finais", "lista de dicas", "dicas de campanha",
 )
 _URL_SUBSTRS_GUIAS_GAMES = (
     "/guia/", "/guias/", "/guides/", "/guide/", "/walkthrough/", "/detonado/", "/dicas/",
+)
+_RE_GUIA_MISSAO_CAMPANHA = re.compile(
+    r"(?:"
+    r"\bmissao\b[^\n]{0,80}\bdilema\b|"
+    r"\bdilema\s+de\s+[a-z0-9_]+\s+em\b|"
+    r"\bno\s+(?:primeiro|segundo|terceiro|quarto|quinto|sexto|ultimo)\s+capitulo\b|"
+    r"\bdecisao\s+de\s+(?:ajudar|auxiliar|auxilia-lo|salvar|poupar|matar)\s+ou\s+nao\b|"
+    r"\bshould\s+you\s+(?:help|kill|save|spare|choose)\b|"
+    r"\bmission[,\s]+explained\b|"
+    r"\b(?:vc\s+baby)\b[^\n]{0,120}\bmattia\b|"
+    r"\bmattia\b[^\n]{0,120}\b(?:vc\s+baby)\b"
+    r")",
+    re.I,
+)
+_TERMOS_CINEMA_ANIME_GAMES_PADRAO = (
+    "anime", "animes", "manga", "mangas", "studio ghibli", "hayao miyazaki",
+    "slam dunk", "ethan hawke", "cinema", "cinemas", "bilheteria",
+    "box office", "roteiro", "cineasta", "longa-metragem", "movie",
+    "movies", "serie de tv", "tv series", "live-action", "live action",
+    "crunchyroll", "oscar", "emmy", "globo de ouro", "banheiros publicos",
+    "kamakura", "angry birds movie",
+)
+_URL_PADROES_CINEMA_ANIME_GAMES_PADRAO = (
+    "/movies/", "/tv/", "/anime/", "/cinema/", "/series/", "/filmes/",
+    "-movie-", "/ethan-hawke/", "/hayao-miyazaki/", "/slam-dunk/",
+)
+_TERMOS_FOCO_GAME_EXCECAO_PADRAO = (
+    "gameplay", "console", "consoles", "ps5", "ps4", "playstation",
+    "xbox", "nintendo switch", "switch 2", "steam", "epic games", "gog",
+    "pc gamer", "rpg de acao", "mmorpg", "dlc", "patch",
+    "atualizacao do jogo", "jogo de tiro", "jogo gratuito", "jogos gratuitos",
+    "videogame", "video game", "desenvolvedora", "estudio de jogos",
+    "esports", "e-sports", "counter-strike", "valorant", "riot games",
+    "rockstar", "capcom", "ubisoft", "fromsoftware", "naughty dog",
+    "grinding gear", "the game awards", "goty", "lista de desejos",
+    "wishlist", "jogabilidade", "nintendo", "zelda", "dungeons & dragons",
+)
+_RE_ASSUNTO_PRINCIPAL_AUDIOVISUAL = re.compile(
+    r"(?:"
+    r"\b(?:angry\s+birds\s+movie|the\s+angry\s+birds\s+movie)\b|"
+    r"\banime\s+(?:produzido|descartado|revive|causa\s+revolta)\b|"
+    r"\bfas\s+do\s+anime\b|"
+    r"\b(?:cinema\s+e\s+animac|sucessos?\s+de\s+bilheteria|roteiro\s+em\s+uma\s+rodovia)\b|"
+    r"\b(?:studio\s+ghibli|hayao\s+miyazaki|ethan\s+hawke|slam\s+dunk)\b"
+    r")",
+    re.I,
 )
 _RE_GAMES_CONSOLES_BLOQUEADOS = re.compile(
     r"\b(?:playstation\s+plus|ps\s+plus|xbox\s+game\s+pass|game\s+pass|"
@@ -596,10 +653,11 @@ def _limpar_html_breve_escopo(texto):
     return re.sub(r"\s+", " ", bruto).strip()
 
 
-def _eh_guia_detonado_games(titulo, url=""):
-    """Detecta guias, detonados, tutoriais ou walkthroughs de gameplay em games."""
+def _eh_guia_detonado_games(titulo, url="", corpo=""):
+    """Detecta guias, detonados, escolhas de capítulo/missão ou walkthroughs de gameplay em games."""
     t_norm = _norm_sem_acento_rss(titulo)
     u_norm = _norm_sem_acento_rss(url)
+    c_norm = _norm_sem_acento_rss(_limpar_html_breve_escopo(corpo)[:400])
     if any(seg in u_norm for seg in _URL_SUBSTRS_GUIAS_GAMES):
         return True
     u_slug = u_norm.replace("-", " ").replace("_", " ")
@@ -610,7 +668,63 @@ def _eh_guia_detonado_games(titulo, url=""):
             + [_norm_sem_acento_rss(x) for x in extras if _norm_sem_acento_rss(x)]
         )
     )
-    return any(termo in t_norm or termo in u_slug for termo in termos if termo)
+    alvo_tit_url_corpo = f"{t_norm} {u_slug} {c_norm}".strip()
+    if any(termo in t_norm or termo in u_slug or termo in c_norm for termo in termos if termo):
+        return True
+    if _RE_GUIA_MISSAO_CAMPANHA.search(alvo_tit_url_corpo):
+        return True
+    return False
+
+
+def _eh_cinema_anime_sem_foco_game(titulo, url="", corpo=""):
+    """Bloqueia no `Controle Quebrado` pautas puras de cinema, TV e anime sem foco em videogame."""
+    t_norm = _norm_sem_acento_rss(titulo)
+    u_norm = _norm_sem_acento_rss(url)
+    c_norm = _norm_sem_acento_rss(_limpar_html_breve_escopo(corpo)[:400])
+    u_slug = u_norm.replace("-", " ").replace("_", " ")
+
+    url_padroes = tuple(
+        dict.fromkeys(
+            list(_URL_PADROES_CINEMA_ANIME_GAMES_PADRAO)
+            + [_norm_sem_acento_rss(x) for x in (getattr(config, "URL_PADROES_CINEMA_ANIME_GAMES", None) or ()) if _norm_sem_acento_rss(x)]
+        )
+    )
+    termos_cine = tuple(
+        dict.fromkeys(
+            list(_TERMOS_CINEMA_ANIME_GAMES_PADRAO)
+            + [_norm_sem_acento_rss(x) for x in (getattr(config, "TERMOS_CINEMA_ANIME_BLOQUEADOS_GAMES", None) or ()) if _norm_sem_acento_rss(x)]
+        )
+    )
+    termos_game = tuple(
+        dict.fromkeys(
+            list(_TERMOS_FOCO_GAME_EXCECAO_PADRAO)
+            + [_norm_sem_acento_rss(x) for x in (getattr(config, "TERMOS_FOCO_GAME_EXCECAO", None) or ()) if _norm_sem_acento_rss(x)]
+        )
+    )
+
+    tit_url_corpo = f"{t_norm} {u_slug} {c_norm}".strip()
+    sinal_url = any(seg in u_norm for seg in url_padroes if seg)
+    sinal_cine = sinal_url or any(
+        re.search(rf"(?<!\w){re.escape(termo)}(?!\w)", tit_url_corpo)
+        for termo in termos_cine
+        if termo
+    )
+    if not sinal_cine:
+        return False
+
+    # Se o assunto central explícito for filme/anime/cineasta/ator (ex.: Angry Birds Movie 3, Ethan Hawke, Miyazaki, Slam Dunk),
+    # bloqueia mesmo que mencione personagem originário de games.
+    if _RE_ASSUNTO_PRINCIPAL_AUDIOVISUAL.search(f"{t_norm} {u_slug} {c_norm}"):
+        return True
+
+    # Mantém apenas se o foco principal no título/lead for videogame de fato.
+    tit_lead = f"{t_norm} {u_slug} {c_norm[:220]}".strip()
+    tem_foco_game = any(
+        re.search(rf"(?<!\w){re.escape(tg)}(?!\w)", tit_lead)
+        for tg in termos_game
+        if tg
+    )
+    return not tem_foco_game
 
 
 def eh_fora_de_escopo_programa(titulo, url="", corpo="", programa=""):
@@ -643,8 +757,12 @@ def eh_fora_de_escopo_programa(titulo, url="", corpo="", programa=""):
                 return True, "fora_escopo_games_pipoca"
 
         elif "controle quebrado" in prog_norm or "noticias de games" in prog_norm or "games" in prog_norm:
-            if _eh_guia_detonado_games(titulo, url):
+            if _eh_guia_detonado_games(titulo, url, corpo=corpo):
+                logger.debug(f"[Escopo] Guia/detonado barrado em '{escape(programa)}': {escape(str(titulo)[:70])}")
                 return True, "guia_detonado_controle_quebrado"
+            if _eh_cinema_anime_sem_foco_game(titulo, url, corpo=corpo):
+                logger.debug(f"[Escopo] Cinema/anime sem foco em game barrado em '{escape(programa)}': {escape(str(titulo)[:70])}")
+                return True, "fora_escopo_cinema_anime_controle_quebrado"
 
         elif "gol contra" in prog_norm or "tns sports" in prog_norm or "esporte" in prog_norm:
             if _RE_FORA_ESPORTE_GATILHOS.search(texto_ini) and not _regex_contexto_esportivo().search(texto_ini):

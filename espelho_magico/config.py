@@ -226,6 +226,9 @@ FUTEBOL = _CONFIG["futebol"]
 CONSOLIDACAO = _CONFIG.get("consolidacao", {})
 TRIAGEM_EDITORIAL = _CONFIG.get("triagem_editorial", {})
 BLACKLIST_GUIAS_GAMES = list(TRIAGEM_EDITORIAL.get("blacklist_guias_games") or [])
+TERMOS_CINEMA_ANIME_BLOQUEADOS_GAMES = list(TRIAGEM_EDITORIAL.get("termos_cinema_anime_bloqueados_games") or [])
+URL_PADROES_CINEMA_ANIME_GAMES = list(TRIAGEM_EDITORIAL.get("url_padroes_cinema_anime_games") or [])
+TERMOS_FOCO_GAME_EXCECAO = list(TRIAGEM_EDITORIAL.get("termos_foco_game_excecao") or [])
 TRIAGEM_LIMIAR_CLUSTER_EVENTO = _env_float(
     "TRIAGEM_LIMIAR_CLUSTER_EVENTO",
     float(TRIAGEM_EDITORIAL.get("limiar_cluster_evento", 0.45)),
@@ -233,6 +236,27 @@ TRIAGEM_LIMIAR_CLUSTER_EVENTO = _env_float(
 )
 MEMORIA_EDITORIAL_CFG = _CONFIG.get("memoria_editorial", {})
 MEMORIA_MARCAS_TERMOS_AMPLOS_EXTRAS = list(MEMORIA_EDITORIAL_CFG.get("marcas_termos_amplos_extras") or [])
+MEMORIA_LIMITE_RESUMO_CHARS = max(
+    80,
+    _env_int("MEMORIA_LIMITE_RESUMO_CHARS", int(MEMORIA_EDITORIAL_CFG.get("limite_resumo_chars", 280))),
+)
+MEMORIA_SCORE_MINIMO_MESMO_PROGRAMA = _env_float(
+    "MEMORIA_SCORE_MINIMO_MESMO_PROGRAMA",
+    float(MEMORIA_EDITORIAL_CFG.get("score_minimo_mesmo_programa", 4.5)),
+    minimo=0.5,
+)
+MEMORIA_SCORE_MINIMO_CROSS_PROGRAMA = _env_float(
+    "MEMORIA_SCORE_MINIMO_CROSS_PROGRAMA",
+    float(MEMORIA_EDITORIAL_CFG.get("score_minimo_cross_programa", 6.0)),
+    minimo=0.5,
+)
+MEMORIA_EXIGIR_ENTIDADE_MANCHETE_CROSS = _env_bool(
+    "MEMORIA_EXIGIR_ENTIDADE_MANCHETE_CROSS",
+    bool(MEMORIA_EDITORIAL_CFG.get("exigir_entidade_manchete_cross_programa", True)),
+)
+MEMORIA_PALAVRAS_FINAIS_INVALIDAS_EXTRAS = list(
+    MEMORIA_EDITORIAL_CFG.get("palavras_finais_invalidas_resumo_extras") or []
+)
 POS_PRODUCAO_CFG = _CONFIG.get("pos_producao", {})
 POS_PRODUCAO_MAX_WORKERS = max(1, _env_int("POS_PRODUCAO_MAX_WORKERS", int(POS_PRODUCAO_CFG.get("max_workers", 2))))
 RSS_CFG = _CONFIG.get("rss_config", {})

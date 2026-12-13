@@ -26,6 +26,8 @@ O comando `--renderizar-prompts` valida todas as `360` combinações (`min–max
 | [`dinamicas.json`](./dinamicas.json) | **Roleta de dinâmicas (PT + EN)** | `3` aberturas × `3` conduções × `4` saideiras com trava de gênero (`APRESENTADORA`/`APRESENTADOR` e `FEMALE HOST`/`MALE HOST`) |
 | [`podcast_en_the_out_of_order_dispatch.md`](./podcast_en_the_out_of_order_dispatch.md) | **Podcast Internacional (EN)** | Prompt de *The Out of Order Dispatch* (`FEMALE HOST`/`MALE HOST`, `lollipops`, proteção a menores, `"I'm out!"`) |
 | [`video_curto_pt_br_universal.md`](./video_curto_pt_br_universal.md) | **Vídeo curto 9:16 (`35s–48s`)** | Prompt do Video Overview (1 pauta, máx. 105 palavras, anti-shadowban sem palavrão pesado, arte final `2–3s`) |
+| [`video_youtube_boletim_fora_de_ordem.txt`](./video_youtube_boletim_fora_de_ordem.txt) | **Vídeo explicativo YouTube (Boletim)** | Prompt validado para vídeo explicativo dark editorial/graphic novel do *Boletim Fora de Ordem* |
+| [`template_video_youtube.txt`](./template_video_youtube.txt) | **Template YouTube (futuros programas)** | Molde parametrizado (`{PROGRAMA}`, `{FOCO_EDITORIAL_YT}`, `{ASSINATURA_YT}`, etc.) sem impactar `--renderizar-prompts` |
 | [`spotify_pt_br_universal.md`](./spotify_pt_br_universal.md) | **Título e descrição Spotify (PT)** | Padrão anti-IA sem emojis/listas/enquete (`<= 95` chars no título) |
 | [`spotify_en_the_out_of_order_dispatch.md`](./spotify_en_the_out_of_order_dispatch.md) | **Spotify title & description (EN)** | Canadian English, zero emojis/polls/pipes (`<= 80` chars title) |
 | [`legenda_instagram_pt_br_universal.md`](./legenda_instagram_pt_br_universal.md) | **Legenda para Instagram Reels (PT)** | Padrão seco sem emojis, sem `"Corte do..."` e `4` hashtags anti-shadowban |

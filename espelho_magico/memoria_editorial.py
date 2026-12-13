@@ -31,10 +31,31 @@ from .validacao import dividir_secoes, juntar_secoes
 
 logger = logging.getLogger("EspelhoMagico")
 
-LIMITE_RESUMO_CHARS = 180
+LIMITE_RESUMO_CHARS = 280
 MAX_ENTIDADES_SECAO = 16
 SCORE_MINIMO_CALLBACK = 4.5
 SCORE_MINIMO_SEM_TITULO_COMUM = 6.0
+
+_PALAVRAS_FINAIS_INCOMPLETAS = {
+    "a", "as", "o", "os", "um", "uma", "uns", "umas",
+    "de", "da", "do", "das", "dos", "pela", "pelo", "pelas", "pelos",
+    "para", "pra", "com", "sem", "em", "no", "na", "nos", "nas",
+    "ao", "aos", "à", "às", "e", "ou", "mas", "por", "que", "quem",
+    "entre", "sobre", "contra", "após", "apos", "antes", "durante", "desde",
+    "até", "ate", "como", "se", "quando", "onde", "cujo", "cuja", "cujos", "cujas",
+    "seu", "sua", "seus", "suas", "este", "esta", "estes", "estas",
+    "esse", "essa", "esses", "essas", "aquele", "aquela", "aqueles", "aquelas",
+    "num", "numa", "nuns", "numas", "dum", "duma", "duns", "dumas",
+    "receber", "fazer", "ter", "ser", "estar", "ir", "dar", "ver", "trazer",
+    "levar", "manter", "tornar", "chegar", "deixar", "passar", "seguir",
+    "of", "the", "an", "in", "on", "at", "to", "for", "by", "with", "from",
+    "and", "or", "that", "which", "into", "about", "as",
+}
+
+_RE_INFINITIVO_PREPOSICIONADO_FINAL = re.compile(
+    r"\b(?:a|à|para|de|em|por)\s+[A-Za-zÀ-ÿ]+(?:ar|er|ir)\s*$",
+    re.I,
+)
 
 _RE_DESC_IMAGEM_MEMORIA = re.compile(
     r"\[(?:descri[çc][ãa]o\s+da\s+imagem|image\s+description|imagem|foto|ilustra[çc][ãa]o|legenda)\s*:[^\]]*(?:\]|$)",
@@ -126,6 +147,11 @@ _TERMOS_GENERICOS_MEMORIA = {
     "historica", "movimentacao", "anuncio", "evento", "premiacao", "vencedor", "vencedores",
     "lista", "publico", "global", "internacional", "nacional", "federal", "estadual",
     "municipal", "contrato", "contratos", "bilhoes", "milhoes", "rebirth", "novidades",
+    "japao", "japan", "china", "cultura", "literatura", "anime", "animes", "animacao",
+    "animacoes", "manga", "mangas", "ranking", "audiencia", "estreias", "producao",
+    "producoes", "conteudo", "japones", "japonesa", "bilheteria", "ator", "atriz",
+    "diretor", "roteiro", "novembro", "dezembro", "outubro", "carreira", "reflexoes",
+    "arrependimentos", "sucesso", "sucessos", "decada", "cidade",
 }
 
 _RE_TITULO_H1 = re.compile(r"^#\s+(.+?)\s*$", re.M)
@@ -354,11 +380,95 @@ def _limpar_markdown_inline(texto: str) -> str:
     return s.strip()
 
 
-def extrair_resumo_1_linha(corpo: str, limite: int = LIMITE_RESUMO_CHARS) -> str:
-    """Extrai a primeira frase factual limpa (<= 180 chars) do corpo da seção sem inventar fatos."""
+def _obter_palavras_finais_incompletas() -> set[str]:
+    extras = {
+        _normalizar_ascii(x)
+        for x in (getattr(config, "MEMORIA_PALAVRAS_FINAIS_INVALIDAS_EXTRAS", None) or ())
+        if _normalizar_ascii(x)
+    }
+    base = {_normalizar_ascii(x) for x in _PALAVRAS_FINAIS_INCOMPLETAS if _normalizar_ascii(x)}
+    return base | extras
+
+
+def _equilibrar_pares_finais(texto: str) -> str:
+    s = str(texto or "").strip()
+    if s.count("(") > s.count(")"):
+        ult = s.rfind("(")
+        if ult >= 15:
+            s = s[:ult].strip()
+    for abre, fecha in (('"', '"'), ("“", "”")):
+        if abre == fecha:
+            if s.count(abre) % 2 == 1:
+                ult = s.rfind(abre)
+                if ult >= 15:
+                    s = s[:ult].strip()
+        elif s.count(abre) > s.count(fecha):
+            ult = s.rfind(abre)
+            if ult >= 15:
+                s = s[:ult].strip()
+    return s
+
+
+def _limpar_cauda_truncada(texto: str) -> str:
+    """Remove preposições, artigos, conjunções ou verbos soltos no fim de um corte de frase."""
+    s = str(texto or "").strip()
+    if not s:
+        return ""
+    proibidas = _obter_palavras_finais_incompletas()
+    for _ in range(8):
+        s = re.sub(r"[\s,;:\-–—(\[\{\'\"“]+$", "", s).strip()
+        s = _equilibrar_pares_finais(s)
+        s = re.sub(r"[\s,;:\-–—]+$", "", s).strip()
+        if not s:
+            break
+        partes = s.rsplit(" ", 1)
+        if len(partes) < 2:
+            break
+        prefixo, ultima = partes[0], partes[1]
+        if len(prefixo) < 20:
+            break
+        ultima_norm = _normalizar_ascii(re.sub(r"^[\"'(\[]+|[\"',;:?!.\])]+$", "", ultima))
+        if (
+            not ultima_norm
+            or ultima_norm in proibidas
+            or (len(ultima_norm) == 1 and ultima_norm.isalpha())
+            or bool(_RE_INFINITIVO_PREPOSICIONADO_FINAL.search(s))
+        ):
+            s = prefixo.strip()
+            continue
+        break
+    return re.sub(r"[\s,;:\-–—]+$", "", s).strip()
+
+
+def _resumo_esta_truncado(texto: str) -> bool:
+    s = str(texto or "").strip()
+    if not s:
+        return False
+    if s.endswith("...") or s.endswith("…"):
+        return True
+    sem_ponto = s.rstrip(". ").strip()
+    if not sem_ponto:
+        return False
+    if _RE_INFINITIVO_PREPOSICIONADO_FINAL.search(sem_ponto):
+        return True
+    ultima = sem_ponto.rsplit(" ", 1)[-1]
+    ultima_norm = _normalizar_ascii(re.sub(r"^[\"'(\[]+|[\"',;:?!.\])]+$", "", ultima))
+    return ultima_norm in _obter_palavras_finais_incompletas()
+
+
+def extrair_resumo_1_linha(corpo: str, limite: int | None = None) -> str:
+    """Extrai a 1ª frase factual completa (ou corte limpo terminado em `...`) sem cortar no meio de preposição."""
+    limite_ef = (
+        max(60, int(getattr(config, "MEMORIA_LIMITE_RESUMO_CHARS", LIMITE_RESUMO_CHARS)))
+        if limite is None
+        else max(40, int(limite))
+    )
     sem_meta = _RE_BLOCKQUOTE_META.sub("", corpo or "")
     sem_meta = _RE_DESC_IMAGEM_MEMORIA.sub("", sem_meta)
     linhas_limpas: list[str] = []
+    rx_fim_frase = re.compile(
+        r"(?<!\bDr)(?<!\bSr)(?<!\bSra)(?<!\bvs)(?<!\d)[.!?](?=\s+[A-ZÀ-Ý0-9\"“(]|$)"
+    )
     for ln in sem_meta.splitlines():
         s = ln.strip()
         if not s or s == "---" or s.startswith("#") or s.startswith(">"):
@@ -368,7 +478,8 @@ def extrair_resumo_1_linha(corpo: str, limite: int = LIMITE_RESUMO_CHARS) -> str
         s = _limpar_markdown_inline(s)
         if len(s) >= 20:
             linhas_limpas.append(s)
-            if len(" ".join(linhas_limpas)) >= limite:
+            acumulado = " ".join(linhas_limpas)
+            if rx_fim_frase.search(acumulado) or len(acumulado) >= limite_ef + 160:
                 break
 
     bloco = " ".join(linhas_limpas).strip()
@@ -376,19 +487,32 @@ def extrair_resumo_1_linha(corpo: str, limite: int = LIMITE_RESUMO_CHARS) -> str
         return ""
 
     # Separa na primeira pontuação terminal real, evitando quebrar decimais (US$ 1.5) ou siglas (Dr.)
-    m_fim = re.search(
-        r"(?<!\bDr)(?<!\bSr)(?<!\bSra)(?<!\bvs)(?<!\d)[.!?](?=\s+[A-ZÀ-Ý0-9\"“(]|$)",
-        bloco,
-    )
+    m_fim = rx_fim_frase.search(bloco)
     frase = bloco[: m_fim.start()].strip() if m_fim else bloco
-    if len(frase) <= limite:
+    if len(frase) <= limite_ef:
+        if _resumo_esta_truncado(frase):
+            limpo = _limpar_cauda_truncada(frase.rstrip(".… "))
+            return (limpo + "...") if limpo else frase.rstrip(".")
         return frase.rstrip(".")
 
-    corte = frase[: max(20, limite - 3)]
-    espaco = corte.rfind(" ")
-    if espaco > int(limite * 0.5):
-        corte = corte[:espaco]
-    return corte.rstrip(" ,;:-.") + "..."
+    janela = frase[: max(24, limite_ef - 3)]
+    corte = ""
+    min_clausula = max(25, int(limite_ef * 0.55))
+    for sep in (", ", "; ", " — ", " – "):
+        pos = janela.rfind(sep)
+        if pos >= min_clausula:
+            cand = janela[:pos].strip()
+            if cand.count("(") == cand.count(")"):
+                corte = cand
+                break
+    if not corte:
+        espaco = janela.rfind(" ")
+        corte = janela[:espaco] if espaco > int(limite_ef * 0.45) else janela
+
+    corte_limpo = _limpar_cauda_truncada(corte)
+    if not corte_limpo:
+        corte_limpo = corte.rstrip(" ,;:-.")
+    return corte_limpo + "..."
 
 
 def _termo_especifico_valido(termo: str) -> bool:
@@ -653,7 +777,9 @@ _MARCAS_TERMOS_AMPLOS_PADRAO = {
     "disney", "warner", "hbo", "navegador", "browser", "sistema", "aplicativo",
     "app", "software", "hardware", "plataforma", "estudio", "franquia",
     "cinema", "streaming", "atualizacao", "bug", "falha", "vazamento",
-    "recurso", "funcao", "empresa", "companhia",
+    "recurso", "funcao", "empresa", "companhia", "anime", "animes",
+    "animacao", "animacoes", "manga", "mangas", "japao", "japan", "china",
+    "cultura", "literatura", "ranking", "audiencia", "bilheteria",
 }
 
 
@@ -702,6 +828,7 @@ def _pontuar_correspondencia(
     entidades_consulta: list[str],
     candidato: sqlite3.Row,
     titulo_consulta: str = "",
+    programa_atual: str = "",
 ) -> float:
     titulo_cand_norm = _normalizar_ascii(candidato["titulo_secao"])
     ent_cand_lista = [e.strip() for e in str(candidato["entidades_chave"] or "").split("|") if e.strip()]
@@ -714,9 +841,36 @@ def _pontuar_correspondencia(
     tokens_tit_cons = {t for t in _tokens_especificos([titulo_consulta]) if not _eh_marca_ou_termo_amplo(t)} if titulo_consulta else set()
     tem_token_comum_titulo = bool(tokens_tit_cand & tokens_tit_cons) if titulo_consulta else True
 
+    prog_atual_norm = _normalizar_ascii(programa_atual)
+    prog_cand_norm = _normalizar_ascii(candidato["programa"] or "")
+    eh_cross = bool(prog_atual_norm and prog_cand_norm and prog_atual_norm != prog_cand_norm)
+
+    # Entidades/tokens específicos da manchete atual para exigir relevância real em cross-programa
+    ents_manchete_atual = (
+        extrair_entidades_chave(titulo_consulta, "") if titulo_consulta else []
+    )
+    tokens_manchete_atual = {
+        t
+        for t in (_tokens_especificos(ents_manchete_atual) | tokens_tit_cons)
+        if _termo_especifico_valido(t) and not _eh_marca_ou_termo_amplo(t)
+    }
+    tokens_cand_especificos = {
+        t
+        for t in (tokens_cand_principais | tokens_tit_cand)
+        if _termo_especifico_valido(t) and not _eh_marca_ou_termo_amplo(t)
+    }
+    # Frases específicas da manchete atual (ex.: "GTA VI", "OpenAI", "Path of Exile 2", "Godzilla Minus Zero")
+    frases_manchete_atual = {
+        _normalizar_ascii(e)
+        for e in ents_manchete_atual
+        if _termo_especifico_valido(e) and not _eh_marca_ou_termo_amplo(e)
+    }
+
     score = 0.0
     vistos_match: set[str] = set()
     matches_especificos: set[str] = set()
+    matches_manchete_atual: set[str] = set()
+    tit_cons_norm = _normalizar_ascii(titulo_consulta)
 
     for ent in entidades_consulta:
         norm = _normalizar_ascii(ent)
@@ -725,43 +879,87 @@ def _pontuar_correspondencia(
         eh_amplo = _eh_marca_ou_termo_amplo(ent)
         palavras = [p for p in re.split(r"[\s/:-]+", norm) if p]
         eh_frase = len(palavras) >= 2
+        na_manchete_atual = bool(
+            titulo_consulta
+            and (
+                norm in frases_manchete_atual
+                or norm in tokens_manchete_atual
+                or re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", tit_cons_norm)
+            )
+        )
         if eh_frase:
+            no_tit_cand = bool(re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", titulo_cand_norm))
+            if na_manchete_atual and no_tit_cand:
+                score += 1.0 if eh_amplo else 7.5
+                vistos_match.add(norm)
+                if not eh_amplo:
+                    matches_especificos.add(norm)
+                    matches_manchete_atual.add(norm)
+                continue
             if re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", alvo_principal):
                 score += 1.0 if eh_amplo else 5.5
                 vistos_match.add(norm)
                 if not eh_amplo:
                     matches_especificos.add(norm)
+                    if na_manchete_atual:
+                        matches_manchete_atual.add(norm)
                 continue
             if re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", resumo_cand_norm):
                 score += 0.5 if eh_amplo else 3.5
                 vistos_match.add(norm)
                 if not eh_amplo:
                     matches_especificos.add(norm)
+                    if na_manchete_atual:
+                        matches_manchete_atual.add(norm)
                 continue
         else:
             no_tit_ambos = bool(
-                (norm in tokens_tit_cons or re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", _normalizar_ascii(titulo_consulta)))
+                titulo_consulta
+                and (norm in tokens_tit_cons or re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", tit_cons_norm))
                 and (norm in tokens_tit_cand or re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", titulo_cand_norm))
             )
             if no_tit_ambos:
-                score += 1.0 if eh_amplo else 4.5
+                score += 1.0 if eh_amplo else 6.0
                 vistos_match.add(norm)
                 if not eh_amplo:
                     matches_especificos.add(norm)
+                    matches_manchete_atual.add(norm)
                 continue
             if norm in ent_cand_norm or norm in tokens_cand_principais or re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", titulo_cand_norm):
                 score += 1.0 if eh_amplo else 2.5
                 vistos_match.add(norm)
                 if not eh_amplo:
                     matches_especificos.add(norm)
+                    if na_manchete_atual:
+                        matches_manchete_atual.add(norm)
                 continue
             if re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", resumo_cand_norm):
                 score += 0.5 if eh_amplo else 1.2
                 vistos_match.add(norm)
                 if not eh_amplo:
                     matches_especificos.add(norm)
+                    if na_manchete_atual:
+                        matches_manchete_atual.add(norm)
+
     if not matches_especificos:
         return 0.0
+
+    exigir_manchete_cross = bool(getattr(config, "MEMORIA_EXIGIR_ENTIDADE_MANCHETE_CROSS", True))
+    if eh_cross and titulo_consulta and exigir_manchete_cross:
+        sobreposicao_manchete = bool(
+            (tokens_manchete_atual & tokens_cand_especificos)
+            or matches_manchete_atual
+        )
+        if not sobreposicao_manchete:
+            return 0.0
+
+    score_min_mesmo = float(getattr(config, "MEMORIA_SCORE_MINIMO_MESMO_PROGRAMA", SCORE_MINIMO_CALLBACK))
+    score_min_cross = float(getattr(config, "MEMORIA_SCORE_MINIMO_CROSS_PROGRAMA", 6.0))
+    if eh_cross and score < score_min_cross:
+        return 0.0
+    if not eh_cross and score < score_min_mesmo:
+        return 0.0
+
     if not tem_token_comum_titulo and score < SCORE_MINIMO_SEM_TITULO_COMUM:
         return 0.0
     return score
@@ -841,11 +1039,16 @@ def buscar_callback_secao(
             and row["edicao"] == edicao_atual
         ):
             continue
-        score = _pontuar_correspondencia(entidades, row, titulo_consulta=titulo_secao)
-        if score < SCORE_MINIMO_CALLBACK:
+        score = _pontuar_correspondencia(
+            entidades,
+            row,
+            titulo_consulta=titulo_secao,
+            programa_atual=programa_atual,
+        )
+        if score <= 0.0:
             continue
-        # Bônus discreto de desempate para data mais recente (cross-programa ou histórico recente relevante)
-        chave_ord = (round(score, 2), 1 if _normalizar_ascii(row["programa"]) != prog_norm else 0, str(row["data_iso"]))
+        eh_mesmo_prog = 1 if (prog_norm and _normalizar_ascii(row["programa"]) == prog_norm) else 0
+        chave_ord = (round(score, 2), eh_mesmo_prog, str(row["data_iso"]))
         if chave_ord > melhor_chave_ord:
             melhor_chave_ord = chave_ord
             melhor = dict(row)
@@ -854,7 +1057,7 @@ def buscar_callback_secao(
 
 
 def formatar_callback_memoria(registro: dict[str, Any]) -> str:
-    """Formata o blockquote padronizado e factual de callback da memória editorial."""
+    """Formata o blockquote padronizado e factual de callback da memória editorial sem cauda decepada."""
     programa = str(registro.get("programa") or "Programa").strip()
     edicao = registro.get("edicao")
     ed_str = f" #{int(edicao)}" if edicao is not None else ""
@@ -863,11 +1066,23 @@ def formatar_callback_memoria(registro: dict[str, Any]) -> str:
         dt_br = datetime.date.fromisoformat(data_iso[:10]).strftime("%d/%m/%Y")
     except Exception:
         dt_br = data_iso or "data anterior"
-    resumo_bruto = _limpar_marcadores_imagem_memoria(str(registro.get("resumo_1_linha") or ""))
-    resumo = resumo_bruto.strip().rstrip(".")
-    if not resumo:
-        resumo = _limpar_marcadores_imagem_memoria(str(registro.get("titulo_secao") or "")).strip().rstrip(".")
-    return f"> **Memória Central do Caos:** assunto já comentado no {programa}{ed_str} ({dt_br}) — {resumo}."
+    resumo_bruto = _limpar_marcadores_imagem_memoria(str(registro.get("resumo_1_linha") or "")).strip()
+    if not resumo_bruto:
+        resumo_bruto = _limpar_marcadores_imagem_memoria(str(registro.get("titulo_secao") or "")).strip()
+
+    truncado = _resumo_esta_truncado(resumo_bruto)
+    if truncado:
+        base_limpa = _limpar_cauda_truncada(re.sub(r"[.…\s]+$", "", resumo_bruto))
+        if not base_limpa:
+            base_limpa = re.sub(r"[.…\s]+$", "", resumo_bruto)
+        texto_final = base_limpa + "..."
+    else:
+        limpo = resumo_bruto.strip()
+        if limpo.endswith("?") or limpo.endswith("!"):
+            texto_final = limpo
+        else:
+            texto_final = limpo.rstrip(".") + "."
+    return f"> **Memória Central do Caos:** assunto já comentado no {programa}{ed_str} ({dt_br}) — {texto_final}"
 
 
 def obter_ultimos_episodios_programa(

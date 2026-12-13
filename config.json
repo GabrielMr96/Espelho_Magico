@@ -143,7 +143,41 @@
       "detonado", "walkthrough", "how to", "where to find",
       "melhores builds", "melhor build", "dicas para", "dicas de",
       "passo a passo", "todos os colecionaveis", "trofeus e conquistas",
-      "guia de trofeus", "guia de platina", "como pescar", "como usar a camera"
+      "guia de trofeus", "guia de platina", "como pescar", "como usar a camera",
+      "should you help", "should you kill", "should you save", "should you spare",
+      "should you choose", "mission, explained", "mission explained", "mission guide",
+      "quest guide", "side quest", "chapter guide", "ending explained",
+      "all endings", "best choice", "choices guide", "romance guide",
+      "dilema de", "no primeiro capitulo", "no segundo capitulo",
+      "no terceiro capitulo", "no quarto capitulo", "no quinto capitulo",
+      "decisao de ajudar", "decisao de auxilia-lo", "ajudar ou nao",
+      "vale a pena ajudar", "guia da missao", "guia de missao",
+      "como passar", "como vencer", "como derrotar", "como completar",
+      "como resolver", "escolhas do capitulo", "finais possiveis",
+      "todos os finais", "lista de dicas", "dicas de campanha"
+    ],
+    "termos_cinema_anime_bloqueados_games": [
+      "anime", "animes", "manga", "mangas", "studio ghibli", "hayao miyazaki",
+      "slam dunk", "ethan hawke", "cinema", "cinemas", "bilheteria",
+      "box office", "roteiro", "cineasta", "longa-metragem", "movie",
+      "movies", "serie de tv", "tv series", "live-action", "live action",
+      "crunchyroll", "oscar", "emmy", "globo de ouro", "banheiros publicos",
+      "kamakura", "angry birds movie"
+    ],
+    "url_padroes_cinema_anime_games": [
+      "/movies/", "/tv/", "/anime/", "/cinema/", "/series/", "/filmes/",
+      "-movie-", "/ethan-hawke/", "/hayao-miyazaki/", "/slam-dunk/"
+    ],
+    "termos_foco_game_excecao": [
+      "gameplay", "console", "consoles", "ps5", "ps4", "playstation",
+      "xbox", "nintendo switch", "switch 2", "steam", "epic games", "gog",
+      "pc gamer", "rpg de acao", "mmorpg", "dlc", "patch",
+      "atualizacao do jogo", "jogo de tiro", "jogo gratuito", "jogos gratuitos",
+      "videogame", "video game", "desenvolvedora", "estudio de jogos",
+      "esports", "e-sports", "counter-strike", "valorant", "riot games",
+      "rockstar", "capcom", "ubisoft", "fromsoftware", "naughty dog",
+      "grinding gear", "the game awards", "goty", "lista de desejos",
+      "wishlist", "jogabilidade", "nintendo", "zelda", "dungeons & dragons"
     ]
   },
 
@@ -610,7 +644,12 @@
   },
 
   "memoria_editorial": {
-    "marcas_termos_amplos_extras": []
+    "marcas_termos_amplos_extras": [],
+    "limite_resumo_chars": 280,
+    "score_minimo_mesmo_programa": 4.5,
+    "score_minimo_cross_programa": 6.0,
+    "exigir_entidade_manchete_cross_programa": true,
+    "palavras_finais_invalidas_resumo_extras": []
   },
 
   "pos_producao": {
