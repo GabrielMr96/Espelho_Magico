@@ -43,43 +43,87 @@ def _env_lista(nome):
 
 
 # --- Caminhos (independentes do diretório de execução) ---------------------
+def _resolver_runtime_dir(env=None, base_dir=None):
+    """Resolve `ESPELHO_RUNTIME_DIR` (criando se definida) ou retorna `base_dir` como padrão."""
+    amb = os.environ if env is None else env
+    raiz = Path(base_dir) if base_dir is not None else BASE_DIR
+    bruto = str(amb.get("ESPELHO_RUNTIME_DIR") or "").strip()
+    if not bruto:
+        return raiz
+    candidato = Path(bruto).expanduser()
+    runtime_dir = candidato if candidato.is_absolute() else (raiz / candidato)
+    try:
+        runtime_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    return runtime_dir
+
+
+def resolver_caminhos_runtime(env=None, base_dir=None):
+    """Resolve todos os caminhos de estado runtime, cache e SQLite sob `ESPELHO_RUNTIME_DIR` ou `BASE_DIR`."""
+    amb = os.environ if env is None else env
+    rt = _resolver_runtime_dir(env=amb, base_dir=base_dir)
+    mem_override = str(amb.get("MEMORIA_EDITORIAL_PATH") or "").strip()
+    pos_override = str(amb.get("POS_PRODUCAO_PROCESSADOS_PATH") or "").strip()
+    return {
+        "RUNTIME_DIR": rt,
+        "LOG_PATH": rt / "espelho_magico.log",
+        "CACHE_PARTES_DIR": rt / ".cache_partes",
+        "CACHE_MODELOS_404_PATH": rt / ".cache_modelos_404.json",
+        "GROUNDING_CACHE_PATH": rt / ".cache_grounding_entidades.json",
+        "METRICAS_PATH": rt / "metricas_execucao.jsonl",
+        "SAUDE_RUNTIME_PATH": rt / "saude_runtime.json",
+        "MEMORIA_EDITORIAL_PATH": Path(mem_override).expanduser() if mem_override else (rt / "memoria_editorial.db"),
+        "POS_PRODUCAO_PROCESSADOS_PATH": (
+            Path(pos_override).expanduser() if pos_override else (rt / "pos_producao_processados.json")
+        ),
+        "CONTROLE_GOL_PATH": rt / "controle_gol.json",
+        "CONTROLE_AGENDA_GOL_PATH": rt / "controle_agenda_gol_contra.json",
+        "CONTROLE_NOTICIAS_PATH": rt / "controle_noticias.json",
+        "CONTROLE_FONTES_PATH": rt / "controle_fontes.json",
+        "CONTROLE_EDICOES_PATH": rt / "controle_edicoes.json",
+        "HISTORICO_PAUTAS_PATH": rt / "historico_pautas.json",
+        "HISTORICO_DINAMICAS_PATH": rt / "historico_dinamicas.json",
+    }
+
+
 # ESPELHO_SECRETS_DIR permite guardar token/credentials fora da pasta sincronizada do OneDrive.
 SECRETS_DIR = Path(os.environ.get("ESPELHO_SECRETS_DIR") or BASE_DIR)
 TOKEN_PATH = SECRETS_DIR / "token.json"
 CREDENTIALS_PATH = SECRETS_DIR / "credentials.json"
 
-LOG_PATH = BASE_DIR / "espelho_magico.log"
+_RUNTIME_PATHS = resolver_caminhos_runtime()
+RUNTIME_DIR = _RUNTIME_PATHS["RUNTIME_DIR"]
+LOG_PATH = _RUNTIME_PATHS["LOG_PATH"]
 RESULTADOS_DIR = BASE_DIR / "resultados_markdown"
 DRY_RUN_DIR = RESULTADOS_DIR / "_dry_run"
-CACHE_PARTES_DIR = BASE_DIR / ".cache_partes"
-CACHE_MODELOS_404_PATH = BASE_DIR / ".cache_modelos_404.json"
-GROUNDING_CACHE_PATH = BASE_DIR / ".cache_grounding_entidades.json"
+CACHE_PARTES_DIR = _RUNTIME_PATHS["CACHE_PARTES_DIR"]
+CACHE_MODELOS_404_PATH = _RUNTIME_PATHS["CACHE_MODELOS_404_PATH"]
+GROUNDING_CACHE_PATH = _RUNTIME_PATHS["GROUNDING_CACHE_PATH"]
 CACHE_MODELOS_404_TTL_SEG = _env_int("CACHE_MODELOS_404_TTL_SEG", 86400)
-METRICAS_PATH = BASE_DIR / "metricas_execucao.jsonl"
-SAUDE_RUNTIME_PATH = BASE_DIR / "saude_runtime.json"
-MEMORIA_EDITORIAL_PATH = Path(os.environ.get("MEMORIA_EDITORIAL_PATH") or (BASE_DIR / "memoria_editorial.db"))
+METRICAS_PATH = _RUNTIME_PATHS["METRICAS_PATH"]
+SAUDE_RUNTIME_PATH = _RUNTIME_PATHS["SAUDE_RUNTIME_PATH"]
+MEMORIA_EDITORIAL_PATH = _RUNTIME_PATHS["MEMORIA_EDITORIAL_PATH"]
 FILA_EDICAO_DIR = Path(os.environ.get("FILA_EDICAO_DIR") or (BASE_DIR / "fila_edicao"))
 PRONTOS_PUBLICACAO_DIR = Path(os.environ.get("PRONTOS_PUBLICACAO_DIR") or (BASE_DIR / "prontos_publicacao"))
 ASSETS_DIR = Path(os.environ.get("ASSETS_DIR") or (BASE_DIR / "assets"))
-POS_PRODUCAO_PROCESSADOS_PATH = Path(
-    os.environ.get("POS_PRODUCAO_PROCESSADOS_PATH") or (BASE_DIR / "pos_producao_processados.json")
-)
+POS_PRODUCAO_PROCESSADOS_PATH = _RUNTIME_PATHS["POS_PRODUCAO_PROCESSADOS_PATH"]
 DOWNLOADS_DIR = Path(os.environ.get("DOWNLOADS_DIR") or (Path.home() / "Downloads"))
 REEL_TRILHA_VOLUME_DB = os.environ.get("REEL_TRILHA_VOLUME_DB", "-10dB").strip() or "-10dB"
 PODCAST_TRILHA_VOLUME_DB = os.environ.get("PODCAST_TRILHA_VOLUME_DB", "-27dB").strip() or "-27dB"
 REEL_CORTE_FINAL_SEGUNDOS = _env_float("REEL_CORTE_FINAL_SEGUNDOS", 2.8, minimo=0.0)
-CONTROLE_GOL_PATH = BASE_DIR / "controle_gol.json"
-CONTROLE_AGENDA_GOL_PATH = BASE_DIR / "controle_agenda_gol_contra.json"
-CONTROLE_NOTICIAS_PATH = BASE_DIR / "controle_noticias.json"
-CONTROLE_FONTES_PATH = BASE_DIR / "controle_fontes.json"
-CONTROLE_EDICOES_PATH = BASE_DIR / "controle_edicoes.json"
-HISTORICO_PAUTAS_PATH = BASE_DIR / "historico_pautas.json"
+CONTROLE_GOL_PATH = _RUNTIME_PATHS["CONTROLE_GOL_PATH"]
+CONTROLE_AGENDA_GOL_PATH = _RUNTIME_PATHS["CONTROLE_AGENDA_GOL_PATH"]
+CONTROLE_NOTICIAS_PATH = _RUNTIME_PATHS["CONTROLE_NOTICIAS_PATH"]
+CONTROLE_FONTES_PATH = _RUNTIME_PATHS["CONTROLE_FONTES_PATH"]
+CONTROLE_EDICOES_PATH = _RUNTIME_PATHS["CONTROLE_EDICOES_PATH"]
+HISTORICO_PAUTAS_PATH = _RUNTIME_PATHS["HISTORICO_PAUTAS_PATH"]
 PROMPTS_DIR = PACKAGE_DIR / "prompts"
 PROMPTS_PODCAST_DIR = Path(os.environ.get("PROMPTS_PODCAST_DIR") or (BASE_DIR / "prompts"))
 PROMPT_TEMPLATE_BASE_PATH = Path(os.environ.get("PROMPT_TEMPLATE_BASE_PATH") or (PROMPTS_PODCAST_DIR / "template_base.txt"))
 PROMPT_PROGRAMAS_PATH = Path(os.environ.get("PROMPT_PROGRAMAS_PATH") or (PROMPTS_PODCAST_DIR / "programas.json"))
 PROMPT_DINAMICAS_PATH = Path(os.environ.get("PROMPT_DINAMICAS_PATH") or (PROMPTS_PODCAST_DIR / "dinamicas.json"))
-HISTORICO_DINAMICAS_PATH = BASE_DIR / "historico_dinamicas.json"
+HISTORICO_DINAMICAS_PATH = _RUNTIME_PATHS["HISTORICO_DINAMICAS_PATH"]
 CONFIG_JSON_PATH = BASE_DIR / "config.json"
 
 # --- config.json -------------------------------------------------------------
@@ -193,6 +237,13 @@ RSS_USER_AGENT = os.environ.get(
 ).strip()
 RSS_MAX_RETRIES = max(0, _env_int("RSS_MAX_RETRIES", int(RSS_CFG.get("max_retries", 3))))
 RSS_BACKOFF_FACTOR = _env_float("RSS_BACKOFF_FACTOR", float(RSS_CFG.get("backoff_factor", 0.6)), minimo=0.0)
+RSS_RETENCAO_DIAS = max(
+    1,
+    _env_int(
+        "RSS_RETENCAO_DIAS",
+        int(RSS_CFG.get("rss_retencao_dias", _CONFIG.get("rss_retencao_dias", 60))),
+    ),
+)
 RSS_DOMINIOS_SEM_PAGINACAO = list(
     RSS_CFG.get("dominios_sem_paginacao") or ["feeds.feedburner.com", "br.ign.com", "ge.globo.com"]
 )

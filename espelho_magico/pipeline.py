@@ -1175,6 +1175,8 @@ class Pipeline:
                 ids_excluir=ids_atuais,
                 caminho_controle=self.caminho_controle_noticias,
                 pasta_resultados=self.pasta_historico,
+                caminho_db=self.caminho_memoria_editorial,
+                permitir_migracao=not self.opcoes.dry_run,
             )
             if itens_bootstrap:
                 log_detalhe.info(
@@ -1207,7 +1209,9 @@ class Pipeline:
                     if inicializado_agora:
                         registrar_noticias_extraidas(
                             cfg.chave, [], itens_bootstrap=itens_bootstrap,
-                            marcar_inicializado=True, caminho_controle=self.caminho_controle_noticias,
+                            marcar_inicializado=True,
+                            caminho_controle=self.caminho_controle_noticias,
+                            caminho_db=self.caminho_memoria_editorial,
                         )
                     if self.gmail:
                         for email_item in emails_so_duplicados:
@@ -1745,6 +1749,7 @@ class Pipeline:
                 itens_bootstrap=itens_bootstrap,
                 marcar_inicializado=True,
                 caminho_controle=self.caminho_controle_noticias,
+                caminho_db=self.caminho_memoria_editorial,
             )
 
         if data_futebol:

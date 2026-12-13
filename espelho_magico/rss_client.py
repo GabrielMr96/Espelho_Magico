@@ -26,6 +26,11 @@ from .deduplicacao import (
     registrar_noticias_extraidas,
 )
 from .log import escape, logger
+from .memoria_editorial import (
+    expurgar_noticias_antigas,
+    obter_cache_http_rss,
+    salvar_cache_http_rss,
+)
 from .saude import registrar_feed_rss
 
 _FUSO_BRT = datetime.timezone(datetime.timedelta(hours=-3))
@@ -220,6 +225,20 @@ def parsear_feed_rss(conteudo_xml):
     return artigos
 
 
+def _obter_header_http(headers, nome):
+    """Lê header HTTP de forma case-insensitive para dicts simples ou CaseInsensitiveDict."""
+    if not headers:
+        return ""
+    try:
+        alvo = str(nome).lower()
+        for k, v in headers.items():
+            if str(k).lower() == alvo and v is not None:
+                return str(v).strip()
+    except Exception:
+        pass
+    return ""
+
+
 def _url_pagina_rss(url_base, pagina):
     if pagina <= 1:
         return url_base
@@ -280,6 +299,7 @@ def coletar_feed_rss(
     ultima_data=None,
     get=requests.get,
     agora=None,
+    caminho_db=None,
 ):
     """Coleta notícias inéditas de um ou mais feeds RSS paginando automaticamente até o ponto já extraído.
 
@@ -321,8 +341,18 @@ def coletar_feed_rss(
         max_pags_feed = max_paginas if feed_suporta_paginacao(url_feed, cfg_rss) else 1
         for pagina in range(1, max_pags_feed + 1):
             alvo = _url_pagina_rss(url_feed, pagina)
+            req_headers = dict(headers_rss)
+            if pagina == 1:
+                try:
+                    cache_http = obter_cache_http_rss(url_feed, caminho_db=caminho_db)
+                    if cache_http.get("etag"):
+                        req_headers["If-None-Match"] = cache_http["etag"]
+                    if cache_http.get("last_modified"):
+                        req_headers["If-Modified-Since"] = cache_http["last_modified"]
+                except Exception:
+                    pass
             try:
-                resp = getter(alvo, headers=headers_rss, timeout=20)
+                resp = getter(alvo, headers=req_headers, timeout=20)
             except Exception as e:
                 if pagina == 1:
                     logger.warning(f"[yellow]  ⚠ [RSS] Falha ao ler '{escape(alvo)}': {escape(str(e))}[/yellow]")
@@ -332,6 +362,30 @@ def coletar_feed_rss(
                     )
                 break
             status = getattr(resp, "status_code", 200)
+            if pagina == 1 and status == 304:
+                logger.info(
+                    f"[cyan]  ⏭ [RSS · 304 Not Modified] Sem alterações em '{escape(alvo)}' — parse XML pulado.[/cyan]"
+                )
+                try:
+                    resp_headers = getattr(resp, "headers", None)
+                    etag_304 = _obter_header_http(resp_headers, "ETag")
+                    lm_304 = _obter_header_http(resp_headers, "Last-Modified")
+                    if etag_304 or lm_304:
+                        salvar_cache_http_rss(
+                            url_feed, etag=etag_304, last_modified=lm_304, caminho_db=caminho_db, agora=agora_brt
+                        )
+                except Exception:
+                    pass
+                registrar_feed_rss(
+                    titulo_base,
+                    url_feed,
+                    sucesso=True,
+                    status_http=304,
+                    agora=agora_brt,
+                    urls_ativas_programa=urls,
+                    nao_modificado=True,
+                )
+                break
             if status != 200:
                 if pagina == 1:
                     logger.warning(f"[yellow]  ⚠ [RSS] HTTP {status} ao ler '{escape(alvo)}'[/yellow]")
@@ -340,6 +394,17 @@ def coletar_feed_rss(
                         agora=agora_brt, urls_ativas_programa=urls,
                     )
                 break
+            if pagina == 1:
+                try:
+                    resp_headers = getattr(resp, "headers", None)
+                    etag_resp = _obter_header_http(resp_headers, "ETag")
+                    lm_resp = _obter_header_http(resp_headers, "Last-Modified")
+                    if etag_resp or lm_resp:
+                        salvar_cache_http_rss(
+                            url_feed, etag=etag_resp, last_modified=lm_resp, caminho_db=caminho_db, agora=agora_brt
+                        )
+                except Exception:
+                    pass
 
             try:
                 conteudo = getattr(resp, "content", None) or getattr(resp, "text", "")
@@ -412,6 +477,11 @@ def coletar_feed_rss(
                 agora=agora_brt,
                 urls_ativas_programa=urls,
             )
+
+    try:
+        expurgar_noticias_antigas(caminho_db=caminho_db, agora=agora_brt)
+    except Exception:
+        pass
 
     resumo_triagem = None
     if coletados:

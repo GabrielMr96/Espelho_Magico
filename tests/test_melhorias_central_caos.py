@@ -1525,4 +1525,241 @@ def test_v48_frente4_rss_session_paginacao_condicional_e_pagina_repetida():
     assert not any("paged=3" in u for u in urls_chamadas)
 
 
+def test_v49_frente1_migracao_idempotente_controle_noticias_para_sqlite(tmp_path):
+    from espelho_magico.deduplicacao import carregar_historico_noticias, normalizar_chave_noticia, normalizar_chave_url
+    from espelho_magico.memoria_editorial import carregar_noticias_processadas_sqlite, migrar_controle_noticias_para_sqlite
+
+    ctrl_json = tmp_path / "controle_noticias.json"
+    db_path = tmp_path / "memoria.db"
+    dados_legado = {
+        "notícias de segurança": {
+            "inicializado": True,
+            "itens": [
+                {
+                    "titulo": "Falha zero-day no roteador",
+                    "data_hora": "10/12/2026 às 14:30",
+                    "chave": normalizar_chave_noticia("Falha zero-day no roteador", "10/12/2026 às 14:30"),
+                    "url": "https://tecnoblog.net/noticias/roteador/?utm_source=rss",
+                }
+            ],
+            "urls": [
+                "https://tecnoblog.net/noticias/roteador/",
+                "https://manualdousuario.net/avulsa-historica/",
+            ],
+        }
+    }
+    ctrl_json.write_text(json.dumps(dados_legado, ensure_ascii=False), encoding="utf-8")
+
+    vistos, boot, init_agora = carregar_historico_noticias(
+        "notícias de segurança",
+        "Hackeando o Problema",
+        caminho_controle=ctrl_json,
+        caminho_db=db_path,
+    )
+    assert init_agora is False
+    assert boot == []
+    assert not ctrl_json.exists()
+    assert (tmp_path / "controle_noticias.json.bak").exists()
+    assert normalizar_chave_noticia("Falha zero-day no roteador", "10/12/2026 às 14:30") in vistos
+    assert normalizar_chave_url("https://tecnoblog.net/noticias/roteador") in vistos
+    assert normalizar_chave_url("https://manualdousuario.net/avulsa-historica") in vistos
+
+    linhas_1, init_1 = carregar_noticias_processadas_sqlite("notícias de segurança", caminho_db=db_path)
+    assert init_1 is True
+    qtd_1 = len(linhas_1)
+    assert qtd_1 == 2
+
+    # 2ª rodada idempotente mesmo se o JSON reaparecer com os mesmos dados -> 0 duplicatas
+    ctrl_json.write_text(json.dumps(dados_legado, ensure_ascii=False), encoding="utf-8")
+    res_mig_2 = migrar_controle_noticias_para_sqlite(caminho_json=ctrl_json, caminho_db=db_path)
+    assert res_mig_2["migrado"] is True
+    assert res_mig_2["importados"] == 0
+    linhas_2, _ = carregar_noticias_processadas_sqlite("notícias de segurança", caminho_db=db_path)
+    assert len(linhas_2) == qtd_1
+
+
+def test_v49_frente1_expurgo_automatico_retencao_rss(tmp_path, caplog, monkeypatch):
+    from espelho_magico.memoria_editorial import (
+        carregar_noticias_processadas_sqlite,
+        salvar_noticias_processadas_sqlite,
+    )
+    from espelho_magico.rss_client import coletar_feed_rss
+
+    monkeypatch.setattr(config, "RSS_RETENCAO_DIAS", 60)
+    db_path = tmp_path / "memoria_ttl.db"
+    agora_ref = datetime.datetime(
+        2026, 12, 12, 16, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=-3))
+    )
+
+    salvar_noticias_processadas_sqlite(
+        "notícias de games",
+        [
+            {
+                "chave": "noticia antiga 75d|28/09/2026 10:00",
+                "url": "https://portal.com/antiga-75d",
+                "titulo": "Notícia antiga 75d",
+                "data_hora": "28/09/2026 às 10:00",
+                "processado_em": "2026-09-28T13:00:00+00:00",
+            },
+            {
+                "chave": "noticia recente 5d|07/12/2026 10:00",
+                "url": "https://portal.com/recente-5d",
+                "titulo": "Notícia recente 5d",
+                "data_hora": "07/12/2026 às 10:00",
+                "processado_em": "2026-12-07T13:00:00+00:00",
+            },
+        ],
+        caminho_db=db_path,
+        agora=agora_ref,
+    )
+
+    xml_vazio = '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Games</title></channel></rss>'
+    caplog.clear()
+    with caplog.at_level("INFO"):
+        coletar_feed_rss(
+            "notícias de games",
+            "Controle Quebrado",
+            {"tipo": "rss", "urls": ["https://portal.com/feed.xml"], "max_paginas": 1, "janela_dias": 2},
+            get=lambda *_a, **_kw: type(
+                "Resp", (), {"status_code": 200, "text": xml_vazio, "content": xml_vazio.encode("utf-8"), "headers": {}}
+            )(),
+            agora=agora_ref,
+            caminho_db=db_path,
+        )
+
+    linhas, _ = carregar_noticias_processadas_sqlite("notícias de games", caminho_db=db_path)
+    urls_restantes = {it["url"] for it in linhas}
+    assert "https://portal.com/recente-5d" in urls_restantes
+    assert "https://portal.com/antiga-75d" not in urls_restantes
+    assert any("Expurgo automático (60d): 1 registro(s) antigo(s) removido(s)" in rec.message for rec in caplog.records)
+
+
+def test_v49_frente2_conditional_get_etag_last_modified_304_e_saude(tmp_path, caplog, monkeypatch):
+    from espelho_magico import rss_client
+    from espelho_magico.memoria_editorial import obter_cache_http_rss
+    from espelho_magico.saude import diagnosticar_saude, registrar_feed_rss
+
+    db_path = tmp_path / "memoria_304.db"
+    feed_url = "https://tecnoblog.net/feed/"
+    xml_feed = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        "<rss version=\"2.0\"><channel><title>Tecnoblog</title>"
+        "<item><title>Notícia publicada há 5 dias</title>"
+        "<link>https://tecnoblog.net/antiga-5d</link>"
+        "<pubDate>Mon, 07 Dec 2026 10:00:00 -0300</pubDate>"
+        "<description>Corpo completo da matéria de teste.</description></item>"
+        "</channel></rss>"
+    )
+
+    dt_1 = datetime.datetime(2026, 12, 8, 17, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))
+    rss_client.coletar_feed_rss(
+        "notícias de segurança",
+        "Hackeando o Problema",
+        {"tipo": "rss", "urls": [feed_url], "max_paginas": 1, "janela_dias": 2},
+        get=lambda *_a, **_kw: type(
+            "Resp",
+            (),
+            {
+                "status_code": 200,
+                "text": xml_feed,
+                "content": xml_feed.encode("utf-8"),
+                "headers": {
+                    "ETag": '"tb-etag-v1"',
+                    "Last-Modified": "Mon, 07 Dec 2026 13:00:00 GMT",
+                },
+            },
+        )(),
+        agora=dt_1,
+        caminho_db=db_path,
+    )
+
+    cache_salvo = obter_cache_http_rss(feed_url, caminho_db=db_path)
+    assert cache_salvo == {"etag": '"tb-etag-v1"', "last_modified": "Mon, 07 Dec 2026 13:00:00 GMT"}
+
+    # Simula item antigo (> 3 dias) em saude_runtime antes de receber HTTP 304 no dia 12/12
+    registrar_feed_rss(
+        "Hackeando o Problema",
+        feed_url,
+        sucesso=True,
+        status_http=200,
+        data_item_mais_recente="2026-12-07",
+        agora=dt_1,
+        urls_ativas_programa=[feed_url],
+    )
+
+    headers_enviados = []
+
+    def fake_get_304(_url, headers=None, **_kw):
+        headers_enviados.append(dict(headers or {}))
+        return type("Resp304", (), {"status_code": 304, "headers": {}, "content": b"", "text": ""})()
+
+    monkeypatch.setattr(
+        rss_client,
+        "parsear_feed_rss",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("parsear_feed_rss não pode rodar no 304")),
+    )
+
+    dt_2 = datetime.datetime(2026, 12, 12, 17, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=-3)))
+    caplog.clear()
+    with caplog.at_level("INFO"):
+        res_304 = rss_client.coletar_feed_rss(
+            "notícias de segurança",
+            "Hackeando o Problema",
+            {"tipo": "rss", "urls": [feed_url], "max_paginas": 2, "janela_dias": 2},
+            get=fake_get_304,
+            agora=dt_2,
+            caminho_db=db_path,
+        )
+
+    assert res_304 == []
+    assert len(headers_enviados) == 1
+    assert headers_enviados[0].get("If-None-Match") == '"tb-etag-v1"'
+    assert headers_enviados[0].get("If-Modified-Since") == "Mon, 07 Dec 2026 13:00:00 GMT"
+    assert any("[RSS · 304 Not Modified]" in rec.message for rec in caplog.records)
+
+    diag = diagnosticar_saude(
+        agora=dt_2.astimezone(datetime.timezone.utc),
+        urls_ativas_por_programa={"hackeando o problema": {feed_url.rstrip("/")}},
+    )
+    assert diag["alertas"] == []
+    assert diag["feeds"][0]["ultimo_status_http"] == 304
+    assert diag["feeds"][0]["situacao"] == "ok"
+
+
+def test_v49_frente3_espelho_runtime_dir_com_e_sem_env(tmp_path):
+    sem_env = config.resolver_caminhos_runtime(env={}, base_dir=tmp_path)
+    assert sem_env["RUNTIME_DIR"] == tmp_path
+    assert sem_env["MEMORIA_EDITORIAL_PATH"] == tmp_path / "memoria_editorial.db"
+    assert sem_env["CONTROLE_EDICOES_PATH"] == tmp_path / "controle_edicoes.json"
+    assert sem_env["SAUDE_RUNTIME_PATH"] == tmp_path / "saude_runtime.json"
+
+    rt_custom = tmp_path / "runtime_fora_onedrive" / "estado"
+    assert not rt_custom.exists()
+    com_env = config.resolver_caminhos_runtime(
+        env={"ESPELHO_RUNTIME_DIR": str(rt_custom)},
+        base_dir=tmp_path,
+    )
+    assert rt_custom.exists()
+    assert com_env["RUNTIME_DIR"] == rt_custom
+    chaves_runtime = (
+        "LOG_PATH",
+        "CACHE_PARTES_DIR",
+        "CACHE_MODELOS_404_PATH",
+        "GROUNDING_CACHE_PATH",
+        "METRICAS_PATH",
+        "SAUDE_RUNTIME_PATH",
+        "MEMORIA_EDITORIAL_PATH",
+        "POS_PRODUCAO_PROCESSADOS_PATH",
+        "CONTROLE_GOL_PATH",
+        "CONTROLE_AGENDA_GOL_PATH",
+        "CONTROLE_NOTICIAS_PATH",
+        "CONTROLE_FONTES_PATH",
+        "CONTROLE_EDICOES_PATH",
+        "HISTORICO_PAUTAS_PATH",
+        "HISTORICO_DINAMICAS_PATH",
+    )
+    for k in chaves_runtime:
+        assert com_env[k].parent == rt_custom, f"{k} deveria estar sob ESPELHO_RUNTIME_DIR: {com_env[k]}"
+
+
 

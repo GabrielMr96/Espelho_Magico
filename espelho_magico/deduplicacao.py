@@ -18,6 +18,13 @@ from bs4 import BeautifulSoup
 from . import config
 from .gmail_client import buscar_emails_anteriores
 from .log import escape, logger
+from .memoria_editorial import (
+    _normalizar_ts_utc_iso,
+    carregar_noticias_processadas_sqlite,
+    contar_urls_noticias_sqlite,
+    migrar_controle_noticias_para_sqlite,
+    salvar_noticias_processadas_sqlite,
+)
 
 MAX_HISTORICO_POR_PROGRAMA = 2000
 _FUSO_BRT = datetime.timezone(datetime.timedelta(hours=-3))
@@ -318,29 +325,23 @@ def _bootstrap_historico_gmail(chave_grupo, titulo_base, gmail_service, ids_excl
     return itens
 
 
-def carregar_historico_noticias(
-    chave_grupo,
-    titulo_base,
-    gmail_service=None,
-    ids_excluir=None,
-    caminho_controle=None,
-    pasta_resultados=None,
-    ultima_data=None,
-):
-    """Carrega o conjunto de chaves já extraídas para `chave_grupo`.
+def _resolver_alvos_controle_noticias(caminho_controle=None, caminho_db=None):
+    """Resolve `(db_path, json_legado_path)` respeitando overrides `.db`/`.json` dos testes e runtime."""
+    db_path = Path(caminho_db) if caminho_db is not None else Path(config.MEMORIA_EDITORIAL_PATH)
+    arq_json = Path(config.CONTROLE_NOTICIAS_PATH)
+    if caminho_controle is not None:
+        cand = Path(caminho_controle)
+        if cand.suffix.lower() in (".db", ".sqlite", ".sqlite3"):
+            db_path = cand
+        else:
+            arq_json = cand
+    return db_path, arq_json
 
-    Se o programa ainda não foi inicializado no controle local e `gmail_service` estiver
-    disponível, carrega automaticamente as edições recentes já lidas do Gmail.
-    Retorna `(chaves_vistas, itens_bootstrap, inicializado_agora)`.
-    """
-    chave_low = (chave_grupo or "").strip().lower()
-    caminho = Path(caminho_controle or config.CONTROLE_NOTICIAS_PATH)
-    with _CONTROLE_LOCK:
-        dados = _ler_arquivo_controle(caminho)
-    bloco = dados.get(chave_low) or {}
-    itens_salvos = bloco.get("itens") or []
-    chaves_vistas = set()
-    for item in itens_salvos:
+
+def _extrair_chaves_bloco_legado(bloco, chaves_vistas):
+    for item in (bloco or {}).get("itens") or []:
+        if not isinstance(item, dict):
+            continue
         chave_item = item.get("chave") or (
             normalizar_chave_noticia(item.get("titulo", ""), item.get("data_hora", ""))
             if item.get("titulo")
@@ -351,11 +352,81 @@ def carregar_historico_noticias(
         chave_url = normalizar_chave_url(item.get("url", ""))
         if chave_url:
             chaves_vistas.add(chave_url)
-    for url_salva in bloco.get("urls") or []:
+    for url_salva in (bloco or {}).get("urls") or []:
         chave_url = normalizar_chave_url(url_salva)
         if chave_url:
             chaves_vistas.add(chave_url)
-    if bloco.get("inicializado"):
+
+
+def contar_urls_controle_noticias(chave_grupo, caminho_db=None, caminho_controle=None):
+    """Conta URLs distintas no SQLite (somente leitura) com fallback para JSON legado se ainda existir."""
+    chave_low = (chave_grupo or "").strip().lower()
+    if not chave_low:
+        return 0
+    db_path, arq_json = _resolver_alvos_controle_noticias(caminho_controle, caminho_db)
+    total_sqlite = contar_urls_noticias_sqlite(chave_low, caminho_db=db_path)
+    if total_sqlite > 0:
+        return total_sqlite
+    if arq_json.exists():
+        dados = _ler_arquivo_controle(arq_json)
+        bloco = dados.get(chave_low) or {}
+        urls = {
+            normalizar_url_noticia(u)
+            for u in (
+                list(bloco.get("urls") or [])
+                + [it.get("url", "") for it in (bloco.get("itens") or []) if isinstance(it, dict)]
+            )
+            if normalizar_url_noticia(u)
+        }
+        return len(urls)
+    return 0
+
+
+def carregar_historico_noticias(
+    chave_grupo,
+    titulo_base,
+    gmail_service=None,
+    ids_excluir=None,
+    caminho_controle=None,
+    pasta_resultados=None,
+    ultima_data=None,
+    caminho_db=None,
+    permitir_migracao=True,
+):
+    """Carrega o conjunto de chaves já extraídas para `chave_grupo` a partir do SQLite.
+
+    Se `controle_noticias.json` legado existir e `permitir_migracao=True`, migra automaticamente
+    de forma idempotente para o SQLite e renomeia o legado para `.bak`.
+    Retorna `(chaves_vistas, itens_bootstrap, inicializado_agora)`.
+    """
+    chave_low = (chave_grupo or "").strip().lower()
+    db_path, arq_json = _resolver_alvos_controle_noticias(caminho_controle, caminho_db)
+    if permitir_migracao and arq_json.exists():
+        migrar_controle_noticias_para_sqlite(caminho_json=arq_json, caminho_db=db_path)
+
+    linhas, inicializado = carregar_noticias_processadas_sqlite(chave_low, caminho_db=db_path)
+    chaves_vistas = set()
+    for item in linhas:
+        chave_item = item.get("chave") or (
+            normalizar_chave_noticia(item.get("titulo", ""), item.get("data_hora", ""))
+            if item.get("titulo")
+            else ""
+        )
+        if chave_item:
+            chaves_vistas.add(chave_item)
+        chave_url = normalizar_chave_url(item.get("url", ""))
+        if chave_url:
+            chaves_vistas.add(chave_url)
+
+    if not permitir_migracao and arq_json.exists():
+        with _CONTROLE_LOCK:
+            dados_leg = _ler_arquivo_controle(arq_json)
+        bloco_leg = dados_leg.get(chave_low) or {}
+        _extrair_chaves_bloco_legado(bloco_leg, chaves_vistas)
+        if bloco_leg.get("inicializado"):
+            inicializado = True
+
+    if inicializado:
         return chaves_vistas, [], False
 
     itens_bootstrap = _bootstrap_historico_gmail(
@@ -381,61 +452,64 @@ def registrar_noticias_extraidas(
     marcar_inicializado=True,
     caminho_controle=None,
     urls_extras=None,
+    caminho_db=None,
+    agora=None,
 ):
-    """Persiste de forma thread-safe e atômica os itens e URLs extraídos para `chave_grupo`."""
+    """Persiste de forma thread-safe e transacional os itens e URLs extraídos no SQLite."""
     chave_low = (chave_grupo or "").strip().lower()
-    caminho = Path(caminho_controle or config.CONTROLE_NOTICIAS_PATH)
+    db_path, arq_json = _resolver_alvos_controle_noticias(caminho_controle, caminho_db)
     combinar = list(itens_bootstrap or []) + list(itens_novos or [])
     extras_url = [normalizar_url_noticia(u) for u in (urls_extras or []) if normalizar_url_noticia(u)]
     if not combinar and not extras_url and not marcar_inicializado:
         return
 
-    with _CONTROLE_LOCK:
-        dados = _ler_arquivo_controle(caminho)
-        bloco = dados.get(chave_low) or {"inicializado": False, "itens": [], "urls": []}
-        atuais = list(bloco.get("itens") or [])
-        vistos = {item.get("chave") for item in atuais if item.get("chave")}
-        urls_atuais = []
-        urls_vistas = set()
-        for u in list(bloco.get("urls") or []) + [it.get("url", "") for it in atuais]:
-            u_norm = normalizar_url_noticia(u)
-            if u_norm and u_norm not in urls_vistas:
-                urls_vistas.add(u_norm)
-                urls_atuais.append(u_norm)
+    if arq_json.exists():
+        migrar_controle_noticias_para_sqlite(caminho_json=arq_json, caminho_db=db_path, agora=agora)
 
-        for u_norm in extras_url:
-            if u_norm not in urls_vistas:
-                urls_vistas.add(u_norm)
-                urls_atuais.append(u_norm)
+    registros = []
+    vistos = set()
+    urls_em_registros = set()
+    for item in combinar:
+        chave = item.get("chave") or normalizar_chave_noticia(item.get("titulo", ""), item.get("data_hora", ""))
+        url_norm = normalizar_url_noticia(item.get("url", ""))
+        if not chave or chave in vistos:
+            if url_norm and url_norm not in urls_em_registros:
+                urls_em_registros.add(url_norm)
+                registros.append({
+                    "chave": "",
+                    "url": url_norm,
+                    "titulo": item.get("titulo", ""),
+                    "data_hora": item.get("data_hora", ""),
+                    "processado_em": item.get("processado_em") or _normalizar_ts_utc_iso(agora, item.get("data_hora", "")),
+                })
+            continue
+        vistos.add(chave)
+        if url_norm:
+            urls_em_registros.add(url_norm)
+        registros.append({
+            "chave": chave,
+            "url": url_norm,
+            "titulo": item.get("titulo", ""),
+            "data_hora": item.get("data_hora", ""),
+            "processado_em": item.get("processado_em") or _normalizar_ts_utc_iso(agora, item.get("data_hora", "")),
+        })
 
-        for item in combinar:
-            chave = item.get("chave") or normalizar_chave_noticia(item.get("titulo", ""), item.get("data_hora", ""))
-            url_norm = normalizar_url_noticia(item.get("url", ""))
-            if url_norm and url_norm not in urls_vistas:
-                urls_vistas.add(url_norm)
-                urls_atuais.append(url_norm)
-            if not chave or chave in vistos:
-                continue
-            vistos.add(chave)
-            registro = {
-                "titulo": item.get("titulo", ""),
-                "data_hora": item.get("data_hora", ""),
-                "chave": chave,
-            }
-            if url_norm:
-                registro["url"] = url_norm
-            atuais.append(registro)
+    ts_extra = _normalizar_ts_utc_iso(agora)
+    for u_norm in extras_url:
+        if u_norm not in urls_em_registros:
+            urls_em_registros.add(u_norm)
+            registros.append({
+                "chave": "",
+                "url": u_norm,
+                "titulo": "",
+                "data_hora": "",
+                "processado_em": ts_extra,
+            })
 
-        if len(atuais) > MAX_HISTORICO_POR_PROGRAMA:
-            atuais = atuais[-MAX_HISTORICO_POR_PROGRAMA:]
-        if len(urls_atuais) > MAX_HISTORICO_POR_PROGRAMA:
-            urls_atuais = urls_atuais[-MAX_HISTORICO_POR_PROGRAMA:]
-
-        novo_bloco = {
-            "inicializado": bool(bloco.get("inicializado") or marcar_inicializado),
-            "itens": atuais,
-        }
-        if urls_atuais:
-            novo_bloco["urls"] = urls_atuais
-        dados[chave_low] = novo_bloco
-        _escrever_arquivo_controle(caminho, dados)
+    salvar_noticias_processadas_sqlite(
+        chave_low,
+        registros,
+        marcar_inicializado=marcar_inicializado,
+        caminho_db=db_path,
+        agora=agora,
+    )

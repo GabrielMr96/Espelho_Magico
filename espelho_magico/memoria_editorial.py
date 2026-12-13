@@ -11,13 +11,18 @@ from __future__ import annotations
 from contextlib import contextmanager
 import datetime
 from difflib import SequenceMatcher
+import hashlib
+import json
 import logging
+import os
 from pathlib import Path
 import re
 import sqlite3
+import threading
 import time
 from typing import Any
 import unicodedata
+import urllib.parse
 
 from . import config
 from .drive_client import baixar_conteudo_drive_em_memoria, listar_markdowns_drive
@@ -223,6 +228,40 @@ def inicializar_banco_memoria(conn: sqlite3.Connection) -> None:
             INSERT INTO secoes_memoria_fts(rowid, programa, titulo_secao, entidades_chave, resumo_1_linha)
             VALUES (new.id, new.programa, new.titulo_secao, new.entidades_chave, new.resumo_1_linha);
         END;
+
+        CREATE TABLE IF NOT EXISTS noticias_processadas (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fonte_chave TEXT NOT NULL,
+            item_hash TEXT NOT NULL,
+            chave TEXT NOT NULL DEFAULT '',
+            url TEXT NOT NULL DEFAULT '',
+            titulo TEXT NOT NULL DEFAULT '',
+            data_hora TEXT NOT NULL DEFAULT '',
+            processado_em TEXT NOT NULL,
+            UNIQUE (fonte_chave, item_hash)
+        );
+        CREATE INDEX IF NOT EXISTS idx_noticias_proc_fonte ON noticias_processadas (fonte_chave);
+        CREATE INDEX IF NOT EXISTS idx_noticias_proc_url ON noticias_processadas (fonte_chave, url);
+        CREATE INDEX IF NOT EXISTS idx_noticias_proc_ts ON noticias_processadas (processado_em);
+
+        CREATE TABLE IF NOT EXISTS noticias_fontes_meta (
+            fonte_chave TEXT PRIMARY KEY,
+            inicializado INTEGER NOT NULL DEFAULT 0,
+            atualizado_em TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS estado_migracoes (
+            chave TEXT PRIMARY KEY,
+            valor TEXT NOT NULL,
+            atualizado_em TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS rss_http_cache (
+            url TEXT PRIMARY KEY,
+            etag TEXT NOT NULL DEFAULT '',
+            last_modified TEXT NOT NULL DEFAULT '',
+            atualizado_em TEXT NOT NULL
+        );
         """
     )
 
@@ -1214,3 +1253,405 @@ def indexar_drive_memoria(
         "total_banco": total_banco,
         "arquivos_com_erro": arquivos_com_erro,
     }
+
+
+# --- Estado transacional de deduplicação RSS/notícias e cache HTTP (v4.9) ---
+
+_SQLITE_ESTADO_LOCK = threading.Lock()
+_FUSO_BRT_MEM = datetime.timezone(datetime.timedelta(hours=-3))
+_RE_DT_NOTICIA_LEGADO = re.compile(
+    r"^\s*(\d{1,2})/(\d{1,2})/(\d{4})\s*(?:[àa]s|[-–,])?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$",
+    re.I,
+)
+_PARAMS_RASTREIO_MEM = {"fbclid", "gclid", "mc_cid", "mc_eid", "ref", "source"}
+
+
+def _normalizar_url_estado_rss(url: str) -> str:
+    bruto = (url or "").strip()
+    if not bruto:
+        return ""
+    try:
+        p = urllib.parse.urlsplit(bruto)
+    except Exception:
+        return bruto.lower().rstrip("/")
+    if not p.scheme or not p.netloc:
+        return bruto.lower().rstrip("/")
+    caminho = re.sub(r"/+", "/", p.path or "").rstrip("/") or "/"
+    params = [
+        (k, v)
+        for k, v in urllib.parse.parse_qsl(p.query, keep_blank_values=False)
+        if not k.lower().startswith("utm_") and k.lower() not in _PARAMS_RASTREIO_MEM
+    ]
+    query = urllib.parse.urlencode(params)
+    return urllib.parse.urlunsplit((p.scheme.lower(), p.netloc.lower(), caminho, query, ""))
+
+
+def calcular_hash_noticia(chave: str = "", url: str = "") -> str:
+    """Gera SHA-256 determinístico para deduplicação única por `(fonte_chave, item_hash)`."""
+    ch = " ".join((chave or "").replace("\xa0", " ").split()).casefold()
+    u = _normalizar_url_estado_rss(url)
+    base = ch if ch else (f"url:{u}" if u else "")
+    return hashlib.sha256(base.encode("utf-8")).hexdigest()
+
+
+def _normalizar_ts_utc_iso(
+    valor: datetime.datetime | str | None = None,
+    data_hora_legado: str = "",
+) -> str:
+    if isinstance(valor, datetime.datetime):
+        dt = valor if valor.tzinfo is not None else valor.replace(tzinfo=_FUSO_BRT_MEM)
+        return dt.astimezone(datetime.timezone.utc).isoformat(timespec="seconds")
+    if isinstance(valor, str) and valor.strip():
+        try:
+            dt = datetime.datetime.fromisoformat(valor.strip().replace("Z", "+00:00"))
+            dt = dt if dt.tzinfo is not None else dt.replace(tzinfo=_FUSO_BRT_MEM)
+            return dt.astimezone(datetime.timezone.utc).isoformat(timespec="seconds")
+        except ValueError:
+            pass
+    if data_hora_legado:
+        m = _RE_DT_NOTICIA_LEGADO.match(str(data_hora_legado).strip())
+        if m:
+            try:
+                dt = datetime.datetime(
+                    int(m.group(3)),
+                    int(m.group(2)),
+                    int(m.group(1)),
+                    int(m.group(4)),
+                    int(m.group(5)),
+                    int(m.group(6) or 0),
+                    tzinfo=_FUSO_BRT_MEM,
+                )
+                return dt.astimezone(datetime.timezone.utc).isoformat(timespec="seconds")
+            except ValueError:
+                pass
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def migrar_controle_noticias_para_sqlite(
+    caminho_json: Path | str | None = None,
+    caminho_db: Path | str | None = None,
+    agora: datetime.datetime | None = None,
+) -> dict[str, Any]:
+    """Migra `controle_noticias.json` legado para `noticias_processadas` em transação única e cria `.bak`."""
+    arq_json = Path(caminho_json) if caminho_json is not None else Path(config.CONTROLE_NOTICIAS_PATH)
+    if not arq_json.exists():
+        return {"migrado": False, "motivo": "arquivo_ausente", "importados": 0, "backup": None}
+
+    try:
+        bruto = json.loads(arq_json.read_text(encoding="utf-8"))
+        if not isinstance(bruto, dict):
+            return {"migrado": False, "motivo": "formato_invalido", "importados": 0, "backup": None}
+    except Exception as exc:
+        logger.warning(
+            f"[yellow]⚠ [Dedup SQLite] Falha ao ler legado '{escape(str(arq_json))}': {escape(str(exc))}[/yellow]"
+        )
+        return {"migrado": False, "motivo": "erro_leitura", "importados": 0, "backup": None}
+
+    ts_agora = _normalizar_ts_utc_iso(agora)
+    importados = 0
+    chave_mig = f"controle_noticias_json:{arq_json.resolve()}"
+
+    try:
+        with _SQLITE_ESTADO_LOCK:
+            if not arq_json.exists():
+                return {"migrado": False, "motivo": "arquivo_ausente", "importados": 0, "backup": None}
+            with _abrir_conexao(caminho_db) as conn:
+                for chave_prog, bloco in bruto.items():
+                    if not isinstance(bloco, dict):
+                        continue
+                    fonte = str(chave_prog or "").strip().lower()
+                    if not fonte:
+                        continue
+                    inicializado = 1 if bloco.get("inicializado") else 0
+                    conn.execute(
+                        """
+                        INSERT INTO noticias_fontes_meta (fonte_chave, inicializado, atualizado_em)
+                        VALUES (?, ?, ?)
+                        ON CONFLICT(fonte_chave) DO UPDATE SET
+                            inicializado = MAX(noticias_fontes_meta.inicializado, excluded.inicializado),
+                            atualizado_em = excluded.atualizado_em
+                        """,
+                        (fonte, inicializado, ts_agora),
+                    )
+                    urls_vistas_fonte: set[str] = set()
+                    for item in bloco.get("itens") or []:
+                        if not isinstance(item, dict):
+                            continue
+                        titulo = str(item.get("titulo") or "")
+                        data_hora = str(item.get("data_hora") or "")
+                        chave_item = str(item.get("chave") or "").strip()
+                        if not chave_item and titulo:
+                            dh_clean = " ".join(data_hora.replace("\xa0", " ").split()).casefold()
+                            chave_item = f"{' '.join(titulo.split()).casefold()}|{dh_clean}"
+                        url_norm = _normalizar_url_estado_rss(str(item.get("url") or ""))
+                        if url_norm:
+                            urls_vistas_fonte.add(url_norm)
+                        if not chave_item and not url_norm:
+                            continue
+                        item_hash = calcular_hash_noticia(chave_item, url_norm)
+                        ts_item = _normalizar_ts_utc_iso(data_hora_legado=data_hora) if data_hora else ts_agora
+                        cur = conn.execute(
+                            """
+                            INSERT OR IGNORE INTO noticias_processadas
+                                (fonte_chave, item_hash, chave, url, titulo, data_hora, processado_em)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (fonte, item_hash, chave_item, url_norm, titulo, data_hora, ts_item),
+                        )
+                        importados += max(0, int(cur.rowcount or 0))
+
+                    for url_avulsa in bloco.get("urls") or []:
+                        url_norm = _normalizar_url_estado_rss(str(url_avulsa or ""))
+                        if not url_norm or url_norm in urls_vistas_fonte:
+                            continue
+                        urls_vistas_fonte.add(url_norm)
+                        item_hash = calcular_hash_noticia(url=url_norm)
+                        cur = conn.execute(
+                            """
+                            INSERT OR IGNORE INTO noticias_processadas
+                                (fonte_chave, item_hash, chave, url, titulo, data_hora, processado_em)
+                            VALUES (?, ?, '', ?, '', '', ?)
+                            """,
+                            (fonte, item_hash, url_norm, ts_agora),
+                        )
+                        importados += max(0, int(cur.rowcount or 0))
+
+                conn.execute(
+                    """
+                    INSERT INTO estado_migracoes (chave, valor, atualizado_em)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(chave) DO UPDATE SET
+                        valor = excluded.valor,
+                        atualizado_em = excluded.atualizado_em
+                    """,
+                    (chave_mig, str(importados), ts_agora),
+                )
+
+            backup_path = arq_json.with_name(f"{arq_json.name}.bak")
+            os.replace(arq_json, backup_path)
+            logger.info(
+                f"[cyan]🗄 [Dedup SQLite] Migrado(s) {importados} registro(s) de '{escape(arq_json.name)}' "
+                f"para SQLite (backup em '{escape(backup_path.name)}').[/cyan]"
+            )
+            return {
+                "migrado": True,
+                "motivo": "ok",
+                "importados": importados,
+                "backup": str(backup_path),
+            }
+    except Exception as exc:
+        logger.warning(
+            f"[yellow]⚠ [Dedup SQLite] Falha ao migrar '{escape(str(arq_json))}': {escape(str(exc))}[/yellow]"
+        )
+        return {"migrado": False, "motivo": f"erro: {exc}", "importados": 0, "backup": None}
+
+
+def carregar_noticias_processadas_sqlite(
+    fonte_chave: str,
+    caminho_db: Path | str | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Carrega registros de `noticias_processadas` e flag `inicializado` para `fonte_chave`."""
+    fonte = str(fonte_chave or "").strip().lower()
+    if not fonte:
+        return [], False
+    try:
+        with _SQLITE_ESTADO_LOCK:
+            with _abrir_conexao(caminho_db) as conn:
+                meta = conn.execute(
+                    "SELECT inicializado FROM noticias_fontes_meta WHERE fonte_chave = ?",
+                    (fonte,),
+                ).fetchone()
+                inicializado = bool(meta and meta["inicializado"])
+                rows = conn.execute(
+                    """
+                    SELECT chave, url, titulo, data_hora, processado_em
+                    FROM noticias_processadas
+                    WHERE fonte_chave = ?
+                    ORDER BY id ASC
+                    """,
+                    (fonte,),
+                ).fetchall()
+        return [dict(r) for r in rows], inicializado
+    except Exception as exc:
+        logger.warning(
+            f"[yellow]⚠ [Dedup SQLite] Erro ao carregar histórico de '{escape(fonte)}': {escape(str(exc))}[/yellow]"
+        )
+        return [], False
+
+
+def salvar_noticias_processadas_sqlite(
+    fonte_chave: str,
+    registros: list[dict[str, Any]],
+    marcar_inicializado: bool = True,
+    caminho_db: Path | str | None = None,
+    agora: datetime.datetime | None = None,
+) -> int:
+    """Persiste itens e URLs em `noticias_processadas` de forma idempotente e transacional."""
+    fonte = str(fonte_chave or "").strip().lower()
+    if not fonte:
+        return 0
+    ts_agora = _normalizar_ts_utc_iso(agora)
+    inseridos = 0
+    try:
+        with _SQLITE_ESTADO_LOCK:
+            with _abrir_conexao(caminho_db) as conn:
+                conn.execute(
+                    """
+                    INSERT INTO noticias_fontes_meta (fonte_chave, inicializado, atualizado_em)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(fonte_chave) DO UPDATE SET
+                        inicializado = MAX(noticias_fontes_meta.inicializado, excluded.inicializado),
+                        atualizado_em = excluded.atualizado_em
+                    """,
+                    (fonte, 1 if marcar_inicializado else 0, ts_agora),
+                )
+                for reg in registros or []:
+                    if not isinstance(reg, dict):
+                        continue
+                    chave = str(reg.get("chave") or "").strip()
+                    url_norm = _normalizar_url_estado_rss(str(reg.get("url") or ""))
+                    titulo = str(reg.get("titulo") or "")
+                    data_hora = str(reg.get("data_hora") or "")
+                    if not chave and not url_norm:
+                        continue
+                    item_hash = calcular_hash_noticia(chave, url_norm)
+                    ts_reg = (
+                        _normalizar_ts_utc_iso(reg.get("processado_em"), data_hora_legado=data_hora)
+                        if (reg.get("processado_em") or data_hora)
+                        else ts_agora
+                    )
+                    cur = conn.execute(
+                        """
+                        INSERT INTO noticias_processadas
+                            (fonte_chave, item_hash, chave, url, titulo, data_hora, processado_em)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(fonte_chave, item_hash) DO UPDATE SET
+                            url = CASE WHEN excluded.url != '' THEN excluded.url ELSE noticias_processadas.url END,
+                            titulo = CASE WHEN excluded.titulo != '' THEN excluded.titulo ELSE noticias_processadas.titulo END,
+                            data_hora = CASE WHEN excluded.data_hora != '' THEN excluded.data_hora ELSE noticias_processadas.data_hora END
+                        """,
+                        (fonte, item_hash, chave, url_norm, titulo, data_hora, ts_reg),
+                    )
+                    inseridos += max(0, int(cur.rowcount or 0))
+        return inseridos
+    except Exception as exc:
+        logger.warning(
+            f"[yellow]⚠ [Dedup SQLite] Erro ao gravar histórico de '{escape(fonte)}': {escape(str(exc))}[/yellow]"
+        )
+        return 0
+
+
+def expurgar_noticias_antigas(
+    retencao_dias: int | None = None,
+    caminho_db: Path | str | None = None,
+    agora: datetime.datetime | None = None,
+) -> int:
+    """Remove registros de `noticias_processadas` mais antigos que `rss_retencao_dias`."""
+    dias = max(1, int(getattr(config, "RSS_RETENCAO_DIAS", 60) if retencao_dias is None else retencao_dias))
+    ref = agora if isinstance(agora, datetime.datetime) else datetime.datetime.now(datetime.timezone.utc)
+    if ref.tzinfo is None:
+        ref = ref.replace(tzinfo=_FUSO_BRT_MEM)
+    limite_iso = (ref.astimezone(datetime.timezone.utc) - datetime.timedelta(days=dias)).isoformat(timespec="seconds")
+    try:
+        with _SQLITE_ESTADO_LOCK:
+            with _abrir_conexao(caminho_db) as conn:
+                cur = conn.execute(
+                    "DELETE FROM noticias_processadas WHERE processado_em < ?",
+                    (limite_iso,),
+                )
+                removidos = max(0, int(cur.rowcount or 0))
+        if removidos > 0:
+            logger.info(
+                f"[cyan]🧹 [Dedup SQLite] Expurgo automático ({dias}d): {removidos} registro(s) antigo(s) removido(s).[/cyan]"
+            )
+        return removidos
+    except Exception as exc:
+        logger.warning(f"[yellow]⚠ [Dedup SQLite] Falha no expurgo por TTL: {escape(str(exc))}[/yellow]")
+        return 0
+
+
+def contar_urls_noticias_sqlite(fonte_chave: str, caminho_db: Path | str | None = None) -> int:
+    """Conta URLs distintas registradas em `noticias_processadas` para `fonte_chave`."""
+    fonte = str(fonte_chave or "").strip().lower()
+    if not fonte:
+        return 0
+    try:
+        with _SQLITE_ESTADO_LOCK:
+            with _abrir_conexao(caminho_db) as conn:
+                row = conn.execute(
+                    "SELECT COUNT(DISTINCT url) AS total FROM noticias_processadas WHERE fonte_chave = ? AND url != ''",
+                    (fonte,),
+                ).fetchone()
+                return int(row["total"] or 0) if row else 0
+    except Exception:
+        return 0
+
+
+def _normalizar_url_cache_http(url: str) -> str:
+    bruto = (url or "").strip()
+    if not bruto:
+        return ""
+    try:
+        p = urllib.parse.urlsplit(bruto)
+        if p.scheme and p.netloc:
+            caminho = p.path or "/"
+            return urllib.parse.urlunsplit((p.scheme.lower(), p.netloc.lower(), caminho, p.query, ""))
+    except Exception:
+        pass
+    return bruto
+
+
+def obter_cache_http_rss(url: str, caminho_db: Path | str | None = None) -> dict[str, str]:
+    """Lê `etag` e `last_modified` salvos para a URL do feed RSS (fail-open)."""
+    chave_url = _normalizar_url_cache_http(url)
+    if not chave_url:
+        return {"etag": "", "last_modified": ""}
+    try:
+        with _SQLITE_ESTADO_LOCK:
+            with _abrir_conexao(caminho_db) as conn:
+                row = conn.execute(
+                    "SELECT etag, last_modified FROM rss_http_cache WHERE url = ?",
+                    (chave_url,),
+                ).fetchone()
+                if not row:
+                    return {"etag": "", "last_modified": ""}
+                return {
+                    "etag": str(row["etag"] or ""),
+                    "last_modified": str(row["last_modified"] or ""),
+                }
+    except Exception:
+        return {"etag": "", "last_modified": ""}
+
+
+def salvar_cache_http_rss(
+    url: str,
+    etag: str = "",
+    last_modified: str = "",
+    caminho_db: Path | str | None = None,
+    agora: datetime.datetime | None = None,
+) -> bool:
+    """Persiste `etag` e `last_modified` de forma atômica na tabela `rss_http_cache`."""
+    chave_url = _normalizar_url_cache_http(url)
+    et = str(etag or "").strip()
+    lm = str(last_modified or "").strip()
+    if not chave_url or (not et and not lm):
+        return False
+    ts = _normalizar_ts_utc_iso(agora)
+    try:
+        with _SQLITE_ESTADO_LOCK:
+            with _abrir_conexao(caminho_db) as conn:
+                conn.execute(
+                    """
+                    INSERT INTO rss_http_cache (url, etag, last_modified, atualizado_em)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(url) DO UPDATE SET
+                        etag = CASE WHEN excluded.etag != '' THEN excluded.etag ELSE rss_http_cache.etag END,
+                        last_modified = CASE WHEN excluded.last_modified != '' THEN excluded.last_modified ELSE rss_http_cache.last_modified END,
+                        atualizado_em = excluded.atualizado_em
+                    """,
+                    (chave_url, et, lm, ts),
+                )
+        return True
+    except Exception as exc:
+        logger.debug(f"[RSS HTTP Cache] Falha não-bloqueante ao salvar cache de '{chave_url}': {exc}")
+        return False

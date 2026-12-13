@@ -255,8 +255,9 @@ def test_pipeline_remove_repetidas_e_ignora_lote_100_porcento_repetido(tmp_path)
     assert res_dry[0].status == "dry"
     assert "Notícia Inédita" in ext_dry.chamadas[0]
     assert "Notícia Antiga" not in ext_dry.chamadas[0]
-    dados_dry = json.loads(controle.read_text(encoding="utf-8"))
-    assert len(dados_dry["notícias de segurança"]["itens"]) == 1  # dry-run não gravou a nova
+    from espelho_magico.memoria_editorial import carregar_noticias_processadas_sqlite
+    linhas_dry, _ = carregar_noticias_processadas_sqlite("notícias de segurança")
+    assert len(linhas_dry) == 1  # dry-run não gravou a nova
 
     # 2) Em execução normal, grava a nova notícia e depois ignora um segundo e-mail só com repetidas sem chamar IA
     ext_real = ExtratorFalso()
@@ -362,5 +363,6 @@ def test_pipeline_deduplica_entre_emails_no_mesmo_lote_unificado(tmp_path):
     assert "Corpo A repetido da manhã" not in ext.chamadas[0]
     assert "Corpo A inedito" in ext.chamadas[0]
     assert "Corpo B inedito" in ext.chamadas[0]
-    dados = json.loads(controle.read_text(encoding="utf-8"))
-    assert len(dados["notícias de entretenimento"]["itens"]) == 2
+    from espelho_magico.memoria_editorial import carregar_noticias_processadas_sqlite
+    linhas_ent, _ = carregar_noticias_processadas_sqlite("notícias de entretenimento")
+    assert len(linhas_ent) == 2

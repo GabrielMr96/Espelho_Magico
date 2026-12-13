@@ -13,9 +13,11 @@ def _sha256(caminho):
 
 def test_todos_caminhos_runtime_isolados_no_pytest(tmp_path):
     atributos_runtime = (
+        "RUNTIME_DIR",
         "LOG_PATH",
         "CACHE_PARTES_DIR",
         "CACHE_MODELOS_404_PATH",
+        "GROUNDING_CACHE_PATH",
         "METRICAS_PATH",
         "SAUDE_RUNTIME_PATH",
         "MEMORIA_EDITORIAL_PATH",
@@ -42,8 +44,10 @@ def test_todos_caminhos_runtime_isolados_no_pytest(tmp_path):
 def test_pipeline_dry_run_false_nao_contamina_controle_fontes_ou_noticias_da_raiz(tmp_path):
     raiz_fontes = config.BASE_DIR / "controle_fontes.json"
     raiz_noticias = config.BASE_DIR / "controle_noticias.json"
+    raiz_mem = config.BASE_DIR / "memoria_editorial.db"
     hash_fontes_antes = _sha256(raiz_fontes)
     hash_noticias_antes = _sha256(raiz_noticias)
+    hash_mem_antes = _sha256(raiz_mem)
 
     class ExtratorFake:
         def __init__(self):
@@ -110,3 +114,4 @@ def test_pipeline_dry_run_false_nao_contamina_controle_fontes_ou_noticias_da_rai
     assert not (config.BASE_DIR / "temp_kits").exists()
     assert _sha256(raiz_fontes) == hash_fontes_antes
     assert _sha256(raiz_noticias) == hash_noticias_antes
+    assert _sha256(raiz_mem) == hash_mem_antes

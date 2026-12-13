@@ -241,6 +241,7 @@ def registrar_feed_rss(
     caminho: Path | str | None = None,
     agora: datetime | None = None,
     urls_ativas_programa: list[str] | set[str] | None = None,
+    nao_modificado: bool = False,
 ) -> None:
     """Registra resultado passivo de coleta de um feed RSS e poda URLs aposentadas do mesmo programa."""
     ref = _agora_utc(agora)
@@ -286,9 +287,12 @@ def registrar_feed_rss(
             if sucesso:
                 atual["ultimo_sucesso"] = ref_iso
                 atual["falhas_consecutivas"] = 0
-                atual["ultimo_status_http"] = int(status_http) if status_http is not None else 200
+                status_efetivo = 304 if nao_modificado else (int(status_http) if status_http is not None else 200)
+                atual["ultimo_status_http"] = status_efetivo
                 atual["ultima_mensagem_erro"] = ""
-                if data_item_mais_recente:
+                if status_efetivo == 304:
+                    atual["ultimo_304"] = ref_iso
+                elif data_item_mais_recente:
                     nova_dt = data_item_mais_recente.strip()[:10]
                     dt_nova = _parse_data_iso(nova_dt)
                     dt_antiga = _parse_data_iso(atual.get("data_item_mais_recente"))
@@ -449,6 +453,12 @@ def diagnosticar_saude(
         data_item_str = dados.get("data_item_mais_recente")
         dt_item = _parse_data_iso(data_item_str)
         dias_sem_item = (ref.date() - dt_item.date()).days if dt_item is not None else None
+        ultimo_suc_dt = _parse_iso(dados.get("ultimo_sucesso"))
+        teve_304_recente = (
+            int(dados.get("ultimo_status_http") or 0) == 304
+            and ultimo_suc_dt is not None
+            and (ref.date() - ultimo_suc_dt.date()).days <= DIAS_FEED_CONGELADO
+        )
 
         if falhas >= FALHAS_CONSECUTIVAS_FEED_ALERTA:
             situacao = "erro"
@@ -461,7 +471,7 @@ def diagnosticar_saude(
                     "mensagem": f"{fonte}: {falhas} falhas consecutivas ({http_info}).",
                 }
             )
-        elif dias_sem_item is not None and dias_sem_item > DIAS_FEED_CONGELADO:
+        elif dias_sem_item is not None and dias_sem_item > DIAS_FEED_CONGELADO and not teve_304_recente:
             situacao = "congelado"
         else:
             situacao = "ok"
@@ -474,6 +484,7 @@ def diagnosticar_saude(
             "falhas_consecutivas": falhas,
             "ultimo_status_http": dados.get("ultimo_status_http"),
             "ultimo_sucesso": dados.get("ultimo_sucesso"),
+            "ultimo_304": dados.get("ultimo_304"),
             "ultimo_erro": dados.get("ultimo_erro"),
             "ultima_mensagem_erro": dados.get("ultima_mensagem_erro") or "",
             "data_item_mais_recente": data_item_str,

@@ -366,7 +366,9 @@ def test_importar_urls_sqlite_legado_e_persistencia_no_pipeline(tmp_path):
     res = pipe.executar([cfg])
     assert res[0].status == "ok"
 
-    dados_not = json.loads(ctrl_noticias.read_text(encoding="utf-8"))
-    assert "https://ovicio.com.br/nova-inedita" in dados_not["notícias de games"]["urls"]
+    vistos_depois, _, _ = carregar_historico_noticias(
+        "notícias de games", "Controle Quebrado", caminho_controle=ctrl_noticias
+    )
+    assert normalizar_chave_url("https://ovicio.com.br/nova-inedita") in vistos_depois
     dados_fnt = json.loads(ctrl_fontes.read_text(encoding="utf-8"))
     assert dados_fnt["notícias de games"]["ultima_data"] == "2026-11-27"

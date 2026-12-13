@@ -46,6 +46,8 @@ def _isolar_artefatos_locais(tmp_path, monkeypatch):
     """Impede que testes unitários poluam arquivos runtime e logs na raiz do projeto."""
     from espelho_magico import config
 
+    monkeypatch.delenv("ESPELHO_RUNTIME_DIR", raising=False)
+    monkeypatch.setattr(config, "RUNTIME_DIR", tmp_path)
     monkeypatch.setattr(config, "LOG_PATH", tmp_path / "espelho_magico_teste.log")
     monkeypatch.setattr(config, "CACHE_PARTES_DIR", tmp_path / "cache_partes_teste")
     monkeypatch.setattr(config, "CACHE_MODELOS_404_PATH", tmp_path / "cache_modelos_404_teste.json")

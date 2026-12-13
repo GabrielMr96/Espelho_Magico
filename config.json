@@ -619,6 +619,7 @@
     "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "max_retries": 3,
     "backoff_factor": 0.6,
+    "rss_retencao_dias": 60,
     "dominios_sem_paginacao": [
       "feeds.feedburner.com",
       "br.ign.com",

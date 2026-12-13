@@ -12,6 +12,7 @@ from rich.table import Table
 
 from . import config
 from .consolidacao import extrair_data_de_texto
+from .deduplicacao import contar_urls_controle_noticias
 from .llm import modelo_eh_inferior
 from .log import escape
 from .rss_client import janela_horaria_liberada
@@ -379,14 +380,6 @@ def painel_status(
     hoje = agora_brt.date()
 
     controle_fontes = carregar_controle_fontes(caminho_controle_fontes)
-    try:
-        ctrl_noticias = (
-            json.loads(caminho_controle_noticias.read_text(encoding="utf-8"))
-            if caminho_controle_noticias.exists()
-            else {}
-        )
-    except Exception:
-        ctrl_noticias = {}
 
     # Agrupa chaves por programa mantendo a ordem do config.json
     programas = {}
@@ -450,8 +443,7 @@ def painel_status(
             data_txt = "[dim]—[/dim]"
 
         if eh_rss:
-            reg_not = ctrl_noticias.get(chaves[0]) or {}
-            n_urls = len(reg_not.get("urls") or [])
+            n_urls = contar_urls_controle_noticias(chaves[0], caminho_controle=caminho_controle_noticias)
             hist_txt = f" [dim]({n_urls} URLs)[/dim]" if n_urls else ""
             cfg_rss = config.FONTES_WEB.get(chaves[0]) or {}
             hora_min = cfg_rss.get("hora_minima") or ""
