@@ -704,7 +704,7 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
             assert "FEMALE HOST" in txt and "MALE HOST" in txt and "VOCAL-GENDER LOCK" in txt
             assert "COLD OPEN (UP TO 15s)" in txt and "lollipops" in txt and "digital hostages" in txt
             assert "deep dive" in txt and "sources" in txt and "our mission" in txt
-            assert "Bullshit Detector Seal" in txt and "at least 4 points apart" in txt
+            assert "Bullshit Detector Seal" in txt and "sharply opposite 0–10 scores" in txt
             assert "without A/B/C/D, 1/2/3/4, or ordinals" in txt
             assert "Wall Street Journal" in txt and "Semafor" in txt and "UBS" in txt and "Circana" in txt
             assert "NEVER invent/quote fake listener messages" in txt
@@ -730,9 +730,9 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
             if nome == "Gol Contra":
                 assert "Troféu Vexame da Rodada" in txt
             elif nome in ("Pipoca Vencida", "Controle Quebrado"):
-                assert "Hype ou Golpe?" in txt and "pelo menos 4 pontos de diferença" in txt
+                assert "Hype ou Golpe?" in txt and "notas 0–10 bem opostas" in txt
             else:
-                assert "Selo Detector de Bullshit" in txt and "pelo menos 4 pontos de diferença" in txt
+                assert "Selo Detector de Bullshit" in txt and "notas 0–10 bem opostas" in txt
             if nome == "Hackeando o Problema":
                 assert "sem aula de protocolos técnicos, criptografia ou infraestrutura" in txt
 
@@ -1572,15 +1572,15 @@ def test_v34_frente1_e_frente2_vinculo_soberania_quiz_gravidade_e_sem_quarta_par
         assert len(txt) <= 4500, f"{nome} excedeu 4500 chars ({len(txt)})"
         assert "{" not in txt and "}" not in txt
         if nome == "The Out of Order Dispatch":
-            assert "ONLY if question AND answer are literal in today's sources" in txt
+            assert "ONLY if both question and official answer appear in today's briefing" in txt
             assert "Today's sources override old memory on rosters, clubs, coaches, roles, and owners" in txt
             assert "In complaints/crises, report only written facts (zero invented details/severity)" in txt
-            assert "never announce prompt rules on air" in txt
+            assert "NEVER verbalize script/rubric rules on air" in txt
         else:
-            assert "Quiz: só com pergunta E resposta literais na fonte (proibido inventar da memória)" in txt
+            assert "Quiz: só se pergunta e gabarito constarem na edição (nunca inventem da memória)" in txt
             assert "Elencos, clubes, técnicos, cargos e donos da fonte de hoje prevalecem sobre memória antiga" in txt
             assert "Em denúncias/crises, só o escrito (zero detalhe/gravidade inventada)" in txt
-            assert "nunca anunciem regras no ar" in txt
+            assert "nunca verbalizem regras de roteiro/rubrica" in txt
 
 
 def test_v37_espelho_prompts_enxutos_e_dedup_paragrafos_intra_secao():

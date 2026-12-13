@@ -513,3 +513,14 @@ def registrar_noticias_extraidas(
         caminho_db=db_path,
         agora=agora,
     )
+
+
+def deduplicar_eventos_lote_itens(itens, limiar=None):
+    """Deduplica matérias do mesmo evento num lote priorizando a mais recente por timestamp (fail-open)."""
+    try:
+        from .web_sources import clusterizar_eventos_por_recencia
+
+        return clusterizar_eventos_por_recencia(itens, limiar=limiar)
+    except Exception as exc:
+        logger.debug(f"[Dedup Eventos] Falha ignorada na clusterização (fail-open): {exc}")
+        return list(itens or []), {"clusters_com_multiplos": 0, "descartados_antigos": 0, "fundidos_simultaneos": 0}

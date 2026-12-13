@@ -369,10 +369,10 @@ def test_area6_prompts_travas_tts_e_pipeline_budget():
             assert "{" not in txt and "}" not in txt
             if prog == "The Out of Order Dispatch":
                 assert "Stance lock:" in txt
-                assert "4-point rule" in txt and "gap recorded" in txt
+                assert "4-point rule" in txt and "gap recorded" in txt and "our metric" in txt
             else:
                 assert "Coerência no bloco:" in txt
-                assert "regra de 4 pontos" in txt and "pergunta literal" in txt
+                assert "nossa métrica" in txt and "pergunta literal" in txt and "diferença de X pontos" in txt
 
     # Normalização TTS: Lum@link, quad-curvas e backslashes sem tocar em emails/@handle/codigo
     bruto_tts = (
@@ -1940,6 +1940,189 @@ def test_v50_frente3_promocao_h3_desconexo_e_normalizacao_quick_picks():
     assert "- **Lobster Salad Controversy:**" in final
     assert "Podcast of the Year" not in final
     assert final.count("Remember Shuffle") == 1
+
+
+def test_v51_frente1_prompts_sem_metalinguagem_e_trava_anti_jargao():
+    from espelho_magico.prompt_renderer import renderizar_todos_programas
+
+    todos = renderizar_todos_programas(incluir_externos=True)
+    assert len(todos) == 10
+    for nome, txt in todos.items():
+        assert len(txt) <= 4500, f"{nome} excedeu 4500 chars ({len(txt)})"
+        assert "{" not in txt and "}" not in txt
+        if nome == "The Out of Order Dispatch":
+            assert "at least 4 points apart" not in txt
+            assert "answer are literal" not in txt
+            assert 'NEVER verbalize script/rubric rules on air or say "literal answer", "literal question", "our metric", "X-point gap"' in txt
+        else:
+            assert "pelo menos 4 pontos de diferença" not in txt
+            assert "pergunta E resposta literais na fonte" not in txt
+            assert 'nunca verbalizem regras de roteiro/rubrica nem falem "resposta literal", "pergunta literal", "texto literal da notícia", "dinâmica exata do quiz", "nossa métrica" ou "diferença de X pontos"' in txt
+
+
+def test_v51_frente2_cluster_evento_prioridade_temporal_e_anti_eco_giro():
+    from espelho_magico.web_sources import clusterizar_eventos_por_recencia
+
+    itens = [
+        {
+            "titulo": "Brasil cai no grupo da Itália na Copa do Mundo Feminina 2027",
+            "url": "https://ge.globo.com/copa-feminina-09h",
+            "data_pub": datetime.datetime(2026, 12, 12, 9, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=-3))),
+            "conteudo_html": "<p>Sorteio inicial às 9h sem estádios definidos.</p>",
+        },
+        {
+            "titulo": "Copa do Mundo Feminina 2027: jogos do Brasil em São Paulo e Brasília",
+            "url": "https://trivela.com.br/copa-feminina-12h",
+            "data_pub": datetime.datetime(2026, 12, 12, 12, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=-3))),
+            "conteudo_html": "<p>Atualização das 12h antes da confirmação final dos horários.</p>",
+        },
+        {
+            "titulo": "Tabela oficial da Copa do Mundo Feminina 2027 coloca Brasil na Neo Química Arena",
+            "url": "https://ge.globo.com/copa-feminina-16h",
+            "data_pub": datetime.datetime(2026, 12, 12, 16, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=-3))),
+            "conteudo_html": "<p>FIFA oficializou às 16h a tabela completa e os estádios da Copa Feminina 2027.</p>",
+        },
+        {
+            "titulo": "Flamengo contrata novo lateral direito para a próxima temporada",
+            "url": "https://trivela.com.br/flamengo-lateral",
+            "data_pub": datetime.datetime(2026, 12, 12, 15, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=-3))),
+            "conteudo_html": "<p>Acordo fechado por três temporadas.</p>",
+        },
+    ]
+
+    clusterizados, stats = clusterizar_eventos_por_recencia(itens, limiar=0.45)
+    assert stats["descartados_antigos"] == 2
+    assert len(clusterizados) == 2
+    assert any("Neo Química Arena" in it["titulo"] for it in clusterizados)
+    assert any("Flamengo contrata" in it["titulo"] for it in clusterizados)
+    assert all("9h" not in it["conteudo_html"] and "12h" not in it["conteudo_html"] for it in clusterizados)
+
+    # Trava anti-eco no Giro Rápido
+    md_eco = (
+        "# Gol Contra #221 — Sábado, 12 de dezembro de 2026\n\n"
+        "## Copa do Mundo Feminina 2027 no Brasil\n\n"
+        "A seleção feminina estreia na Neo Química Arena sob comando de Arthur Elias contra Camarões e Itália. "
+        "Jogos da seleção também passarão pelo Mané Garrincha, com Arthur Elias destacando preparação na Neo Química Arena.\n\n"
+        "## Giro Rápido\n\n"
+        "- Abertura da Copa Feminina 2027 será disputada na Neo Química Arena.\n"
+        "- Seleção estreia contra Camarões pelo grupo da Copa Feminina em 2027.\n"
+        "- Mané Garrincha recebe partidas da Copa do Mundo Feminina com Arthur Elias.\n"
+        "- Flamengo anuncia contratação de lateral direito até 2029.\n"
+    )
+    sem_eco = deduplicar_giros_contra_manchetes(md_eco)
+    assert "Neo Química Arena" in sem_eco.split("## Giro Rápido")[0]
+    bloco_giro = sem_eco.split("## Giro Rápido")[1]
+    assert "Flamengo anuncia" in bloco_giro
+    assert "Copa Feminina" not in bloco_giro
+    assert "Camarões" not in bloco_giro
+    assert "Mané Garrincha" not in bloco_giro
+
+
+def test_v51_frente3_validador_lista_numerada_quebrada():
+    from espelho_magico.validacao import detectar_listas_numeradas_quebradas
+
+    md_quebrado = (
+        "# Pipoca Vencida #305 — Sábado, 12 de dezembro de 2026\n\n"
+        "## Top 10 Animes Mais Assistidos\n\n"
+        "- **1. Frieren:** liderança na semana.\n"
+        "- **2. Dandadan:** subiu duas posições.\n"
+        "- **3. Solo Leveling:** mantém audiência alta.\n"
+        "- **4. Jujutsu Kaisen:** segue no top 5.\n"
+        "- **5. One Piece:** arco em alta.\n"
+        "- **7. Chainsaw Man:** retorno em destaque.\n"
+        "- **8. Spy x Family:** estreia de nova temporada.\n"
+        "- **9. Bleach:** reta final do arco.\n"
+        "- **10. Demon Slayer:** fecha a lista.\n\n"
+        "## Segundo Ranking\n\n"
+        "1. Primeiro filme.\n"
+        "2. Segundo filme.\n"
+        "3. Terceiro filme.\n"
+        "3. Quarto filme duplicado.\n"
+    )
+    quebras = detectar_listas_numeradas_quebradas(md_quebrado)
+    assert len(quebras) == 2
+    assert quebras[0]["secao"] == "Top 10 Animes Mais Assistidos"
+    assert quebras[0]["faltantes"] == [6]
+    assert quebras[1]["secao"] == "Segundo Ranking"
+    assert quebras[1]["duplicados"] == [3]
+
+    qa = auditar_markdown_qa(md_quebrado, nome="Pipoca Vencida #305", idioma="pt")
+    alertas_num = [a for a in qa["alertas"] if a["codigo"] == "lista_numerada_quebrada"]
+    assert len(alertas_num) == 2
+    assert "faltando [6]" in alertas_num[0]["msg"]
+    assert "duplicado(s) [3]" in alertas_num[1]["msg"]
+
+    _, qa_rot = validar_roteiro_md(md_quebrado, programa="Pipoca Vencida", nome="Pipoca Vencida #305", idioma="pt")
+    assert any("lista_numerada_quebrada" in w for w in qa_rot["warnings_roteiro"])
+
+    md_continuo = (
+        "# Pipoca Vencida #306 — Domingo, 13 de dezembro de 2026\n\n"
+        "## Ranking Contínuo\n\n"
+        "- **1. Um**\n- **2. Dois**\n- **3. Três**\n- **4. Quatro**\n- **5. Cinco**\n"
+        "- **6. Seis**\n- **7. Sete**\n- **8. Oito**\n- **9. Nove**\n- **10. Dez**\n"
+    )
+    assert detectar_listas_numeradas_quebradas(md_continuo) == []
+    qa_ok = auditar_markdown_qa(md_continuo, nome="Pipoca Vencida #306", idioma="pt")
+    assert not any(a["codigo"] == "lista_numerada_quebrada" for a in qa_ok["alertas"])
+
+
+def test_v51_frente4_aviso_email_nao_lido_outro_turno(caplog, monkeypatch):
+    from espelho_magico.ui import formatar_aviso_emails_outro_turno, painel_emails_outro_turno
+
+    marcados = []
+
+    class FakeGmailSpy:
+        def users(self):
+            return self
+
+        def messages(self):
+            return self
+
+        def modify(self, **_kw):
+            marcados.append(_kw)
+            return self
+
+        def execute(self):
+            return {}
+
+    monkeypatch.setattr(config, "GMAIL_LABEL", "Espelho_Magico")
+    agora_tarde = datetime.datetime(2026, 12, 12, 16, 0)  # sábado tarde -> Dispatch pertence à manhã
+    pipe = Pipeline(
+        Opcoes(dry_run=False, interativo=False, sem_ui=True, respeitar_grade=True, sem_memoria=True),
+        _ExtratorDummy(),
+        None,
+        FakeGmailSpy(),
+    )
+    pipe._agora_ref = agora_tarde
+    pipe._hoje_ref = agora_tarde.date()
+
+    emails_lidos = [
+        {
+            "id": "gmail-dispatch-95",
+            "assunto": "📈 The Peak Weekend Reader",
+            "remetente": "daily@newsletter.readthepeak.com",
+            "data": "Sat, 12 Dec 2026 09:00:00 -0300",
+            "conteudo_html": "<p>Canadian business story details.</p>",
+            "eh_html": True,
+        }
+    ]
+
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        configs = pipe.preparar_grupos(emails_lidos)
+
+    assert configs == []
+    assert len(pipe.emails_outro_turno) == 1
+    assert pipe.emails_outro_turno[0]["programa"] == "The Out of Order Dispatch"
+    assert pipe.emails_outro_turno[0]["turno_programa"] == "manha"
+    assert pipe.emails_outro_turno[0]["qtd_emails"] == 1
+    assert marcados == []  # nunca altera nem marca e-mail como lido
+
+    aviso_esperado = formatar_aviso_emails_outro_turno(pipe.emails_outro_turno, label="Espelho_Magico")
+    assert "1 e-mail(s) não lido(s) no marcador Espelho_Magico pertence(m) a outro turno: The Out of Order Dispatch (manha) — rode com --turno manha para processar" in aviso_esperado
+    assert any(aviso_esperado in rec.message for rec in caplog.records)
+    painel = painel_emails_outro_turno(pipe.emails_outro_turno, label="Espelho_Magico")
+    assert painel is not None
 
 
 

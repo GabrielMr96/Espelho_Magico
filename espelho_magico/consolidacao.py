@@ -2545,12 +2545,50 @@ def _palavras_cap_manchete(texto):
     return pals
 
 
+def _frases_evento_titulo(titulo):
+    """Extrai bigramas/trigramas distintivos do título principal (ex.: 'copa feminina', 'copa feminina 2027')."""
+    toks = [
+        t for t in _palavras_topico(titulo)
+        if len(t) >= 3 and t not in _STOPWORDS_TOPICO
+    ]
+    frases = []
+    for tam in (2, 3):
+        for i in range(len(toks) - tam + 1):
+            pedaco = toks[i : i + tam]
+            # Exige ao menos 1 token fora de _STOPWORDS_GIRO_MANCHETE (ou ano 202x) para evitar falso positivo genérico
+            if any(
+                (p not in _STOPWORDS_GIRO_MANCHETE) or re.fullmatch(r"20\d{2}", p)
+                for p in pedaco
+            ):
+                frases.append(" ".join(pedaco))
+    anos = {a for a in re.findall(r"\b20\d{2}\b", str(titulo or ""))}
+    for t in toks:
+        if t not in _STOPWORDS_GIRO_MANCHETE and not t.isdigit():
+            for a in anos:
+                frases.append(f"{t} {a}")
+    return list(dict.fromkeys(frases))
+
+
+def _entidades_recorrentes_corpo_secao(linhas_secao):
+    """Extrai entidades específicas recorrentes (>=2 menções ou em ###) dentro do corpo de uma seção ##."""
+    texto_corpo = "\n".join(linhas_secao or [])
+    h3_txt = "\n".join(l[4:].strip() for l in (linhas_secao or []) if l.startswith("### "))
+    cont = {}
+    for fonte_txt, peso in ((texto_corpo, 1), (h3_txt, 2)):
+        for ent in _entidades_especificas_texto(fonte_txt):
+            if ent in _STOPWORDS_GIRO_MANCHETE or len(ent) < 4:
+                continue
+            cont[ent] = cont.get(ent, 0) + peso
+    return {ent for ent, c in cont.items() if c >= 2}
+
+
 def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
     tokens_cand = _tokens_manchete_distintivos(texto_cand)
     ents_cand = _entidades_especificas_texto(texto_cand)
     ids_cand = _identificadores_distintivos_manchete(texto_cand)
     cap_cand = _palavras_cap_manchete(texto_cand)
     norm_cand = _limpar_nome_obra(texto_cand)
+    pals_cand = set(_palavras_topico(texto_cand))
     for m_info in manchetes_dedicadas:
         comuns_tok = {
             t for t in m_info["tokens"]
@@ -2562,6 +2600,14 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
         if m_info.get("ids_unicos") and (m_info["ids_unicos"] & ids_cand):
             return True
         if len(m_info.get("cap_palavras", set()) & cap_cand) >= 2:
+            return True
+        # Frase-evento composta do título (ex.: 'copa feminina', 'copa feminina 2027')
+        for frase_ev in m_info.get("frases_evento") or ():
+            toks_f = set(frase_ev.split())
+            if frase_ev in norm_cand or (toks_f and toks_f.issubset(pals_cand)):
+                return True
+        # 1 âncora do título + >= 1 entidade recorrente do corpo da mesma pauta principal (anti-eco)
+        if (comuns_tok or comuns_ent) and (m_info.get("ents_corpo", set()) & (ents_cand | tokens_cand)):
             return True
         # Caso combinado: 1 entidade específica do título + 1 palavra de tópico (ex.: Netflix + Copa)
         if comuns_ent and any(re.search(rf"\b{re.escape(w)}\b", norm_cand) for w in m_info.get("palavras_tema", set())):
@@ -2782,22 +2828,26 @@ def deduplicar_giros_contra_manchetes(texto):
                 if len(re.findall(r"[A-Za-zÀ-ÿ0-9]{3,}", obra_txt)) >= 2:
                     obras_destacadas.append(obra_txt)
         fontes_tit = [tit] + h3_tits + obras_destacadas
+        ents_corpo_sec = _entidades_recorrentes_corpo_secao(s["linhas"][1:])
         for t_ref in fontes_tit:
             toks = _tokens_manchete_distintivos(t_ref)
             ents_tit = _entidades_especificas_texto(t_ref)
             ids_unicos = _identificadores_distintivos_manchete(t_ref)
             cap_pals = _palavras_cap_manchete(t_ref)
+            frases_ev = _frases_evento_titulo(t_ref)
             pals_tema = {
                 w for w in _palavras_topico(t_ref)
                 if len(w) >= 4 and not w.isdigit() and w not in _STOPWORDS_TOPICO
             }
-            if len(toks) >= 2 or len(ents_tit) >= 2 or ids_unicos or len(cap_pals) >= 2 or (ents_tit and pals_tema):
+            if len(toks) >= 2 or len(ents_tit) >= 2 or ids_unicos or len(cap_pals) >= 2 or frases_ev or (ents_tit and pals_tema):
                 manchetes_dedicadas.append({
                     "titulo": t_ref,
                     "tokens": toks,
                     "ents_tit": ents_tit,
+                    "ents_corpo": ents_corpo_sec,
                     "ids_unicos": ids_unicos,
                     "cap_palavras": cap_pals,
+                    "frases_evento": frases_ev,
                     "palavras_tema": pals_tema,
                 })
 

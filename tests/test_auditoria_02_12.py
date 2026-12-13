@@ -228,7 +228,7 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
         "Fechamento de Caixa",
         "Boletim Fora de Ordem",
     ):
-        assert "pelo menos 4 pontos de diferença" in renderizados[prog_notas]
+        assert "notas 0–10 bem opostas" in renderizados[prog_notas]
     for prog_bullshit in (
         "Hackeando o Problema",
         "Alucinação Sintética",
@@ -248,7 +248,7 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
     assert "VOCAL-GENDER LOCK" in txt_en
     assert "lollipops" in txt_en and "digital hostages" in txt_en
     assert "Bullshit Detector Seal" in txt_en
-    assert "at least 4 points apart" in txt_en
+    assert "sharply opposite 0–10 scores" in txt_en
     assert "Daily Poll" not in txt_en
     assert '[MALE HOST]:' in txt_en
     assert "Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos!" in txt_en

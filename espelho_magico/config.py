@@ -226,6 +226,11 @@ FUTEBOL = _CONFIG["futebol"]
 CONSOLIDACAO = _CONFIG.get("consolidacao", {})
 TRIAGEM_EDITORIAL = _CONFIG.get("triagem_editorial", {})
 BLACKLIST_GUIAS_GAMES = list(TRIAGEM_EDITORIAL.get("blacklist_guias_games") or [])
+TRIAGEM_LIMIAR_CLUSTER_EVENTO = _env_float(
+    "TRIAGEM_LIMIAR_CLUSTER_EVENTO",
+    float(TRIAGEM_EDITORIAL.get("limiar_cluster_evento", 0.45)),
+    minimo=0.1,
+)
 MEMORIA_EDITORIAL_CFG = _CONFIG.get("memoria_editorial", {})
 MEMORIA_MARCAS_TERMOS_AMPLOS_EXTRAS = list(MEMORIA_EDITORIAL_CFG.get("marcas_termos_amplos_extras") or [])
 POS_PRODUCAO_CFG = _CONFIG.get("pos_producao", {})
@@ -271,7 +276,13 @@ def obter_config_triagem(titulo_base="", cfg_override=None):
                     break
 
         if isinstance(cfg_override, dict):
-            for k in ("max_destaques", "max_giro_items", "max_giro_chars", "paragrafos_destaque"):
+            for k in (
+                "max_destaques",
+                "max_giro_items",
+                "max_giro_chars",
+                "paragrafos_destaque",
+                "limiar_cluster_evento",
+            ):
                 if cfg_override.get(k) is not None:
                     merged[k] = cfg_override[k]
 
@@ -280,6 +291,10 @@ def obter_config_triagem(titulo_base="", cfg_override=None):
             "max_giro_items": max(0, int(merged.get("max_giro_items", 10))),
             "max_giro_chars": max(120, int(merged.get("max_giro_chars", 450))),
             "paragrafos_destaque": str(merged.get("paragrafos_destaque") or "2-3").strip() or "2-3",
+            "limiar_cluster_evento": round(
+                max(0.1, float(merged.get("limiar_cluster_evento", TRIAGEM_LIMIAR_CLUSTER_EVENTO))),
+                4,
+            ),
         }
     except Exception:
         return padrao_hard

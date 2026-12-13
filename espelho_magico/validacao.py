@@ -2478,6 +2478,69 @@ def _detectar_vazamento_portugues_en(texto):
     return achados
 
 
+_RE_ITEM_LISTA_NUM_QA = re.compile(r"^\s*(?:[-*•]\s+)?\*{0,2}(\d{1,3})\.(?:\*\*|\*)?\s+\S")
+
+
+def detectar_listas_numeradas_quebradas(texto):
+    """Detecta saltos, buracos ou duplicatas em blocos contínuos de listas numeradas (`1.` ou `- **1. ...**`)."""
+    if not texto or not str(texto).strip():
+        return []
+    quebras = []
+    secao_atual = ""
+    bloco = []
+    em_codigo = False
+
+    def _fechar_bloco():
+        nonlocal bloco
+        if len(bloco) >= 2:
+            unicos = set(bloco)
+            faltantes = [n for n in range(min(unicos), max(unicos) + 1) if n not in unicos]
+            duplicados = sorted({n for n in bloco if bloco.count(n) > 1})
+            crescente = all(bloco[i] < bloco[i + 1] for i in range(len(bloco) - 1))
+            decrescente = all(bloco[i] > bloco[i + 1] for i in range(len(bloco) - 1))
+            fora_de_ordem = (not crescente and not decrescente) and not duplicados
+            if faltantes or duplicados or fora_de_ordem:
+                quebras.append({
+                    "secao": secao_atual or "(topo)",
+                    "sequencia": list(bloco),
+                    "faltantes": faltantes,
+                    "duplicados": duplicados,
+                    "fora_de_ordem": fora_de_ordem,
+                })
+        bloco = []
+
+    for raw in str(texto).splitlines():
+        st = raw.strip()
+        if st.startswith("```"):
+            _fechar_bloco()
+            em_codigo = not em_codigo
+            continue
+        if em_codigo:
+            continue
+        mc = _RE_CABECALHO_SEC.match(raw)
+        if mc:
+            _fechar_bloco()
+            secao_atual = mc.group(2).strip()
+            continue
+        if _RE_SEPARADOR_ORFAO.match(raw):
+            _fechar_bloco()
+            continue
+        m_num = _RE_ITEM_LISTA_NUM_QA.match(raw)
+        if m_num:
+            num = int(m_num.group(1))
+            if 1 <= num <= 100:
+                bloco.append(num)
+                continue
+        if not st:
+            continue
+        if bloco and re.match(r"^\s{2,}\S", raw):
+            continue
+        _fechar_bloco()
+
+    _fechar_bloco()
+    return quebras
+
+
 def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, programa=""):
     """Executa pré-auditoria estrutural e de densidade para NotebookLM (usada em `--auditar`).
 
@@ -2535,6 +2598,24 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             seq_cur = 0
     if seq_max > 12:
         alertas.append({"nivel": "aviso", "codigo": "lista_longa", "msg": f"Lista extensa com {seq_max} bullets seguidos (risco de leitura robótica)"})
+
+    # 3b) Sequência numerada quebrada (saltos/buracos/duplicatas em 1..N ou - **1. ...**)
+    try:
+        for qb in detectar_listas_numeradas_quebradas(texto):
+            det_qb = []
+            if qb["faltantes"]:
+                det_qb.append(f"faltando {qb['faltantes']}")
+            if qb["duplicados"]:
+                det_qb.append(f"duplicado(s) {qb['duplicados']}")
+            if qb["fora_de_ordem"] and not qb["faltantes"]:
+                det_qb.append(f"fora de ordem ({qb['sequencia'][:12]})")
+            alertas.append({
+                "nivel": "aviso",
+                "codigo": "lista_numerada_quebrada",
+                "msg": f"Lista numerada quebrada em '{qb['secao']}': {', '.join(det_qb)}",
+            })
+    except Exception:
+        pass
 
     # 4) Teasers vazios residuais em blocos de giro
     em_giro = False
@@ -3330,6 +3411,10 @@ def validar_roteiro_md(
         alertas_grounding=alertas_grounding,
         programa=prog_alvo,
     )
+    for al_num in qa_res.get("alertas") or []:
+        if al_num.get("codigo") == "lista_numerada_quebrada":
+            warnings_rot.append(f"lista_numerada_quebrada: {al_num.get('msg', '')}")
+            logger.warning(f"[yellow]⚠ [validar_roteiro_md] {escape(al_num.get('msg', ''))}[/yellow]")
     qa_res["correcoes_aplicadas"] = correcoes
     qa_res["warnings_roteiro"] = warnings_rot
     return atual, qa_res

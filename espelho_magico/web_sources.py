@@ -755,43 +755,173 @@ def _tokens_titulo_rss(titulo):
     return {t for t in limpo.split() if len(t) >= 4 and t not in _STOPWORDS_RSS_AGRUP}
 
 
-def agrupar_materias_rss_pre_llm(itens):
-    """Agrupa itens de múltiplos feeds sobre o mesmo assunto num único bloco para fusão no LLM."""
-    if not itens or len(itens) < 2:
-        return list(itens or [])
+def _timestamp_item_evento(item):
+    """Extrai timestamp numérico de `data_pub`, `data_hora` ou `data` para ordenação temporal de cluster."""
+    if not isinstance(item, dict):
+        return None
+    dt_pub = item.get("data_pub")
+    if isinstance(dt_pub, datetime.datetime):
+        dt = dt_pub if dt_pub.tzinfo is not None else dt_pub.replace(tzinfo=_FUSO_BRT)
+        return dt.timestamp()
+    if isinstance(dt_pub, datetime.date):
+        return datetime.datetime(dt_pub.year, dt_pub.month, dt_pub.day, tzinfo=_FUSO_BRT).timestamp()
+
+    dh = str(item.get("data_hora") or "").strip()
+    if dh:
+        m = re.match(r"^\s*(\d{1,2})/(\d{1,2})/(\d{4})\s*(?:[àa]s|[-–,])?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$", dh, re.I)
+        if m:
+            try:
+                dt = datetime.datetime(
+                    int(m.group(3)), int(m.group(2)), int(m.group(1)),
+                    int(m.group(4)), int(m.group(5)), int(m.group(6) or 0),
+                    tzinfo=_FUSO_BRT,
+                )
+                return dt.timestamp()
+            except ValueError:
+                pass
+
+    raw = str(item.get("data") or "").strip()
+    if raw:
+        try:
+            dt = email.utils.parsedate_to_datetime(raw)
+            dt = dt if dt.tzinfo is not None else dt.replace(tzinfo=_FUSO_BRT)
+            return dt.timestamp()
+        except Exception:
+            pass
+        try:
+            dt = datetime.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            dt = dt if dt.tzinfo is not None else dt.replace(tzinfo=_FUSO_BRT)
+            return dt.timestamp()
+        except Exception:
+            pass
+    return None
+
+
+def _dominio_item_evento(item):
+    u = str((item or {}).get("url") or (item or {}).get("link") or "").strip()
+    if not u:
+        return ""
+    try:
+        return (urllib.parse.urlsplit(u).hostname or "").lower().removeprefix("www.")
+    except Exception:
+        return ""
+
+
+def _tokens_evento_titulo_e_lead(item):
+    tit = (item or {}).get("assunto") or (item or {}).get("titulo") or ""
+    toks_tit = _tokens_titulo_rss(tit)
+    corpo_html = str((item or {}).get("conteudo_html") or "")
+    lead_limpo = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", corpo_html)).strip()[:260]
+    toks_lead = toks_tit | _tokens_titulo_rss(lead_limpo)
+    return toks_tit, toks_lead
+
+
+def clusterizar_eventos_por_recencia(itens, limiar=None):
+    """Agrupa matérias do mesmo evento central priorizando a mais recente quando há evolução temporal.
+
+    - Se itens do mesmo evento possuem timestamps distintos (ou vêm do mesmo portal), mantém apenas
+      a matéria mais recente e descarta as antigas/redundantes (evitando contradição por texto obsoleto).
+    - Se vierem de domínios distintos com o mesmo timestamp/sem timestamp (cobertura simultânea),
+      funde no formato multi-fonte (`--- FONTE ADICIONAL: ... ---`).
+    Retorna `(itens_clusterizados, stats)`.
+    """
+    lista = list(itens or [])
+    stats = {"clusters_com_multiplos": 0, "descartados_antigos": 0, "fundidos_simultaneos": 0}
+    if not lista or len(lista) < 2:
+        return lista, stats
+
+    limiar_ef = (
+        float(getattr(config, "TRIAGEM_LIMIAR_CLUSTER_EVENTO", 0.45))
+        if limiar is None
+        else max(0.1, float(limiar))
+    )
+
     grupos = []
-    for it in itens:
-        tit = it.get("assunto") or it.get("titulo") or ""
-        toks = _tokens_titulo_rss(tit)
+    for idx, it in enumerate(lista):
+        toks_tit, toks_lead = _tokens_evento_titulo_e_lead(it)
         alvo = None
-        if toks:
+        if toks_tit:
             for g in grupos:
-                comuns = toks & g["tokens"]
-                uniao = toks | g["tokens"]
-                jaccard = (len(comuns) / len(uniao)) if uniao else 0.0
-                if len(comuns) >= 2 and jaccard >= 0.40:
-                    alvo = g
+                for m_tit, m_lead in g["membros"]:
+                    comuns_tit = toks_tit & m_tit
+                    if not comuns_tit:
+                        continue
+                    uniao_tit = toks_tit | m_tit
+                    min_tit = min(len(toks_tit), len(m_tit))
+                    jac_tit = (len(comuns_tit) / len(uniao_tit)) if uniao_tit else 0.0
+                    cont_tit = (len(comuns_tit) / min_tit) if min_tit else 0.0
+
+                    comuns_lead = toks_lead & m_lead
+                    uniao_lead = toks_lead | m_lead
+                    jac_lead = (len(comuns_lead) / len(uniao_lead)) if uniao_lead else 0.0
+
+                    casa_titulo = (
+                        (len(comuns_tit) >= 2 and jac_tit >= limiar_ef)
+                        or (len(comuns_tit) >= 3 and cont_tit >= max(0.50, limiar_ef))
+                    )
+                    casa_tit_e_lead = len(comuns_tit) >= 1 and len(comuns_lead) >= 3 and jac_lead >= limiar_ef
+                    if casa_titulo or casa_tit_e_lead:
+                        alvo = g
+                        break
+                if alvo is not None:
                     break
         if alvo is None:
-            grupos.append({"tokens": set(toks), "itens": [dict(it)]})
+            grupos.append({"membros": [(toks_tit, toks_lead)], "itens": [(idx, dict(it))]})
         else:
-            alvo["tokens"] |= toks
-            alvo["itens"].append(dict(it))
+            alvo["membros"].append((toks_tit, toks_lead))
+            alvo["itens"].append((idx, dict(it)))
 
     saida = []
     for g in grupos:
         if len(g["itens"]) == 1:
-            saida.append(g["itens"][0])
+            saida.append(g["itens"][0][1])
             continue
-        principal = dict(g["itens"][0])
+
+        stats["clusters_com_multiplos"] += 1
+        ts_lista = [_timestamp_item_evento(it) for _, it in g["itens"]]
+        ts_validos = {round(t, 3) for t in ts_lista if t is not None}
+        dominios = {_dominio_item_evento(it) for _, it in g["itens"] if _dominio_item_evento(it)}
+        tem_evolucao_temporal = len(ts_validos) >= 2 or (len(ts_validos) >= 1 and len(dominios) <= 1)
+
+        if tem_evolucao_temporal:
+            ordenados = sorted(
+                g["itens"],
+                key=lambda par: (
+                    1 if _timestamp_item_evento(par[1]) is not None else 0,
+                    _timestamp_item_evento(par[1]) or 0.0,
+                    -par[0],
+                ),
+                reverse=True,
+            )
+            mais_recente = dict(ordenados[0][1])
+            descartados = len(ordenados) - 1
+            stats["descartados_antigos"] += descartados
+            mais_recente["fontes_agrupadas"] = max(int(mais_recente.get("fontes_agrupadas") or 1), len(dominios) or 1)
+            tit_rec = str(mais_recente.get("titulo") or mais_recente.get("assunto") or "")[:70]
+            logger.info(
+                f"[cyan]🕒 [Cluster Evento] Mantido mais recente '{escape(tit_rec)}' "
+                f"e descartado(s) {descartados} artigo(s) antigo(s)/redundante(s).[/cyan]"
+            )
+            saida.append(mais_recente)
+            continue
+
+        stats["fundidos_simultaneos"] += 1
+        principal = dict(g["itens"][0][1])
         partes_html = [principal.get("conteudo_html") or ""]
-        for extra in g["itens"][1:]:
+        for _, extra in g["itens"][1:]:
             tit_ex = extra.get("assunto") or extra.get("titulo") or "Fonte adicional"
             corpo_ex = extra.get("conteudo_html") or ""
             partes_html.append(f"\n<hr><p><strong>--- FONTE ADICIONAL: {tit_ex} ---</strong></p>\n{corpo_ex}")
         principal["conteudo_html"] = "\n".join(p for p in partes_html if p)
         principal["fontes_agrupadas"] = len(g["itens"])
         saida.append(principal)
+
+    return saida, stats
+
+
+def agrupar_materias_rss_pre_llm(itens, limiar=None):
+    """Agrupa itens sobre o mesmo evento priorizando recência temporal ou fundindo coberturas simultâneas."""
+    saida, _ = clusterizar_eventos_por_recencia(itens, limiar=limiar)
     return saida
 
 
@@ -934,8 +1064,11 @@ def triar_noticias_dois_niveis(
                 titulos_v.add(chave_t)
             validos.append(it)
 
-        agrupados = agrupar_materias_rss_pre_llm(validos)
+        agrupados, stats_cluster = clusterizar_eventos_por_recencia(
+            validos, limiar=cfg_triagem.get("limiar_cluster_evento")
+        )
         resumo["agrupados"] = len(agrupados)
+        resumo["descartados_cluster_antigos"] = stats_cluster.get("descartados_antigos", 0)
         ranqueados = ranquear_e_camadas_rss(
             agrupados,
             titulo_base=titulo_base,
@@ -980,7 +1113,7 @@ def triar_noticias_dois_niveis(
             f"extraídos={resumo['total_extraido']} | "
             f"descartados={resumo['descartados_total']} "
             f"(ruído={resumo['descartados_ruido']}, escopo={resumo['descartados_escopo']}, "
-            f"dup={resumo['descartados_duplicatas']}) | "
+            f"dup={resumo['descartados_duplicatas']}, cluster_antigos={resumo.get('descartados_cluster_antigos', 0)}) | "
             f"destaques={resumo['destaques']}/{teto_dest} | "
             f"giro={resumo['giro']}/{teto_giro}[/cyan]"
         )

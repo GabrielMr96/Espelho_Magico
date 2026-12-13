@@ -93,9 +93,11 @@ from .ui import (
     _ICONE_STATUS,
     dica_notebooklm,
     encurtar_nome_modelo,
+    formatar_aviso_emails_outro_turno,
     formatar_kb as _formatar_kb,
     formatar_modelo_resumo,
     painel_configuracao as _painel_configuracao,
+    painel_emails_outro_turno,
     painel_standby as _painel_standby,
     painel_status,
     renderizar_verificacao_se_preciso,
@@ -374,6 +376,7 @@ class Pipeline:
         self.grade_programas = config.GRADE_PROGRAMAS
         self.em_standby = []
         self.ignorados_grade = []
+        self.emails_outro_turno = []
         self._hoje_ref = None
         self._agora_ref = None
         self._lock_pendentes = threading.Lock()
@@ -482,9 +485,26 @@ class Pipeline:
             return None
         return config.detectar_turno_atual(self._agora_ref)
 
-    def _registrar_ignorado_grade(self, titulo_base, motivo):
+    def _registrar_ignorado_grade(self, titulo_base, motivo, emails_grupo=None, turno_efetivo=None):
         self.ignorados_grade.append((titulo_base, motivo))
         logger.info(f"[dim]⏭ {escape(titulo_base)} ignorado ({escape(motivo)})[/dim]")
+        if emails_grupo and "turno '" in str(motivo or ""):
+            emails_gmail = [
+                e for e in emails_grupo
+                if (e.get("origem") or "gmail") == "gmail" and not e.get("url")
+            ]
+            if emails_gmail:
+                m_t = re.search(r"turno\s+'([^']+)'", str(motivo))
+                turno_prog = m_t.group(1).strip() if m_t else ""
+                if not turno_prog:
+                    regra = config.obter_regra_grade(titulo_base, grade=self.grade_programas) or {}
+                    turno_prog = str(regra.get("turno") or "").strip()
+                self.emails_outro_turno.append({
+                    "programa": titulo_base,
+                    "turno_programa": turno_prog or "outro turno",
+                    "turno_atual": str(turno_efetivo or ""),
+                    "qtd_emails": len(emails_gmail),
+                })
 
     def _deve_ignorar_por_grade_ou_duplicata(self, titulo_base, chaves_fontes, turno_efetivo):
         """Retorna motivo para ignorar o programa por grade/turno ou duplicata no dia; '' se liberado."""
@@ -538,7 +558,12 @@ class Pipeline:
                 continue
             motivo_ig = self._deve_ignorar_por_grade_ou_duplicata(titulo_base, fontes_par, turno_efetivo)
             if motivo_ig:
-                self._registrar_ignorado_grade(titulo_base, motivo_ig)
+                self._registrar_ignorado_grade(
+                    titulo_base,
+                    motivo_ig,
+                    emails_grupo=[e for _, e, _ in itens],
+                    turno_efetivo=turno_efetivo,
+                )
                 continue
 
             ordem_fonte = {f: idx for idx, f in enumerate(fontes_par)}
@@ -725,6 +750,7 @@ class Pipeline:
     def preparar_grupos(self, emails):
         self.em_standby = []
         self.ignorados_grade = []
+        self.emails_outro_turno = []
         turno_efetivo = self._resolver_turno_efetivo()
         grupos = agrupar_emails(emails, config.MAPEAMENTO_PREFIXOS)
         prox_por_titulo = {}
@@ -745,7 +771,12 @@ class Pipeline:
 
             motivo_ig = self._deve_ignorar_por_grade_ou_duplicata(titulo_base, [chave], turno_efetivo)
             if motivo_ig:
-                self._registrar_ignorado_grade(titulo_base, motivo_ig)
+                self._registrar_ignorado_grade(
+                    titulo_base,
+                    motivo_ig,
+                    emails_grupo=emails_grupo,
+                    turno_efetivo=turno_efetivo,
+                )
                 continue
 
             if self._aguardar_edicao_night_sozinha(chave, titulo_base, emails_grupo):
@@ -810,6 +841,10 @@ class Pipeline:
                     origem_montagem=origem_montagem,
                 )
             )
+        if self.emails_outro_turno:
+            msg_outro = formatar_aviso_emails_outro_turno(self.emails_outro_turno, label=config.GMAIL_LABEL)
+            if msg_outro:
+                logger.warning(f"[yellow]{escape(msg_outro)}[/yellow]")
         return configs
 
     # -- extração --
@@ -2430,6 +2465,12 @@ def executar(opcoes):
     configs = pipeline.preparar_grupos(emails)
     if pipeline.em_standby or rss_standby:
         ui.mostrar_renderable(_painel_standby(pipeline.em_standby, rss_standby=rss_standby))
+    if pipeline.emails_outro_turno:
+        msg_outro_ui = formatar_aviso_emails_outro_turno(pipeline.emails_outro_turno, label=config.GMAIL_LABEL)
+        ui.mostrar_renderable(
+            painel_emails_outro_turno(pipeline.emails_outro_turno, label=config.GMAIL_LABEL),
+            fallback_texto=msg_outro_ui,
+        )
     if pipeline.ignorados_grade:
         resumo_ig = ", ".join(f"{t} ({m})" for t, m in pipeline.ignorados_grade)
         ui.mostrar_evento(f"Ignorados pela grade/duplicata: {resumo_ig}", nivel="info")

@@ -13,12 +13,12 @@ CONDUÇÃO (100% EM ORDEM):
 - {FOCO_E_RITMO}
 - Notas/{TIPO_NOTAS_CURTAS}: PROIBIDO numerar ou usar ordinais ("1, 2, 3", "primeiro") — APRESENTADOR dá dado, APRESENTADORA rebate.
 - {ASSINATURA}
-- Quiz: só com pergunta E resposta literais na fonte (proibido inventar da memória); sem letras A/B/C/D, números 1/2/3/4 ou ordinais nem "em texto puro"/"o que a produção separou" — chutem e revelem.
+- Quiz: só se pergunta e gabarito constarem na edição (nunca inventem da memória); sem letras A/B/C/D, números 1/2/3/4 ou ordinais nem "em texto puro"/"o que a produção separou" — chutem e revelem.
 
 RIGOR, LINGUAGEM E ANTI-JARGÃO:
 - {RIGOR_FACTUAL} Nunca cravem suspeita, investigação ou hipótese em aberto como fato confirmado. Elencos, clubes, técnicos, cargos e donos da fonte de hoje prevalecem sobre memória antiga. {LUTO_ABERTURA}: respeito breve — zero gíria ("empacotou", "bateu as botas", "foi de arrasta", até bilionários). Ignorem anúncios; nunca citem nomes de portais ou sites como fonte ({PORTAIS_VETADOS}), MAS citem o nome real quando o veículo for o próprio protagonista/assunto da notícia.
 - Fale como gente: traduzam siglas/termos técnicos em 1 frase simples. BANIDO jargão/economês: "obrigação fiduciária", "hipocrisia endêmica", "risco soberano", "pragmatismo calculista", "eficiência operacional", "alocação de capital", "causalidade", "ecossistema", "relação sobrevivencialista", "mitigar", "precificar".
-- Palavrão natural nas DUAS vozes (porra, caralho, merda, filho da puta). Proibido duplo sentido/piada sexual com crianças, adolescentes, personagens infantis ou atores mirins; zero violência sexual/estupro (nunca "estupro na lógica"), ofensa a ouvintes ou difamação sem condenação (pedofilia, estupro, nazismo, assassinato no fecho/falas). Em denúncias/crises, só o escrito (zero detalhe/gravidade inventada); nunca anunciem regras no ar ("regra de 4 pontos", "diferença registrada", "pergunta literal", "âncora que defende", "não estou imputando crime").
+- Palavrão natural nas DUAS vozes (porra, caralho, merda, filho da puta). Proibido duplo sentido/piada sexual com crianças, adolescentes, personagens infantis ou atores mirins; zero violência sexual/estupro (nunca "estupro na lógica"), ofensa a ouvintes ou difamação sem condenação (pedofilia, estupro, nazismo, assassinato no fecho/falas). Em denúncias/crises, só o escrito (zero detalhe/gravidade inventada); nunca verbalizem regras de roteiro/rubrica nem falem "resposta literal", "pergunta literal", "texto literal da notícia", "dinâmica exata do quiz", "nossa métrica" ou "diferença de X pontos".
 
 SAIDEIRA:
 - PROIBIDO inventar mensagens fictícias de ouvintes ou enquetes; jamais xinguem, ironizem ou rotulem ouvintes:

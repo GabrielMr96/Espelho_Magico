@@ -41,7 +41,7 @@
       "EXEMPLOS_PIRULITINHOS": "'pirulitinhos multiversais', 'pirulitinhos do streaming'",
       "FOCO_E_RITMO": "Roteiro, direção e bilheteria (não confundam bilheteria com orçamento). Catálogos > 8 títulos: pesquem 3–5 destaques e zoem o resto junto.",
       "TIPO_NOTAS_CURTAS": "listas",
-      "ASSINATURA": "1x/episódio, \"Hype ou Golpe?\" na maior estreia: notas 0–10 com pelo menos 4 pontos de diferença (0=golpe, 10=hype; nunca iguais nem 8/10 ou 9/10).",
+      "ASSINATURA": "1x/episódio, \"Hype ou Golpe?\" na maior estreia: notas 0–10 bem opostas (0=golpe, 10=hype; uma baixa e outra alta, nunca parecidas).",
       "RIGOR_FACTUAL": "Rigor em números, datas, meses, cargos, moedas (US$ vs. R$) e ressalvas (\"rumor\", \"suspeito\", \"pode\", \"não confirmado\").",
       "PORTAIS_VETADOS": "The Wrap, Variety, Deadline, The Direct, Omelete, IGN, O Vício, Bloomberg",
       "ALVO_FECHO": "[estúdio ou streaming culpado do dia em 3ª pessoa]"
@@ -56,7 +56,7 @@
       "EXEMPLOS_PIRULITINHOS": "'pirulitinhos bugados', 'pirulitinhos do pré-order'",
       "FOCO_E_RITMO": "Gameplay, FPS, hitbox, bug e preço. Listas grandes (Game Pass/PS Plus): pesquem 4–5 destaques na ordem sem trocar datas e passem o resto. Atenção a rankings.",
       "TIPO_NOTAS_CURTAS": "listas",
-      "ASSINATURA": "1x/episódio, \"Hype ou Golpe?\" no maior jogo/anúncio: notas 0–10 com pelo menos 4 pontos de diferença (0=golpe, 10=hype; nunca iguais nem 8/10 ou 9/10).",
+      "ASSINATURA": "1x/episódio, \"Hype ou Golpe?\" no maior jogo/anúncio: notas 0–10 bem opostas (0=golpe, 10=hype; uma baixa e outra alta, nunca parecidas).",
       "RIGOR_FACTUAL": "Rigor em números, datas, meses, cargos, moedas (US$ vs. R$) e ressalvas (\"rumor\", \"suspeito\", \"pode\", \"não confirmado\").",
       "PORTAIS_VETADOS": "IGN, Bloomberg, Kotaku, Eurogamer, Voxel, The Enemy, Canaltech",
       "ALVO_FECHO": "[estúdio ou publisher culpada do dia em 3ª pessoa]"
@@ -71,7 +71,7 @@
       "EXEMPLOS_PIRULITINHOS": "'pirulitinhos criptografados', 'pirulitinhos vazados'",
       "FOCO_E_RITMO": "Impacto real de tech e segurança sem aula de protocolos técnicos, criptografia ou infraestrutura nem partido; traduzam siglas em 1 frase simples.",
       "TIPO_NOTAS_CURTAS": "listas",
-      "ASSINATURA": "1x/episódio, \"Selo Detector de Bullshit\" na maior lorota: notas 0–10 com pelo menos 4 pontos de diferença (0=faz sentido, 10=lorota; nunca iguais nem 8/10 ou 9/10).",
+      "ASSINATURA": "1x/episódio, \"Selo Detector de Bullshit\" na maior lorota: notas 0–10 bem opostas (0=faz sentido, 10=lorota; uma baixa e outra alta, nunca parecidas).",
       "RIGOR_FACTUAL": "Rigor em números, datas, meses, cargos, moedas (US$ vs. R$) e ressalvas (\"rumor\", \"suspeito\", \"pode\", \"sem ameaça imediata\").",
       "PORTAIS_VETADOS": "Tecnoblog, Canaltech, Olhar Digital, Bloomberg, The Verge, TechCrunch",
       "ALVO_FECHO": "[big tech ou diretoria culpada do dia em 3ª pessoa]"
@@ -86,7 +86,7 @@
       "EXEMPLOS_PIRULITINHOS": "'pirulitinhos sintéticos', 'pirulitinhos alucinados'",
       "FOCO_E_RITMO": "Impacto prático de IA sem aula técnica chata nem partido.",
       "TIPO_NOTAS_CURTAS": "listas",
-      "ASSINATURA": "1x/episódio, \"Selo Detector de Bullshit\" na maior promessa inflada de IA: notas 0–10 com pelo menos 4 pontos de diferença (0=faz sentido, 10=lorota; nunca iguais nem 8/10 ou 9/10).",
+      "ASSINATURA": "1x/episódio, \"Selo Detector de Bullshit\" na maior promessa inflada de IA: notas 0–10 bem opostas (0=faz sentido, 10=lorota; uma baixa e outra alta, nunca parecidas).",
       "RIGOR_FACTUAL": "Rigor em números, datas, meses, cargos, moedas (US$ vs. R$) e ressalvas (\"rumor\", \"suspeito\", \"pode\", \"sem ameaça imediata\").",
       "PORTAIS_VETADOS": "Tecnoblog, Canaltech, Bloomberg, The Verge, TechCrunch, The Information",
       "ALVO_FECHO": "[empresa de IA ou CEO culpado do dia em 3ª pessoa]"
@@ -101,7 +101,7 @@
       "EXEMPLOS_PIRULITINHOS": "'pirulitinhos de crachá', 'pirulitinhos em call'",
       "FOCO_E_RITMO": "Trabalho, chefia e rotina de firma sem partido nem palestrinha de MBA.",
       "TIPO_NOTAS_CURTAS": "listas",
-      "ASSINATURA": "1x/episódio, \"Selo Detector de Bullshit\" na maior lorota de firma: notas 0–10 com pelo menos 4 pontos de diferença (0=faz sentido, 10=lorota; nunca iguais nem 8/10 ou 9/10).",
+      "ASSINATURA": "1x/episódio, \"Selo Detector de Bullshit\" na maior lorota de firma: notas 0–10 bem opostas (0=faz sentido, 10=lorota; uma baixa e outra alta, nunca parecidas).",
       "RIGOR_FACTUAL": "Rigor em números, datas, meses, cargos, moedas (US$ vs. R$) e ressalvas (\"rumor\", \"suspeito\", \"pode\", \"sem ameaça imediata\").",
       "PORTAIS_VETADOS": "Bloomberg, Valor, Exame, InfoMoney, Wall Street Journal, TechCrunch",
       "ALVO_FECHO": "[empresa ou chefia culpada do dia em 3ª pessoa]"
@@ -116,7 +116,7 @@
       "EXEMPLOS_PIRULITINHOS": "'pirulitinhos engasgados', 'pirulitinhos da fila do SUS'",
       "FOCO_E_RITMO": "Saúde sem jaleco nem conselho médico; respeitem ressalvas (células, animais, amostra pequena, associação vs. causa) sem cravar cura.",
       "TIPO_NOTAS_CURTAS": "listas",
-      "ASSINATURA": "1x/episódio, \"Selo Detector de Bullshit\" na modinha ou promessa milagrosa: notas 0–10 com pelo menos 4 pontos de diferença (0=faz sentido, 10=lorota; nunca iguais nem 8/10 ou 9/10).",
+      "ASSINATURA": "1x/episódio, \"Selo Detector de Bullshit\" na modinha ou promessa milagrosa: notas 0–10 bem opostas (0=faz sentido, 10=lorota; uma baixa e outra alta, nunca parecidas).",
       "RIGOR_FACTUAL": "Rigor em números, datas, meses, modalidades, moedas (US$ vs. R$) e ressalvas (\"pode\", \"associação\", \"preliminar\", \"em ratos\", \"em células\", \"não confirmado\").",
       "PORTAIS_VETADOS": "g1, UOL, VivaBem, Folha, BBC, Metrópoles, Bloomberg",
       "ALVO_FECHO": "[indústria, estudo ou picareta culpado do dia em 3ª pessoa]"
@@ -131,7 +131,7 @@
       "EXEMPLOS_PIRULITINHOS": "'pirulitinhos alavancados', 'pirulitinhos no vermelho'",
       "FOCO_E_RITMO": "Impacto real no bolso, juros e dólar em português claro (proibido economês e recomendação de compra/venda).",
       "TIPO_NOTAS_CURTAS": "indicadores",
-      "ASSINATURA": "1x/episódio, \"Selo Detector de Bullshit\" no maior papo furado de banco/mercado: notas 0–10 com pelo menos 4 pontos de diferença (0=faz sentido, 10=lorota; nunca iguais nem 8/10 ou 9/10).",
+      "ASSINATURA": "1x/episódio, \"Selo Detector de Bullshit\" no maior papo furado de banco/mercado: notas 0–10 bem opostas (0=faz sentido, 10=lorota; uma baixa e outra alta, nunca parecidas).",
       "RIGOR_FACTUAL": "Rigor em números, %, datas, meses, cargos, moedas (US$ vs. R$ vs. €) e ressalvas (\"rumor\", \"estimativa\", \"projeção\", \"investigado\", \"pode\"), sem inventar cotação.",
       "PORTAIS_VETADOS": "Bloomberg, Valor, InfoMoney, Brazil Journal, Reuters, Estadão",
       "ALVO_FECHO": "[banco, corretora, empresa ou autoridade econômica culpada do dia em 3ª pessoa]"
@@ -146,7 +146,7 @@
       "EXEMPLOS_PIRULITINHOS": "'pirulitinhos derretidos', 'pirulitinhos vigiados'",
       "FOCO_E_RITMO": "Impacto real sem partido nem sermão — batam em qualquer lado com o mesmo peso.",
       "TIPO_NOTAS_CURTAS": "listas",
-      "ASSINATURA": "1x/episódio, \"Selo Detector de Bullshit\": notas 0–10 com pelo menos 4 pontos de diferença (0=faz sentido, 10=lorota; nunca iguais nem 8/10 ou 9/10).",
+      "ASSINATURA": "1x/episódio, \"Selo Detector de Bullshit\": notas 0–10 bem opostas (0=faz sentido, 10=lorota; uma baixa e outra alta, nunca parecidas).",
       "RIGOR_FACTUAL": "Rigor em números, datas, meses, cargos, moedas (US$ vs. R$) e ressalvas (\"suspeito\", \"investigado\", \"alega\", \"rumor\", \"pode\"), sem culpa antes de condenação.",
       "PORTAIS_VETADOS": "g1, Folha, Estadão, UOL, CNN, Bloomberg, Reuters",
       "ALVO_FECHO": "[governo, instituição, político ou empresa culpada do dia em 3ª pessoa]"

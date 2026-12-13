@@ -111,6 +111,7 @@
   "prefixo_futebol": "tns sports",
 
   "triagem_editorial": {
+    "limiar_cluster_evento": 0.45,
     "padrao": {
       "max_destaques": 5,
       "max_giro_items": 10,

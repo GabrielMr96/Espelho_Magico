@@ -209,6 +209,41 @@ def painel_standby(itens_standby, rss_standby=None):
     return Panel("\n".join(linhas), title="⏸ Em stand by", title_align="left", border_style="yellow", expand=False)
 
 
+def formatar_aviso_emails_outro_turno(retidos, label=None):
+    """Formata aviso claro listando e-mails não lidos no Gmail filtrados por pertencerem a outro turno."""
+    if not retidos:
+        return ""
+    lbl = (label or getattr(config, "GMAIL_LABEL", "Espelho_Magico") or "Espelho_Magico").strip()
+    agrup = {}
+    total = 0
+    for item in retidos:
+        prog = str(item.get("programa") or "").strip()
+        turno_p = str(item.get("turno_programa") or "").strip() or "outro turno"
+        qtd = max(1, int(item.get("qtd_emails") or 1))
+        total += qtd
+        chave = (prog, turno_p)
+        agrup[chave] = agrup.get(chave, 0) + qtd
+    lista_txt = ", ".join(f"{prog} ({turno})" for prog, turno in agrup)
+    turnos_dist = {turno for _, turno in agrup if turno in ("manha", "tarde")}
+    sugerido = next(iter(turnos_dist)) if len(turnos_dist) == 1 else "todos"
+    return (
+        f"⚠ {total} e-mail(s) não lido(s) no marcador {lbl} pertence(m) a outro turno: "
+        f"{lista_txt} — rode com --turno {sugerido} para processar"
+    )
+
+
+def painel_emails_outro_turno(retidos, label=None):
+    """Painel Rich amarelo destacando e-mails não lidos retidos na caixa por pertencerem a outro turno."""
+    msg = formatar_aviso_emails_outro_turno(retidos, label=label)
+    return Panel(
+        f"[yellow]{escape(msg)}[/yellow]",
+        title="🗓 E-mail(s) não lido(s) em outro turno",
+        title_align="left",
+        border_style="yellow",
+        expand=False,
+    )
+
+
 def tabela_plano(configs):
     tabela = Table(
         title="🗂  Plano de extração",
