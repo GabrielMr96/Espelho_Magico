@@ -22,7 +22,8 @@ from google.genai import types
 
 from . import config
 from .grounding import (
-    _eh_erro_quota_429,
+    _obter_broker_gemini,
+    _parsear_pubdate_rss,
     _selecionar_modelos_grounding,
     _selecionar_modelos_leve_primeiro,
 )
@@ -430,16 +431,6 @@ def extrair_pares_espn(resultados_espn_md):
     return pares
 
 
-def extrair_confrontos_espn(resultados_espn_md):
-    """Extrai pares canônicos de confronto já cobertos pelo Markdown retornado da ESPN."""
-    cobertos = set()
-    for mandante, visitante in extrair_pares_espn(resultados_espn_md):
-        ch = chave_confronto(mandante, visitante)
-        if ch:
-            cobertos.add(ch)
-    return cobertos
-
-
 def cruzar_agenda_com_espn(jogos_agenda, resultados_espn_md):
     """Divide `jogos_agenda` em `(cobertos_espn, lacunas)` sem duplicar confrontos."""
     pares_espn = extrair_pares_espn(resultados_espn_md)
@@ -546,7 +537,8 @@ _PROMPT_SISTEMA_RESULTADOS_RSS = (
     '{"resultados": [{"mandante": "...", "visitante": "...", "placar": "2 x 1", '
     '"status": "encerrado|em_andamento|adiado|nao_encontrado", "confianca": "alta|media|baixa"}]}\n'
     "2. NÃO adicione jogos extras fora da lista nem escreva comentários fora do JSON.\n"
-    "3. Use status='encerrado' e confianca='alta' SOMENTE quando o placar final oficial desse confronto na data "
+    "3. Manchetes podem trazer prefixo `[YYYY-MM-DD]`; priorize SEMPRE a manchete mais próxima da data dos jogos informada.\n"
+    "4. Use status='encerrado' e confianca='alta' SOMENTE quando o placar final oficial desse confronto na data "
     "informada aparecer literalmente nas manchetes fornecidas. Se não constar nas manchetes, estiver ao vivo ou "
     "ambíguo, devolva status='nao_encontrado' e confianca='baixa' (nunca chute placar da memória)."
 )
@@ -673,11 +665,13 @@ def buscar_resultados_espn_multiesporte(lacunas, data_agenda, fetcher=None, time
     return achados, restantes
 
 
-def buscar_manchetes_confrontos_rss(lacunas, data_agenda=None, timeout=8, max_por_jogo=3, fetcher=None):
-    """Consulta o Google News RSS gratuitamente para obter manchetes recentes dos confrontos pendentes."""
+def buscar_manchetes_confrontos_rss(lacunas, data_agenda=None, timeout=8, max_por_jogo=3, fetcher=None, max_dias=None):
+    """Consulta o Google News RSS gratuitamente filtrando `<pubDate>` pela janela curta do confronto."""
     if not lacunas:
         return {}
     timeout_rss = max(3, min(12, int(timeout or 8)))
+    limite_dias = int(getattr(config, "AGENDA_RSS_MAX_DIAS", 7) if max_dias is None else max_dias)
+    dt_ref = _coerce_data(data_agenda) if data_agenda is not None else datetime.date.today()
 
     def _ler_xml(alvo_rss, url_rss):
         if fetcher is not None:
@@ -697,14 +691,21 @@ def buscar_manchetes_confrontos_rss(lacunas, data_agenda=None, timeout=8, max_po
         if not xml_txt.strip():
             return []
         root = ET.fromstring(xml_txt)
-        titulos = []
-        for item in root.findall(".//item"):
+        candidatos = []
+        for idx_item, item in enumerate(root.findall(".//item")):
             t_el = item.find("title")
-            if t_el is not None and t_el.text:
-                titulos.append(re.sub(r"\s+", " ", t_el.text.strip()))
-                if len(titulos) >= max_por_jogo:
-                    break
-        return titulos
+            if t_el is None or not t_el.text:
+                continue
+            tit_limpo = re.sub(r"\s+", " ", t_el.text.strip())
+            p_el = item.find("pubDate")
+            dt_pub = _parsear_pubdate_rss(p_el.text if p_el is not None else "")
+            if dt_pub is not None and limite_dias > 0:
+                if dt_pub < (dt_ref - datetime.timedelta(days=1)) or (dt_ref - dt_pub).days > limite_dias or (dt_pub - dt_ref).days > limite_dias:
+                    continue
+            tit_fmt = f"[{dt_pub:%Y-%m-%d}] {tit_limpo}" if dt_pub is not None else tit_limpo
+            candidatos.append((0 if dt_pub is not None else 1, -(dt_pub.toordinal() if dt_pub else 0), idx_item, tit_fmt))
+        candidatos.sort(key=lambda t: (t[0], t[1], t[2]))
+        return [t[3] for t in candidatos[:max_por_jogo]]
 
     def _fetch_jogo(jogo):
         m = jogo.get("mandante", "").strip()
@@ -737,12 +738,14 @@ def consultar_resultados_agenda_rss_e_gemini(
     timeout=None,
     client_factory=None,
     rss_fetcher=None,
+    gerenciador_gemini=None,
+    max_dias_rss=None,
 ):
-    """Camada A gratuita em lote: Google News RSS + Gemini JSON regular (Flash-Lite primeiro, sem GoogleSearch)."""
+    """Camada A gratuita em lote: Google News RSS (filtrado por `<pubDate>`) + `GerenciadorGemini.gerar_json`."""
     if not lacunas:
         return [], ""
     chaves = list(api_keys if api_keys is not None else (config.GEMINI_API_KEYS or []))
-    if not chaves:
+    if gerenciador_gemini is None and not chaves:
         return [], ""
 
     dt_ref = _coerce_data(data_agenda)
@@ -752,14 +755,15 @@ def consultar_resultados_agenda_rss_e_gemini(
         data_agenda=dt_ref,
         timeout=min(10, timeout_seg),
         fetcher=rss_fetcher,
+        max_dias=max_dias_rss,
     )
     if sum(1 for v in manchetes.values() if v) == 0:
         log_detalhe.info("[dim]  ℹ Agenda RSS: nenhuma manchete retornada para os confrontos.[/dim]")
         return [], ""
 
-    if client_factory is None:
-        http_opts = types.HttpOptions(timeout=timeout_seg * 1000)
-        client_factory = lambda k: genai.Client(api_key=k, http_options=http_opts)  # noqa: E731
+    broker = _obter_broker_gemini(gerenciador_gemini, chaves, modelos, timeout_seg, client_factory)
+    if broker is None:
+        return [], ""
 
     linhas_jogos = []
     blocos_manchetes = []
@@ -776,29 +780,20 @@ def consultar_resultados_agenda_rss_e_gemini(
         f"Confrontos para verificar placar final:\n" + "\n".join(linhas_jogos)
         + "\n\nManchetes recentes (Google News RSS):\n" + "\n".join(blocos_manchetes)
     )
-    cfg_rss = types.GenerateContentConfig(
-        system_instruction=_PROMPT_SISTEMA_RESULTADOS_RSS,
-        response_mime_type="application/json",
+    modelos_cand = _selecionar_modelos_leve_primeiro(modelos)
+    texto_resp, modelo_usado = broker.gerar_json(
+        conteudo_rss,
+        _PROMPT_SISTEMA_RESULTADOS_RSS,
+        modelos=modelos_cand,
         temperature=0.0,
+        timeout_override=timeout_seg,
+        preferir_leve=True,
+        abortar_em_429_total=True,
+        rotulo_log="Busca de resultados RSS+Gemini",
     )
-
-    for modelo in _selecionar_modelos_leve_primeiro(modelos):
-        for chave in chaves:
-            try:
-                cliente = client_factory(chave)
-                resp = cliente.models.generate_content(
-                    model=modelo,
-                    contents=[conteudo_rss],
-                    config=cfg_rss,
-                )
-                itens = parsear_resposta_resultados_agenda_json(getattr(resp, "text", ""))
-                if itens:
-                    return itens, f"rss_gemini:{modelo}"
-            except Exception as exc:
-                log_detalhe.warning(
-                    f"[yellow]  ⚠ Busca de resultados RSS+Gemini ({escape(modelo)}) falhou: {escape(str(exc)[:120])}[/yellow]"
-                )
-                continue
+    itens = parsear_resposta_resultados_agenda_json(texto_resp)
+    if itens:
+        return itens, f"rss_gemini:{modelo_usado or modelos_cand[0]}"
     return [], ""
 
 
@@ -812,15 +807,17 @@ def consultar_resultados_agenda_web(
     rss_fetcher=None,
     usar_google_search_nativo=None,
     retornar_meta=False,
+    gerenciador_gemini=None,
+    max_dias_rss=None,
 ):
-    """Consulta placares das lacunas (Camada A gratuita: RSS + Gemini JSON; GoogleSearch só via opt-in)."""
+    """Consulta placares das lacunas (Camada A gratuita: RSS + GerenciadorGemini JSON; GoogleSearch só via opt-in)."""
     def _retornar(itens, provedor=""):
         return (itens, provedor) if retornar_meta else itens
 
     if not lacunas:
         return _retornar([], "")
     chaves = list(api_keys if api_keys is not None else (config.GEMINI_API_KEYS or []))
-    if not chaves:
+    if gerenciador_gemini is None and not chaves:
         log_detalhe.info("[dim]  ℹ Resultados da agenda ignorados: nenhuma GEMINI_API_KEY configurada.[/dim]")
         return _retornar([], "")
 
@@ -832,7 +829,7 @@ def consultar_resultados_agenda_web(
         else bool(usar_google_search_nativo)
     )
 
-    if client_factory is None or rss_fetcher is not None or not usar_gs:
+    if gerenciador_gemini is not None or client_factory is None or rss_fetcher is not None or not usar_gs:
         itens_rss, prov_rss = consultar_resultados_agenda_rss_e_gemini(
             lacunas,
             dt_ref,
@@ -841,6 +838,8 @@ def consultar_resultados_agenda_web(
             timeout=timeout_seg,
             client_factory=client_factory,
             rss_fetcher=rss_fetcher,
+            gerenciador_gemini=gerenciador_gemini,
+            max_dias_rss=max_dias_rss,
         )
         if itens_rss:
             return _retornar(itens_rss, prov_rss)
@@ -852,9 +851,9 @@ def consultar_resultados_agenda_web(
         return _retornar([], "")
 
     modelos_cand = _selecionar_modelos_grounding(modelos)
-    if client_factory is None:
-        http_opts = types.HttpOptions(timeout=timeout_seg * 1000)
-        client_factory = lambda k: genai.Client(api_key=k, http_options=http_opts)  # noqa: E731
+    broker = _obter_broker_gemini(gerenciador_gemini, chaves, modelos_cand, timeout_seg, client_factory)
+    if broker is None:
+        return _retornar([], "")
 
     linhas_jogos = []
     for idx, j in enumerate(lacunas, start=1):
@@ -865,39 +864,20 @@ def consultar_resultados_agenda_web(
         f"Data dos jogos (horário de Brasília): {dt_ref:%d/%m/%Y} ({dt_ref:%Y-%m-%d})\n"
         f"Confrontos para verificar placar final:\n" + "\n".join(linhas_jogos)
     )
-    cfg_call = types.GenerateContentConfig(
-        system_instruction=_PROMPT_SISTEMA_RESULTADOS,
-        tools=[types.Tool(google_search=types.GoogleSearch())],
+    texto_gs, modelo_gs = broker.gerar_json(
+        conteudo_user,
+        _PROMPT_SISTEMA_RESULTADOS,
+        modelos=modelos_cand,
         temperature=0.0,
+        timeout_override=timeout_seg,
+        tools=[types.Tool(google_search=types.GoogleSearch())],
+        preferir_leve=False,
+        abortar_em_429_total=True,
+        rotulo_log="Busca de resultados Google Search",
     )
-
-    for modelo in modelos_cand:
-        quota_erros = 0
-        for chave in chaves:
-            try:
-                cliente = client_factory(chave)
-                resp = cliente.models.generate_content(
-                    model=modelo,
-                    contents=[conteudo_user],
-                    config=cfg_call,
-                )
-                itens = parsear_resposta_resultados_agenda_json(getattr(resp, "text", ""))
-                if itens:
-                    return _retornar(itens, f"google_search:{modelo}")
-            except Exception as exc:
-                msg = str(exc)[:120]
-                if _eh_erro_quota_429(msg):
-                    quota_erros += 1
-                log_detalhe.warning(
-                    f"[yellow]  ⚠ Busca de resultados da agenda ({escape(modelo)}) falhou: {escape(msg)}[/yellow]"
-                )
-                continue
-        if quota_erros >= len(chaves):
-            log_detalhe.warning(
-                f"[yellow]  ⚠ Busca de resultados Google Search abortada após {quota_erros} falhas 429 "
-                f"em {escape(modelo)}.[/yellow]"
-            )
-            break
+    itens = parsear_resposta_resultados_agenda_json(texto_gs)
+    if itens:
+        return _retornar(itens, f"google_search:{modelo_gs or modelos_cand[0]}")
     return _retornar([], "")
 
 
@@ -1206,6 +1186,7 @@ def resolver_resultados_agenda_anterior_detalhado(
     timeout=None,
     espn_multiesporte_fetcher=None,
     rss_fetcher=None,
+    gerenciador_gemini=None,
 ):
     """Resolve placares da agenda da edição anterior (ESPN + ESPN multi-esporte + RSS/Gemini JSON), fail-open."""
     info = {
@@ -1278,6 +1259,7 @@ def resolver_resultados_agenda_anterior_detalhado(
                     timeout=timeout,
                     rss_fetcher=rss_fetcher,
                     retornar_meta=True,
+                    gerenciador_gemini=gerenciador_gemini,
                 )
                 if brutos_web:
                     brutos.extend(brutos_web)

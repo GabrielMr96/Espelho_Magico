@@ -771,6 +771,130 @@ class GerenciadorGemini:
             f"Motivos: {', '.join(sorted(motivos)) or 'n/d'}"
         )
 
+    def gerar_json(
+        self,
+        conteudo,
+        prompt_sistema,
+        modelos=None,
+        temperature=0.0,
+        timeout_override=None,
+        tools=None,
+        preferir_leve=True,
+        abortar_em_429_total=True,
+        rotulo_log="JSON",
+    ):
+        """Executa chamada JSON enxuta usando rotação de chaves, circuit breaker e cache 404 (fail-open)."""
+        base = list(modelos if modelos is not None else (self.modelos or []))
+        flash = [m for m in base if m and "gemma" not in m.lower() and "flash" in m.lower()]
+        if not flash:
+            flash = [m for m in base if m and "gemma" not in m.lower()]
+        if not flash:
+            flash = ["gemini-flash-latest"]
+        if preferir_leve:
+            lites = [m for m in flash if "lite" in m.lower()]
+            principais = [m for m in flash if "lite" not in m.lower()]
+            candidatos = list(dict.fromkeys(lites + principais))
+        else:
+            candidatos = list(dict.fromkeys(flash))
+
+        cfg_kwargs = {
+            "system_instruction": prompt_sistema,
+            "temperature": temperature,
+        }
+        if tools:
+            cfg_kwargs["tools"] = tools
+        else:
+            cfg_kwargs["response_mime_type"] = "application/json"
+        cfg_call = types.GenerateContentConfig(**cfg_kwargs)
+
+        clientes = self._obter_clientes(timeout_override)
+        n_chaves = len(clientes)
+        if not n_chaves or not candidatos:
+            return "", ""
+
+        houve_erro_anterior = False
+        ultimo_idx_chave = 1
+
+        for modelo in candidatos:
+            if modelo in self._modelos_404 or self._modelo_em_cooldown(modelo):
+                continue
+
+            inicio_idx = self._proxima_chave()
+            chaves_ordenadas = [(inicio_idx + off) % n_chaves for off in range(n_chaves)]
+            chaves_disponiveis = [idx for idx in chaves_ordenadas if not self._chave_em_cooldown(idx, modelo)]
+            if not chaves_disponiveis:
+                log_detalhe.info(
+                    f"[dim]  ⚡ Circuit breaker: todas as chaves em cooldown 429 para {modelo} ({escape(rotulo_log)}).[/dim]"
+                )
+                continue
+
+            if houve_erro_anterior:
+                registrar_evento_chave_gemini(ultimo_idx_chave, "fallback", modelo=modelo)
+
+            quota_erros = 0
+            abortar_loop = False
+            for idx in chaves_disponiveis:
+                ultimo_idx_chave = idx + 1
+                cliente = clientes[idx]
+                try:
+                    resp = cliente.models.generate_content(
+                        model=modelo,
+                        contents=[conteudo],
+                        config=cfg_call,
+                    )
+                    texto = getattr(resp, "text", "") or ""
+                    if texto.strip():
+                        self._registrar_sucesso_modelo(modelo)
+                        registrar_evento_chave_gemini(idx + 1, "sucesso", modelo=modelo)
+                        return texto, modelo
+                    houve_erro_anterior = True
+                    log_detalhe.warning(
+                        f"[yellow]  ⚠ {escape(rotulo_log)} ({escape(modelo)}) retornou resposta vazia.[/yellow]"
+                    )
+                except (httpx.TimeoutException, TimeoutError) as exc_t:
+                    houve_erro_anterior = True
+                    registrar_evento_chave_gemini(idx + 1, "timeout", modelo=modelo)
+                    self._registrar_instabilidade_modelo(modelo)
+                    log_detalhe.warning(
+                        f"[yellow]  ⚠ {escape(rotulo_log)} ({escape(modelo)}) falhou (timeout): {escape(str(exc_t)[:120])}[/yellow]"
+                    )
+                except Exception as exc:
+                    houve_erro_anterior = True
+                    msg_err = str(exc)
+                    msg_low = msg_err.lower()
+                    codigo = self._codigo(exc)
+                    eh_429 = codigo == 429 or (
+                        "429" in msg_err
+                        and ("resource_exhausted" in msg_low or "quota" in msg_low or "limit: 0" in msg_low)
+                    )
+                    if codigo == 404:
+                        self._registrar_modelo_404(modelo)
+                        log_detalhe.warning(
+                            f"[yellow]  ⚠ {escape(rotulo_log)} ({escape(modelo)}) indisponível (404).[/yellow]"
+                        )
+                        break
+                    if eh_429:
+                        self._registrar_cooldown_chave(idx, modelo)
+                        registrar_evento_chave_gemini(idx + 1, "429", modelo=modelo)
+                        quota_erros += 1
+                    elif codigo in (500, 502, 503, 504):
+                        self._registrar_instabilidade_modelo(modelo)
+                    log_detalhe.warning(
+                        f"[yellow]  ⚠ {escape(rotulo_log)} ({escape(modelo)}) falhou: {escape(msg_err[:120])}[/yellow]"
+                    )
+                    if eh_429:
+                        continue
+            if abortar_em_429_total and quota_erros >= len(chaves_disponiveis) and quota_erros > 0:
+                log_detalhe.warning(
+                    f"[yellow]  ⚠ {escape(rotulo_log)} abortado após {quota_erros} falhas de cota 429 "
+                    f"em {escape(modelo)} (evitando loop de modelos).[/yellow]"
+                )
+                abortar_loop = True
+            if abortar_loop:
+                break
+
+        return "", ""
+
 
 def extrair_com_perplexity(conteudo, prompt):
     if not config.PERPLEXITY_API_KEY:

@@ -29,10 +29,18 @@ def test_feeds_rss_novos_e_gol_contra_sabado_tarde():
         "https://www.videogameschronicle.com/feed/",
         "https://insider-gaming.com/feed/",
     ]
+    assert config.FONTES_WEB["tns sports"]["rss_urls"] == [
+        "https://trivela.com.br/feed/",
+        "https://ge.globo.com/rss/ge/futebol/",
+    ]
     assert config.FONTES_WEB["tns sports"]["rss_urls_sabado"] == [
         "https://trivela.com.br/feed/",
         "https://ge.globo.com/rss/ge/futebol/",
     ]
+    assert config.TRIAGEM_EDITORIAL["padrao"]["max_destaques"] == 5
+    assert config.TRIAGEM_EDITORIAL["padrao"]["max_giro_items"] == 10
+    assert config.TRIAGEM_EDITORIAL["por_programa"]["Gol Contra"]["max_destaques"] == 4
+    assert config.TRIAGEM_EDITORIAL["por_programa"]["Gol Contra"]["max_giro_items"] == 12
 
     sab = datetime.date(2026, 12, 12)
     assert config.programa_elegivel_na_grade("Gol Contra", data=sab, turno="manha")[0] is False

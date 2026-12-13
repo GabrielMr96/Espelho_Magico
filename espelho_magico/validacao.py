@@ -498,192 +498,6 @@ def remover_links_e_imagens(md):
     return novo_md, detalhes["total"]
 
 
-def _adaptar_ouvintes(linhas, idioma):
-    trocas, exemplos = 0, []
-    if idioma == "en":
-        pares = [
-            (r"\b(?:Subscribe\s+to|Sign\s+up\s+for)\s+our\s+newsletters?\b", "Follow our shows"),
-            (r"\b(?:subscribe\s+to|sign\s+up\s+for)\s+our\s+newsletters?\b", "follow our shows"),
-            (r"\bSubscribers\b", "Listeners"),
-            (r"\bsubscribers\b", "listeners"),
-            (r"\bSubscriber\b", "Listener"),
-            (r"\bsubscriber\b", "listener"),
-            (r"\bReaders\b", "Listeners"),
-            (r"\breaders\b", "listeners"),
-            (r"\bReader\b", "Listener"),
-            (r"\breader\b", "listener"),
-            (r"\bThe Peak\b", "The Out of Order Dispatch"),
-            (r"\bnewsletter\b", "show"),
-        ]
-    else:
-        pares = [
-            (r"\bAssinem\s+(?:as\s+nossas\s+|nossas\s+)newsletters\b", "Acompanhem os nossos programas"),
-            (r"\bassinem\s+(?:as\s+nossas\s+|nossas\s+)newsletters\b", "acompanhem os nossos programas"),
-            (r"\bAssine\s+(?:a\s+nossa\s+|nossa\s+)newsletter\b", "Acompanhe o nosso programa"),
-            (r"\bassine\s+(?:a\s+nossa\s+|nossa\s+)newsletter\b", "acompanhe o nosso programa"),
-            (r"\bAssinantes\b", "Ouvintes"),
-            (r"\bassinantes\b", "ouvintes"),
-            (r"\bAssinante\b", "Ouvinte"),
-            (r"\bassinante\b", "ouvinte"),
-            (r"\bLeitores\b", "Ouvintes"),
-            (r"\bleitores\b", "ouvintes"),
-            (r"\bLeitor(a)?\b", "Ouvinte"),
-            (r"\bleitor(a)?\b", "ouvinte"),
-            (r"\b(?:The\s+News|the\s+news)\b", "programa"),
-            (r"\bnewsletters\b", "edições"),
-            (r"\bnewsletter\b", "edição"),
-        ]
-    _re_esq_dir = re.compile(
-        r"(\*{0,2}Esquerda\*{0,2}\s*:?\*{0,2}\s*(\d{1,3})\s*%\s*[|·/,]\s*\*{0,2}Direita\*{0,2}\s*:?\*{0,2}\s*(\d{1,3})\s*%"
-        r"|\*{0,2}Direita\*{0,2}\s*:?\*{0,2}\s*(\d{1,3})\s*%\s*[|·/,]\s*\*{0,2}Esquerda\*{0,2}\s*:?\*{0,2}\s*(\d{1,3})\s*%)",
-        re.I,
-    )
-    _re_linha_esq = re.compile(r"^\s*[-*•]?\s*\*{0,2}Esquerda\*{0,2}\s*:?\*{0,2}\s*(\d{1,3})\s*%", re.I)
-    _re_linha_dir = re.compile(r"^\s*[-*•]?\s*\*{0,2}Direita\*{0,2}\s*:?\*{0,2}\s*(\d{1,3})\s*%", re.I)
-    _re_linha_imp_num = re.compile(r"\*{0,2}Imparcial\*{0,2}\s*:?\*{0,2}\s*\d{1,3}\s*%", re.I)
-    _re_linha_imp_vazio = re.compile(
-        r"(\*{0,2}Imparcial\*{0,2}\s*:?\*{0,2}\s*)\(([^)]*(?:n[aã]o\s+informado|n/?a)[^)]*)\)",
-        re.I,
-    )
-    _re_tag_comentario = re.compile(
-        r"\((?:Votou\s+que\s+o\s+programa\s+foi\s*:\s*)?(Esquerda|Direita|Imparcial)\)",
-        re.I,
-    )
-    _prefixos_tag_voz = {
-        "esquerda": "**Crítica anti-esquerda (ouvinte reclamou que o programa puxou sardinha para a esquerda):**",
-        "direita": "**Crítica anti-direita (ouvinte reclamou que o programa puxou sardinha para a direita):**",
-        "imparcial": "**Elogio de ouvinte que votou Imparcial:**",
-    }
-    _re_prefixo_legado_voz = re.compile(
-        r"\*{0,2}(?:Ouvinte\s+que\s+achou\s+o\s+programa\s+enviesado\s+[àa]\s+(esquerda|direita)\s+reclamou|"
-        r"Ouvinte\s+que\s+votou\s+(Imparcial)\s+comentou)\s*:\*{0,2}",
-        re.I,
-    )
-
-    # Passo 0 (PT): remove descrições de imagem sem números (ex.: gráfico de barras sem %) para impedir alucinação de % no áudio
-    linhas_proc = []
-    _re_desc_img_voz = re.compile(r"^\s*\[(?:Descri[cç][aã]o\s+da\s+Imagem|Image\s+Description)\s*:.*\]\s*$", re.I)
-    for l in linhas:
-        if _re_desc_img_voz.match(l):
-            ex = "removida [Descrição da Imagem: ...] sem percentuais na Voz dos Ouvintes"
-            if ex not in exemplos:
-                exemplos.append(ex)
-            trocas += 1
-            continue
-        linhas_proc.append(l)
-
-    # Passo 0b (PT): calcula Imparcial quando Esquerda e Direita vêm em bullets separados (multilinha)
-    if idioma != "en":
-        bloco_txt = "\n".join(linhas_proc)
-        if not _re_linha_imp_num.search(bloco_txt):
-            idx_esq, p_esq = None, None
-            idx_dir, p_dir = None, None
-            idx_imp_vazio = None
-            for idx_l, l in enumerate(linhas_proc):
-                me = _re_linha_esq.match(l)
-                if me and p_esq is None:
-                    idx_esq, p_esq = idx_l, int(me.group(1))
-                md_ = _re_linha_dir.match(l)
-                if md_ and p_dir is None:
-                    idx_dir, p_dir = idx_l, int(md_.group(1))
-                if _re_linha_imp_vazio.search(l) and idx_imp_vazio is None:
-                    idx_imp_vazio = idx_l
-            if p_esq is not None and p_dir is not None and 0 < p_esq + p_dir < 100:
-                imp_pct = 100 - (p_esq + p_dir)
-                if idx_imp_vazio is not None:
-                    linha_ant = linhas_proc[idx_imp_vazio]
-                    m_votos = re.search(r"total\s+de\s+votos\s*:\s*[\d.,]+", linha_ant, re.I)
-                    sufixo_v = f" ({m_votos.group(0)})" if m_votos else ""
-                    linhas_proc[idx_imp_vazio] = _re_linha_imp_vazio.sub(
-                        rf"\g<1>{imp_pct}%{sufixo_v}",
-                        linha_ant,
-                        count=1,
-                    )
-                    ex = f"'Imparcial: (não informado)' → 'Imparcial: {imp_pct}%'"
-                    if ex not in exemplos:
-                        exemplos.append(ex)
-                    trocas += 1
-                else:
-                    pos_ins = min(idx_esq, idx_dir)
-                    linhas_proc.insert(pos_ins, f"- **Imparcial:** {imp_pct}%")
-                    ex = f"calculado 'Imparcial: {imp_pct}%' (100 - {p_esq} - {p_dir})"
-                    if ex not in exemplos:
-                        exemplos.append(ex)
-                    trocas += 1
-
-    novas = []
-    for linha in linhas_proc:
-        if idioma != "en" and not _re_linha_imp_num.search(linha):
-            sem_vazio = re.sub(
-                r"(?:\s*[|·/,]\s*)?\*{0,2}Imparcial\*{0,2}\s*:?\*{0,2}\s*\((?:n[aã]o\s+informado|n/?a)\)"
-                r"|\*{0,2}Imparcial\*{0,2}\s*:?\*{0,2}\s*\((?:n[aã]o\s+informado|n/?a)\)\s*[|·/,]\s*",
-                "",
-                linha,
-                flags=re.I,
-            )
-            m_res = _re_esq_dir.search(sem_vazio)
-            if m_res:
-                p1 = int(m_res.group(2) or m_res.group(4))
-                p2 = int(m_res.group(3) or m_res.group(5))
-                if 0 < p1 + p2 < 100:
-                    imp_pct = 100 - (p1 + p2)
-                    ex = f"'{m_res.group(1)}' → 'Imparcial: {imp_pct}% | {m_res.group(1)}'"
-                    if ex not in exemplos:
-                        exemplos.append(ex)
-                    linha = sem_vazio[: m_res.start()] + f"Imparcial: {imp_pct}% | " + sem_vazio[m_res.start() :]
-                    trocas += 1
-        # Atualiza prefixo legado ('Ouvinte que achou o programa enviesado...') para versão à prova de inversão
-        if idioma != "en" and _re_prefixo_legado_voz.search(linha):
-            def _sub_legado(m):
-                chave = (m.group(1) or m.group(2) or "").lower()
-                return _prefixos_tag_voz.get(chave, m.group(0))
-
-            nova_l = _re_prefixo_legado_voz.sub(_sub_legado, linha, count=1)
-            if nova_l != linha:
-                linha = nova_l
-                ex = "prefixo de opinião reforçado contra inversão"
-                if ex not in exemplos:
-                    exemplos.append(ex)
-                trocas += 1
-        # Troca tags curtas (Esquerda)/(Direita)/(Imparcial) por prefixo narrativo inequívoco ANTES da citação
-        # (evita que o NotebookLM leia '(Esquerda)' ou 'Ouvinte... esquerda' como 'ouvinte esquerdista' e inverta 180°!)
-        if (
-            idioma != "en"
-            and _re_tag_comentario.search(linha)
-            and "crítica anti-" not in linha.lower()
-            and "elogio de ouvinte que votou imparcial" not in linha.lower()
-            and not _re_linha_esq.match(linha)
-            and not _re_linha_dir.match(linha)
-            and ('"' in linha or "“" in linha or re.match(r"^\s*[-*•]\s+", linha))
-        ):
-            m_tag = _re_tag_comentario.search(linha)
-            if m_tag:
-                chave_tag = m_tag.group(1).lower()
-                pref = _prefixos_tag_voz.get(chave_tag)
-                if pref:
-                    sem_tag = _re_tag_comentario.sub("", linha).strip()
-                    sem_tag = re.sub(r"\s{2,}", " ", sem_tag).rstrip(" -–—:")
-                    m_bul = re.match(r"^([-*•]\s+)(.*)$", sem_tag)
-                    if m_bul:
-                        linha = f"{m_bul.group(1)}{pref} {m_bul.group(2).strip()}"
-                    else:
-                        linha = f"{pref} {sem_tag}"
-                    ex = f"tag '({m_tag.group(1)})' convertida em prefixo inequívoco"
-                    if ex not in exemplos:
-                        exemplos.append(ex)
-                    trocas += 1
-        for padrao, troca in pares:
-            if re.search(padrao, linha):
-                for m in re.finditer(padrao, linha):
-                    par = f"'{m.group(0)}' → '{troca}'"
-                    if par not in exemplos:
-                        exemplos.append(par)
-                linha, n = re.subn(padrao, troca, linha)
-                trocas += n
-        novas.append(linha)
-    return novas, trocas, exemplos
-
-
 _RE_ABERTURA_DROPS = re.compile(r"^(?:hoje\s+eu\s+aprendi|pensei\s+no\s+chuveiro)\b", re.I)
 _RE_RESULTADOS_ESPORTE = re.compile(r"^resultados\b", re.I)
 _RE_GIRO_OU_NOTAS_CURTAS = re.compile(
@@ -2510,7 +2324,7 @@ def _detectar_vazamento_ingles_pt(texto):
     return achados
 
 
-def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None):
+def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, programa=""):
     """Executa pré-auditoria estrutural e de densidade para NotebookLM (usada em `--auditar`).
 
     Retorna dict com `nome`, `kb`, `modo_notebooklm`, `noticias`, `idioma`, `alertas` (lista de dicts).
@@ -2524,6 +2338,7 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None):
             if ("dispatch" in (nome or "").lower() or "## Daily Poll" in texto or "## Listener Feedback" in texto or _detectar_idioma_texto(texto) == "en")
             else "pt"
         )
+    prog_alvo = (programa or re.sub(r"\s+#\d+.*$", "", str(nome or "")).strip()).strip()
 
     _, secoes = dividir_secoes(texto)
     noticias = sum(1 for s in secoes if _eh_secao_noticia(s))
@@ -2673,6 +2488,83 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None):
             "codigo": "vinculo_corrigido_revisar_causalidade",
             "msg": msg_al,
         })
+
+    # 8a) Dia da semana vs. data real do calendário
+    try:
+        from .consolidacao import validar_e_corrigir_datas_calendario
+
+        _, inc_datas = validar_e_corrigir_datas_calendario(texto, idioma=idioma, corrigir=False)
+        for inc in inc_datas[:3]:
+            alertas.append({
+                "nivel": "aviso",
+                "codigo": "data_dia_semana_inconsistente",
+                "msg": f"Dia da semana inconsistente: '{inc['encontrado']}' deveria ser '{inc['corrigido']}' ({inc['data']})",
+            })
+    except Exception:
+        pass
+
+    # 8b) Cabeçalhos ### vazios
+    linhas_doc = texto.splitlines()
+    h3_vazios = []
+    for idx_l, ln_d in enumerate(linhas_doc):
+        mh3 = re.match(r"^\s*###\s*(.*?)\s*$", ln_d)
+        if not mh3:
+            continue
+        if not mh3.group(1):
+            h3_vazios.append("###")
+            continue
+        j = idx_l + 1
+        while j < len(linhas_doc) and (not linhas_doc[j].strip() or linhas_doc[j].strip() in ("---", "***", "___")):
+            j += 1
+        if j >= len(linhas_doc) or re.match(r"^\s*#{1,3}\s+", linhas_doc[j]):
+            h3_vazios.append(mh3.group(1))
+    if h3_vazios:
+        alertas.append({
+            "nivel": "erro",
+            "codigo": "h3_vazio",
+            "msg": f"Subseção(ões) ### vazia(s): {', '.join(h3_vazios[:3])}",
+        })
+
+    # 8c) Tag [Descrição da Imagem:] dentro de callbacks de Memória Central do Caos
+    imgs_mem = []
+    for ln_m in linhas_doc:
+        if "memória central do caos" in ln_m.lower() and _RE_IMG_DESC.search(ln_m):
+            imgs_mem.append(ln_m.strip()[:60])
+    if imgs_mem:
+        alertas.append({
+            "nivel": "aviso",
+            "codigo": "descricao_imagem_memoria",
+            "msg": f"{len(imgs_mem)} callback(s) de memória contendo marcador de imagem",
+        })
+
+    # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
+    if prog_alvo:
+        try:
+            from .web_sources import eh_fora_de_escopo_programa
+
+            fora_titulos = []
+            for s in secoes:
+                tit_s = s.get("titulo") or ""
+                if not tit_s or _eh_secao_estrutural_para_escopo(tit_s):
+                    for ln_s in s.get("linhas", [])[1:]:
+                        if re.match(r"^\s*[-*•]\s+", ln_s):
+                            item_s = re.sub(r"^\s*[-*•]\s+", "", ln_s).strip()
+                            bloq, _ = eh_fora_de_escopo_programa(item_s, corpo=item_s, programa=prog_alvo)
+                            if bloq:
+                                fora_titulos.append(item_s[:45])
+                    continue
+                corpo_s = "\n".join(s.get("linhas", [])[1:])
+                bloq_s, _ = eh_fora_de_escopo_programa(tit_s, corpo=corpo_s, programa=prog_alvo)
+                if bloq_s:
+                    fora_titulos.append(tit_s[:45])
+            if fora_titulos:
+                alertas.append({
+                    "nivel": "aviso",
+                    "codigo": "termo_fora_de_escopo",
+                    "msg": f"Item(ns) fora de escopo para {prog_alvo}: {', '.join(fora_titulos[:3])}",
+                })
+        except Exception:
+            pass
 
     return {
         "nome": nome,
@@ -3061,7 +2953,168 @@ def sanitizar_markdown_estrutural(texto):
     while linhas and (not linhas[-1].strip() or _RE_SEPARADOR_ORFAO.match(linhas[-1])):
         linhas.pop()
 
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(linhas)).strip()
+    resultado = re.sub(r"\n{3,}", "\n\n", "\n".join(linhas)).strip()
+    try:
+        from .consolidacao import remover_subsecoes_h3_vazias_ou_duplicadas
+
+        resultado, _ = remover_subsecoes_h3_vazias_ou_duplicadas(resultado)
+    except Exception:
+        pass
+    return resultado
+
+
+def _eh_secao_estrutural_para_escopo(titulo):
+    return bool(
+        re.match(
+            r"^(?:resultados|agenda|fechamento\s+de\s+mercado|panorama\s+de\s+mercado|markets|"
+            r"giro|tour\s+de\s+manchetes|tiros\s+r[áa]pidos|notas\s+(?:curtas|r[áa]pidas)|"
+            r"quick\s+(?:picks?|takes?)|hoje\s+eu\s+aprendi|pensei\s+no\s+chuveiro)\b",
+            (titulo or "").strip(),
+            re.I,
+        )
+    )
+
+
+def validar_roteiro_md(
+    md,
+    programa="",
+    nome="",
+    idioma="pt",
+    alertas_grounding=None,
+    auto_corrigir=True,
+):
+    """Validador final pré-NotebookLM: checa e auto-corrige datas, `###`, Giro, tags de imagem e escopo.
+
+    Retorna `(markdown_validado, relatorio_qa)` com `correcoes_aplicadas` e `warnings_roteiro`.
+    """
+    atual = (md or "").strip()
+    prog_alvo = (programa or re.sub(r"\s+#\d+.*$", "", str(nome or "")).strip()).strip()
+    correcoes = []
+    warnings_rot = []
+
+    if not atual:
+        qa_vazio = auditar_markdown_qa(atual, nome=nome or prog_alvo, idioma=idioma, alertas_grounding=alertas_grounding, programa=prog_alvo)
+        qa_vazio["correcoes_aplicadas"] = correcoes
+        qa_vazio["warnings_roteiro"] = warnings_rot
+        return atual, qa_vazio
+
+    # (a) Consistência dia da semana vs. data real do calendário
+    try:
+        from .consolidacao import validar_e_corrigir_datas_calendario
+
+        novo_dt, inc_datas = validar_e_corrigir_datas_calendario(atual, idioma=idioma, corrigir=auto_corrigir)
+        if inc_datas:
+            desc_d = "; ".join(f"{i['encontrado']} -> {i['corrigido']} ({i['data']})" for i in inc_datas[:3])
+            if auto_corrigir and novo_dt != atual:
+                atual = novo_dt
+                correcoes.append(f"data_calendario: {desc_d}")
+                logger.warning(f"[yellow]⚠ [validar_roteiro_md] Dia da semana corrigido: {escape(desc_d)}[/yellow]")
+            else:
+                warnings_rot.append(f"data_calendario: {desc_d}")
+                logger.warning(f"[yellow]⚠ [validar_roteiro_md] Dia da semana inconsistente: {escape(desc_d)}[/yellow]")
+    except Exception as exc:
+        logger.debug(f"[validar_roteiro_md] Checagem de data ignorada ({exc}).")
+
+    # (b) Zero ### vazio ou duplicado
+    try:
+        from .consolidacao import remover_subsecoes_h3_vazias_ou_duplicadas
+
+        sem_vazio = sanitizar_markdown_estrutural(atual)
+        sem_h3, info_h3 = remover_subsecoes_h3_vazias_ou_duplicadas(sem_vazio)
+        if sem_h3 != atual:
+            if auto_corrigir:
+                atual = sem_h3
+                correcoes.append(
+                    f"h3_estrutural: vazios={info_h3.get('h3_vazios_removidos', 0)}, "
+                    f"dups={info_h3.get('h3_duplicados_removidos', 0)}"
+                )
+            else:
+                warnings_rot.append("h3_vazio_ou_duplicado")
+    except Exception as exc:
+        logger.debug(f"[validar_roteiro_md] Checagem de ### ignorada ({exc}).")
+
+    # (c) Zero duplicata entre destaques e Giro + bullets `- ` padronizados + teto do Giro
+    try:
+        from .consolidacao import (
+            deduplicar_giros_contra_manchetes,
+            limitar_itens_giro_markdown,
+            normalizar_e_deduplicar_giro,
+        )
+
+        giro_norm, st_g = normalizar_e_deduplicar_giro(atual)
+        giro_dedup = deduplicar_giros_contra_manchetes(giro_norm)
+        giro_final, remov_teto_giro = limitar_itens_giro_markdown(giro_dedup, programa=programa)
+        if giro_final != atual:
+            if auto_corrigir:
+                atual = sanitizar_markdown_estrutural(giro_final)
+                detalhe_giro = (
+                    f"giro_dedup: bullets_pad={st_g.get('bullets_padronizados', 0)}, "
+                    f"dups_internos={st_g.get('duplicados_removidos', 0)}"
+                )
+                if remov_teto_giro > 0:
+                    detalhe_giro += f", teto_giro_removidos={remov_teto_giro}"
+                correcoes.append(detalhe_giro)
+            else:
+                warnings_rot.append("giro_duplicado_ou_nao_padronizado")
+    except Exception as exc:
+        logger.debug(f"[validar_roteiro_md] Checagem de Giro ignorada ({exc}).")
+
+    # (d) Zero tag [Descrição da Imagem: ...] na memória ou corpo
+    try:
+        linhas_limpas = []
+        remov_img = 0
+        for ln in atual.splitlines():
+            if _RE_IMG_DESC.search(ln):
+                nova_ln = re.sub(r"\s{2,}", " ", _RE_IMG_DESC.sub("", ln)).strip()
+                remov_img += 1
+                if nova_ln and not re.match(r"^>\s*\*\*Mem[óo]ria Central do Caos:\*\*[^—]*—\s*\.?$", nova_ln, re.I):
+                    linhas_limpas.append(nova_ln)
+                continue
+            linhas_limpas.append(ln)
+        if remov_img:
+            if auto_corrigir:
+                atual = re.sub(r"\n{3,}", "\n\n", "\n".join(linhas_limpas)).strip()
+                correcoes.append(f"descricao_imagem_removida: {remov_img}")
+                logger.warning(f"[yellow]⚠ [validar_roteiro_md] {remov_img} tag(s) de descrição de imagem removida(s).[/yellow]")
+            else:
+                warnings_rot.append(f"descricao_imagem_residual: {remov_img}")
+    except Exception as exc:
+        logger.debug(f"[validar_roteiro_md] Checagem de imagem ignorada ({exc}).")
+
+    # (e) Zero termo bloqueado de escopo
+    if prog_alvo:
+        try:
+            from .consolidacao import remover_itens_fora_de_escopo
+
+            sem_escopo, info_esc = remover_itens_fora_de_escopo(atual, programa=prog_alvo)
+            if info_esc:
+                amostra_esc = ", ".join(r.get("titulo", "")[:35] for r in info_esc[:3])
+                if auto_corrigir and sem_escopo != atual:
+                    atual = sanitizar_markdown_estrutural(sem_escopo)
+                    correcoes.append(f"escopo_filtrado ({len(info_esc)}): {amostra_esc}")
+                    logger.warning(
+                        f"[yellow]⚠ [validar_roteiro_md] Removido(s) {len(info_esc)} item(ns) fora de escopo "
+                        f"em {escape(prog_alvo)}: {escape(amostra_esc)}[/yellow]"
+                    )
+                else:
+                    warnings_rot.append(f"termo_fora_de_escopo: {amostra_esc}")
+                    logger.warning(
+                        f"[yellow]⚠ [validar_roteiro_md] Item(ns) fora de escopo em {escape(prog_alvo)}: "
+                        f"{escape(amostra_esc)}[/yellow]"
+                    )
+        except Exception as exc:
+            logger.debug(f"[validar_roteiro_md] Checagem de escopo ignorada ({exc}).")
+
+    qa_res = auditar_markdown_qa(
+        atual,
+        nome=nome or prog_alvo,
+        idioma=idioma,
+        alertas_grounding=alertas_grounding,
+        programa=prog_alvo,
+    )
+    qa_res["correcoes_aplicadas"] = correcoes
+    qa_res["warnings_roteiro"] = warnings_rot
+    return atual, qa_res
 
 
 def encontrar_blocos_lista_extensa(texto, min_bullets=10):

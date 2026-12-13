@@ -28,6 +28,11 @@ _ALIASES_PREFIXO = {
     "money drops": "moneydrops",
     "tech drops": "techdrops",
     "ai drops": "aidrops",
+    "readthepeak.com": "peak",
+    "the peak": "peak",
+    "sports@thenews.com.br": "tns sports",
+    "thechamps@thenewscc.com.br": "tns sports",
+    "the champs": "tns sports",
 }
 _FUSO_BRT = datetime.timezone(datetime.timedelta(hours=-3))
 
@@ -51,6 +56,29 @@ _TITULOS_IGNORAR_HISTORICO = (
 )
 
 
+def _normalizar_assunto_agrupamento(assunto):
+    """Remove emojis/símbolos iniciais do assunto mantendo palavras para casamento de prefixo."""
+    bruto = (assunto or "").strip().lower()
+    sem_pref = re.sub(r"^[^a-z0-9à-ÿ]+", "", bruto, flags=re.I)
+    return re.sub(r"\s+", " ", sem_pref).strip()
+
+
+def eh_peak_weekend_reader(email_item):
+    """Retorna True se o e-mail corresponder à edição de sábado `The Peak Weekend Reader`."""
+    if not isinstance(email_item, dict):
+        return False
+    assunto = _normalizar_assunto_agrupamento(email_item.get("assunto", ""))
+    remetente = str(email_item.get("remetente") or "").lower()
+    fonte_chave = str(email_item.get("fonte_chave") or "").lower()
+    eh_peak = (
+        fonte_chave == "peak"
+        or "peak" in remetente
+        or "readthepeak" in remetente
+        or "the peak" in assunto
+    )
+    return eh_peak and "weekend reader" in assunto
+
+
 def agrupar_emails(emails, mapeamento):
     """Agrupa por prefixo conhecido (no remetente ou no início do assunto); os demais ficam um por grupo."""
     grupos = {}
@@ -59,12 +87,21 @@ def agrupar_emails(emails, mapeamento):
         if fonte_explicita and fonte_explicita in mapeamento:
             grupos.setdefault(fonte_explicita, []).append(email_item)
             continue
-        assunto = email_item["assunto"].lower()
-        remetente = email_item.get("remetente", "").lower()
-        chave = next((p for p in mapeamento if p in remetente or assunto.startswith(p)), None)
+        assunto = (email_item.get("assunto") or "").lower()
+        assunto_limpo = _normalizar_assunto_agrupamento(assunto)
+        remetente = (email_item.get("remetente") or "").lower()
+        chave = next(
+            (
+                p for p in mapeamento
+                if p in remetente or assunto.startswith(p) or assunto_limpo.startswith(p)
+            ),
+            None,
+        )
         if chave is None:
             for alias, destino in _ALIASES_PREFIXO.items():
-                if destino in mapeamento and (alias in remetente or assunto.startswith(alias)):
+                if destino in mapeamento and (
+                    alias in remetente or assunto.startswith(alias) or assunto_limpo.startswith(alias)
+                ):
                     chave = destino
                     break
         grupos.setdefault(chave or assunto, []).append(email_item)
@@ -439,6 +476,84 @@ _STOPWORDS_RSS_AGRUP = {
 _BLACKLIST_GAMES_CONSOLE_HACK = (
     "playstation plus", "ps plus", "xbox game pass", "astro bot", "nintendo switch",
 )
+_BLACKLIST_GUIAS_GAMES_PADRAO = (
+    "como desbloquear", "como conseguir", "como encontrar", "como fazer",
+    "onde achar", "onde encontrar", "localizacao de", "localizacao dos",
+    "localizacao das", "guia de", "guia completo", "guia para",
+    "detonado", "walkthrough", "how to", "where to find",
+    "melhores builds", "melhor build", "dicas para", "dicas de",
+    "passo a passo", "todos os colecionaveis", "trofeus e conquistas",
+    "guia de trofeus", "guia de platina", "como pescar", "como usar a camera",
+)
+_URL_SUBSTRS_GUIAS_GAMES = (
+    "/guia/", "/guias/", "/guides/", "/guide/", "/walkthrough/", "/detonado/", "/dicas/",
+)
+_RE_GAMES_CONSOLES_BLOQUEADOS = re.compile(
+    r"\b(?:playstation\s+plus|ps\s+plus|xbox\s+game\s+pass|game\s+pass|"
+    r"astro\s+bot|nintendo\s+switch|steam\s+deck|xbox\s+series(?:\s+[xs])?|"
+    r"ps5|ps6)\b",
+    re.I,
+)
+_RE_GAMES_PAUTA_PURO = re.compile(
+    r"(?:\b(?:the\s+game\s+awards|tga|goty|jogo\s+do\s+ano|gta\s*(?:6|vi)|"
+    r"grand\s+theft\s+auto|the\s+witcher|kotor|knights\s+of\s+the\s+old\s+republic|"
+    r"lost\s+order|crystal\s+dynamics|rockstar(?:\s+games)?|saber\s+interactive|"
+    r"larian\s+studios|fromsoftware|naughty\s+dog|cd\s+projekt|"
+    r"gameplay|patch\s+notes|dlc|esports|e-sports|videogame|video\s+game)\b|"
+    r"\bremak(?:e|es)\s+d[eo]\s+(?:um\s+)?jogo\b|\bremaster(?:izacao)?\s+d[eo]\s+(?:um\s+)?jogo\b)",
+    re.I,
+)
+_RE_AUDIOVISUAL_EXCECAO = re.compile(
+    r"\b(?:serie|series|filme|filmes|longa|longa-metragem|temporada|episodio|episodios|"
+    r"adaptacao|adaptacoes|live-action|live\s+action|animacao|cinema|cinemas|bilheteria|"
+    r"elenco|showrunner|hbo|netflix|prime\s+video|disney\+|disney\s+plus|apple\s+tv|"
+    r"paramount|globoplay|oscar|emmy|globo\s+de\s+ouro|ator|atriz|roteirista)\b",
+    re.I,
+)
+_RE_CIBER_EXCECAO = re.compile(
+    r"\b(?:cve-\d+|cve|cvss|zero-day|vulnerabilidade|brecha|falha\s+critica|"
+    r"ransomware|malware|vazamento\s+de\s+dados|ataque\s+hacker|invasao|"
+    r"phishing|exploit|trojan|backdoor)\b",
+    re.I,
+)
+_RE_FORA_ESPORTE_GATILHOS = re.compile(
+    r"\b(?:alzheimer|associacao\s+de\s+alzheimer|demencia|parkinson|"
+    r"ministerio\s+da\s+saude|vacinacao|sus|"
+    r"lula|fhc|fernando\s+henrique\s+cardoso|bolsonaro|"
+    r"stf|supremo\s+tribunal\s+federal|congresso\s+nacional|"
+    r"camara\s+dos\s+deputados|senado\s+federal|"
+    r"reforma\s+tributaria|arcabouco\s+fiscal|ajuste\s+fiscal|"
+    r"partido\s+liberal|davi\s+alcolumbre|eleicoes\s+presidenciais|"
+    r"selic|copom|ipca)\b",
+    re.I,
+)
+_TERMOS_CONTEXTO_ESPORTIVO_BASE = (
+    "futebol", "brasileirao", "libertadores", "champions", "premier league",
+    "laliga", "bundesliga", "serie a", "copa do mundo", "copa do brasil",
+    "selecao", "cbf", "fifa", "uefa", "conmebol", "clube", "clubes",
+    "tecnico", "treinador", "jogador", "jogadores", "atleta", "atacante",
+    "meia", "volante", "zagueiro", "lateral", "goleiro", "artilheiro",
+    "estadio", "arena", "gol", "gols", "placar", "campeonato", "rodada",
+    "torneio", "nba", "nfl", "ufc", "f1", "formula 1", "tenis", "volei",
+    "basquete", "natacao", "atletismo", "olimpiada", "esporte", "esportivo",
+    "mercado da bola", "transferencia", "contratacao",
+)
+_RE_CONTEXTO_ESPORTIVO_CACHE = None
+
+
+def _regex_contexto_esportivo():
+    global _RE_CONTEXTO_ESPORTIVO_CACHE
+    if _RE_CONTEXTO_ESPORTIVO_CACHE is not None:
+        return _RE_CONTEXTO_ESPORTIVO_CACHE
+    clubes = [
+        _norm_sem_acento_rss(c)
+        for c in ((getattr(config, "FUTEBOL", None) or {}).get("clubes_destaque") or [])
+        if str(c).strip()
+    ]
+    todos = sorted(set(_TERMOS_CONTEXTO_ESPORTIVO_BASE) | set(clubes), key=len, reverse=True)
+    padrao = "|".join(re.escape(t).replace(r"\ ", r"\s+") for t in todos if t)
+    _RE_CONTEXTO_ESPORTIVO_CACHE = re.compile(rf"\b(?:{padrao})\b", re.I)
+    return _RE_CONTEXTO_ESPORTIVO_CACHE
 _TERMOS_QUENTES_TECH = (
     "cve", "cvss", "zero-day", "vazamento", "anatel", "pl ", "imposto",
     "ia", "microsoft", "google", "openai", "anthropic", "linux", "apple",
@@ -450,6 +565,13 @@ _TERMOS_QUENTES_GAMES = (
 _TERMOS_QUENTES_CINEMA = (
     "trailer", "estreia", "marvel", "dc", "vingadores", "duna",
     "star wars", "hbo", "netflix", "bilheteria", "oscar",
+)
+_TERMOS_QUENTES_ESPORTES = (
+    "brasileirao", "libertadores", "champions", "copa do brasil", "selecao",
+    "cbf", "fifa", "final", "titulo", "demissao", "tecnico", "contratacao",
+    "lesao", "recorde", "classificacao", "rebaixamento", "derbi", "classico",
+    "flamengo", "palmeiras", "corinthians", "sao paulo", "real madrid",
+    "barcelona", "nba", "nfl", "ufc", "f1",
 )
 _TERMOS_ENCHIMENTO_RSS = (
     "trilha sonora", "lista de faixas", "primeiras reacoes", "curiosidades",
@@ -469,28 +591,101 @@ def _norm_sem_acento_rss(texto):
     return re.sub(r"\s+", " ", sem_ac).strip()
 
 
-def eh_lixo_seo_rss(url, titulo="", programa=""):
-    """Retorna True se URL ou título (normalizados sem acento) baterem com a blacklist anti-lixo ou escopo cruzado."""
+def _limpar_html_breve_escopo(texto):
+    bruto = re.sub(r"<[^>]+>", " ", str(texto or ""))
+    return re.sub(r"\s+", " ", bruto).strip()
+
+
+def _eh_guia_detonado_games(titulo, url=""):
+    """Detecta guias, detonados, tutoriais ou walkthroughs de gameplay em games."""
+    t_norm = _norm_sem_acento_rss(titulo)
+    u_norm = _norm_sem_acento_rss(url)
+    if any(seg in u_norm for seg in _URL_SUBSTRS_GUIAS_GAMES):
+        return True
+    u_slug = u_norm.replace("-", " ").replace("_", " ")
+    extras = getattr(config, "BLACKLIST_GUIAS_GAMES", None) or ()
+    termos = tuple(
+        dict.fromkeys(
+            list(_BLACKLIST_GUIAS_GAMES_PADRAO)
+            + [_norm_sem_acento_rss(x) for x in extras if _norm_sem_acento_rss(x)]
+        )
+    )
+    return any(termo in t_norm or termo in u_slug for termo in termos if termo)
+
+
+def eh_fora_de_escopo_programa(titulo, url="", corpo="", programa=""):
+    """Verifica filtros temáticos estritos por programa. Retorna `(bloqueado, motivo)` (fail-open)."""
+    try:
+        prog_norm = _norm_sem_acento_rss(programa)
+        if not prog_norm:
+            return False, ""
+        t_norm = _norm_sem_acento_rss(titulo)
+        u_norm = _norm_sem_acento_rss(url)
+        c_norm = _norm_sem_acento_rss(_limpar_html_breve_escopo(corpo)[:500])
+        tit_url = f"{t_norm} {u_norm}".strip()
+        texto_ini = f"{tit_url} {c_norm[:350]}".strip()
+
+        if "hackeando" in prog_norm or "seguranca" in prog_norm:
+            eh_game = bool(
+                _RE_GAMES_CONSOLES_BLOQUEADOS.search(tit_url)
+                or _RE_GAMES_PAUTA_PURO.search(tit_url)
+                or any(p in tit_url for p in _BLACKLIST_GAMES_CONSOLE_HACK)
+            )
+            if eh_game and not _RE_CIBER_EXCECAO.search(texto_ini):
+                return True, "fora_escopo_games_hackeando"
+
+        elif "pipoca" in prog_norm or "entretenimento" in prog_norm or "cinema" in prog_norm:
+            eh_game_puro = bool(
+                _RE_GAMES_PAUTA_PURO.search(tit_url)
+                or _RE_GAMES_CONSOLES_BLOQUEADOS.search(tit_url)
+            )
+            if eh_game_puro and not _RE_AUDIOVISUAL_EXCECAO.search(texto_ini):
+                return True, "fora_escopo_games_pipoca"
+
+        elif "controle quebrado" in prog_norm or "noticias de games" in prog_norm or "games" in prog_norm:
+            if _eh_guia_detonado_games(titulo, url):
+                return True, "guia_detonado_controle_quebrado"
+
+        elif "gol contra" in prog_norm or "tns sports" in prog_norm or "esporte" in prog_norm:
+            if _RE_FORA_ESPORTE_GATILHOS.search(texto_ini) and not _regex_contexto_esportivo().search(texto_ini):
+                return True, "fora_escopo_esportes"
+
+        return False, ""
+    except Exception as exc:
+        logger.debug(f"[Escopo] Falha ignorada ao verificar escopo ({exc}).")
+        return False, ""
+
+
+def _eh_ruido_seo_comercial(url, titulo=""):
     u_norm = _norm_sem_acento_rss(url)
     t_norm = _norm_sem_acento_rss(titulo)
     if any(p in u_norm for p in _BLACKLIST_SEO_URL_SUBSTRS):
         return True
     if any(p in t_norm or p in u_norm for p in _BLACKLIST_SEO_TERMOS_NORM):
         return True
-    if "hackeando" in _norm_sem_acento_rss(programa):
-        if any(p in t_norm or p in u_norm for p in _BLACKLIST_GAMES_CONSOLE_HACK):
-            return True
+    return False
+
+
+def eh_lixo_seo_rss(url, titulo="", programa="", corpo=""):
+    """Retorna True se URL, título ou escopo baterem com a blacklist anti-lixo ou filtro temático."""
+    if _eh_ruido_seo_comercial(url, titulo):
+        return True
+    bloqueado, _ = eh_fora_de_escopo_programa(titulo, url=url, corpo=corpo, programa=programa)
+    if bloqueado:
+        return True
     return False
 
 
 def ranquear_e_camadas_rss(itens, titulo_base="", max_destaques=5, max_giro_chars=450):
-    """Ordena blocos RSS por relevância editorial e divide em DESTAQUE (top 5) e GIRO_RAPIDO (truncado)."""
+    """Ordena blocos RSS por relevância editorial e divide em DESTAQUE (top N) e GIRO_RAPIDO (truncado)."""
     lista = [dict(it) for it in (itens or [])]
     if not lista:
         return []
 
     prog_norm = _norm_sem_acento_rss(titulo_base)
-    if "controle" in prog_norm or "game" in prog_norm:
+    if "gol contra" in prog_norm or "sport" in prog_norm or "esporte" in prog_norm:
+        termos_quentes = _TERMOS_QUENTES_ESPORTES
+    elif "controle" in prog_norm or "game" in prog_norm:
         termos_quentes = _TERMOS_QUENTES_GAMES
     elif "pipoca" in prog_norm or "cinema" in prog_norm or "entretenimento" in prog_norm:
         termos_quentes = _TERMOS_QUENTES_CINEMA
@@ -533,15 +728,16 @@ def ranquear_e_camadas_rss(itens, titulo_base="", max_destaques=5, max_giro_char
     return resultado
 
 
-def filtrar_itens_rss_seo_e_watermark(itens, urls_vistas=None, max_itens=10):
-    """Remove lixo SEO, URLs já coletadas (watermark 24h) e aplica teto rígido de matérias."""
+def filtrar_itens_rss_seo_e_watermark(itens, urls_vistas=None, max_itens=10, programa=""):
+    """Remove lixo SEO, itens fora de escopo, URLs já coletadas (watermark 24h) e aplica teto rígido."""
     vistas = {normalizar_chave_url(u) or str(u).strip().lower() for u in (urls_vistas or ()) if u}
     filtrados = []
     novas_urls = set()
     for it in itens or []:
         url_it = it.get("url") or it.get("link") or ""
         tit_it = it.get("assunto") or it.get("titulo") or ""
-        if eh_lixo_seo_rss(url_it, tit_it):
+        corpo_it = it.get("conteudo_html") or ""
+        if eh_lixo_seo_rss(url_it, tit_it, programa=programa, corpo=corpo_it):
             continue
         chave_u = normalizar_chave_url(url_it) or str(url_it).strip().lower()
         if chave_u and (chave_u in vistas or chave_u in novas_urls):
@@ -648,6 +844,155 @@ def aplicar_teto_global_rss(itens, max_itens=10):
                 proximos_feeds.append(fk)
         ordem_feeds = proximos_feeds
     return selecionados
+
+
+def _tem_sobreposicao_destaque_giro(toks_item, lista_tokens_destaque):
+    if not toks_item or not lista_tokens_destaque:
+        return False
+    for toks_d in lista_tokens_destaque:
+        if not toks_d:
+            continue
+        comuns = toks_item & toks_d
+        if len(comuns) >= 2:
+            return True
+    return False
+
+
+def triar_noticias_dois_niveis(
+    itens,
+    titulo_base="",
+    max_destaques=None,
+    max_giro_items=None,
+    max_giro_chars=None,
+    urls_vistas=None,
+):
+    """Executa triagem editorial em 2 níveis parametrizada pelo `config.json` (fail-open).
+
+    1) Limpeza inicial (duplicatas, ruído SEO/promo, fora de escopo);
+    2) Agrupamento pré-LLM e ranqueamento por relevância/impacto;
+    3) Alocação em Nível 1 (`DESTAQUE`) e Nível 2 (`GIRO_RAPIDO`, sem repetir Destaques e até `max_giro_items`).
+    """
+    cfg_triagem = config.obter_config_triagem(
+        titulo_base,
+        cfg_override={
+            "max_destaques": max_destaques,
+            "max_giro_items": max_giro_items,
+            "max_giro_chars": max_giro_chars,
+        },
+    )
+    teto_dest = cfg_triagem["max_destaques"]
+    teto_giro = cfg_triagem["max_giro_items"]
+    teto_chars = cfg_triagem["max_giro_chars"]
+
+    lista = list(itens or [])
+    resumo = {
+        "programa": titulo_base or "",
+        "total_extraido": len(lista),
+        "descartados_total": 0,
+        "descartados_ruido": 0,
+        "descartados_escopo": 0,
+        "descartados_duplicatas": 0,
+        "descartados_redundantes_giro": 0,
+        "agrupados": 0,
+        "destaques": 0,
+        "giro": 0,
+        "max_destaques": teto_dest,
+        "max_giro_items": teto_giro,
+        "cortados_excedente": 0,
+    }
+    if not lista:
+        return [], resumo
+
+    try:
+        urls_v = {normalizar_chave_url(u) or str(u).strip().lower() for u in (urls_vistas or ()) if u}
+        titulos_v = set()
+        validos = []
+
+        for it in lista:
+            url_it = it.get("url") or it.get("link") or ""
+            tit_it = it.get("titulo") or it.get("assunto") or ""
+            corpo_it = it.get("conteudo_html") or ""
+
+            chave_u = normalizar_chave_url(url_it) or str(url_it).strip().lower()
+            chave_t = _norm_sem_acento_rss(tit_it)
+            if (chave_u and chave_u in urls_v) or (chave_t and chave_t in titulos_v):
+                resumo["descartados_duplicatas"] += 1
+                continue
+
+            bloq_esc, _ = eh_fora_de_escopo_programa(tit_it, url=url_it, corpo=corpo_it, programa=titulo_base)
+            if bloq_esc:
+                resumo["descartados_escopo"] += 1
+                continue
+
+            if _eh_ruido_seo_comercial(url_it, tit_it):
+                resumo["descartados_ruido"] += 1
+                continue
+
+            if chave_u:
+                urls_v.add(chave_u)
+            if chave_t:
+                titulos_v.add(chave_t)
+            validos.append(it)
+
+        agrupados = agrupar_materias_rss_pre_llm(validos)
+        resumo["agrupados"] = len(agrupados)
+        ranqueados = ranquear_e_camadas_rss(
+            agrupados,
+            titulo_base=titulo_base,
+            max_destaques=teto_dest,
+            max_giro_chars=teto_chars,
+        )
+
+        destaques = []
+        tokens_dest = []
+        giro = []
+
+        for it in ranqueados:
+            tit_it = it.get("titulo") or it.get("assunto") or ""
+            if it.get("prioridade") == "DESTAQUE" and len(destaques) < teto_dest:
+                destaques.append(it)
+                tokens_dest.append(_tokens_titulo_rss(tit_it))
+                continue
+
+            if len(giro) >= teto_giro:
+                resumo["cortados_excedente"] += 1
+                continue
+
+            toks_it = _tokens_titulo_rss(tit_it)
+            if _tem_sobreposicao_destaque_giro(toks_it, tokens_dest):
+                resumo["descartados_redundantes_giro"] += 1
+                continue
+
+            it["prioridade"] = "GIRO_RAPIDO"
+            giro.append(it)
+
+        selecionados = destaques + giro
+        resumo["destaques"] = len(destaques)
+        resumo["giro"] = len(giro)
+        resumo["descartados_total"] = (
+            resumo["descartados_ruido"]
+            + resumo["descartados_escopo"]
+            + resumo["descartados_duplicatas"]
+        )
+
+        logger.info(
+            f"[cyan]📊 [Triagem 2 Níveis · {escape(titulo_base or 'Feed')}] "
+            f"extraídos={resumo['total_extraido']} | "
+            f"descartados={resumo['descartados_total']} "
+            f"(ruído={resumo['descartados_ruido']}, escopo={resumo['descartados_escopo']}, "
+            f"dup={resumo['descartados_duplicatas']}) | "
+            f"destaques={resumo['destaques']}/{teto_dest} | "
+            f"giro={resumo['giro']}/{teto_giro}[/cyan]"
+        )
+        return selecionados, resumo
+    except Exception as exc:
+        logger.warning(
+            f"[yellow]⚠ [Triagem 2 Níveis] Erro em '{escape(titulo_base)}': {escape(str(exc))} (fail-open).[/yellow]"
+        )
+        fallback = lista[: (teto_dest + teto_giro)]
+        resumo["destaques"] = min(len(fallback), teto_dest)
+        resumo["giro"] = max(0, len(fallback) - resumo["destaques"])
+        return fallback, resumo
 
 
 def carregar_controle_fontes(caminho=None):
@@ -1332,8 +1677,14 @@ def _verificar_fonte_thepeak(chave, titulo_base, arquivo_url, ultima_data, get=r
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
 
+    hrefs_validos = ["/newsletters/morning-brief/"]
+    if getattr(config, "PROCESSAR_PEAK_WEEKEND_READER", True):
+        hrefs_validos.append("/newsletters/weekend-reader/")
     link = next(
-        (a for a in soup.find_all("a", href=True) if "/newsletters/morning-brief/" in a["href"] and a.get_text(strip=True)),
+        (
+            a for a in soup.find_all("a", href=True)
+            if any(h in a["href"] for h in hrefs_validos) and a.get_text(strip=True)
+        ),
         None,
     )
     if not link:
@@ -1487,7 +1838,12 @@ def buscar_edicoes_faltantes_na_web(
         titulo_base = mapeamento.get(chave, chave)
         chave_low = chave.lower()
         tipo = (cfg_web.get("tipo") or "").lower()
-        if so_rss and tipo != "rss":
+        rss_urls_esporte = (
+            list(cfg_web.get("rss_urls") or cfg_web.get("rss_urls_sabado") or [])
+            if chave_low == config.PREFIXO_FUTEBOL.lower()
+            else []
+        )
+        if so_rss and tipo != "rss" and not rss_urls_esporte:
             continue
 
         forcado_filtro = False
@@ -1505,27 +1861,6 @@ def buscar_edicoes_faltantes_na_web(
         emails_grupo = grupos_map.get(chave, [])
         eh_pareada = chave_low in fontes_pareadas
         esperado_dia = 2 if chave == "the news" else 1
-        if tipo != "rss":
-            if chave_low == "tns sports" and agora_brt.weekday() == 5 and len(emails_grupo) == 0 and cfg_web.get("rss_urls_sabado"):
-                cfg_sab = {**cfg_web, "urls": list(cfg_web["rss_urls_sabado"]), "tipo": "rss"}
-                tarefas.append({
-                    "ordem": ordem_idx,
-                    "chave": chave,
-                    "chave_low": chave_low,
-                    "titulo_base": titulo_base,
-                    "cfg_web": cfg_sab,
-                    "tipo": "rss",
-                    "emails_grupo": emails_grupo,
-                    "ultima_data": None,
-                    "eh_pareada": False,
-                    "esperado_dia": 1,
-                    "urls_processadas": set(),
-                })
-                continue
-            if len(emails_grupo) >= esperado_dia:
-                continue
-            if not eh_pareada and esperado_dia == 1 and titulo_base in titulos_presentes:
-                continue
 
         reg_fonte = controle_fontes.get(chave_low) or {}
         ultima_data_str = reg_fonte.get("ultima_data") or ""
@@ -1537,6 +1872,53 @@ def buscar_edicoes_faltantes_na_web(
                 ultima_data = None
         if ultima_data is None:
             ultima_data = ultima_data_extraida_local(pasta_resultados, titulo_base)
+
+        if rss_urls_esporte:
+            cfg_esp_rss = {**cfg_web, "urls": rss_urls_esporte, "tipo": "rss"}
+            tarefas.append({
+                "ordem": f"{ordem_idx}:rss",
+                "chave": chave,
+                "chave_low": chave_low,
+                "titulo_base": titulo_base,
+                "cfg_web": cfg_esp_rss,
+                "tipo": "rss",
+                "emails_grupo": emails_grupo,
+                "ultima_data": ultima_data,
+                "eh_pareada": False,
+                "esperado_dia": 1,
+                "mesclar_com_email": True,
+                "urls_processadas": set(),
+            })
+            arquivo_url_esp = cfg_web.get("arquivo_url") or ""
+            if (
+                not so_rss
+                and len(emails_grupo) < esperado_dia
+                and titulo_base not in titulos_presentes
+                and arquivo_url_esp
+            ):
+                tarefas.append({
+                    "ordem": f"{ordem_idx}:web",
+                    "chave": chave,
+                    "chave_low": chave_low,
+                    "titulo_base": titulo_base,
+                    "cfg_web": cfg_web,
+                    "tipo": tipo,
+                    "arquivo_url": arquivo_url_esp,
+                    "emails_grupo": emails_grupo,
+                    "ultima_data": ultima_data,
+                    "eh_pareada": False,
+                    "esperado_dia": esperado_dia,
+                    "urls_processadas": set(reg_fonte.get("urls") or ()),
+                    "datas_necessarias": set(),
+                    "permitir_mesma_data": False,
+                })
+            continue
+
+        if tipo != "rss":
+            if len(emails_grupo) >= esperado_dia:
+                continue
+            if not eh_pareada and esperado_dia == 1 and titulo_base in titulos_presentes:
+                continue
 
         if tipo == "rss":
             forcar_rss = so_rss or forcar_pares or forcado_filtro
@@ -1550,7 +1932,7 @@ def buscar_edicoes_faltantes_na_web(
                 continue
 
             tarefas.append({
-                "ordem": ordem_idx,
+                "ordem": f"{ordem_idx}:rss",
                 "chave": chave,
                 "chave_low": chave_low,
                 "titulo_base": titulo_base,
@@ -1568,7 +1950,7 @@ def buscar_edicoes_faltantes_na_web(
             continue
 
         tarefas.append({
-            "ordem": ordem_idx,
+            "ordem": f"{ordem_idx}:web",
             "chave": chave,
             "chave_low": chave_low,
             "titulo_base": titulo_base,
@@ -1615,10 +1997,6 @@ def buscar_edicoes_faltantes_na_web(
                     get=get,
                     agora=agora_brt,
                 )
-                urls_wm = set((controle_fontes.get(chave_low) or {}).get("urls") or ())
-                novos, _ = filtrar_itens_rss_seo_e_watermark(novos, urls_vistas=urls_wm, max_itens=0)
-                novos = agrupar_materias_rss_pre_llm(novos)
-                novos = aplicar_teto_global_rss(novos, max_itens=10)
                 for n in novos:
                     n.setdefault("origem", "rss")
                 return novos
@@ -1671,7 +2049,9 @@ def buscar_edicoes_faltantes_na_web(
                     resultados_por_ordem[t["ordem"]] = []
 
     # 2ª onda (pares): se uma fonte pareada trouxe item novo na 1ª onda, verifica se desbloqueou data necessária no parceiro
-    coletados_onda1 = [item for idx in sorted(resultados_por_ordem) for item in resultados_por_ordem[idx]]
+    coletados_onda1 = [
+        item for t_item in tarefas for item in resultados_por_ordem.get(t_item["ordem"], [])
+    ]
     if coletados_onda1 and pares_fontes:
         for t in tarefas:
             if t["tipo"] == "rss" or not t["eh_pareada"]:

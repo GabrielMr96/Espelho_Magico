@@ -45,6 +45,7 @@ assets/trilhas_podcast/
 pos_producao_processados.json
 .cache_partes/
 .cache_modelos_404.json
+.cache_grounding_entidades.json
 metricas_execucao.jsonl
 saude_runtime.json
 memoria_editorial.db

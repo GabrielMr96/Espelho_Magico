@@ -11,16 +11,20 @@ reprocessamento duplicado. Zero chamadas de rede ou API.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import datetime
 import hashlib
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import random
 import re
 import shutil
 import subprocess
+import threading
+import time
 from typing import Any
 
 from . import config
@@ -38,6 +42,14 @@ DURACAO_CARD_FINAL_SEG = 2.5
 
 _RE_SILENCE_START = re.compile(r"silence_start:\s*([0-9]+(?:\.[0-9]+)?)")
 _RE_SILENCE_END = re.compile(r"silence_end:\s*([0-9]+(?:\.[0-9]+)?)")
+_RE_FFMPEG_TIME = re.compile(r"time=(\d+):(\d+):(\d+(?:\.\d+)?)")
+_FILTRO_SILENCE_PODCAST = (
+    "aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo,"
+    "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-55dB:start_silence=0.20,"
+    "areverse,"
+    "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-55dB:start_silence=0.28,"
+    "areverse"
+)
 
 
 class ErroFFmpegAusente(RuntimeError):
@@ -341,6 +353,141 @@ def selecionar_trilha_podcast_aleatoria(
     )
 
 
+def parsear_loudnorm_json(stderr: str) -> dict[str, str] | None:
+    """Extrai os parâmetros medidos do JSON impresso pelo filtro `loudnorm=...:print_format=json`."""
+    txt = stderr or ""
+    if not txt.strip():
+        return None
+    for m in reversed(list(re.finditer(r"\{[^{}]*\"input_i\"[^{}]*\}", txt, re.S))):
+        try:
+            dados = json.loads(m.group(0))
+        except Exception:
+            continue
+        if not isinstance(dados, dict):
+            continue
+        chaves_req = ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")
+        if any(k not in dados for k in chaves_req):
+            continue
+        try:
+            vals = {k: float(dados[k]) for k in chaves_req}
+        except (TypeError, ValueError):
+            continue
+        if not all(math.isfinite(v) for v in vals.values()):
+            continue
+        return {
+            "measured_I": f"{vals['input_i']:.2f}",
+            "measured_TP": f"{vals['input_tp']:.2f}",
+            "measured_LRA": f"{vals['input_lra']:.2f}",
+            "measured_thresh": f"{vals['input_thresh']:.2f}",
+            "offset": f"{vals['target_offset']:.2f}",
+        }
+    return None
+
+
+def parsear_duracao_stderr_ffmpeg(stderr: str) -> float | None:
+    """Extrai a duração final processada (em segundos) a partir do último `time=HH:MM:SS.xx` do FFmpeg."""
+    matches = list(_RE_FFMPEG_TIME.finditer(stderr or ""))
+    if not matches:
+        return None
+    ultimo = matches[-1]
+    try:
+        total = int(ultimo.group(1)) * 3600 + int(ultimo.group(2)) * 60 + float(ultimo.group(3))
+        return round(total, 3) if total > 0 else None
+    except Exception:
+        return None
+
+
+def montar_filtro_loudnorm(medicao: dict[str, str] | None = None) -> str:
+    """Retorna filtro `loudnorm` linear (2-pass) quando houver medição válida, ou fallback single-pass."""
+    if medicao and all(k in medicao for k in ("measured_I", "measured_TP", "measured_LRA", "measured_thresh", "offset")):
+        return (
+            "loudnorm=I=-16:TP=-1.5:LRA=11:"
+            f"measured_I={medicao['measured_I']}:"
+            f"measured_TP={medicao['measured_TP']}:"
+            f"measured_LRA={medicao['measured_LRA']}:"
+            f"measured_thresh={medicao['measured_thresh']}:"
+            f"offset={medicao['offset']}:"
+            "linear=true:print_format=summary"
+        )
+    return "loudnorm=I=-16:TP=-1.5:LRA=11"
+
+
+def medir_loudnorm_arquivo(
+    caminho: Path | str,
+    filtro_previo: str = "",
+    ffmpeg_bin: str = "ffmpeg",
+    run_fn=subprocess.run,
+) -> tuple[dict[str, str] | None, float | None]:
+    """Executa a 1ª passagem `loudnorm` e devolve `(medicao_json, duracao_pos_filtro_seg)` (fail-open)."""
+    filtro_medicao = (
+        f"{filtro_previo},loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json"
+        if filtro_previo
+        else "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json"
+    )
+    cmd = [ffmpeg_bin, "-i", str(caminho), "-vn", "-af", filtro_medicao, "-f", "null", "-"]
+    try:
+        proc = run_fn(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        stderr = getattr(proc, "stderr", "") or ""
+        dur_pos = parsear_duracao_stderr_ffmpeg(stderr)
+        if getattr(proc, "returncode", 1) != 0:
+            logger.warning(
+                f"[yellow]⚠ [Pós-produção] 1ª passagem loudnorm falhou em '{escape(Path(caminho).name)}' "
+                "(fallback para single-pass).[/yellow]"
+            )
+            return None, dur_pos
+        medicao = parsear_loudnorm_json(stderr)
+        if medicao is None:
+            logger.warning(
+                f"[yellow]⚠ [Pós-produção] JSON do loudnorm ausente/inválido em '{escape(Path(caminho).name)}' "
+                "(fallback para single-pass).[/yellow]"
+            )
+        return medicao, dur_pos
+    except Exception as exc:
+        logger.warning(
+            f"[yellow]⚠ [Pós-produção] Erro ao medir loudnorm em '{escape(Path(caminho).name)}' "
+            f"({escape(str(exc))}; fallback single-pass).[/yellow]"
+        )
+        return None, None
+
+
+def _caminho_temp_midia(destino: Path) -> Path:
+    return destino.with_name(f".{destino.stem}.{os.getpid()}.{threading.get_ident()}.tmp{destino.suffix}")
+
+
+def _mover_arquivo_com_retry(
+    origem_tmp: Path,
+    destino: Path,
+    tentativas: int = 5,
+    atraso_seg: float = 0.35,
+    sleep_fn=time.sleep,
+    replace_fn=os.replace,
+) -> None:
+    """Move arquivo temporário para o destino final com retry curto para PermissionError (OneDrive/player)."""
+    n_tent = max(1, int(tentativas))
+    for tentativa in range(1, n_tent + 1):
+        try:
+            replace_fn(origem_tmp, destino)
+            return
+        except PermissionError:
+            if tentativa >= n_tent:
+                try:
+                    origem_tmp.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                raise
+            logger.warning(
+                f"[yellow]⚠ [Pós-produção] Arquivo '{escape(destino.name)}' bloqueado (tentativa {tentativa}/{n_tent}); "
+                f"tentando mover novamente em {atraso_seg * tentativa:.1f}s...[/yellow]"
+            )
+            sleep_fn(atraso_seg * tentativa)
+        except Exception:
+            try:
+                origem_tmp.unlink(missing_ok=True)
+            except Exception:
+                pass
+            raise
+
+
 def montar_comando_podcast(
     origem: Path | str,
     destino: Path | str,
@@ -349,17 +496,14 @@ def montar_comando_podcast(
     trilha_podcast: Path | str | None = None,
     volume_trilha_db: str | None = None,
     duracao_podcast: float | None = None,
+    medicao_loudnorm: dict[str, str] | None = None,
+    medicao_loudnorm_trilha: dict[str, str] | None = None,
     ffmpeg_bin: str = "ffmpeg",
 ) -> list[str]:
-    """Monta comando FFmpeg de podcast com margem conservadora nas pontas, loudnorm Spotify e extras opcionais."""
-    filtro_voz = (
-        "aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo,"
-        "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-55dB:start_silence=0.20,"
-        "areverse,"
-        "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-55dB:start_silence=0.28,"
-        "areverse,"
-        "loudnorm=I=-16:TP=-1.5:LRA=11"
-    )
+    """Monta comando FFmpeg de podcast com margem conservadora nas pontas, loudnorm (2-pass ou fallback) e extras opcionais."""
+    filtro_loud_voz = montar_filtro_loudnorm(medicao_loudnorm)
+    filtro_loud_trilha = montar_filtro_loudnorm(medicao_loudnorm_trilha)
+    filtro_voz = f"{_FILTRO_SILENCE_PODCAST},{filtro_loud_voz}"
     if not vinheta_abertura and not vinheta_fecho and not trilha_podcast:
         return [
             ffmpeg_bin,
@@ -413,7 +557,7 @@ def montar_comando_podcast(
             fade_out_trilha = f",afade=t=out:st={st_out:.3f}:d=2.0"
         partes_filter.append(
             f"[{idx_trilha}:a]{trim_trilha}aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo,"
-            f"loudnorm=I=-16:TP=-1.5:LRA=11,volume={vol_db},afade=t=in:st=0:d=1.5{fade_out_trilha}[bg_base]"
+            f"{filtro_loud_trilha},volume={vol_db},afade=t=in:st=0:d=1.5{fade_out_trilha}[bg_base]"
         )
         partes_filter.append(
             "[bg_base][voice_sc]sidechaincompress=threshold=0.04:ratio=2.5:attack=40:release=350:makeup=1[bg_duck]"
@@ -559,13 +703,17 @@ def montar_comando_reel(
     card_final: Path | str | None = None,
     duracao_card: float = DURACAO_CARD_FINAL_SEG,
     volume_trilha_db: str | None = None,
+    medicao_loudnorm_voz: dict[str, str] | None = None,
+    medicao_loudnorm_trilha: dict[str, str] | None = None,
     ffmpeg_bin: str = "ffmpeg",
 ) -> list[str]:
-    """Monta comando FFmpeg completo para Reel: corte final + loudnorm + auto-ducking + card final."""
+    """Monta comando FFmpeg completo para Reel: corte final + loudnorm (2-pass ou fallback) + auto-ducking + card final."""
     dur = max(0.5, round(float(duracao_corte), 3))
     fade_st = max(0.0, round(dur - 0.35, 3))
     card_d = round(float(duracao_card), 3)
     vol_db = (volume_trilha_db or config.REEL_TRILHA_VOLUME_DB or "-10dB").strip()
+    filtro_loud_voz = montar_filtro_loudnorm(medicao_loudnorm_voz)
+    filtro_loud_trilha = montar_filtro_loudnorm(medicao_loudnorm_trilha)
 
     cmd = [ffmpeg_bin, "-y", "-i", str(origem)]
     idx = 1
@@ -605,12 +753,12 @@ def montar_comando_reel(
         filtros.append(
             f"[0:a]atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
             "aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo,"
-            "loudnorm=I=-16:TP=-1.5:LRA=11,asplit=2[voice][voice_sc]"
+            f"{filtro_loud_voz},asplit=2[voice][voice_sc]"
         )
         filtros.append(
             f"[{idx_trilha}:a]atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
             "aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo,"
-            "loudnorm=I=-16:TP=-1.5:LRA=11,"
+            f"{filtro_loud_trilha},"
             f"volume={vol_db},afade=t=in:st=0:d=0.6,afade=t=out:st={fade_st:.3f}:d=0.35[bg_base]"
         )
         filtros.append(
@@ -625,7 +773,7 @@ def montar_comando_reel(
         filtros.append(
             f"[0:a]atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
             "aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo,"
-            "loudnorm=I=-16:TP=-1.5:LRA=11,"
+            f"{filtro_loud_voz},"
             f"afade=t=out:st={fade_st:.3f}:d=0.35[a_main]"
         )
 
@@ -676,37 +824,64 @@ def processar_podcast(
     ffprobe_bin: str = "ffprobe",
     run_fn=subprocess.run,
     rng: random.Random | None = None,
+    sleep_fn=time.sleep,
+    replace_fn=os.replace,
 ) -> dict[str, Any]:
-    """Executa pós-produção de um episódio completo de podcast."""
+    """Executa pós-produção de um episódio completo de podcast (2-pass loudnorm, fade pós-silence e escrita atômica)."""
     arq_in = Path(origem)
     pasta_out = Path(pasta_saida_podcasts)
     pasta_out.mkdir(parents=True, exist_ok=True)
     destino = pasta_out / f"{arq_in.stem}_pronto.mp3"
+    destino_tmp = _caminho_temp_midia(destino)
 
     trilha_podcast = selecionar_trilha_podcast_aleatoria(
         assets_info.get("assets_dir"),
         nome_arquivo=arq_in.stem,
         rng=rng,
     )
-    duracao_pod = None
+    medicao_voz, duracao_pos_sil = medir_loudnorm_arquivo(
+        arq_in,
+        filtro_previo=_FILTRO_SILENCE_PODCAST,
+        ffmpeg_bin=ffmpeg_bin,
+        run_fn=run_fn,
+    )
+    medicao_trilha = None
+    duracao_pod = duracao_pos_sil
     if trilha_podcast:
-        try:
-            duracao_pod = obter_duracao_midia(arq_in, ffprobe_bin=ffprobe_bin, run_fn=run_fn)
-        except Exception:
-            duracao_pod = None
+        if not duracao_pod or duracao_pod <= 0:
+            try:
+                duracao_pod = obter_duracao_midia(arq_in, ffprobe_bin=ffprobe_bin, run_fn=run_fn)
+            except Exception:
+                duracao_pod = None
+        medicao_trilha, _ = medir_loudnorm_arquivo(
+            trilha_podcast,
+            filtro_previo="aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo",
+            ffmpeg_bin=ffmpeg_bin,
+            run_fn=run_fn,
+        )
 
     cmd = montar_comando_podcast(
         arq_in,
-        destino,
+        destino_tmp,
         vinheta_abertura=assets_info.get("vinheta_abertura"),
         vinheta_fecho=assets_info.get("vinheta_fecho"),
         trilha_podcast=trilha_podcast,
         duracao_podcast=duracao_pod,
+        medicao_loudnorm=medicao_voz,
+        medicao_loudnorm_trilha=medicao_trilha,
         ffmpeg_bin=ffmpeg_bin,
     )
-    proc = run_fn(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if proc.returncode != 0:
-        raise RuntimeError(f"FFmpeg falhou em '{arq_in.name}': {(proc.stderr or '')[-250:]}")
+    try:
+        proc = run_fn(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if proc.returncode != 0:
+            raise RuntimeError(f"FFmpeg falhou em '{arq_in.name}': {(proc.stderr or '')[-250:]}")
+        _mover_arquivo_com_retry(destino_tmp, destino, sleep_fn=sleep_fn, replace_fn=replace_fn)
+    except Exception:
+        try:
+            destino_tmp.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
 
     return {
         "tipo": "podcast",
@@ -715,6 +890,8 @@ def processar_podcast(
         "usou_abertura": bool(assets_info.get("vinheta_abertura")),
         "usou_fecho": bool(assets_info.get("vinheta_fecho")),
         "trilha_podcast": str(trilha_podcast) if trilha_podcast else None,
+        "loudnorm_2pass": bool(medicao_voz),
+        "duracao_pos_silenceremove": duracao_pos_sil,
     }
 
 
@@ -727,12 +904,15 @@ def processar_reel(
     run_fn=subprocess.run,
     rng: random.Random | None = None,
     corte_final_segundos: float | None = None,
+    sleep_fn=time.sleep,
+    replace_fn=os.replace,
 ) -> dict[str, Any]:
-    """Executa pós-produção de um Reel/Short: detecção de silêncio final + corte da vinheta + auto-ducking + card final."""
+    """Executa pós-produção de um Reel/Short: detecção de silêncio + 2-pass loudnorm + auto-ducking + card final."""
     arq_in = Path(origem)
     pasta_out = Path(pasta_saida_reels)
     pasta_out.mkdir(parents=True, exist_ok=True)
     destino = pasta_out / f"{arq_in.stem}_pronto.mp4"
+    destino_tmp = _caminho_temp_midia(destino)
 
     duracao_orig = obter_duracao_midia(arq_in, ffprobe_bin=ffprobe_bin, run_fn=run_fn)
     duracao_corte, houve_corte = detectar_fim_fala_reel(
@@ -745,17 +925,45 @@ def processar_reel(
     trilha = selecionar_trilha_aleatoria(assets_info.get("assets_dir"), nome_arquivo=arq_in.stem, rng=rng)
     card_final = assets_info.get("card_final")
 
+    medicao_voz, _ = medir_loudnorm_arquivo(
+        arq_in,
+        filtro_previo=(
+            f"atrim=0:{duracao_corte:.3f},asetpts=PTS-STARTPTS,"
+            "aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo"
+        ),
+        ffmpeg_bin=ffmpeg_bin,
+        run_fn=run_fn,
+    )
+    medicao_trilha = None
+    if trilha:
+        medicao_trilha, _ = medir_loudnorm_arquivo(
+            trilha,
+            filtro_previo="aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo",
+            ffmpeg_bin=ffmpeg_bin,
+            run_fn=run_fn,
+        )
+
     cmd = montar_comando_reel(
         arq_in,
-        destino,
+        destino_tmp,
         duracao_corte=duracao_corte,
         trilha=trilha,
         card_final=card_final,
+        medicao_loudnorm_voz=medicao_voz,
+        medicao_loudnorm_trilha=medicao_trilha,
         ffmpeg_bin=ffmpeg_bin,
     )
-    proc = run_fn(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if proc.returncode != 0:
-        raise RuntimeError(f"FFmpeg falhou em '{arq_in.name}': {(proc.stderr or '')[-250:]}")
+    try:
+        proc = run_fn(cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if proc.returncode != 0:
+            raise RuntimeError(f"FFmpeg falhou em '{arq_in.name}': {(proc.stderr or '')[-250:]}")
+        _mover_arquivo_com_retry(destino_tmp, destino, sleep_fn=sleep_fn, replace_fn=replace_fn)
+    except Exception:
+        try:
+            destino_tmp.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
 
     return {
         "tipo": "reel",
@@ -766,6 +974,7 @@ def processar_reel(
         "houve_corte_final": houve_corte,
         "trilha": str(trilha) if trilha else None,
         "card_final": str(card_final) if card_final else None,
+        "loudnorm_2pass": bool(medicao_voz),
     }
 
 
@@ -781,8 +990,11 @@ def executar_lote_pos_producao(
     which_fn=shutil.which,
     on_progresso=None,
     rng: random.Random | None = None,
+    max_workers: int | None = None,
+    sleep_fn=time.sleep,
+    replace_fn=os.replace,
 ) -> dict[str, Any]:
-    """Processa um lote misto de podcasts e Reels salvando histórico em ``pos_producao_processados.json``."""
+    """Processa lote de podcasts e Reels com paralelismo configurável e escrita thread-safe."""
     if not ffmpeg_bin or not ffprobe_bin:
         ffmpeg_bin, ffprobe_bin = verificar_ffmpeg(which_fn=which_fn)
 
@@ -797,13 +1009,17 @@ def executar_lote_pos_producao(
     podcasts_ok = 0
     reels_ok = 0
 
-    lista_paths = [Path(a) for a in arquivos]
+    lista_paths = [Path(a) for a in arquivos if classificar_midia(a)]
     total = len(lista_paths)
+    workers = max(1, int(getattr(config, "POS_PRODUCAO_MAX_WORKERS", 2) if max_workers is None else max_workers))
+    lock_lote = threading.Lock()
+    concluidos = 0
 
-    for pos, arq in enumerate(lista_paths, start=1):
+    def _processar_item(arq: Path) -> None:
+        nonlocal podcasts_ok, reels_ok, concluidos
         tipo = classificar_midia(arq)
         if not tipo:
-            continue
+            return
         try:
             hash_arq = calcular_hash_arquivo(arq)
             if tipo == "podcast":
@@ -815,8 +1031,9 @@ def executar_lote_pos_producao(
                     ffprobe_bin=ffprobe_bin,
                     run_fn=run_fn,
                     rng=rng,
+                    sleep_fn=sleep_fn,
+                    replace_fn=replace_fn,
                 )
-                podcasts_ok += 1
             else:
                 res = processar_reel(
                     arq,
@@ -827,18 +1044,34 @@ def executar_lote_pos_producao(
                     run_fn=run_fn,
                     rng=rng,
                     corte_final_segundos=corte_final_segundos,
+                    sleep_fn=sleep_fn,
+                    replace_fn=replace_fn,
                 )
-                reels_ok += 1
-            registrar_processado(registro, arq, res["destino"], tipo, hash_arquivo=hash_arq)
-            salvar_processados(registro, caminho_registro)
-            resultados.append(res)
-            if on_progresso:
-                on_progresso(pos, total, arq.name, "ok")
+            with lock_lote:
+                if tipo == "podcast":
+                    podcasts_ok += 1
+                else:
+                    reels_ok += 1
+                registrar_processado(registro, arq, res["destino"], tipo, hash_arquivo=hash_arq)
+                salvar_processados(registro, caminho_registro)
+                resultados.append(res)
+                concluidos += 1
+                if on_progresso:
+                    on_progresso(concluidos, total, arq.name, "ok")
         except Exception as exc:
-            erros.append({"arquivo": arq.name, "erro": str(exc)})
-            logger.warning(f"[yellow]⚠ [Pós-produção] Falha em '{escape(arq.name)}': {escape(str(exc))}[/yellow]")
-            if on_progresso:
-                on_progresso(pos, total, arq.name, "erro")
+            with lock_lote:
+                erros.append({"arquivo": arq.name, "erro": str(exc)})
+                logger.warning(f"[yellow]⚠ [Pós-produção] Falha em '{escape(arq.name)}': {escape(str(exc))}[/yellow]")
+                concluidos += 1
+                if on_progresso:
+                    on_progresso(concluidos, total, arq.name, "erro")
+
+    if workers > 1 and total > 1:
+        with ThreadPoolExecutor(max_workers=min(workers, total)) as pool:
+            list(pool.map(_processar_item, lista_paths))
+    else:
+        for arq in lista_paths:
+            _processar_item(arq)
 
     base_assets = assets_info["assets_dir"]
     dicas_assets: list[str] = []

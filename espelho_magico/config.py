@@ -53,6 +53,7 @@ RESULTADOS_DIR = BASE_DIR / "resultados_markdown"
 DRY_RUN_DIR = RESULTADOS_DIR / "_dry_run"
 CACHE_PARTES_DIR = BASE_DIR / ".cache_partes"
 CACHE_MODELOS_404_PATH = BASE_DIR / ".cache_modelos_404.json"
+GROUNDING_CACHE_PATH = BASE_DIR / ".cache_grounding_entidades.json"
 CACHE_MODELOS_404_TTL_SEG = _env_int("CACHE_MODELOS_404_TTL_SEG", 86400)
 METRICAS_PATH = BASE_DIR / "metricas_execucao.jsonl"
 SAUDE_RUNTIME_PATH = BASE_DIR / "saude_runtime.json"
@@ -173,8 +174,64 @@ PREFIXOS_DEDUPLICAR_NOTICIAS = {
 DICAS_POR_PREFIXO = {k.lower(): v for k, v in _CONFIG.get("dicas_por_prefixo", {}).items()}
 FONTES_WEB = {k.lower(): v for k, v in _CONFIG.get("fontes_web", {}).items()}
 VERIFICAR_FONTES_WEB = _env_bool("VERIFICAR_FONTES_WEB", True)
+PROCESSAR_PEAK_WEEKEND_READER = _env_bool(
+    "PROCESSAR_PEAK_WEEKEND_READER",
+    bool(_CONFIG.get("processar_peak_weekend_reader", True)),
+)
 FUTEBOL = _CONFIG["futebol"]
 CONSOLIDACAO = _CONFIG.get("consolidacao", {})
+TRIAGEM_EDITORIAL = _CONFIG.get("triagem_editorial", {})
+BLACKLIST_GUIAS_GAMES = list(TRIAGEM_EDITORIAL.get("blacklist_guias_games") or [])
+MEMORIA_EDITORIAL_CFG = _CONFIG.get("memoria_editorial", {})
+MEMORIA_MARCAS_TERMOS_AMPLOS_EXTRAS = list(MEMORIA_EDITORIAL_CFG.get("marcas_termos_amplos_extras") or [])
+POS_PRODUCAO_CFG = _CONFIG.get("pos_producao", {})
+POS_PRODUCAO_MAX_WORKERS = max(1, _env_int("POS_PRODUCAO_MAX_WORKERS", int(POS_PRODUCAO_CFG.get("max_workers", 2))))
+RSS_CFG = _CONFIG.get("rss_config", {})
+RSS_USER_AGENT = os.environ.get(
+    "RSS_USER_AGENT",
+    str(RSS_CFG.get("user_agent") or "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
+).strip()
+RSS_MAX_RETRIES = max(0, _env_int("RSS_MAX_RETRIES", int(RSS_CFG.get("max_retries", 3))))
+RSS_BACKOFF_FACTOR = _env_float("RSS_BACKOFF_FACTOR", float(RSS_CFG.get("backoff_factor", 0.6)), minimo=0.0)
+RSS_DOMINIOS_SEM_PAGINACAO = list(
+    RSS_CFG.get("dominios_sem_paginacao") or ["feeds.feedburner.com", "br.ign.com", "ge.globo.com"]
+)
+
+
+def obter_config_triagem(titulo_base="", cfg_override=None):
+    """Retorna parâmetros da triagem em dois níveis para `titulo_base`, com fallback seguro."""
+    padrao_hard = {
+        "max_destaques": 5,
+        "max_giro_items": 10,
+        "max_giro_chars": 450,
+        "paragrafos_destaque": "2-3",
+    }
+    try:
+        cfg_global = TRIAGEM_EDITORIAL if isinstance(TRIAGEM_EDITORIAL, dict) else {}
+        padrao = cfg_global.get("padrao") if isinstance(cfg_global.get("padrao"), dict) else {}
+        por_prog = cfg_global.get("por_programa") if isinstance(cfg_global.get("por_programa"), dict) else {}
+        merged = {**padrao_hard, **padrao}
+
+        alvo = _norm_chave_grade(titulo_base)
+        if alvo and por_prog:
+            for nome_prog, dados_prog in por_prog.items():
+                if _norm_chave_grade(nome_prog) == alvo and isinstance(dados_prog, dict):
+                    merged.update(dados_prog)
+                    break
+
+        if isinstance(cfg_override, dict):
+            for k in ("max_destaques", "max_giro_items", "max_giro_chars", "paragrafos_destaque"):
+                if cfg_override.get(k) is not None:
+                    merged[k] = cfg_override[k]
+
+        return {
+            "max_destaques": max(1, int(merged.get("max_destaques", 5))),
+            "max_giro_items": max(0, int(merged.get("max_giro_items", 10))),
+            "max_giro_chars": max(120, int(merged.get("max_giro_chars", 450))),
+            "paragrafos_destaque": str(merged.get("paragrafos_destaque") or "2-3").strip() or "2-3",
+        }
+    except Exception:
+        return padrao_hard
 _PASTA_PROMPTS_TEMP_CFG = (_CONFIG.get("pasta_prompts_temporarios") or "temp_prompts").strip() or "temp_prompts"
 _TEMP_PROMPTS_BRUTO = Path(os.environ.get("TEMP_PROMPTS_DIR") or _PASTA_PROMPTS_TEMP_CFG)
 TEMP_PROMPTS_DIR = _TEMP_PROMPTS_BRUTO if _TEMP_PROMPTS_BRUTO.is_absolute() else (BASE_DIR / _TEMP_PROMPTS_BRUTO)
@@ -305,6 +362,18 @@ GROUNDING_ENTIDADES_MODELO = os.environ.get(
     "GROUNDING_ENTIDADES_MODELO",
     str(GROUNDING_ENTIDADES_CFG.get("modelo") or ""),
 ).strip()
+GROUNDING_RSS_MAX_DIAS = _env_int(
+    "GROUNDING_RSS_MAX_DIAS",
+    int(GROUNDING_ENTIDADES_CFG.get("rss_max_dias", 90)),
+)
+GROUNDING_CACHE_TTL_HORAS = _env_float(
+    "GROUNDING_CACHE_TTL_HORAS",
+    float(GROUNDING_ENTIDADES_CFG.get("cache_ttl_horas", 48)),
+    minimo=0.0,
+)
+GROUNDING_NAO_PESSOAS_EXTRAS = list(GROUNDING_ENTIDADES_CFG.get("nao_pessoas_extras") or [])
+GROUNDING_PAISES_BLOQUEADOS_EXTRAS = list(GROUNDING_ENTIDADES_CFG.get("paises_bloqueados_extras") or [])
+GROUNDING_ESTADIOS_LOCAIS_EXTRAS = list(GROUNDING_ENTIDADES_CFG.get("estadios_locais_extras") or [])
 
 AGENDA_RETENCAO_DIAS = _env_int("AGENDA_RETENCAO_DIAS", int(FUTEBOL.get("agenda_retencao_dias", 7)))
 AGENDA_JANELA_BUSCA_DIAS = _env_int("AGENDA_JANELA_BUSCA_DIAS", int(FUTEBOL.get("agenda_janela_busca_dias", 3)))
@@ -313,3 +382,4 @@ AGENDA_MAX_RESULTADOS_COMPLEMENTARES = _env_int(
     int(FUTEBOL.get("agenda_max_resultados_complementares", 8)),
 )
 AGENDA_TIMEOUT_SEGUNDOS = _env_int("AGENDA_TIMEOUT_SEGUNDOS", int(FUTEBOL.get("agenda_timeout_segundos", 25)))
+AGENDA_RSS_MAX_DIAS = _env_int("AGENDA_RSS_MAX_DIAS", int(FUTEBOL.get("agenda_rss_max_dias", 7)))

@@ -66,6 +66,7 @@ from .llm import (
 )
 from .log import console, contexto_grupo, escape, log_arquivo, log_detalhe, logger
 from .memoria_editorial import (
+    deduplicar_contra_ultimos_episodios,
     indexar_diretorios_memoria,
     indexar_drive_memoria,
     indexar_markdown_memoria,
@@ -116,6 +117,7 @@ from .validacao import (
     renderizar_relatorio,
     reorganizar_bloco_final,
     sanitizar_markdown_estrutural,
+    validar_roteiro_md,
 )
 from .web_sources import (
     _ALIASES_PREFIXO,
@@ -129,6 +131,7 @@ from .web_sources import (
     buscar_email_de_url,
     carregar_controle_fontes,
     desfazer_controle_fonte,
+    eh_peak_weekend_reader,
     glob_escape,
     limpar_pasta_resultados_markdown,
     maior_edicao_existente,
@@ -187,6 +190,7 @@ class Opcoes:
     turno: str = ""
     forcar: bool = False
     respeitar_grade: bool = False
+    weekend_reader: str = "auto"
 
 
 @dataclass
@@ -198,6 +202,7 @@ class ConfigGrupo:
     unificar: bool = False
     chaves_fontes: list = field(default_factory=list)
     contexto_edicao_anterior: str = ""
+    origem_montagem: str = ""
 
 
 @dataclass
@@ -718,12 +723,43 @@ class Pipeline:
             if self._aguardar_edicao_night_sozinha(chave, titulo_base, emails_grupo):
                 continue
 
+            if chave == "peak" and any(eh_peak_weekend_reader(e) for e in emails_grupo):
+                wr_opt = (getattr(self.opcoes, "weekend_reader", "auto") or "auto").strip().lower()
+                permitir_wr = (
+                    True if wr_opt == "sim"
+                    else (False if wr_opt == "nao" else bool(getattr(config, "PROCESSAR_PEAK_WEEKEND_READER", True)))
+                )
+                if not permitir_wr:
+                    emails_grupo = [e for e in emails_grupo if not eh_peak_weekend_reader(e)]
+                    if not emails_grupo:
+                        self._registrar_ignorado_grade(
+                            titulo_base,
+                            "edição Weekend Reader desativada (PROCESSAR_PEAK_WEEKEND_READER=false / --weekend-reader nao)",
+                        )
+                        continue
+                else:
+                    log_detalhe.info("[cyan]📰 The Peak Weekend Reader liberado para The Out of Order Dispatch[/cyan]")
+
             if chave in config.MAPEAMENTO_PREFIXOS:
                 log_detalhe.info(f"\n[bold magenta]Encontrados {len(emails_grupo)} e-mail(s) para: {escape(titulo_base)}[/bold magenta]")
                 nome_final = self._proximo_nome_edicao(titulo_base, prox_por_titulo)
 
             emails_grupo.sort(key=_chave_cronologica_email)
-            unificar = self._decidir_unificar(titulo_base, emails_grupo, forcar_auto=False)
+            origem_montagem = ""
+            forcar_unif_grupo = False
+            if chave.lower() == config.PREFIXO_FUTEBOL.lower():
+                tem_email_tns = any(e.get("origem") != "rss" for e in emails_grupo)
+                tem_rss = any(e.get("origem") == "rss" for e in emails_grupo)
+                if tem_email_tns and tem_rss:
+                    origem_montagem = "email + RSS/ESPN"
+                    forcar_unif_grupo = True
+                elif tem_rss:
+                    origem_montagem = "somente RSS/ESPN (sem email tns sports)"
+                else:
+                    origem_montagem = "email + ESPN"
+                logger.info(f"[cyan]⚽ [Gol Contra] Origem da montagem: {escape(origem_montagem)}[/cyan]")
+
+            unificar = self._decidir_unificar(titulo_base, emails_grupo, forcar_auto=forcar_unif_grupo)
             ctx_rss = ""
             if any(e.get("origem") == "rss" for e in emails_grupo):
                 hoje_rss = self._hoje_ref or (self._agora_ref.date() if self._agora_ref else datetime.date.today())
@@ -743,12 +779,21 @@ class Pipeline:
                     unificar,
                     chaves_fontes=[chave],
                     contexto_edicao_anterior=ctx_rss,
+                    origem_montagem=origem_montagem,
                 )
             )
         return configs
 
     # -- extração --
-    def _montar_prompt(self, chave, unificar=False, chaves_fontes=None, contexto_edicao_anterior="", idioma="pt"):
+    def _montar_prompt(
+        self,
+        chave,
+        unificar=False,
+        chaves_fontes=None,
+        contexto_edicao_anterior="",
+        idioma="pt",
+        cfg_triagem=None,
+    ):
         partes = [self.prompt_base_en if idioma == "en" else self.prompt_base]
         chaves_todas = list(dict.fromkeys((c or "").lower() for c in (chaves_fontes or [chave]) if c))
         dicas = []
@@ -762,6 +807,16 @@ class Pipeline:
             partes.append(f"<diretrizes_especificas_desta_fonte>\n{bloco_dicas}\n</diretrizes_especificas_desta_fonte>")
         if unificar:
             partes.append(self.prompt_unificacao)
+        if isinstance(cfg_triagem, dict) and idioma != "en":
+            partes.append(
+                "<triagem_editorial>\n"
+                f"ALOCAÇÃO EM DOIS NÍVEIS (PARÂMETROS DO PROGRAMA):\n"
+                f"- Nível 1 — Destaques (`##`): no máximo {cfg_triagem.get('max_destaques', 5)} seções principais, "
+                f"desenvolvidas em {cfg_triagem.get('paragrafos_destaque', '2-3')} parágrafos cada.\n"
+                f"- Nível 2 — `## Giro Rápido`: no máximo {cfg_triagem.get('max_giro_items', 10)} bullets `- ` "
+                f"de 1 frase objetiva, sem repetir assunto/entidade já coberto nos Destaques.\n"
+                "</triagem_editorial>"
+            )
         if contexto_edicao_anterior:
             partes.append(
                 "<evitar_repeticao_edicao_anterior>\n"
@@ -1100,6 +1155,7 @@ class Pipeline:
                 resultados_futebol, _info_agenda = resolver_resultados_agenda_anterior_detalhado(
                     resultados_futebol,
                     data_atual=self._hoje_ref or datetime.date.today(),
+                    gerenciador_gemini=getattr(self.extrator, "gemini", None) if self.extrator else None,
                 )
             except Exception as exc_ag:
                 logger.warning(f"[yellow]⚠ Erro ao cruzar agenda anterior (fail-open): {escape(str(exc_ag))}[/yellow]")
@@ -1194,6 +1250,9 @@ class Pipeline:
                 chaves_fontes=chaves_fontes,
                 contexto_edicao_anterior=cfg.contexto_edicao_anterior,
                 idioma=idioma,
+                cfg_triagem=config.obter_config_triagem(cfg.titulo_base)
+                if any(e.get("origem") == "rss" for e, _ in emails_para_extrair)
+                else None,
             )
             texto = self._extrair(combinado, prompt_grupo, cfg.titulo_base, cfg)
             if texto:
@@ -1209,6 +1268,9 @@ class Pipeline:
                 chaves_fontes=chaves_fontes,
                 contexto_edicao_anterior=cfg.contexto_edicao_anterior,
                 idioma=idioma,
+                cfg_triagem=config.obter_config_triagem(cfg.titulo_base)
+                if any(e.get("origem") == "rss" for e, _ in emails_para_extrair)
+                else None,
             )
             n_ext = len(emails_para_extrair)
             for i, (email_item, mantidas) in enumerate(emails_para_extrair):
@@ -1264,7 +1326,7 @@ class Pipeline:
 
         if resultados_futebol and "## RESULTADOS RECENTES" in resultados_futebol:
             resultados_futebol = consolidar_bloco_resultados_recentes(resultados_futebol)
-            final = sanitizar_markdown_final(inserir_apos_h1(corpo_editorial, resultados_futebol), consolidar=False, idioma=idioma)
+            final = re.sub(r"\n{3,}", "\n\n", inserir_apos_h1(corpo_editorial, resultados_futebol)).strip()
         else:
             final = corpo_editorial
 
@@ -1421,6 +1483,7 @@ class Pipeline:
                 programa=cfg.titulo_base,
                 idioma=idioma,
                 data_referencia=extrair_data_de_texto(final) or "",
+                gerenciador_gemini=getattr(self.extrator, "gemini", None) if self.extrator else None,
             )
             if info_grounding.get("injetados") or info_grounding.get("corrigidos"):
                 qtd_tot = len(info_grounding.get("injetados") or []) + len(info_grounding.get("corrigidos") or [])
@@ -1460,8 +1523,7 @@ class Pipeline:
             gr_nivel = "dim"
         self._etapa(cfg, grounding_resumo, passo=4, etapa="Grounding de Entidades", nivel=gr_nivel)
 
-        # Reaplica normalização TTS e ordem padronizada após compactação/reparo (pautas -> giros/agenda -> Voz dos Ouvintes)
-        final = normalizar_tts(final, idioma=idioma)
+        # Ordem padronizada -> cabeçalho -> memória/callbacks -> listas extensas -> normalização TTS final
         try:
             final, _ = reorganizar_bloco_final(final, idioma=idioma)
         except Exception as exc_ord:
@@ -1471,6 +1533,18 @@ class Pipeline:
             try:
                 m_ed_cb = re.search(r"#(\d+)", cfg.nome_final or "")
                 ed_cb = int(m_ed_cb.group(1)) if m_ed_cb else None
+                final, info_dedup_ep = deduplicar_contra_ultimos_episodios(
+                    final,
+                    programa=cfg.titulo_base,
+                    edicao_atual=ed_cb,
+                    limite_episodios=2,
+                    caminho_db=self.caminho_memoria_editorial,
+                )
+                if info_dedup_ep.get("removidos"):
+                    log_detalhe.info(
+                        f"[cyan]🧹 Memória (últimos 2 episódios): {len(info_dedup_ep['removidos'])} "
+                        f"pauta(s) repetida(s) removida(s)[/cyan]"
+                    )
                 final, info_mem = injetar_callbacks_memoria_detalhado(
                     final,
                     programa=cfg.titulo_base,
@@ -1483,7 +1557,6 @@ class Pipeline:
                     )
             except Exception as exc_mem:
                 logger.warning(f"[yellow]⚠ Erro na memória editorial (fail-open): {escape(str(exc_mem))}[/yellow]")
-        final = sanitizar_markdown_estrutural(final)
 
         if self.extrator:
             try:
@@ -1510,7 +1583,6 @@ class Pipeline:
                         min_bullets=10,
                     )
                     if info_listas.get("blocos_corrigidos"):
-                        final = sanitizar_markdown_estrutural(final)
                         log_detalhe.info(
                             f"[cyan]🧩 Auto-correção estrutural: {info_listas['blocos_corrigidos']} "
                             f"lista(s) extensa(s) reorganizada(s) com 100% dos dados preservados[/cyan]"
@@ -1522,6 +1594,26 @@ class Pipeline:
                 except Exception as exc_lst:
                     logger.warning(f"[yellow]⚠ Erro ao reestruturar lista extensa (fail-open): {escape(str(exc_lst))}[/yellow]")
 
+        final = normalizar_tts(final, idioma=idioma)
+        final = sanitizar_markdown_estrutural(final)
+
+        try:
+            final, qa_pre_esc = validar_roteiro_md(
+                final,
+                programa=cfg.titulo_base,
+                nome=nome,
+                idioma=idioma,
+                alertas_grounding=info_grounding.get("alertas_causalidade"),
+                auto_corrigir=True,
+            )
+            if qa_pre_esc.get("correcoes_aplicadas"):
+                log_detalhe.info(
+                    f"[cyan]🛡 Validador pré-NotebookLM ({escape(cfg.titulo_base)}): "
+                    f"{escape(' · '.join(qa_pre_esc['correcoes_aplicadas']))}[/cyan]"
+                )
+        except Exception as exc_val:
+            logger.warning(f"[yellow]⚠ Erro em validar_roteiro_md (fail-open): {escape(str(exc_val))}[/yellow]")
+
         final = escapar_cifroes_moeda_markdown(final)
 
         qa_erros, qa_avisos = 0, 0
@@ -1532,6 +1624,7 @@ class Pipeline:
                 nome=nome,
                 idioma=idioma,
                 alertas_grounding=info_grounding.get("alertas_causalidade"),
+                programa=cfg.titulo_base,
             )
             qa_erros = sum(1 for a in qa_res["alertas"] if a["nivel"] == "erro")
             qa_avisos = sum(1 for a in qa_res["alertas"] if a["nivel"] == "aviso")

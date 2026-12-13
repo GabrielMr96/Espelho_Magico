@@ -11,21 +11,6 @@ from markdownify import markdownify
 
 _TAGS_REMOVIDAS = ["script", "style", "head", "meta", "link", "noscript", "title", "svg", "iframe", "form", "nav", "footer", "aside"]
 
-_ALT_DECORATIVO = re.compile(
-    r"^(logo|logotipo|image|imagem|img|icon|ícone|icone|spacer|banner|pixel|"
-    r"divider|separador|avatar|foto|photo|picture|header|footer|rodapé.*|capa.*|\s*)$",
-    re.I,
-)
-
-# Termos comuns em créditos puros de fotógrafo / agência (ruído puro para áudio no NotebookLM)
-_CREDITO_PADRAO = re.compile(
-    r"^(?:foto|cr[eé]dito|imagem|fonte|por|by|source|photo|image|credit|illustration|artwork(?:\s+by)?)\s*[:\-–—]\s*.+$|"
-    r"^[^\n|/–—]{1,40}\s*(?:[|/–—]|\bvia\b)\s*(?:reprodu[cç][aã]o|getty(?:\s*images)?|globo|uol|afp|reuters|"
-    r"estad[aã]o|folha|x|twitter|unsplash|divulga[cç][aã]o|fortune|bloomberg|ap|shutterstock|"
-    r"vatican|axios|metr[oó]poles|ge|estadao|cnn|bbc|cnbc|divulga|instagram|facebook|flickr|fanduel|apollo)\s*\.?$",
-    re.I,
-)
-
 # Linhas descartadas após a conversão (CTAs, rodapés e cabeçalhos de e-mail).
 _PADROES_LINHA = [
     r"(?i)^\W*\(?leia mais(?:\s+aqui)?\)?\W*$",
@@ -175,32 +160,6 @@ def _limpar_blocos_ruido_pre_ia(texto):
         return re.sub(r"\n{3,}", "\n\n", limpo).strip()
     except Exception:
         return texto
-
-
-def _eh_alt_informativo(alt):
-    alt = alt.strip()
-    if not alt or len(alt) < 4:
-        return False
-    if _ALT_DECORATIVO.match(alt):
-        return False
-    if re.search(r"\.(?:png|jpe?g|gif|webp|svg)$", alt, re.I):
-        return False
-    if alt.startswith("http://") or alt.startswith("https://"):
-        return False
-    if _CREDITO_PADRAO.match(alt):
-        return False
-    if alt.lower() in ("getty images", "reprodução", "divulgação", "afp", "reuters", "the news", "tns", "axios"):
-        return False
-    return True
-
-
-def _eh_pixel(img):
-    for attr in ("width", "height"):
-        valor = str(img.get(attr, "")).strip().lower().replace("px", "")
-        if valor.isdigit() and int(valor) <= 3:
-            return True
-    estilo = str(img.get("style", "")).replace(" ", "").lower()
-    return "width:1px" in estilo or "height:1px" in estilo or "display:none" in estilo
 
 
 def _eh_oculto(tag):

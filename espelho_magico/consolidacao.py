@@ -474,6 +474,141 @@ _RE_SECAO_PREMIACAO_OU_LISTA = re.compile(
 )
 
 
+_RE_DIA_DATA_EXTENSO_PT = re.compile(
+    r"\b((?:segunda|ter[cç]a|quarta|quinta|sexta)(?:-feira)?|s[aá]bado|domingo)\s*,\s*"
+    r"(?:dia\s+)?(\d{1,2})\s+de\s+(janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|"
+    r"agosto|setembro|outubro|novembro|dezembro)(?:\s+de\s+(20\d{2}))?\b",
+    re.I,
+)
+_RE_DIA_DATA_BARRA_PT = re.compile(
+    r"\b((?:segunda|ter[cç]a|quarta|quinta|sexta)(?:-feira)?|s[aá]bado|domingo)\s*,\s*"
+    r"(\d{1,2})/(\d{1,2})(?:/(20\d{2}))?\b",
+    re.I,
+)
+_RE_DIA_DATA_EXTENSO_EN = re.compile(
+    r"\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\s*,\s*"
+    r"(January|February|March|April|May|June|July|August|September|October|November|December)"
+    r"\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,\s*(20\d{2}))?\b",
+    re.I,
+)
+
+
+def _norm_dia_semana_sem_acento(texto):
+    sem = "".join(
+        ch for ch in unicodedata.normalize("NFKD", (texto or "").strip().lower())
+        if not unicodedata.combining(ch)
+    )
+    return re.sub(r"\s+", " ", sem).strip()
+
+
+def _aplicar_estilo_dia_semana(original, canonico):
+    if original and original[0].isupper():
+        return canonico[0].upper() + canonico[1:]
+    return canonico
+
+
+def validar_e_corrigir_datas_calendario(texto, idioma="pt", ano_padrao=None, corrigir=True):
+    """Valida dia da semana vs. calendário real (`datetime`) no cabeçalho e no corpo e corrige divergências."""
+    if not texto or not str(texto).strip():
+        return texto, []
+
+    linhas_ini = texto.splitlines()
+    dt_h1 = extrair_data_de_texto(linhas_ini[0]) if linhas_ini else None
+    ano_ref = dt_h1.year if dt_h1 else (int(ano_padrao) if ano_padrao else datetime.date.today().year)
+    inconsistencias = []
+
+    def _corrigir_segmento(seg):
+        def _repl_pt_ext(m):
+            dia_orig = m.group(1)
+            dia_num = int(m.group(2))
+            mes_nome = m.group(3).lower()
+            ano_num = int(m.group(4)) if m.group(4) else ano_ref
+            mes_num = _MAPA_MESES_NOME.get(mes_nome)
+            if not mes_num:
+                return m.group(0)
+            try:
+                dt_real = datetime.date(ano_num, mes_num, dia_num)
+            except ValueError:
+                return m.group(0)
+            esperado = _DIAS_SEMANA_PT[dt_real.weekday()]
+            orig_n = _norm_dia_semana_sem_acento(dia_orig)
+            esp_n = _norm_dia_semana_sem_acento(esperado)
+            if orig_n in (esp_n, esp_n.replace("-feira", "")):
+                return m.group(0)
+            novo_dia = _aplicar_estilo_dia_semana(dia_orig, esperado)
+            inconsistencias.append({
+                "encontrado": dia_orig,
+                "corrigido": novo_dia,
+                "data": dt_real.isoformat(),
+                "trecho": m.group(0),
+            })
+            if not corrigir:
+                return m.group(0)
+            return novo_dia + m.group(0)[len(dia_orig):]
+
+        def _repl_pt_bar(m):
+            dia_orig = m.group(1)
+            dia_num = int(m.group(2))
+            mes_num = int(m.group(3))
+            ano_num = int(m.group(4)) if m.group(4) else ano_ref
+            try:
+                dt_real = datetime.date(ano_num, mes_num, dia_num)
+            except ValueError:
+                return m.group(0)
+            esperado = _DIAS_SEMANA_PT[dt_real.weekday()]
+            orig_n = _norm_dia_semana_sem_acento(dia_orig)
+            esp_n = _norm_dia_semana_sem_acento(esperado)
+            if orig_n in (esp_n, esp_n.replace("-feira", "")):
+                return m.group(0)
+            novo_dia = _aplicar_estilo_dia_semana(dia_orig, esperado)
+            inconsistencias.append({
+                "encontrado": dia_orig,
+                "corrigido": novo_dia,
+                "data": dt_real.isoformat(),
+                "trecho": m.group(0),
+            })
+            if not corrigir:
+                return m.group(0)
+            return novo_dia + m.group(0)[len(dia_orig):]
+
+        def _repl_en(m):
+            dia_orig = m.group(1)
+            mes_nome = m.group(2).lower()
+            dia_num = int(m.group(3))
+            ano_num = int(m.group(4)) if m.group(4) else ano_ref
+            mes_num = _MAPA_MESES_NOME.get(mes_nome)
+            if not mes_num:
+                return m.group(0)
+            try:
+                dt_real = datetime.date(ano_num, mes_num, dia_num)
+            except ValueError:
+                return m.group(0)
+            esperado = _DIAS_SEMANA_EN[dt_real.weekday()]
+            if dia_orig.strip().lower() == esperado.lower():
+                return m.group(0)
+            novo_dia = _aplicar_estilo_dia_semana(dia_orig, esperado)
+            inconsistencias.append({
+                "encontrado": dia_orig,
+                "corrigido": novo_dia,
+                "data": dt_real.isoformat(),
+                "trecho": m.group(0),
+            })
+            if not corrigir:
+                return m.group(0)
+            return novo_dia + m.group(0)[len(dia_orig):]
+
+        out = _RE_DIA_DATA_EXTENSO_PT.sub(_repl_pt_ext, seg)
+        out = _RE_DIA_DATA_BARRA_PT.sub(_repl_pt_bar, out)
+        out = _RE_DIA_DATA_EXTENSO_EN.sub(_repl_en, out)
+        return out
+
+    partes = _RE_BLOCOS_CODIGO_MD.split(texto)
+    for i in range(0, len(partes), 2):
+        partes[i] = _corrigir_segmento(partes[i])
+    novo_texto = "".join(partes)
+    return (novo_texto if corrigir else texto), inconsistencias
+
+
 def formatar_data_com_dia_semana(dt, idioma="pt"):
     """Formata um `datetime.date` incluindo o dia da semana ('terça-feira, 24 de novembro de 2026' / 'Tuesday, November 24, 2026')."""
     if not dt:
@@ -1246,12 +1381,6 @@ def _tem_conflito_obra_principal(
         if not (menciona_ant_em_nov and menciona_nov_em_ant):
             return True
     return False
-
-
-def _entidades_franquia_titulo(titulo):
-    """Captura prefixos/franquias com numeral e títulos com dois-pontos para retrocompatibilidade."""
-    obras, _ = _extrair_obras_e_franquias(titulo)
-    return obras
 
 
 def _eh_mesmo_evento_pessoa(tit1, tit2, comum_tit, pares_comuns):
@@ -2135,12 +2264,6 @@ def realinhar_subsecoes_desalinhadas_detalhado(texto):
         return texto, {"redirecionadas": [], "promovidas": []}
 
 
-def realinhar_subsecoes_desalinhadas(texto):
-    """Wrapper simplificado de `realinhar_subsecoes_desalinhadas_detalhado`: retorna apenas o Markdown."""
-    novo, _ = realinhar_subsecoes_desalinhadas_detalhado(texto)
-    return novo
-
-
 def _mesclar_bullets_sem_duplicar(linhas_base, linhas_novas):
     """Anexa `linhas_novas` a `linhas_base` pulando bullets já cobertos por outro bullet em `linhas_base`."""
     bullets_base = []
@@ -2341,6 +2464,14 @@ def remover_enquetes_e_feedback_newsletter(texto):
     return re.sub(r"\n{3,}", "\n\n", "\n\n".join(blocos_saida)).strip()
 
 
+_RE_HORARIO_REDACAO_SOLTO = re.compile(
+    r"(?:\(\s*(?:com\s+)?atualiza[çc][õo]es?\s+(?:d[ae]s?|at[ée](?:\s+[àa]s)?)\s+\d{1,2}[h:]\d{0,2}\s*\)|"
+    r"\[\s*atualiza(?:do|ções?)[^\]]*\d{1,2}[h:]\d{0,2}[^\]]*\]|"
+    r"\(\s*dados\s+(?:apurados\s+)?d[ae]s?\s+\d{1,2}[h:]\d{0,2}\s*\)|"
+    r"\(\s*[úu]ltima\s+atualiza[çc][ãa]o\s*:?\s*[^)\n]{1,40}\)|"
+    r"(?:,\s*|\s+)atualiza[çc][õo]es?\s+d[ae]s?\s+\d{1,2}[h:]\d{0,2}(?=[.,;)\s]|$))",
+    re.I,
+)
 _RE_SECAO_GIRO_MANCHETES = re.compile(
     r"^(?:tour\s+de\s+manchetes|giro\s+(?:de\s+not[íi]cias|r[áa]pido|esportivo|pelo\s+mundo)|"
     r"notas\s+(?:curtas|r[áa]pidas)|rapidinhas|tiros\s+r[áa]pidos|quick\s+(?:picks|takes|hits)|highlights)\b",
@@ -2353,6 +2484,17 @@ _STOPWORDS_GIRO_MANCHETE = {
     "mudancas", "novo", "nova", "novos", "novas", "sobre", "contra", "para", "apos", "entre",
     "conquista", "pentacampeonato", "temporada", "rodada", "mercado", "bola", "destaques",
 }
+_ACRONIMOS_GENERICOS_GIRO = {
+    "ESPN", "FIFA", "UEFA", "IBGE", "ANATEL", "BNDES", "SELIC", "IPCA",
+    "NASA", "BRICS", "OTAN", "NATO", "CNBC", "GLOBO",
+}
+_PALAVRAS_CAP_GENERICAS_GIRO = {
+    "Brasil", "Estados", "Unidos", "Mundo", "Dia", "Ano", "Mes", "Hoje", "Ontem",
+    "Amanha", "Liga", "Serie", "Final", "Jogo", "Jogos", "Novo", "Nova",
+    "Novos", "Novas", "Sobre", "Contra", "Para", "Apos", "Entre", "Como", "Mais",
+    "Com", "Sem", "Por", "The", "And", "For", "New", "All", "Top", "Pro",
+    "Max", "Pop", "Via", "Giro", "Rapido", "Noticias", "Tour", "Manchetes",
+}
 
 
 def _tokens_manchete_distintivos(titulo):
@@ -2363,9 +2505,41 @@ def _tokens_manchete_distintivos(titulo):
     return set(pals)
 
 
+def _identificadores_distintivos_manchete(texto):
+    """Extrai códigos alfanuméricos (IIS2Bleed), siglas únicas (KOTOR) e frases próprias exatas."""
+    ids = set()
+    bruto = str(texto or "")
+    for cod in re.findall(r"\b(?=[A-Za-z0-9-]*[A-Za-z])(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{4,}\b", bruto):
+        low = cod.lower()
+        if re.search(r"[a-z]\d+[a-z]", low) or len(low) >= 6:
+            ids.add(low)
+    for sig in re.findall(r"\b[A-Z]{4,10}\b", bruto):
+        if sig not in _ACRONIMOS_GENERICOS_GIRO:
+            ids.add(sig.lower())
+    for frase in re.findall(r"\b[A-ZÀ-Ý][a-zà-ÿ0-9]+(?:\s+[A-ZÀ-Ý][a-zà-ÿ0-9]+){1,2}\b", bruto):
+        pals_f = frase.split()
+        if any(p in _PALAVRAS_CAP_GENERICAS_GIRO for p in pals_f) and len(pals_f) == 2 and all(len(p) <= 4 for p in pals_f):
+            continue
+        ids.add(_sem_acento_consolidacao(frase))
+    return ids
+
+
+def _palavras_cap_manchete(texto):
+    pals = set()
+    for p in re.findall(r"\b[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9]{2,}\b", str(texto or "")):
+        if p in _PALAVRAS_CAP_GENERICAS_GIRO or p.upper() in _ACRONIMOS_GENERICOS_GIRO:
+            continue
+        norm = _sem_acento_consolidacao(p)
+        if len(norm) >= 3:
+            pals.add(norm)
+    return pals
+
+
 def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
     tokens_cand = _tokens_manchete_distintivos(texto_cand)
     ents_cand = _entidades_especificas_texto(texto_cand)
+    ids_cand = _identificadores_distintivos_manchete(texto_cand)
+    cap_cand = _palavras_cap_manchete(texto_cand)
     norm_cand = _limpar_nome_obra(texto_cand)
     for m_info in manchetes_dedicadas:
         comuns_tok = {
@@ -2375,30 +2549,237 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
         comuns_ent = m_info["ents_tit"] & ents_cand
         if len(comuns_tok) >= 2 or len(comuns_ent) >= 2:
             return True
+        if m_info.get("ids_unicos") and (m_info["ids_unicos"] & ids_cand):
+            return True
+        if len(m_info.get("cap_palavras", set()) & cap_cand) >= 2:
+            return True
+        # Caso combinado: 1 entidade específica do título + 1 palavra de tópico (ex.: Netflix + Copa)
+        if comuns_ent and any(re.search(rf"\b{re.escape(w)}\b", norm_cand) for w in m_info.get("palavras_tema", set())):
+            return True
     return False
 
 
+def _normalizar_bullets_e_dedup_bloco_giro(linhas):
+    """Padroniza bullets para `- ` e deduplica itens repetidos/muito similares no mesmo bloco de Giro."""
+    saida = []
+    bullets_vistos = []  # (norm_str, tokens_set, idx_saida)
+    mudou = False
+
+    def _toks_bullet(txt):
+        norm = _norm_paragrafo(txt)
+        return {t for t in _tokens_paragrafo(norm) if len(t) >= 3 and t not in _STOPWORDS_TOPICO}
+
+    for ln in linhas:
+        m_bul = re.match(r"^\s*([-*•–—])\s+(.*)$", ln)
+        if not m_bul:
+            saida.append(ln)
+            continue
+        marcador, conteudo = m_bul.group(1), m_bul.group(2).strip()
+        if not conteudo:
+            mudou = True
+            continue
+        if marcador != "-" or not ln.startswith("- "):
+            mudou = True
+        linha_pad = f"- {conteudo}"
+        norm_b = _norm_paragrafo(conteudo)
+        toks_b = _toks_bullet(conteudo)
+
+        dup_idx = None
+        for norm_ant, toks_ant, idx_ant in bullets_vistos:
+            if norm_b == norm_ant:
+                dup_idx = idx_ant
+                break
+            if toks_b and toks_ant:
+                inter = len(toks_b & toks_ant)
+                uniao = len(toks_b | toks_ant)
+                menor = min(len(toks_b), len(toks_ant))
+                jaccard = inter / uniao if uniao else 0.0
+                cont = inter / menor if menor else 0.0
+                if inter >= 3 and (jaccard >= 0.72 or cont >= 0.85):
+                    dup_idx = idx_ant
+                    break
+        if dup_idx is not None:
+            mudou = True
+            if len(linha_pad) > len(saida[dup_idx]):
+                saida[dup_idx] = linha_pad
+                bullets_vistos = [
+                    (norm_b, toks_b, idx_ant) if idx_ant == dup_idx else item
+                    for item in bullets_vistos
+                ]
+            continue
+
+        idx_novo = len(saida)
+        saida.append(linha_pad)
+        bullets_vistos.append((norm_b, toks_b, idx_novo))
+
+    return saida, mudou
+
+
+def normalizar_e_deduplicar_giro(texto):
+    """Padroniza todos os bullets de seções Giro/Tour para `- ` e remove repetições internas."""
+    if not texto or not texto.strip():
+        return texto, {"bullets_padronizados": 0, "duplicados_removidos": 0}
+
+    linhas = texto.splitlines()
+    saida = []
+    bloco_giro = []
+    em_giro = False
+    stats = {"bullets_padronizados": 0, "duplicados_removidos": 0}
+
+    def _descarregar_bloco():
+        nonlocal bloco_giro
+        if not bloco_giro:
+            return
+        antes_b = sum(1 for l in bloco_giro if re.match(r"^\s*[-*•–—]\s+", l))
+        antes_ast = sum(1 for l in bloco_giro if re.match(r"^\s*[*•–—]\s+", l))
+        norm_linhas, _ = _normalizar_bullets_e_dedup_bloco_giro(bloco_giro)
+        depois_b = sum(1 for l in norm_linhas if re.match(r"^\s*-\s+", l))
+        stats["bullets_padronizados"] += antes_ast
+        stats["duplicados_removidos"] += max(0, antes_b - depois_b)
+        saida.extend(norm_linhas)
+        bloco_giro = []
+
+    for ln in linhas:
+        mc = re.match(r"^(#{1,3})\s+(.+)$", ln)
+        if mc:
+            _descarregar_bloco()
+            nivel = len(mc.group(1))
+            tit = mc.group(2).strip()
+            if nivel == 1:
+                em_giro = False
+            elif nivel == 2:
+                em_giro = bool(_RE_SECAO_GIRO_MANCHETES.match(tit))
+            elif nivel == 3:
+                # Dentro de ## Tour de Manchetes continua em giro; fora, só se ### for Giro
+                em_giro = em_giro or bool(_RE_SECAO_GIRO_MANCHETES.match(tit))
+            saida.append(ln)
+            continue
+        if em_giro:
+            bloco_giro.append(ln)
+        else:
+            saida.append(ln)
+    _descarregar_bloco()
+    return "\n".join(saida).strip(), stats
+
+
+def remover_subsecoes_h3_vazias_ou_duplicadas(texto):
+    """Remove subseções `###` vazias ou duplicadas dentro de cada seção `##` (0 tokens LLM)."""
+    if not texto or not texto.strip():
+        return texto, {"h3_vazios_removidos": 0, "h3_duplicados_removidos": 0}
+
+    stats = {"h3_vazios_removidos": 0, "h3_duplicados_removidos": 0}
+    secoes = _dividir_h2(texto)
+    novas_secoes = []
+    alterou = False
+
+    for s in secoes:
+        tit = s["titulo"]
+        if not tit:
+            novas_secoes.append(s)
+            continue
+        conteudo, rabo = _separar_rabo(s["linhas"][1:])
+        intro_txt, subs = _dividir_blocos_com_h3("\n".join(conteudo))
+        if not subs:
+            novas_secoes.append(s)
+            continue
+
+        subs_limpos = []
+        vistos_tit = {}
+        for sub in subs:
+            sub_tit = re.sub(r"\s+", " ", (sub.get("titulo") or "").strip())
+            corpo_linhas = [l for l in (sub.get("linhas") or []) if l.strip() != "---"]
+            corpo_txt = "\n".join(corpo_linhas).strip()
+            if not sub_tit or not corpo_txt:
+                stats["h3_vazios_removidos"] += 1
+                alterou = True
+                continue
+            chave_tit = _norm_titulo_chave(sub_tit)
+            if chave_tit in vistos_tit:
+                idx_ex = vistos_tit[chave_tit]
+                ex_txt = "\n".join(subs_limpos[idx_ex]["linhas"]).strip()
+                subs_limpos[idx_ex]["linhas"] = _mesclar_subsecao_duplicada(ex_txt, corpo_txt).splitlines()
+                stats["h3_duplicados_removidos"] += 1
+                alterou = True
+                continue
+            # Verifica sobreposição textual alta com ### já mantido na mesma seção ##
+            toks_sub = _tokens_paragrafo(_norm_paragrafo(corpo_txt))
+            dup_corpo = False
+            for idx_ex, ex in enumerate(subs_limpos):
+                ex_txt = "\n".join(ex["linhas"]).strip()
+                toks_ex = _tokens_paragrafo(_norm_paragrafo(ex_txt))
+                if toks_sub and toks_ex and min(len(toks_sub), len(toks_ex)) >= 5:
+                    inter = len(toks_sub & toks_ex)
+                    uniao = len(toks_sub | toks_ex)
+                    if (inter / uniao) >= 0.80:
+                        ex["linhas"] = _mesclar_subsecao_duplicada(ex_txt, corpo_txt).splitlines()
+                        stats["h3_duplicados_removidos"] += 1
+                        alterou = True
+                        dup_corpo = True
+                        break
+            if not dup_corpo:
+                vistos_tit[chave_tit] = len(subs_limpos)
+                subs_limpos.append({"titulo": sub_tit, "linhas": corpo_txt.splitlines()})
+
+        if not alterou and len(subs_limpos) == len(subs):
+            novas_secoes.append(s)
+            continue
+
+        linhas_out = [f"## {tit}"]
+        if intro_txt:
+            linhas_out.extend(["", intro_txt])
+        for sub_out in subs_limpos:
+            linhas_out.extend(["", f"### {sub_out['titulo']}", ""] + sub_out["linhas"])
+        linhas_out.extend(rabo)
+        novas_secoes.append({"titulo": tit, "linhas": linhas_out})
+
+    if not alterou:
+        return texto, stats
+    reconstruido = "\n\n".join(
+        re.sub(r"\n{3,}", "\n\n", "\n".join(s["linhas"]).strip())
+        for s in novas_secoes
+        if any(l.strip() for l in s["linhas"])
+    )
+    return re.sub(r"\n{3,}", "\n\n", reconstruido).strip(), stats
+
+
 def deduplicar_giros_contra_manchetes(texto):
-    """Remove de `Tour de Manchetes` / `Giro de Notícias` subitens/frases já cobertos em seções `##` acima."""
+    """Padroniza Giro (`- `) e remove de Giro/Tour subitens/frases já cobertos em `##`/`###` acima."""
     if not texto or not texto.strip():
         return texto
 
-    secoes = _dividir_h2(texto)
+    texto_norm, _ = normalizar_e_deduplicar_giro(texto)
+    secoes = _dividir_h2(texto_norm)
     manchetes_dedicadas = []
     for s in secoes:
         tit = s["titulo"]
         if not tit or _RE_SECAO_GIRO_MANCHETES.match(tit) or _eh_secao_especial_nao_fundir(tit, linhas=s["linhas"]):
             continue
-        toks = _tokens_manchete_distintivos(tit)
-        ents_tit = _entidades_especificas_texto(tit)
-        if len(toks) >= 2 or len(ents_tit) >= 2:
-            manchetes_dedicadas.append({"titulo": tit, "tokens": toks, "ents_tit": ents_tit})
+        h3_tits = [l[4:].strip() for l in s["linhas"][1:] if l.startswith("### ")]
+        fontes_tit = [tit] + h3_tits
+        for t_ref in fontes_tit:
+            toks = _tokens_manchete_distintivos(t_ref)
+            ents_tit = _entidades_especificas_texto(t_ref)
+            ids_unicos = _identificadores_distintivos_manchete(t_ref)
+            cap_pals = _palavras_cap_manchete(t_ref)
+            pals_tema = {
+                w for w in _palavras_topico(t_ref)
+                if len(w) >= 4 and not w.isdigit() and w not in _STOPWORDS_TOPICO
+            }
+            if len(toks) >= 2 or len(ents_tit) >= 2 or ids_unicos or len(cap_pals) >= 2 or (ents_tit and pals_tema):
+                manchetes_dedicadas.append({
+                    "titulo": t_ref,
+                    "tokens": toks,
+                    "ents_tit": ents_tit,
+                    "ids_unicos": ids_unicos,
+                    "cap_palavras": cap_pals,
+                    "palavras_tema": pals_tema,
+                })
 
     if not manchetes_dedicadas:
-        return texto
+        return texto_norm
 
     alteradas = []
-    mudou = False
+    mudou = texto_norm != texto
     for s in secoes:
         tit = s["titulo"]
         if not tit or not _RE_SECAO_GIRO_MANCHETES.match(tit):
@@ -2487,7 +2868,7 @@ def deduplicar_giros_contra_manchetes(texto):
         alteradas.append({"titulo": tit, "linhas": novas_linhas})
 
     if not mudou:
-        return texto
+        return texto_norm
     return re.sub(
         r"\n{3,}",
         "\n\n",
@@ -3319,11 +3700,50 @@ def compactar_numeros_gigantes(texto, idioma="pt"):
     return _RE_NUMERO_GIGANTE.sub(_subst, texto)
 
 
+_RE_ARROBA_EM_PALAVRA = re.compile(
+    r"(?<![A-Za-zÀ-ÿ0-9._%+-])([A-Za-zÀ-ÿ0-9]{2,})@([A-Za-zÀ-ÿ0-9]{2,})(?![A-Za-zÀ-ÿ0-9._-]*\.[a-z]{2,}\b)"
+)
+_RE_HIFENS_ARTIFICIAIS_TTS = (
+    (re.compile(r"\u00ad"), ""),
+    (re.compile(r"\bquad-(curvas?|cores?)\b", re.I), r"quad \1"),
+    (re.compile(r"\bocta-(cores?)\b", re.I), r"octa \1"),
+    (re.compile(r"\bdual-(chips?|sims?|screens?|bands?)\b", re.I), r"dual \1"),
+    (re.compile(r"\btri-(folds?)\b", re.I), r"tri \1"),
+    (re.compile(r"\bfull-(hd|screen)\b", re.I), r"full \1"),
+)
+
+
+def _normalizar_padroes_pronuncia_tts(texto):
+    """Corrige `@` em marcas (`Lum@link`), hifens artificiais (`quad-curvas`) e limpa `\\$` redundante antes de re-escape."""
+    if not texto:
+        return texto
+    partes = _RE_BLOCOS_CODIGO_MD.split(texto)
+    for i in range(0, len(partes), 2):
+        seg = partes[i]
+        # Limpa backslashes antes de cifrão fora de código antes da etapa final de escape
+        seg = re.sub(r"\\+\s*\$", "$", seg)
+        # Normaliza '@' dentro de nomes/produtos (ex.: Lum@link -> Lumalink), preservando e-mails e URLs
+        urls_spans = [(m.start(), m.end()) for m in re.finditer(r"https?://\S+", seg)]
+
+        def _repl_arroba(m):
+            ini, fim = m.span()
+            if any(u0 <= ini < u1 or u0 < fim <= u1 for u0, u1 in urls_spans):
+                return m.group(0)
+            return f"{m.group(1)}a{m.group(2)}"
+
+        seg = _RE_ARROBA_EM_PALAVRA.sub(_repl_arroba, seg)
+        for rx_h, subst_h in _RE_HIFENS_ARTIFICIAIS_TTS:
+            seg = rx_h.sub(subst_h, seg)
+        partes[i] = seg
+    return "".join(partes)
+
+
 def normalizar_tts(texto, idioma="pt"):
     """Normaliza tickers, números gigantes, siglas opacas, moedas em mercados EN e vazamentos de marca para locução limpa."""
     if not texto:
         return texto
     texto = compactar_numeros_gigantes(texto, idioma=idioma)
+    texto = _normalizar_padroes_pronuncia_tts(texto)
     # Remove créditos isolados de veículos/portais entre parênteses no fim de frase/parágrafo: '(The Guardian)', '(InfoMoney).'
     texto = compilar_regex_citacao_veiculo().sub("", texto)
     # Remove descrições de imagem / alt-text editoriais residuais ('[Descrição da Imagem: ...]', '[Imagem: ...]', '[Image description: ...]')
@@ -3427,7 +3847,7 @@ def inserir_apos_h1(corpo, bloco_extra):
 
 
 def aplicar_cabecalho_edicao(texto, nome_final, idioma="pt"):
-    """Inclui nome do programa, número da edição e dia da semana no cabeçalho H1 do topo para o NotebookLM."""
+    """Inclui nome do programa, número da edição e dia da semana válido no cabeçalho H1 do topo para o NotebookLM."""
     if not texto or not nome_final:
         return texto
     identificador = Path(nome_final).stem.strip()
@@ -3441,11 +3861,15 @@ def aplicar_cabecalho_edicao(texto, nome_final, idioma="pt"):
         re_dia = _RE_DIA_SEMANA_EN if idioma == "en" else _RE_DIA_SEMANA_PT
         dt = extrair_data_de_texto(h1_atual)
         if h1_atual.lower().startswith(identificador.lower()):
-            if dt and not re_dia.search(h1_atual):
-                data_fmt = formatar_data_com_dia_semana(dt, idioma=idioma)
-                return f"# {identificador} — {data_fmt}{resto}"
+            if dt:
+                h1_corr, _ = validar_e_corrigir_datas_calendario(h1_atual, idioma=idioma, corrigir=True)
+                if not re_dia.search(h1_corr):
+                    data_fmt = formatar_data_com_dia_semana(dt, idioma=idioma)
+                    return f"# {identificador} — {data_fmt}{resto}"
+                if h1_corr != h1_atual:
+                    return f"# {h1_corr}{resto}"
             return texto_limpo
-        if dt and not re_dia.search(h1_atual):
+        if dt:
             h1_atual = formatar_data_com_dia_semana(dt, idioma=idioma)
         return f"# {identificador} — {h1_atual}{resto}"
     return f"# {identificador}\n\n{texto_limpo}"
@@ -3466,6 +3890,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     texto = _RE_MARCADOR_DESCRICAO_IMAGEM.sub("", texto)
     texto = _RE_MARCA_PLUS.sub(r"\1 Plus", texto)
     texto = _RE_NAO_PEGADINHA_RISOS.sub("", texto)
+    texto = _RE_HORARIO_REDACAO_SOLTO.sub("", texto)
     texto = _RE_RISOS_CACOETE.sub(lambda m: "" if m.group(0).lstrip().startswith("(") else ".", texto)
     texto = _RE_SUBTITULO_ESTAGI.sub(r"\1Entenda o contexto", texto)
     texto = _RE_CONECTOR_ORFAO_SECAO.sub(lambda m: m.group(1) + m.group(2).upper(), texto)
@@ -3519,8 +3944,10 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = remover_quadros_visuais_newsletter(limpo)
     limpo = remover_enquetes_e_feedback_newsletter(limpo)
     limpo = deduplicar_secoes(limpo, consolidar=consolidar)
+    limpo, _ = normalizar_e_deduplicar_giro(limpo)
     if consolidar:
         limpo = deduplicar_giros_contra_manchetes(limpo)
+    limpo, _ = remover_subsecoes_h3_vazias_ou_duplicadas(limpo)
     limpo = realocar_em_alta_em_baixa(limpo)
     limpo = deduplicar_fechamento_mercado(limpo)
     limpo = remover_secoes_vazias(limpo)
@@ -3542,6 +3969,8 @@ def escapar_cifroes_moeda_markdown(texto):
         seg = partes[i]
         if "$" not in seg:
             continue
+        seg = re.sub(r"(?<!\w)(US|R|CA|AU|NZ|HK|MX)\\+\s+\$", r"\1\$", seg)
+        seg = re.sub(r"\\{2,}\$", r"\$", seg)
         seg = _RE_CIFRAO_MOEDA_PREFIXO.sub(r"\1\$", seg)
         seg = _RE_CIFRAO_MOEDA_CURTO.sub(r"\1\$", seg)
         seg = _RE_CIFRAO_MOEDA_SOLTO.sub(r"\$", seg)
@@ -4228,30 +4657,143 @@ def reconciliar_conflitos_factuais_detalhado(
         return texto, info
 
 
-def reconciliar_conflitos_factuais(
-    texto,
-    idioma="pt",
-    reconciliar_ia=None,
-    somente_conflitos_severos=True,
-    num_fontes=1,
-    secoes_multifonte=None,
-    permitir_placar_resultados_externos=False,
-):
-    """Wrapper simplificado de `reconciliar_conflitos_factuais_detalhado`: retorna apenas o Markdown."""
-    novo, _ = reconciliar_conflitos_factuais_detalhado(
-        texto,
-        idioma=idioma,
-        reconciliar_ia=reconciliar_ia,
-        somente_conflitos_severos=somente_conflitos_severos,
-        num_fontes=num_fontes,
-        secoes_multifonte=secoes_multifonte,
-        permitir_placar_resultados_externos=permitir_placar_resultados_externos,
-    )
-    return novo
-
-
 def injetar_callbacks_memoria_detalhado(*args, **kwargs):
     """Atalho de consolidação para ``memoria_editorial.injetar_callbacks_memoria_detalhado``."""
     from .memoria_editorial import injetar_callbacks_memoria_detalhado as _impl
 
     return _impl(*args, **kwargs)
+
+
+def remover_itens_fora_de_escopo(texto, programa=""):
+    """Remove seções `##`, subseções `###` e bullets de Giro que violem o escopo temático do programa."""
+    if not texto or not texto.strip() or not programa:
+        return texto, []
+
+    try:
+        from .web_sources import eh_fora_de_escopo_programa
+    except Exception:
+        return texto, []
+
+    secoes = _dividir_h2(texto)
+    if not secoes:
+        return texto, []
+
+    removidos = []
+    secoes_mantidas = []
+    conteudo_h2_total = sum(
+        1 for s in secoes if s["titulo"] and not _RE_SECAO_GIRO_MANCHETES.match(s["titulo"])
+    )
+
+    for s in secoes:
+        tit = s["titulo"]
+        if not tit:
+            secoes_mantidas.append(s)
+            continue
+
+        eh_giro = bool(_RE_SECAO_GIRO_MANCHETES.match(tit))
+        eh_especial = _eh_secao_especial_nao_fundir(tit, linhas=s["linhas"]) and not eh_giro
+        corpo_sec = "\n".join(s["linhas"][1:]).strip()
+
+        if not eh_giro and not eh_especial:
+            bloq_h2, mot_h2 = eh_fora_de_escopo_programa(tit, corpo=corpo_sec, programa=programa)
+            if bloq_h2:
+                if conteudo_h2_total <= 1:
+                    removidos.append({"tipo": "h2", "titulo": tit, "motivo": mot_h2, "acao": "aviso_unico"})
+                    secoes_mantidas.append(s)
+                else:
+                    conteudo_h2_total -= 1
+                    removidos.append({"tipo": "h2", "titulo": tit, "motivo": mot_h2, "acao": "removido"})
+                continue
+
+        # Filtra bullets/subseções internas (Giro ou ### fora de escopo dentro de ## válido)
+        novas_linhas = [s["linhas"][0]]
+        conteudo, rabo = _separar_rabo(s["linhas"][1:])
+        intro_txt, subs = _dividir_blocos_com_h3("\n".join(conteudo))
+
+        def _filtrar_linhas_bloco(bloco_txt):
+            linhas_out = []
+            for ln in bloco_txt.splitlines():
+                st = ln.strip()
+                if re.match(r"^[-*•]\s+", st):
+                    item_txt = re.sub(r"^[-*•]\s+", "", st)
+                    bloq_b, mot_b = eh_fora_de_escopo_programa(item_txt, corpo=item_txt, programa=programa)
+                    if bloq_b:
+                        removidos.append({"tipo": "bullet", "titulo": item_txt[:80], "motivo": mot_b, "acao": "removido"})
+                        continue
+                linhas_out.append(ln)
+            return "\n".join(linhas_out).strip()
+
+        intro_limpa = _filtrar_linhas_bloco(intro_txt) if intro_txt else ""
+        if intro_limpa:
+            novas_linhas.extend(["", intro_limpa])
+
+        subs_mantidas = 0
+        for sub in subs:
+            tit_sub = sub["titulo"]
+            corpo_sub = "\n".join(sub["linhas"]).strip()
+            bloq_s, mot_s = eh_fora_de_escopo_programa(tit_sub, corpo=corpo_sub, programa=programa)
+            if bloq_s:
+                removidos.append({"tipo": "h3", "titulo": tit_sub, "motivo": mot_s, "acao": "removido"})
+                continue
+            corpo_sub_limpo = _filtrar_linhas_bloco(corpo_sub)
+            if not corpo_sub_limpo:
+                continue
+            subs_mantidas += 1
+            novas_linhas.extend(["", f"### {tit_sub}", "", corpo_sub_limpo])
+
+        novas_linhas.extend(rabo)
+        if len(novas_linhas) <= 1 and not intro_limpa and subs_mantidas == 0:
+            if not any(r.get("acao") == "aviso_unico" for r in removidos):
+                continue
+        secoes_mantidas.append({"titulo": tit, "linhas": novas_linhas})
+
+    if not any(r.get("acao") == "removido" for r in removidos):
+        return texto, removidos
+
+    reconstruido = "\n\n".join(
+        re.sub(r"\n{3,}", "\n\n", "\n".join(s["linhas"]).strip())
+        for s in secoes_mantidas
+        if any(l.strip() for l in s["linhas"])
+    )
+    return re.sub(r"\n{3,}", "\n\n", reconstruido).strip(), removidos
+
+
+def limitar_itens_giro_markdown(texto, programa="", max_giro_items=None):
+    """Padroniza bullets de Giro em `- ` e aplica teto configurável (`max_giro_items`) na seção de Giro (fail-open)."""
+    if not texto or not texto.strip():
+        return texto, 0
+    try:
+        teto = (
+            max(0, int(max_giro_items))
+            if max_giro_items is not None
+            else config.obter_config_triagem(programa)["max_giro_items"]
+        )
+        norm_txt, _ = normalizar_e_deduplicar_giro(texto)
+        secoes = _dividir_h2(norm_txt)
+        removidos = 0
+        novas_secoes = []
+        for s in secoes:
+            tit = s.get("titulo") or ""
+            if not tit or not _RE_SECAO_GIRO_MANCHETES.match(tit):
+                novas_secoes.append(s)
+                continue
+            bullets_vistos = 0
+            linhas_limpas = []
+            for ln in s["linhas"]:
+                if re.match(r"^\s*-\s+", ln):
+                    if bullets_vistos >= teto:
+                        removidos += 1
+                        continue
+                    bullets_vistos += 1
+                linhas_limpas.append(ln)
+            novas_secoes.append({"titulo": tit, "linhas": linhas_limpas})
+        if not removidos:
+            return norm_txt, 0
+        reconstruido = "\n\n".join(
+            re.sub(r"\n{3,}", "\n\n", "\n".join(s["linhas"]).strip())
+            for s in novas_secoes
+            if any(l.strip() for l in s["linhas"])
+        )
+        return re.sub(r"\n{3,}", "\n\n", reconstruido).strip(), removidos
+    except Exception:
+        return texto, 0

@@ -35,8 +35,8 @@ def test_grade_config_json_completa_e_override_gol_contra_sabado():
     esperados = {
         "Boletim Fora de Ordem": ("manha", ["seg", "ter", "qua", "qui", "sex", "sab", "dom"]),
         "Fechamento de Caixa": ("manha", ["seg", "ter", "qua", "qui", "sex"]),
-        "The Out of Order Dispatch": ("manha", ["seg", "ter", "qua", "qui", "sex"]),
-        "Gol Contra": ("manha", ["seg", "ter", "qua", "qui", "sex", "sab"]),
+        "The Out of Order Dispatch": ("manha", ["seg", "ter", "qua", "qui", "sex", "sab"]),
+        "Gol Contra": ("tarde", ["seg", "ter", "qua", "qui", "sex", "sab"]),
         "Diagnóstico Sincero": ("manha", ["seg", "sex"]),
         "Ata de Reunião": ("manha", ["ter", "qui", "sex"]),
         "Alucinação Sintética": ("manha", ["ter", "qui"]),
@@ -69,9 +69,12 @@ def test_deteccao_automatica_turno_por_horario_e_filtro_semanal():
     assert config.detectar_turno_atual(datetime.datetime(2026, 12, 10, 13, 0)) == "tarde"
     assert config.detectar_turno_atual(datetime.datetime(2026, 12, 10, 18, 45)) == "tarde"
 
-    # Sábado (12/12/2026): manhã só Boletim; tarde os 3 da tarde + Gol Contra
+    # Sábado (12/12/2026): manhã Boletim + Dispatch Weekend Reader; tarde os 3 da tarde + Gol Contra
     sab = datetime.date(2026, 12, 12)
-    assert config.listar_programas_na_grade(data=sab, turno="manha") == ["Boletim Fora de Ordem"]
+    assert config.listar_programas_na_grade(data=sab, turno="manha") == [
+        "Boletim Fora de Ordem",
+        "The Out of Order Dispatch",
+    ]
     assert config.listar_programas_na_grade(data=sab, turno="tarde") == [
         "Gol Contra",
         "Hackeando o Problema",
@@ -80,32 +83,38 @@ def test_deteccao_automatica_turno_por_horario_e_filtro_semanal():
     ]
     assert config.listar_programas_na_grade(data=sab, turno="todos") == [
         "Boletim Fora de Ordem",
+        "The Out of Order Dispatch",
         "Gol Contra",
         "Hackeando o Problema",
         "Controle Quebrado",
         "Pipoca Vencida",
     ]
 
-    # Terça manhã (08/12/2026): inclui Ata e Alucinação; exclui Diagnóstico e programas da tarde
+    # Terça manhã (08/12/2026): inclui Ata e Alucinação; exclui Diagnóstico e programas da tarde (incl. Gol Contra)
     ter = datetime.date(2026, 12, 8)
     ter_manha = config.listar_programas_na_grade(data=ter, turno="manha")
     assert set(ter_manha) == {
         "Boletim Fora de Ordem",
         "Fechamento de Caixa",
         "The Out of Order Dispatch",
-        "Gol Contra",
         "Ata de Reunião",
         "Alucinação Sintética",
     }
+    assert "Gol Contra" in config.listar_programas_na_grade(data=ter, turno="tarde")
 
-    # Quarta manhã (09/12/2026): NÃO inclui Ata, Alucinação nem Diagnóstico
+    # Quarta manhã (09/12/2026): NÃO inclui Ata, Alucinação, Diagnóstico nem Gol Contra (tarde)
     qua = datetime.date(2026, 12, 9)
     qua_manha = config.listar_programas_na_grade(data=qua, turno="manha")
     assert set(qua_manha) == {
         "Boletim Fora de Ordem",
         "Fechamento de Caixa",
         "The Out of Order Dispatch",
+    }
+    assert set(config.listar_programas_na_grade(data=qua, turno="tarde")) == {
         "Gol Contra",
+        "Hackeando o Problema",
+        "Controle Quebrado",
+        "Pipoca Vencida",
     }
     assert set(config.listar_programas_na_grade(data=qua, turno="todos")) == {
         "Boletim Fora de Ordem",
@@ -117,17 +126,23 @@ def test_deteccao_automatica_turno_por_horario_e_filtro_semanal():
         "Pipoca Vencida",
     }
 
-    # Sexta manhã (11/12/2026): inclui Diagnóstico e Ata, exclui Alucinação
+    # Sexta manhã (11/12/2026): inclui Diagnóstico e Ata, exclui Alucinação e Gol Contra (tarde)
     sex = datetime.date(2026, 12, 11)
     sex_manha = config.listar_programas_na_grade(data=sex, turno="manha")
     assert set(sex_manha) == {
         "Boletim Fora de Ordem",
         "Fechamento de Caixa",
         "The Out of Order Dispatch",
-        "Gol Contra",
         "Diagnóstico Sincero",
         "Ata de Reunião",
     }
+    assert "Gol Contra" in config.listar_programas_na_grade(data=sex, turno="tarde")
+
+    # Domingo (13/12/2026): Gol Contra fica OFF na manhã e na tarde
+    dom = datetime.date(2026, 12, 13)
+    assert config.programa_elegivel_na_grade("Gol Contra", data=dom, turno="manha")[0] is False
+    assert config.programa_elegivel_na_grade("Gol Contra", data=dom, turno="tarde")[0] is False
+    assert "Gol Contra" not in config.listar_programas_na_grade(data=dom, turno="todos")
 
 
 def test_pipeline_filtra_grade_turno_todos_e_bloqueia_duplicata_com_bypass_forcar(tmp_path):

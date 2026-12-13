@@ -49,6 +49,7 @@ def _isolar_artefatos_locais(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "LOG_PATH", tmp_path / "espelho_magico_teste.log")
     monkeypatch.setattr(config, "CACHE_PARTES_DIR", tmp_path / "cache_partes_teste")
     monkeypatch.setattr(config, "CACHE_MODELOS_404_PATH", tmp_path / "cache_modelos_404_teste.json")
+    monkeypatch.setattr(config, "GROUNDING_CACHE_PATH", tmp_path / "cache_grounding_teste.json")
     monkeypatch.setattr(config, "METRICAS_PATH", tmp_path / "metricas_teste.jsonl")
     monkeypatch.setattr(config, "SAUDE_RUNTIME_PATH", tmp_path / "saude_runtime_teste.json")
     monkeypatch.setattr(config, "MEMORIA_EDITORIAL_PATH", tmp_path / "memoria_editorial_teste.db")

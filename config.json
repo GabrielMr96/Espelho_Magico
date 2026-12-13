@@ -15,6 +15,8 @@
     "peak": "The Out of Order Dispatch"
   },
 
+  "processar_peak_weekend_reader": true,
+
   "grade_programas": {
     "Boletim Fora de Ordem": {
       "turno": "manha",
@@ -26,12 +28,11 @@
     },
     "The Out of Order Dispatch": {
       "turno": "manha",
-      "dias_semana": ["seg", "ter", "qua", "qui", "sex"]
+      "dias_semana": ["seg", "ter", "qua", "qui", "sex", "sab"]
     },
     "Gol Contra": {
-      "turno": "manha",
-      "dias_semana": ["seg", "ter", "qua", "qui", "sex", "sab"],
-      "turnos_por_dia": {"sab": "tarde"}
+      "turno": "tarde",
+      "dias_semana": ["seg", "ter", "qua", "qui", "sex", "sab"]
     },
     "Diagnóstico Sincero": {
       "turno": "manha",
@@ -109,6 +110,42 @@
 
   "prefixo_futebol": "tns sports",
 
+  "triagem_editorial": {
+    "padrao": {
+      "max_destaques": 5,
+      "max_giro_items": 10,
+      "max_giro_chars": 450,
+      "paragrafos_destaque": "2-3"
+    },
+    "por_programa": {
+      "Gol Contra": {
+        "max_destaques": 4,
+        "max_giro_items": 12
+      },
+      "Hackeando o Problema": {
+        "max_destaques": 5,
+        "max_giro_items": 10
+      },
+      "Controle Quebrado": {
+        "max_destaques": 5,
+        "max_giro_items": 10
+      },
+      "Pipoca Vencida": {
+        "max_destaques": 5,
+        "max_giro_items": 10
+      }
+    },
+    "blacklist_guias_games": [
+      "como desbloquear", "como conseguir", "como encontrar", "como fazer",
+      "onde achar", "onde encontrar", "localizacao de", "localizacao dos",
+      "localizacao das", "guia de", "guia completo", "guia para",
+      "detonado", "walkthrough", "how to", "where to find",
+      "melhores builds", "melhor build", "dicas para", "dicas de",
+      "passo a passo", "todos os colecionaveis", "trofeus e conquistas",
+      "guia de trofeus", "guia de platina", "como pescar", "como usar a camera"
+    ]
+  },
+
   "fontes_web": {
     "the news": {
       "tipo": "beehiiv",
@@ -129,6 +166,12 @@
     "tns sports": {
       "tipo": "thenews",
       "arquivo_url": "https://thenews.com.br/newsletter/sports",
+      "rss_urls": [
+        "https://trivela.com.br/feed/",
+        "https://ge.globo.com/rss/ge/futebol/"
+      ],
+      "max_paginas": 2,
+      "janela_dias": 2,
       "rss_urls_sabado": [
         "https://trivela.com.br/feed/",
         "https://ge.globo.com/rss/ge/futebol/"
@@ -229,6 +272,7 @@
     "agenda_janela_busca_dias": 3,
     "agenda_max_resultados_complementares": 8,
     "agenda_timeout_segundos": 25,
+    "agenda_rss_max_dias": 7,
     "ligas_todos_jogos": [
       "brasileiro serie a",
       "fifa world cup",
@@ -555,6 +599,30 @@
     },
     "timeout_segundos": 25,
     "max_entidades": 25,
-    "modelo": ""
+    "modelo": "",
+    "rss_max_dias": 90,
+    "cache_ttl_horas": 48,
+    "nao_pessoas_extras": [],
+    "paises_bloqueados_extras": [],
+    "estadios_locais_extras": []
+  },
+
+  "memoria_editorial": {
+    "marcas_termos_amplos_extras": []
+  },
+
+  "pos_producao": {
+    "max_workers": 2
+  },
+
+  "rss_config": {
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "max_retries": 3,
+    "backoff_factor": 0.6,
+    "dominios_sem_paginacao": [
+      "feeds.feedburner.com",
+      "br.ign.com",
+      "ge.globo.com"
+    ]
   }
 }

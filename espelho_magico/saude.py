@@ -19,6 +19,8 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+import unicodedata
+from urllib.parse import urlsplit, urlunsplit
 
 from . import config
 
@@ -160,6 +162,75 @@ def _podar_eventos_24h(eventos: list[dict[str, Any]], ref: datetime) -> list[dic
     return mantidos[-200:]
 
 
+def _norm_txt(valor: str | None) -> str:
+    sem_ac = "".join(
+        ch for ch in unicodedata.normalize("NFKD", (valor or "").strip().lower())
+        if not unicodedata.combining(ch)
+    )
+    return " ".join(sem_ac.split())
+
+
+def _normalizar_url_saude(url: str | None) -> str:
+    bruto = (url or "").strip()
+    if not bruto:
+        return ""
+    try:
+        p = urlsplit(bruto)
+        if p.scheme and p.netloc:
+            path = p.path.rstrip("/") or "/"
+            return urlunsplit((p.scheme.lower(), p.netloc.lower(), path, p.query, ""))
+    except Exception:
+        pass
+    return bruto.rstrip("/")
+
+
+def _canonicalizar_fonte_programa(fonte: str | None, mapeamento: dict[str, str] | None = None) -> str:
+    txt = (fonte or "").strip()
+    if not txt:
+        return ""
+    mapa = config.MAPEAMENTO_PREFIXOS if mapeamento is None else mapeamento
+    low = txt.lower()
+    if low in mapa:
+        return str(mapa[low]).strip()
+    norm = _norm_txt(txt)
+    for pref, titulo in (mapa or {}).items():
+        if _norm_txt(pref) == norm or _norm_txt(titulo) == norm:
+            return str(titulo).strip()
+    return txt
+
+
+def obter_urls_rss_ativas_por_programa(
+    fontes_web: dict[str, Any] | None = None,
+    mapeamento: dict[str, str] | None = None,
+) -> dict[str, set[str]]:
+    """Mapeia `<programa_norm>` -> conjunto de URLs RSS atualmente configuradas."""
+    fontes = config.FONTES_WEB if fontes_web is None else (fontes_web or {})
+    mapa_pref = config.MAPEAMENTO_PREFIXOS if mapeamento is None else (mapeamento or {})
+    por_prog: dict[str, set[str]] = {}
+    for chave, cfg in fontes.items():
+        if not isinstance(cfg, dict):
+            continue
+        urls_cfg: list[str] = []
+        for campo in ("urls", "rss_urls", "rss_urls_sabado"):
+            val = cfg.get(campo)
+            if isinstance(val, list):
+                urls_cfg.extend(str(u) for u in val if u)
+        if (cfg.get("tipo") or "").strip().lower() == "rss":
+            for campo in ("url", "arquivo_url"):
+                if cfg.get(campo):
+                    urls_cfg.append(str(cfg[campo]))
+        if not urls_cfg:
+            continue
+        prog = _canonicalizar_fonte_programa(chave, mapeamento=mapa_pref) or str(chave)
+        chave_norm = _norm_txt(prog)
+        conj = por_prog.setdefault(chave_norm, set())
+        for u in urls_cfg:
+            nu = _normalizar_url_saude(u)
+            if nu:
+                conj.add(nu)
+    return por_prog
+
+
 def registrar_feed_rss(
     fonte: str,
     url: str,
@@ -169,19 +240,36 @@ def registrar_feed_rss(
     data_item_mais_recente: str | None = None,
     caminho: Path | str | None = None,
     agora: datetime | None = None,
+    urls_ativas_programa: list[str] | set[str] | None = None,
 ) -> None:
-    """Registra resultado passivo de coleta de um feed RSS."""
+    """Registra resultado passivo de coleta de um feed RSS e poda URLs aposentadas do mesmo programa."""
     ref = _agora_utc(agora)
     ref_iso = ref.isoformat()
-    chave = (url or fonte or "feed_desconhecido").strip()
+    fonte_canon = _canonicalizar_fonte_programa(fonte) or (fonte or "").strip()
+    chave = (url or fonte_canon or "feed_desconhecido").strip()
     try:
         with _LOCK:
             estado = carregar_saude(caminho)
             feeds = estado["feeds_rss"]
+            if urls_ativas_programa is not None and fonte_canon:
+                ativas_norm = {_normalizar_url_saude(u) for u in urls_ativas_programa if _normalizar_url_saude(u)}
+                if ativas_norm:
+                    fonte_norm = _norm_txt(fonte_canon)
+                    for k_ant in list(feeds.keys()):
+                        d_ant = feeds.get(k_ant)
+                        if not isinstance(d_ant, dict):
+                            continue
+                        f_ant = _canonicalizar_fonte_programa(str(d_ant.get("fonte") or ""))
+                        if _norm_txt(f_ant) != fonte_norm:
+                            continue
+                        u_ant = _normalizar_url_saude(str(d_ant.get("url") or k_ant))
+                        if u_ant and u_ant not in ativas_norm:
+                            feeds.pop(k_ant, None)
+
             atual = feeds.get(chave)
             if not isinstance(atual, dict):
                 atual = {
-                    "fonte": fonte or chave,
+                    "fonte": fonte_canon or chave,
                     "url": url or "",
                     "ultimo_sucesso": None,
                     "ultimo_erro": None,
@@ -190,8 +278,8 @@ def registrar_feed_rss(
                     "falhas_consecutivas": 0,
                     "data_item_mais_recente": None,
                 }
-            if fonte:
-                atual["fonte"] = fonte
+            if fonte_canon:
+                atual["fonte"] = fonte_canon
             if url:
                 atual["url"] = url
 
@@ -332,19 +420,31 @@ def registrar_qa_programa(
 def diagnosticar_saude(
     caminho: Path | str | None = None,
     agora: datetime | None = None,
+    urls_ativas_por_programa: dict[str, set[str]] | None = None,
 ) -> dict[str, Any]:
     """Avalia o estado salvo em ``saude_runtime.json`` sem modificar o disco."""
     ref = _agora_utc(agora)
     estado = carregar_saude(caminho)
     alertas: list[dict[str, str]] = []
+    mapa_ativas = (
+        obter_urls_rss_ativas_por_programa()
+        if urls_ativas_por_programa is None
+        else urls_ativas_por_programa
+    )
 
-    # 1. Feeds RSS
+    # 1. Feeds RSS (ignora feeds aposentados que saíram do config.json)
     feeds_resumo: list[dict[str, Any]] = []
+    feeds_por_programa: dict[str, list[dict[str, Any]]] = {}
     for chave, dados in sorted(estado["feeds_rss"].items(), key=lambda item: str(item[0])):
         if not isinstance(dados, dict):
             continue
-        fonte = str(dados.get("fonte") or chave)
+        fonte = _canonicalizar_fonte_programa(str(dados.get("fonte") or chave)) or str(dados.get("fonte") or chave)
         url = str(dados.get("url") or chave)
+        fonte_norm = _norm_txt(fonte)
+        url_norm = _normalizar_url_saude(url)
+        if fonte_norm in mapa_ativas and url_norm not in mapa_ativas[fonte_norm]:
+            continue
+
         falhas = int(dados.get("falhas_consecutivas") or 0)
         data_item_str = dados.get("data_item_mais_recente")
         dt_item = _parse_data_iso(data_item_str)
@@ -363,30 +463,44 @@ def diagnosticar_saude(
             )
         elif dias_sem_item is not None and dias_sem_item > DIAS_FEED_CONGELADO:
             situacao = "congelado"
-            alertas.append(
-                {
-                    "categoria": "RSS",
-                    "severidade": "aviso",
-                    "alvo": fonte,
-                    "mensagem": f"{fonte}: sem item novo há {dias_sem_item} dias (último: {data_item_str}).",
-                }
-            )
         else:
             situacao = "ok"
 
-        feeds_resumo.append(
+        item_resumo = {
+            "chave": chave,
+            "fonte": fonte,
+            "url": url,
+            "situacao": situacao,
+            "falhas_consecutivas": falhas,
+            "ultimo_status_http": dados.get("ultimo_status_http"),
+            "ultimo_sucesso": dados.get("ultimo_sucesso"),
+            "ultimo_erro": dados.get("ultimo_erro"),
+            "ultima_mensagem_erro": dados.get("ultima_mensagem_erro") or "",
+            "data_item_mais_recente": data_item_str,
+            "dias_sem_item": dias_sem_item,
+        }
+        feeds_resumo.append(item_resumo)
+        feeds_por_programa.setdefault(fonte_norm, []).append(item_resumo)
+
+    # Alerta de feed congelado apenas quando o programa inteiro não teve item novo recente
+    for _fnorm, lista_feeds in feeds_por_programa.items():
+        if not lista_feeds:
+            continue
+        if any(f["situacao"] == "ok" and f["dias_sem_item"] is not None and f["dias_sem_item"] <= DIAS_FEED_CONGELADO for f in lista_feeds):
+            continue
+        congelados = [f for f in lista_feeds if f["situacao"] == "congelado"]
+        if not congelados or len(congelados) < len([f for f in lista_feeds if f["situacao"] != "erro"]):
+            continue
+        mais_recente = min(congelados, key=lambda f: f["dias_sem_item"])
+        alertas.append(
             {
-                "chave": chave,
-                "fonte": fonte,
-                "url": url,
-                "situacao": situacao,
-                "falhas_consecutivas": falhas,
-                "ultimo_status_http": dados.get("ultimo_status_http"),
-                "ultimo_sucesso": dados.get("ultimo_sucesso"),
-                "ultimo_erro": dados.get("ultimo_erro"),
-                "ultima_mensagem_erro": dados.get("ultima_mensagem_erro") or "",
-                "data_item_mais_recente": data_item_str,
-                "dias_sem_item": dias_sem_item,
+                "categoria": "RSS",
+                "severidade": "aviso",
+                "alvo": mais_recente["fonte"],
+                "mensagem": (
+                    f"{mais_recente['fonte']}: sem item novo há {mais_recente['dias_sem_item']} dias "
+                    f"(último: {mais_recente['data_item_mais_recente']})."
+                ),
             }
         )
 

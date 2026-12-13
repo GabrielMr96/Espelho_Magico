@@ -5,14 +5,20 @@ do Espelho Mágico, sem dependências adicionais (usa apenas `requests` + `xml.e
 """
 import datetime
 import email.utils
+import hashlib
 import html as html_lib
 import re
 import sqlite3
+import threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
+from . import config
 from .deduplicacao import (
     normalizar_chave_noticia,
     normalizar_chave_url,
@@ -27,11 +33,85 @@ _NS_CONTENT = "{http://purl.org/rss/1.0/modules/content/}encoded"
 _NS_DC_DATE = "{http://purl.org/dc/elements/1.1/}date"
 _NS_ATOM = "{http://www.w3.org/2005/Atom}"
 _HEADERS_RSS = {
-    "User-Agent": "Mozilla/5.0",
+    "User-Agent": config.RSS_USER_AGENT,
     "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+    "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
     "Cache-Control": "no-cache",
     "Pragma": "no-cache",
 }
+_LOCK_SESSAO_RSS = threading.Lock()
+_SESSAO_RSS_SINGLETON = None
+
+
+def _headers_rss():
+    return {
+        "User-Agent": getattr(config, "RSS_USER_AGENT", None) or _HEADERS_RSS["User-Agent"],
+        "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+        "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+    }
+
+
+def criar_sessao_rss(user_agent=None, max_retries=None, backoff_factor=None):
+    """Cria `requests.Session` configurada para RSS com Retry/backoff (429/5xx) e User-Agent realista."""
+    retries_n = int(getattr(config, "RSS_MAX_RETRIES", 3) if max_retries is None else max_retries)
+    backoff = float(getattr(config, "RSS_BACKOFF_FACTOR", 0.6) if backoff_factor is None else backoff_factor)
+    sess = requests.Session()
+    cab = _headers_rss()
+    if user_agent:
+        cab["User-Agent"] = str(user_agent).strip()
+    sess.headers.update(cab)
+    retry = Retry(
+        total=retries_n,
+        connect=retries_n,
+        read=retries_n,
+        status=retries_n,
+        backoff_factor=backoff,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=frozenset(["GET", "HEAD"]),
+        respect_retry_after_header=True,
+        raise_on_status=False,
+    )
+    adapter = HTTPAdapter(max_retries=retry)
+    sess.mount("http://", adapter)
+    sess.mount("https://", adapter)
+    return sess
+
+
+def _obter_sessao_rss():
+    global _SESSAO_RSS_SINGLETON
+    with _LOCK_SESSAO_RSS:
+        if _SESSAO_RSS_SINGLETON is None:
+            _SESSAO_RSS_SINGLETON = criar_sessao_rss()
+        return _SESSAO_RSS_SINGLETON
+
+
+def feed_suporta_paginacao(url_feed, cfg_rss=None):
+    """Retorna False para feeds não-WordPress (FeedBurner, XML estáticos ou domínios em `config.json`)."""
+    if isinstance(cfg_rss, dict):
+        if cfg_rss.get("paginar") is False:
+            return False
+        urls_sem = {str(u).strip().lower() for u in (cfg_rss.get("urls_sem_paginacao") or ()) if u}
+        if (url_feed or "").strip().lower() in urls_sem:
+            return False
+    try:
+        parsed = urlsplit((url_feed or "").strip())
+        host = (parsed.hostname or "").lower()
+        path_low = (parsed.path or "").lower()
+    except Exception:
+        return True
+    if path_low.endswith(".xml"):
+        return False
+    dominios_bloqueados = [
+        str(d).strip().lower()
+        for d in (getattr(config, "RSS_DOMINIOS_SEM_PAGINACAO", None) or ())
+        if str(d).strip()
+    ]
+    for dom in dominios_bloqueados:
+        if host == dom or host.endswith("." + dom):
+            return False
+    return True
 
 
 def parsear_hora_minima(texto):
@@ -227,35 +307,55 @@ def coletar_feed_rss(
     vistos_execucao = set(chaves_vistas or ())
     coletados = []
     paginas_lidas = 0
+    getter = _obter_sessao_rss().get if get is requests.get else get
+    headers_rss = _headers_rss()
 
+    feeds_sucesso = []
     for url_feed in urls:
         urls_neste_feed = set()
         feed_ok = False
         feed_status = None
         data_mais_recente = None
-        for pagina in range(1, max_paginas + 1):
+        teve_artigo_feed = False
+        hash_pag_anterior = None
+        max_pags_feed = max_paginas if feed_suporta_paginacao(url_feed, cfg_rss) else 1
+        for pagina in range(1, max_pags_feed + 1):
             alvo = _url_pagina_rss(url_feed, pagina)
             try:
-                resp = get(alvo, headers=_HEADERS_RSS, timeout=20)
+                resp = getter(alvo, headers=headers_rss, timeout=20)
             except Exception as e:
                 if pagina == 1:
                     logger.warning(f"[yellow]  ⚠ [RSS] Falha ao ler '{escape(alvo)}': {escape(str(e))}[/yellow]")
-                    registrar_feed_rss(titulo_base, url_feed, sucesso=False, erro=str(e))
+                    registrar_feed_rss(
+                        titulo_base, url_feed, sucesso=False, erro=str(e),
+                        agora=agora_brt, urls_ativas_programa=urls,
+                    )
                 break
             status = getattr(resp, "status_code", 200)
             if status != 200:
                 if pagina == 1:
                     logger.warning(f"[yellow]  ⚠ [RSS] HTTP {status} ao ler '{escape(alvo)}'[/yellow]")
-                    registrar_feed_rss(titulo_base, url_feed, sucesso=False, status_http=status, erro=f"HTTP {status}")
+                    registrar_feed_rss(
+                        titulo_base, url_feed, sucesso=False, status_http=status, erro=f"HTTP {status}",
+                        agora=agora_brt, urls_ativas_programa=urls,
+                    )
                 break
 
             try:
                 conteudo = getattr(resp, "content", None) or getattr(resp, "text", "")
+                bruto_bytes = conteudo if isinstance(conteudo, bytes) else str(conteudo).encode("utf-8", errors="replace")
+                hash_atual = hashlib.sha256(bruto_bytes).hexdigest()
+                if pagina > 1 and hash_atual == hash_pag_anterior:
+                    break
+                hash_pag_anterior = hash_atual
                 artigos_pag = parsear_feed_rss(conteudo)
             except Exception as e:
                 if pagina == 1:
                     logger.warning(f"[yellow]  ⚠ [RSS] XML inválido em '{escape(alvo)}': {escape(str(e))}[/yellow]")
-                    registrar_feed_rss(titulo_base, url_feed, sucesso=False, status_http=status, erro=f"XML inválido: {e}")
+                    registrar_feed_rss(
+                        titulo_base, url_feed, sucesso=False, status_http=status, erro=f"XML inválido: {e}",
+                        agora=agora_brt, urls_ativas_programa=urls,
+                    )
                 break
             feed_ok = True
             feed_status = status
@@ -272,6 +372,7 @@ def coletar_feed_rss(
             novas_pag = 0
             status_itens = []  # True = antiga ou já vista, False = nova
             for art in artigos_pag:
+                teve_artigo_feed = True
                 dt_pub = art.get("data_pub")
                 if dt_pub is not None:
                     dt_str = dt_pub.date().isoformat()
@@ -299,29 +400,43 @@ def coletar_feed_rss(
                 break
 
         if feed_ok:
+            if data_mais_recente is None and teve_artigo_feed:
+                data_mais_recente = agora_brt.date().isoformat()
+            feeds_sucesso.append((url_feed, feed_status, data_mais_recente))
             registrar_feed_rss(
                 titulo_base,
                 url_feed,
                 sucesso=True,
                 status_http=feed_status,
                 data_item_mais_recente=data_mais_recente,
+                agora=agora_brt,
+                urls_ativas_programa=urls,
             )
 
+    resumo_triagem = None
     if coletados:
-        from .web_sources import (
-            agrupar_materias_rss_pre_llm,
-            aplicar_teto_global_rss,
-            eh_lixo_seo_rss,
-            ranquear_e_camadas_rss,
-        )
+        from .web_sources import triar_noticias_dois_niveis
 
-        coletados = [
-            art for art in coletados
-            if not eh_lixo_seo_rss(art.get("url", ""), art.get("titulo", ""), programa=titulo_base)
-        ]
-        coletados = agrupar_materias_rss_pre_llm(coletados)
-        coletados = ranquear_e_camadas_rss(coletados, titulo_base=titulo_base)
-        coletados = aplicar_teto_global_rss(coletados, max_itens=15)
+        coletados, resumo_triagem = triar_noticias_dois_niveis(
+            coletados,
+            titulo_base=titulo_base,
+            max_destaques=cfg_rss.get("max_destaques"),
+            max_giro_items=cfg_rss.get("max_giro_items"),
+            max_giro_chars=cfg_rss.get("max_giro_chars"),
+        )
+        datas_triados = [a["data_pub"].date().isoformat() for a in coletados if a.get("data_pub") is not None]
+        data_triagem_recente = max(datas_triados) if datas_triados else agora_brt.date().isoformat()
+        for url_feed, feed_status, data_feed_ant in feeds_sucesso:
+            if data_feed_ant is None or data_triagem_recente > data_feed_ant:
+                registrar_feed_rss(
+                    titulo_base,
+                    url_feed,
+                    sucesso=True,
+                    status_http=feed_status,
+                    data_item_mais_recente=data_triagem_recente,
+                    agora=agora_brt,
+                    urls_ativas_programa=urls,
+                )
 
     if not coletados:
         logger.info(f"[dim]  ✔ [RSS] Nenhuma notícia nova para '{escape(titulo_base)}' ({len(urls)} feed(s)).[/dim]")
@@ -341,6 +456,8 @@ def coletar_feed_rss(
         "eh_html": True,
         "url": "",
         "fonte_chave": chave,
+        "origem": "rss",
+        "triagem_resumo": resumo_triagem,
     }]
 
 

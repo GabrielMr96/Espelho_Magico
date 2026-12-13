@@ -156,12 +156,15 @@ def test_pos_producao_podcast_trilha_opcional_e_vazia(tmp_path, monkeypatch):
 
     def run_ok(cmd, **_kwargs):
         cmds_sem_trilha.append(cmd)
+        if "-f" in cmd and "null" in cmd:
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
         Path(cmd[-1]).write_bytes(b"ok")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     res_sem = processar_podcast(origem, pasta_out, descobrir_assets(assets_dir), run_fn=run_ok)
     assert res_sem["trilha_podcast"] is None
-    assert "sidechaincompress" not in " ".join(cmds_sem_trilha[0])
+    cmd_encode_sem = next(c for c in cmds_sem_trilha if c[0] == "ffmpeg" and "-f" not in c)
+    assert "sidechaincompress" not in " ".join(cmd_encode_sem)
 
     # 2) Com assets/trilhas_podcast/ preenchida (e subpasta por programa) + PODCAST_TRILHA_VOLUME_DB
     (assets_dir / "trilhas_podcast" / "boletim fora de ordem").mkdir(parents=True)
@@ -188,12 +191,14 @@ def test_pos_producao_podcast_trilha_opcional_e_vazia(tmp_path, monkeypatch):
         cmds_com_trilha.append(cmd)
         if cmd[0] == "ffprobe":
             return SimpleNamespace(returncode=0, stdout="180.0\n", stderr="")
+        if "-f" in cmd and "null" in cmd:
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
         Path(cmd[-1]).write_bytes(b"ok-trilha")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     res_com = processar_podcast(origem, pasta_out, info, run_fn=run_com_probe, rng=random.Random(2))
     assert res_com["trilha_podcast"] == str(trilha_bol)
-    cmd_ff = next(c for c in cmds_com_trilha if c[0] == "ffmpeg")
+    cmd_ff = next(c for c in cmds_com_trilha if c[0] == "ffmpeg" and "-filter_complex" in c)
     cmd_str = " ".join(cmd_ff)
     assert "-stream_loop -1" in cmd_str
     fc = cmd_ff[cmd_ff.index("-filter_complex") + 1]
@@ -290,6 +295,8 @@ def test_pos_producao_lote_assets_vazios_resiliencia_e_cli(tmp_path, capsys):
             return SimpleNamespace(returncode=0, stdout="30.0\n", stderr="")
         if "silencedetect=noise=-38dB:d=0.5" in cmd:
             return SimpleNamespace(returncode=0, stdout="", stderr="[silencedetect] silence_start: 27.0\n")
+        if "-f" in cmd and "null" in cmd:
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
         # Simula criação do arquivo de saída pelo ffmpeg
         Path(cmd[-1]).write_bytes(b"saida-pronta")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -421,7 +428,7 @@ def test_pos_producao_reel_corte_fixo_combinado_override_e_trava_video_curto(tmp
         cmds_exec.append(cmd)
         if cmd[0] == "ffprobe":
             return SimpleNamespace(returncode=0, stdout="45.0\n", stderr="")
-        if "silencedetect=noise=-38dB:d=0.5" in cmd:
+        if "-f" in cmd and "null" in cmd:
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         Path(cmd[-1]).write_bytes(b"out")
         return SimpleNamespace(returncode=0, stdout="", stderr="")

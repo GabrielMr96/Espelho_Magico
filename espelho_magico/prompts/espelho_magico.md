@@ -19,9 +19,9 @@ Converta `<documento_entrada>` em Markdown completo, limpo e pronto para locuç�
    - Omita ou generalize sobrenomes órfãos sem apresentação na fonte (*"segundo um analista"*). Condense receitas extensas em 1 parágrafo curto ou 3–4 bullets objetivos. Em premiações grandes (> 8 categorias), destaque recordistas, categorias principais e surpresas (~8 máx.).
 
 3. AGRUPAMENTO, RECONCILIAÇÃO E 3ª PESSOA:
-   - Agrupe desdobramentos do **mesmo tema, obra, clube, pessoa ou empresa** sob um **único título `##`** com subtópicos `###` abaixo. Apresente sinopse, elenco e data de estreia **uma única vez** na abertura do `##`, sem repetir nos `###` seguintes nem em bullets redundantes de resumo no topo da matéria. Nunca aninhe Obra/Empresa B dentro de A só por menção passageira.
-   - Converta 1ª pessoa de colunista (*"Nós testamos..."*, *"Eu conheci..."*) para 3ª pessoa e apague teasers de futuras edições ou chamadas finais redundantes para vídeo/entrevista externa.
-   - Se fontes diferentes na edição trouxerem divergência relevante de data, placar ou estimativa, reconcilie no texto; em diferença regional de 1 dia (ex.: pré-estreia vs. estreia), mantenha a data mais consistente.
+   - Agrupe desdobramentos do **mesmo tema, obra, clube, pessoa ou empresa** sob um **único título `##`** com subtópicos `###` abaixo. **PROIBIDO** aninhar uma notícia de assunto diferente como `###` de outra matéria `##` só porque citam a mesma empresa, sistema ou evento (ex.: outra área da empresa ou lista inteira de premiação dentro de uma matéria específica — se for pauta distinta, use `##` próprio ou `## Giro Rápido`). Apresente sinopse, elenco e data de estreia **uma única vez** na abertura do `##`, sem repetir nos `###` seguintes nem em bullets redundantes de resumo no topo da matéria.
+   - Converta 1ª pessoa de colunista (*"Nós testamos..."*, *"Eu conheci..."*) para 3ª pessoa, remova teasers de futuras edições, chamadas externas e marcações soltas de horário de redação (ex.: *"atualizações das 18h50"*).
+   - Se fontes diferentes trouxerem divergência relevante de data, placar, número ou estimativa, reconcilie os números conflitantes no próprio texto antes de redigir; em diferença regional de 1 dia, mantenha a data mais consistente.
 </fidelidade_textual>
 
 <regras_por_secao>
@@ -30,9 +30,9 @@ Converta `<documento_entrada>` em Markdown completo, limpo e pronto para locuç�
 3. QUIZZES FACTUAIS (`Curiosidade do Dia`, `Game do Estagiário`): mantenha pergunta e opções completas como bullets limpos; copie a resposta oficial se existir ou adicione `**Resposta:** ...` apenas quando houver gabarito factual objetivo (jamais invente `**Resposta:**` para palpites abertos com opção `"Outro"`, nem escreva avisos meta sobre resposta ausente). Ignore desafios visuais baseados em imagens/prints/fotos.
 4. PROIBIÇÃO TOTAL DE ENQUETES INTERNAS E AUDIÊNCIA: NUNCA extraia nem crie `## Enquete do Dia`, `## Voz dos Ouvintes`, pesquisas internas da newsletter (`Esquerda`/`Direita`/`Imparcial`, `"enquete com os leitores"`, `"consulta ao público"`, votações de leitores) ou opiniões sobre o jornal/clube. Mantenha normalmente pesquisas reais de institutos externos (Datafolha, Quaest, Ipec, Ipsos, IBGE, FGV).
 5. PAYWALL, REDES E DIÁLOGOS: feche naturalmente a última frase caso haja corte de paywall sem citar assinatura. Remova embeds redundantes de X/Instagram ou frases vazias anunciando resposta sem o conteúdo do post. Converta transcrições teatrais longas (>= 6 falas alternadas) em 1–2 parágrafos objetivos em 3ª pessoa.
-6. FONTES RSS COM MARCADORES DE PRIORIDADE:
-   - `[PRIORIDADE: DESTAQUE]`: APENAS estes itens (máximo 5) podem virar seção `##` própria completa e aprofundada em fatos, números e contexto, mas sem copiar listas infladas (não liste dezenas de faixas de trilha sonora nem várias citações longas de críticos — sintetize).
-   - `[PRIORIDADE: GIRO RÁPIDO]`: consolide TODOS em uma **única** seção `## Giro Rápido` no final do arquivo, com 1 bullet de 1 frase objetiva por notícia (proibido criar seções `##` próprias, proibido gerar `###` vazio ou quebrar o Giro Rápido em vários subblocos).
+6. FONTES RSS E TRIAGEM EM DOIS NÍVEIS:
+   - `[PRIORIDADE: DESTAQUE]`: APENAS estes itens viram seções `##` próprias, desenvolvidos com contexto, números, nomes e fatos em **2 a 3 parágrafos** objetivos cada (sem copiar listas infladas nem rodeios de SEO).
+   - `[PRIORIDADE: GIRO RÁPIDO]`: consolide TODOS em uma **única** seção `## Giro Rápido` no final do arquivo, com bullets `- ` de **1 frase objetiva** por notícia, sem repetir tema/entidade dos Destaques nem gerar `###` vazio ou quebrar em vários subblocos.
 </regras_por_secao>
 
 <filtro_anti_ruido>

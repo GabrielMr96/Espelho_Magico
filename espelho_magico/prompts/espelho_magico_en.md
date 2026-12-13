@@ -17,8 +17,8 @@ Transform `<documento_entrada>` into a clean, complete Markdown script ready for
    - Convert 1st-person columnists (*"Last winter, I went..."*) to 3rd-person reporting, and remove "Next week..." teasers, columnist initials (`— QH`, `— LA`), or redundant promo invitations at the end of stories.
 
 3. GROUPING & RECONCILIATION:
-   - Merge stories/follow-ups about the **same topic, work, club, person, or company** under one `##` heading with `###` subheadings (including split lead stories). State synopsis/background only once in the `##` intro.
-   - Reconcile conflicting numbers/dates across sources explicitly inline (or pick the main release date for minor 1-day regional differences).
+   - Merge stories/follow-ups about the **same topic, work, club, person, or company** under one `##` heading with `###` subheadings (including split lead stories). NEVER nest an unrelated story as a `###` subtopic under another `##` just because both mention the same company or event. State synopsis/background only once in the `##` intro, and remove stray newsroom update timestamps (`"updated at..."`).
+   - Reconcile conflicting numbers/dates across sources before writing (or pick the main release date for minor 1-day regional differences).
 </fidelidade_textual>
 
 <regras_por_secao>

@@ -5,9 +5,14 @@ Atua exclusivamente sobre nomes próprios ambíguos (ex.: atletas ou técnicos s
 injetando apenas `(Clube/Equipe)` de forma determinística no Markdown sem
 reescrever texto, números, links ou estrutura.
 """
+import datetime
+import email.utils
 import json
 import os
+from pathlib import Path
 import re
+import threading
+import time
 import unicodedata
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
@@ -19,6 +24,7 @@ from google.genai import types
 import requests
 
 from . import config
+from .llm import GerenciadorGemini
 from .log import escape, log_detalhe, logger
 
 _RE_SECOES_IGNORADAS = re.compile(
@@ -50,7 +56,7 @@ _RE_NOME_DESTAQUE = re.compile(
 _RE_NOME_COM_VINCULO = re.compile(
     r"(?<![A-Za-zÀ-ÿ0-9_-])"
     r"([A-ZÀ-Ý][A-Za-zÀ-ÿ']{2,}(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,})?)"
-    r"(?=(?:\*\*|\*)?\s*\([^)\n]{2,40}\))",
+    r"(?=(?:\*\*|\*)?\s*\([^)\n]{2,55}\))",
     re.U,
 )
 _NOME_PESSOA_COMPOSTO = (
@@ -58,11 +64,12 @@ _NOME_PESSOA_COMPOSTO = (
     r"(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,})+"
 )
 _RE_NOME_COMPOSTO_COM_VINCULO = re.compile(
-    rf"(?<![A-Za-zÀ-ÿ0-9_-])({_NOME_PESSOA_COMPOSTO})(?=(?:\*\*|\*)?\s*\([^)\n]{{2,40}}\))",
+    rf"(?<![A-Za-zÀ-ÿ0-9_-])({_NOME_PESSOA_COMPOSTO})(?=(?:\*\*|\*)?\s*\([^)\n]{{2,55}}\))",
     re.U,
 )
 _RE_GATILHO_POLITICA = re.compile(
     r"\b(?:[Mm]inistr[oa]s?|[Ss]ecret[áa]ri[oa]s?|[Gg]overnador(?:a)?|[Pp]refeit[oa]|[Pp]remi[êe]|"
+    r"[Ss]enador(?:a)?(?:\s+da\s+[Rr]ep[úu]blica)?|[Dd]eputad[oa](?:\s+(?:federal|estadual))?|[Vv]ereador(?:a)?|"
     r"[Pp]rimeir[oa]-[Mm]inistr[oa]|"
     r"[Pp]residente\s+d[oa]\s+(?:[Bb]anco\s+[Cc]entral|BC|[Cc][âa]mara|[Ss]enado|STF|[Rr]ep[úu]blica)|"
     r"[Ll][íi]der\s+d[oa]\s+(?:[Gg]overno|[Oo]posi[cç][ãa]o|PL|PT|MDB|PSD|Uni[ãa]o|PP)|"
@@ -126,6 +133,61 @@ _ENTIDADES_NAO_PESSOA = {
     "banco do brasil", "mercado livre", "casa branca", "white house",
     "openai", "anthropic", "google", "microsoft", "apple", "meta", "amazon", "nvidia", "tesla", "netflix",
     "petrobras", "vale", "itau", "itaú", "bradesco", "nubank", "btg", "btg pactual",
+    "partido liberal", "partido dos trabalhadores", "uniao brasil", "união brasil",
+    "movimento democratico brasileiro", "partido social democratico",
+    "partido da social democracia brasileira", "partido progressista", "progressistas",
+    "republicanos", "podemos", "psol", "partido socialismo e liberdade",
+    "partido democratico trabalhista", "partido socialista brasileiro", "partido novo",
+    "avante", "solidariedade", "rede sustentabilidade", "cidadania", "pcdob",
+    "partido comunista do brasil", "pl", "pt", "mdb", "psd", "psdb", "pp", "pdt", "psb", "prd",
+    "republican party", "democratic party", "liberal party", "conservative party",
+    "new democratic party", "labour party", "green party", "bloc quebecois",
+}
+
+_PARTIDOS_POLITICOS_BLOQUEADOS = {
+    "partido liberal", "partido dos trabalhadores", "uniao brasil",
+    "movimento democratico brasileiro", "partido social democratico",
+    "partido da social democracia brasileira", "partido progressista", "progressistas",
+    "republicanos", "podemos", "psol", "partido socialismo e liberdade",
+    "partido democratico trabalhista", "partido socialista brasileiro", "partido novo",
+    "avante", "solidariedade", "rede sustentabilidade", "cidadania", "pcdob",
+    "partido comunista do brasil", "pl", "pt", "mdb", "psd", "psdb", "pp", "pdt", "psb", "prd",
+    "republican party", "democratic party", "liberal party", "conservative party",
+    "new democratic party", "labour party", "green party", "bloc quebecois",
+}
+
+_PAISES_E_SELECOES = {
+    "coreia do norte", "coreia do sul", "el salvador", "filipinas", "camaroes",
+    "brasil", "argentina", "uruguai", "paraguai", "chile", "colombia", "equador",
+    "peru", "bolivia", "venezuela", "mexico", "estados unidos", "canada",
+    "espanha", "franca", "alemanha", "italia", "inglaterra", "portugal", "holanda",
+    "paises baixos", "belgica", "croacia", "suica", "austria", "dinamarca",
+    "suecia", "noruega", "polonia", "servia", "ucrania", "russia", "turquia",
+    "grecia", "escocia", "pais de gales", "irlanda", "japao", "china", "australia",
+    "nova zelandia", "marrocos", "senegal", "nigeria", "egito", "gana", "ghana",
+    "costa do marfim", "tunisia", "argelia", "africa do sul", "angola",
+    "arabia saudita", "catar", "qatar", "ira", "iraque", "israel", "india",
+    "indonesia", "costa rica", "panama", "honduras", "guatemala", "jamaica",
+    "haiti", "cuba", "republica dominicana", "islandia", "finlandia", "hungria",
+    "republica tcheca", "eslovaquia", "romenia", "bulgaria", "eslovenia", "bosnia",
+    "albania", "georgia", "cabo verde", "guine", "mali", "congo", "quenia",
+    "curacao", "uzbequistao", "jordania",
+    "north korea", "south korea", "philippines", "cameroon", "united states",
+    "united kingdom", "france", "germany", "spain", "italy", "england",
+    "netherlands", "belgium", "croatia", "switzerland", "sweden", "norway",
+    "denmark", "poland", "turkey", "japan", "morocco", "ivory coast",
+    "south africa", "saudi arabia", "new zealand", "czech republic",
+}
+
+_AGENCIAS_ORGAOS_BLOQUEADOS = {
+    "csis", "canadian security intelligence service", "cia", "fbi", "nsa", "mi5", "mi6",
+    "mossad", "abin", "policia federal", "receita federal", "banco central", "bc",
+    "ibge", "ipea", "anatel", "anvisa", "aneel", "anac", "anp", "cvm", "cade", "inss",
+    "stf", "stj", "tse", "tcu", "mpf", "pgr", "agu", "onu", "un", "otan", "nato",
+    "oms", "who", "fmi", "imf", "omc", "wto", "ocde", "oecd", "sec", "ftc", "fda",
+    "fcc", "doj", "pentagono", "pentagon", "kremlin", "congresso nacional",
+    "parlamento europeu", "comissao europeia", "fifa", "conmebol", "uefa", "cbf",
+    "nba", "nfl", "nhl", "mlb", "coi", "ioc", "wada",
 }
 
 _TERMOS_NAO_PESSOA_CONTAIN = {
@@ -142,6 +204,10 @@ _TERMOS_NAO_PESSOA_CONTAIN = {
     "acoes", "titulo", "titulos", "tesouro", "copom", "fomc",
     "copa", "taca", "liga", "torneio", "campeonato", "premio", "festival",
     "rodada", "etapa", "intercontinental",
+    "partido", "coligacao", "federacao", "bancada", "legenda",
+    "associacao", "sindicato", "conselho", "instituto", "fundacao",
+    "comissao", "ministerio", "secretaria", "tribunal", "prefeitura",
+    "party", "coalition", "parliament", "senate",
 }
 
 _VINCULOS_GENERICOS_BLOQUEADOS = {
@@ -153,21 +219,25 @@ _VINCULOS_GENERICOS_BLOQUEADOS = {
     "metal", "metal precioso", "fundo", "etf", "setor", "setor economico",
     "economic indicator", "stock index", "currency", "financial asset",
     "cryptocurrency", "asset", "index", "stock",
+    "partido politico", "political party", "legenda partidaria", "sigla partidaria",
+    "associacao", "instituicao",
 }
 
 _PROMPT_SISTEMA_GROUNDING = (
     "Você é um verificador cirúrgico de vínculos atuais de entidades esportivas/profissionais.\n"
-    "TAREFA ÚNICA: usando o Google Search, confirme qual é o clube, seleção ou organização ATUAL "
-    "(na data de referência informada) de cada pessoa listada.\n"
+    "TAREFA ÚNICA: usando o Google Search, confirme qual é o clube, seleção, cargo atual ou organização ATUAL "
+    "(na data de referência informada) de cada PESSOA listada.\n"
     "REGRAS RÍGIDAS:\n"
     "1. Responda EXCLUSIVAMENTE um objeto JSON válido neste formato exato:\n"
     '{"entidades": [{"nome": "...", "vinculo": "...", "confianca": "alta|media|baixa"}]}\n'
     "2. NÃO reescreva texto, NÃO resuma notícias e NÃO adicione fatos extras.\n"
-    "3. Sempre que a busca confirmar o clube/equipe atual do atleta ou técnico na data da edição "
-    "(inclusive em janela recente ou pré-contrato vigente), retorne confianca='alta' e 'vinculo' preenchido; "
-    "só use 'media' ou 'baixa' se houver dúvida real, aposentadoria sem clube ou fontes contraditórias.\n"
-    "4. O campo 'nome' deve reproduzir exatamente o nome solicitado e 'vinculo' deve ser apenas o nome curto "
-    "do clube/organização (ex.: 'Grêmio', 'Palmeiras', 'Vasco', 'Botafogo', 'Athletico', 'Chelsea')."
+    "3. NUNCA inclua partidos políticos isolados (ex.: Partido Liberal, PT, MDB) ou instituições como entidade — "
+    "apenas PESSOAS com seu vínculo atual; em política, priorize SEMPRE o cargo ATUAL na data da edição "
+    "(ex.: prefeito atual em vez de ex-vereador) seguido do partido se confirmado (ex.: 'Senador da República — União Brasil').\n"
+    "4. Sempre que a busca confirmar o vínculo atual na data da edição, retorne confianca='alta' e 'vinculo' preenchido; "
+    "só use 'media' ou 'baixa' se houver dúvida real ou fontes contraditórias.\n"
+    "5. O campo 'nome' deve reproduzir exatamente o nome solicitado e 'vinculo' deve ser curto e objetivo "
+    "(ex.: 'Grêmio', 'Palmeiras', 'Senador da República — União Brasil', 'Ministro da Fazenda')."
 )
 
 
@@ -210,9 +280,45 @@ def obter_perfil_grounding(programa, perfis=None):
     return "esportes"
 
 
+def _paises_e_orgaos_dinamicos():
+    extras_paises = {_norm(x) for x in (getattr(config, "GROUNDING_PAISES_BLOQUEADOS_EXTRAS", None) or ()) if _norm(x)}
+    extras_org = {_norm(x) for x in (getattr(config, "GROUNDING_NAO_PESSOAS_EXTRAS", None) or ()) if _norm(x)}
+    return (_PAISES_E_SELECOES | extras_paises), (_AGENCIAS_ORGAOS_BLOQUEADOS | extras_org)
+
+
+def _eh_partido_ou_instituicao(nome):
+    """Retorna True se o nome for partido político, país/seleção ou órgão/instituição não-pessoa."""
+    norm = _norm(nome)
+    if not norm:
+        return True
+    paises, orgaos = _paises_e_orgaos_dinamicos()
+    if norm in _PARTIDOS_POLITICOS_BLOQUEADOS or norm in paises or norm in orgaos:
+        return True
+    if re.match(
+        r"^(?:partido|coliga[cç][aã]o|federa[cç][aã]o|bancada|associa[cç][aã]o|sindicato|"
+        r"minist[eé]rio|secretaria|conselho|instituto|funda[cç][aã]o|tribunal|prefeitura|"
+        r"ag[eê]ncia|servi[cç]o|sele[cç][aã]o|rep[úu]blica|confedera[cç][aã]o|pol[ií]cia|"
+        r"party|coalition|parliament|senate|agency|bureau|department|republic|kingdom)\b",
+        norm,
+    ):
+        return True
+    if re.search(
+        r"\b(?:intelligence\s+service|security\s+service|security\s+intelligence|"
+        r"servi[cç]o\s+de\s+intelig[eê]ncia|receita\s+federal|pol[ií]cia\s+federal|"
+        r"banco\s+central|office\s+of|national\s+team|sele[cç][aã]o)\b",
+        norm,
+    ):
+        return True
+    return False
+
+
 def _eh_candidato_pessoa_valido(nome):
     limpo = re.sub(r"\s+", " ", (nome or "").strip())
     if len(limpo) < 3 or len(limpo) > 45:
+        return False
+    if re.fullmatch(r"[A-Z]{2,6}", limpo):
+        return False
+    if _eh_partido_ou_instituicao(limpo):
         return False
     norm = _norm(limpo)
     if norm in _ENTIDADES_NAO_PESSOA:
@@ -282,7 +388,7 @@ def _eh_vinculo_generico_bloqueado(vinculo):
     )
 
 
-_RE_VINCULO_PARENTETICO = re.compile(r"^\s*\(([^)\n]{2,40})\)")
+_RE_VINCULO_PARENTETICO = re.compile(r"^\s*\(([^)\n]{2,55})\)")
 
 
 def _extrair_vinculo_parentetico_atual(texto, fim_pos):
@@ -295,15 +401,41 @@ def _extrair_vinculo_parentetico_atual(texto, fim_pos):
     return re.sub(r"\s+", " ", m.group(1).strip())
 
 
-def _tem_vinculo_explicito_proximo(texto, fim_pos):
-    """Detecta vínculo parentético explícito `(Clube)` imediatamente após a menção."""
-    return bool(_extrair_vinculo_parentetico_atual(texto, fim_pos))
-
-
 def _limpar_links_para_varredura(linha):
     limpa = re.sub(r"https?://\S+", " ", linha or "")
     limpa = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", limpa)
     return limpa
+
+
+_ESTADIOS_LOCAIS_BASE = {
+    "maracana", "morumbi", "morumbis", "mineirao", "beira rio", "beira-rio",
+    "mane garrincha", "castelao", "fonte nova", "vila belmiro", "allianz parque",
+    "neo quimica arena", "engenhao", "nilton santos", "sao januario", "pacaembu",
+    "camp nou", "santiago bernabeu", "bernabeu", "wembley", "anfield", "old trafford",
+    "etihad", "san siro", "parc des princes", "azteca", "monumental", "bombonera",
+    "centenario", "metlife", "sofi stadium", "hard rock stadium",
+    "sao paulo", "rio de janeiro", "brasilia", "belo horizonte", "curitiba",
+    "porto alegre", "salvador", "fortaleza", "recife", "goiania", "manaus", "cuiaba",
+    "londres", "london", "paris", "madri", "madrid", "nova york", "new york",
+    "miami", "los angeles", "toronto", "doha",
+}
+
+_RE_PARENTESE_DATA_HORA_PLACAR = re.compile(
+    r"^(?:"
+    r"\d{1,2}/\d{1,2}(?:/\d{2,4})?(?:\s*[-–,]?\s*\d{1,2}[h:]\d{0,2})?|"
+    r"20\d{2}-\d{2}-\d{2}|"
+    r"\d{1,2}\s+de\s+(?:jan(?:eiro)?|fev(?:ereiro)?|mar(?:[çc]o)?|abr(?:il)?|mai(?:o)?|"
+    r"jun(?:ho)?|jul(?:ho)?|ago(?:sto)?|set(?:embro)?|out(?:ubro)?|nov(?:embro)?|dez(?:embro)?)(?:\s+de\s+20\d{2})?|"
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
+    r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:,\s*20\d{2})?|"
+    r"\d{1,2}h(?:\d{2})?(?:\s*(?:brt|utc|et|est|edt))?|"
+    r"\d{1,2}:\d{2}(?:\s*(?:brt|utc|et|est|edt))?|"
+    r"\d{1,3}\s*[x×-]\s*\d{1,3}(?:\s*\([^)]+\))?|"
+    r"\d{1,3}(?:\+\d+)?['’]|"
+    r"p[êe]naltis|prorroga[çc][aã]o|penalties|overtime"
+    r")$",
+    re.I,
+)
 
 
 def _vinculo_parentetico_nao_organizacao(vinculo):
@@ -313,12 +445,38 @@ def _vinculo_parentetico_nao_organizacao(vinculo):
         return True
     if re.fullmatch(r"[\d.,/%+\-–\s]+", v) or re.match(r"^(?:US\$|R\$|€|£|\$|20\d{2})\b", v, re.I):
         return True
+    if _RE_PARENTESE_DATA_HORA_PLACAR.match(v):
+        return True
     norm_v = _norm(v)
     if norm_v in {
         "ny", "ice", "cme", "lme", "dalian", "b3", "ibge", "fgv",
         "usd", "brl", "eur", "ytd", "qoq", "yoy", "mom", "eua", "china", "brasil",
+        "sp", "rj", "mg", "df", "pr", "rs", "ba", "ce", "pe", "go", "sc",
     }:
         return True
+    return False
+
+
+def _eh_parentese_protegido_nao_vinculo(conteudo_par, nome_entidade=""):
+    """Protege parênteses com data, horário, placar, estádio/arena, cidade ou sigla da própria entidade."""
+    v = re.sub(r"\s+", " ", (conteudo_par or "").strip())
+    if not v:
+        return True
+    if _vinculo_parentetico_nao_organizacao(v):
+        return True
+    norm_v = _norm(v)
+    extras_locais = {_norm(x) for x in (getattr(config, "GROUNDING_ESTADIOS_LOCAIS_EXTRAS", None) or ()) if _norm(x)}
+    if norm_v in (_ESTADIOS_LOCAIS_BASE | extras_locais):
+        return True
+    if re.search(r"\b(?:arena|est[áa]dio|stadium|parque|park|coliseu|gin[áa]sio|aut[óo]dromo|hip[óo]dromo)\b", norm_v):
+        return True
+    if re.fullmatch(r"[A-Za-zÀ-ÿ\s.\-]{2,35},\s*[A-Z]{2}", v):
+        return True
+    if nome_entidade and re.fullmatch(r"[A-Z0-9]{2,8}", v):
+        palavras = [p for p in re.split(r"\s+", nome_entidade.strip()) if p and p.lower() not in {"de", "da", "do", "dos", "das", "of", "the", "and", "in", "for"}]
+        iniciais = "".join(p[0].upper() for p in palavras if p[0].isalpha())
+        if len(iniciais) >= 2 and v.upper() == iniciais:
+            return True
     return False
 
 
@@ -401,7 +559,7 @@ def extrair_entidades_ambiguas(markdown, max_entidades=None, auditar_vinculos_ex
                 continue
             if vinculo_atual and _vinculo_redundante_ou_autoreferencial(nome, vinculo_atual):
                 vinculo_atual = ""
-            if vinculo_atual and perfil != "esportes" and _vinculo_parentetico_nao_organizacao(vinculo_atual):
+            if vinculo_atual and _eh_parentese_protegido_nao_vinculo(vinculo_atual, nome):
                 if not eh_gatilho_ou_livre:
                     continue
                 vinculo_atual = ""
@@ -476,27 +634,87 @@ def _selecionar_modelos_leve_primeiro(modelos=None):
 
 
 def _prompt_sistema_rss_por_perfil(perfil="esportes", idioma="pt"):
+    eh_en = str(idioma or "pt").strip().lower().startswith("en")
+    if eh_en:
+        if perfil == "politica_macro":
+            alvo_desc = "the person's CURRENT public office/role (and party, if confirmed in headlines)"
+            exemplos = '"Minister of Finance", "Federal Reserve Chair", "Prime Minister", "Canadian Senator"'
+            regra_extra = (
+                "- NEVER treat political parties, countries, national teams, or government/intelligence agencies "
+                "(e.g., CSIS, CIA, FBI, NATO, Liberal Party) as people — only return PEOPLE with their CURRENT role "
+                "(e.g., current mayor instead of former city councilor).\n"
+            )
+        elif perfil == "corporativo_tech":
+            alvo_desc = "the person's CURRENT company or executive role (e.g., CEO, founder, parent company)"
+            exemplos = '"CEO of Anthropic", "CEO of Google", "Founder of xAI", "OpenAI"'
+            regra_extra = (
+                "- NEVER treat countries, agencies, or standalone commodities/indices as people.\n"
+            )
+        else:
+            alvo_desc = "the person's CURRENT club, national team, or sports organization"
+            exemplos = '"Palmeiras", "Real Madrid", "Arsenal", "Chelsea"'
+            regra_extra = "- NEVER treat countries, national teams, or stadiums as people.\n"
+        return (
+            "You are a factual verifier of current entity affiliations based strictly on recent Google News RSS headlines "
+            "provided by the user. For each name listed, analyze the recent headlines and identify "
+            f"{alvo_desc} as of the edition reference date.\n"
+            "Strict Rules:\n"
+            "- Respond strictly in English. NEVER output Portuguese words or translations.\n"
+            "- Headlines include a [YYYY-MM-DD] tag when available; ALWAYS prioritize the NEWEST headline date "
+            "and never use outdated roles or teams.\n"
+            f"{regra_extra}"
+            "- Reply EXCLUSIVELY with valid JSON in this exact format:\n"
+            '{"entidades": [{"nome": "Exact requested name", "vinculo": "Short English affiliation", "confianca": "alta|media|baixa"}]}\n'
+            '- Keep the keys `"entidades"`, `"nome"`, `"vinculo"`, `"confianca"`, and confidence values '
+            'strictly as `"alta"`, `"media"`, or `"baixa"`.\n'
+            '- Use `confianca: "alta"` ONLY when headlines unambiguously confirm the current affiliation.\n'
+            '- If headlines are missing, conflicting, or about an uncertain namesake, use `confianca: "baixa"` and `vinculo: ""`.\n'
+            f"- Never invent facts; use concise, standard English labels (e.g., {exemplos})."
+        )
+
     if perfil == "politica_macro":
-        alvo_desc = "o cargo público, ministério, banco central ou partido ATUAL"
-        exemplos = '"Ministro da Fazenda", "Presidente do BC", "Governador de SP", "Treasury Secretary"'
+        alvo_desc = "o cargo público ATUAL (e partido, se confirmado nas manchetes) da PESSOA"
+        exemplos = '"Senador da República — União Brasil", "Ministro da Fazenda", "Presidente do BC", "Prefeito de SP"'
+        regra_extra = (
+            "- NUNCA trate partidos políticos isolados, países ou agências/órgãos governamentais "
+            "(ex.: Partido Liberal, Coreia do Norte, CSIS, CIA) como pessoa; "
+            "priorize sempre o cargo ATUAL mais recente na data de referência em vez de cargos antigos (ex.: prefeito atual vs. ex-vereador).\n"
+        )
     elif perfil == "corporativo_tech":
         alvo_desc = "a empresa ou cargo executivo ATUAL (ex.: CEO, fundador, empresa controlada)"
         exemplos = '"CEO da Anthropic", "CEO da Google", "Fundador da xAI", "OpenAI"'
+        regra_extra = "- NUNCA trate países, seleções ou agências governamentais como pessoa.\n"
     else:
         alvo_desc = "o clube/seleção/equipe ATUAL"
         exemplos = '"Palmeiras", "Grêmio", "Chelsea", "Real Madrid"'
+        regra_extra = "- NUNCA trate países, seleções nacionais ou estádios como pessoa.\n"
     return (
         f"Você é um verificador factual do vínculo atual de entidades baseado nas manchetes recentes "
         f"do Google News RSS fornecidas pelo usuário. Para cada nome listado, analise as manchetes recentes e "
         f"identifique {alvo_desc} na data de referência.\n"
         "Regras:\n"
-        "- Baseie-se prioritariamente nas manchetes recentes fornecidas para não usar cargo/empresa/clube antigo.\n"
+        "- Baseie-se prioritariamente nas manchetes com data `[YYYY-MM-DD]` mais recente para não usar cargo/empresa/clube antigo.\n"
+        f"{regra_extra}"
         "- Responda EXCLUSIVAMENTE em JSON válido no formato:\n"
         '{"entidades": [{"nome": "Nome exato consultado", "vinculo": "Vínculo curto", "confianca": "alta|media|baixa"}]}\n'
         "- Use `confianca: \"alta\"` somente quando as manchetes confirmarem sem ambiguidade o vínculo atual.\n"
         "- Se as manchetes forem ausentes, conflitantes ou de homônimo duvidoso, use `confianca: \"baixa\"` e `vinculo: \"\"`.\n"
         f"- Nunca invente fatos; use vínculos curtos e usuais (ex.: {exemplos})."
     )
+
+
+def _prompt_sistema_google_search(idioma="pt"):
+    if str(idioma or "pt").strip().lower().startswith("en"):
+        return (
+            "You are a factual verifier of current sports/professional affiliations using Google Search.\n"
+            "SOLE TASK: confirm each PERSON's current club, national team, role, or organization as of the reference date.\n"
+            "STRICT RULES:\n"
+            "1. Respond strictly in English. Output EXCLUSIVELY valid JSON:\n"
+            '{"entidades": [{"nome": "...", "vinculo": "...", "confianca": "alta|media|baixa"}]}\n'
+            "2. NEVER include countries, national teams, political parties, or agencies (CSIS, CIA, NATO) as entities.\n"
+            "3. Use confianca='alta' only when confirmed unambiguously for the reference date."
+        )
+    return _PROMPT_SISTEMA_GROUNDING
 
 
 def _eh_erro_quota_429(msg):
@@ -507,6 +725,47 @@ def _eh_erro_quota_429(msg):
     )
 
 
+def _parsear_pubdate_rss(texto):
+    """Converte `pubDate` (RFC 2822) ou ISO-8601 do Google News RSS para `datetime.date`."""
+    bruto = (texto or "").strip()
+    if not bruto:
+        return None
+    try:
+        dt = email.utils.parsedate_to_datetime(bruto)
+        return dt.date()
+    except Exception:
+        pass
+    try:
+        dt = datetime.datetime.fromisoformat(bruto.replace("Z", "+00:00"))
+        return dt.date()
+    except Exception:
+        return None
+
+
+def _coerce_data_ref(data_referencia):
+    if isinstance(data_referencia, datetime.datetime):
+        return data_referencia.date()
+    if isinstance(data_referencia, datetime.date):
+        return data_referencia
+    if data_referencia:
+        from .llm import _chave_data_h1
+
+        txt = str(data_referencia).strip()
+        ano, mes, dia = _chave_data_h1(txt)
+        if ano and mes and dia:
+            try:
+                return datetime.date(ano, mes, dia)
+            except ValueError:
+                pass
+        m_iso = re.search(r"\b(20\d{2})-(\d{2})-(\d{2})\b", txt)
+        if m_iso:
+            try:
+                return datetime.date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)))
+            except ValueError:
+                pass
+    return datetime.date.today()
+
+
 def buscar_manchetes_google_news_rss(
     nomes,
     timeout=8,
@@ -514,11 +773,17 @@ def buscar_manchetes_google_news_rss(
     fetcher=None,
     perfil="esportes",
     idioma="pt",
+    data_referencia=None,
+    max_dias=None,
 ):
-    """Consulta o feed gratuito do Google News RSS para obter manchetes recentes por perfil de entidade."""
+    """Consulta o feed gratuito do Google News RSS filtrando `<pubDate>` dentro da janela configurada."""
     if not nomes:
         return {}
     timeout_rss = max(3, min(12, int(timeout or 8)))
+    limite_dias = int(
+        getattr(config, "GROUNDING_RSS_MAX_DIAS", 90) if max_dias is None else max_dias
+    )
+    dt_ref = _coerce_data_ref(data_referencia)
 
     if perfil == "politica_macro":
         sufixo = "minister OR role OR party" if idioma == "en" else "ministro OR cargo OR partido"
@@ -546,42 +811,69 @@ def buscar_manchetes_google_news_rss(
             else:
                 status = getattr(resp, "status_code", 0)
                 if status != 200:
-                    return nome, []
+                    return nome, [], 0
                 xml_txt = getattr(resp, "text", "") or ""
             if not xml_txt.strip():
-                return nome, []
+                return nome, [], 0
             root = ET.fromstring(xml_txt)
-            titulos = []
-            for item in root.findall(".//item"):
+            candidatos = []
+            descartados_antigos = 0
+            for idx_item, item in enumerate(root.findall(".//item")):
                 t_el = item.find("title")
-                if t_el is not None and t_el.text:
-                    titulos.append(re.sub(r"\s+", " ", t_el.text.strip()))
-                    if len(titulos) >= max_por_nome:
-                        break
-            return nome, titulos
+                if t_el is None or not t_el.text:
+                    continue
+                tit_limpo = re.sub(r"\s+", " ", t_el.text.strip())
+                p_el = item.find("pubDate")
+                dt_pub = _parsear_pubdate_rss(p_el.text if p_el is not None else "")
+                if dt_pub is not None and limite_dias > 0 and (dt_ref - dt_pub).days > limite_dias:
+                    descartados_antigos += 1
+                    continue
+                tit_fmt = f"[{dt_pub:%Y-%m-%d}] {tit_limpo}" if dt_pub is not None else tit_limpo
+                candidatos.append((0 if dt_pub is not None else 1, -(dt_pub.toordinal() if dt_pub else 0), idx_item, tit_fmt))
+            candidatos.sort(key=lambda t: (t[0], t[1], t[2]))
+            titulos = [t[3] for t in candidatos[:max_por_nome]]
+            return nome, titulos, descartados_antigos
         except Exception:
-            return nome, []
+            return nome, [], 0
 
     manchetes = {}
+    total_descartados = 0
     with ThreadPoolExecutor(max_workers=min(6, len(nomes))) as pool:
-        for nome, titulos in pool.map(_fetch_um, nomes):
+        for nome, titulos, desc_n in pool.map(_fetch_um, nomes):
             manchetes[nome] = titulos
+            total_descartados += desc_n
+    if total_descartados:
+        log_detalhe.info(
+            f"[dim]  ℹ Grounding RSS: {total_descartados} manchete(s) antiga(s) (> {limite_dias} dias) descartada(s).[/dim]"
+        )
     return manchetes
 
 
-def _montar_prompt_grounding(entidades, data_edicao="", contexto="", manchetes_rss=None):
+def _montar_prompt_grounding(entidades, data_edicao="", contexto="", manchetes_rss=None, idioma="pt"):
     lista_nomes = [e["nome"] if isinstance(e, dict) else str(e) for e in entidades]
     trechos = [f"- {e['nome']}: {e.get('trecho', '')}" for e in entidades if isinstance(e, dict) and e.get("trecho")]
-    data_txt = data_edicao or "data atual"
-    conteudo_user = (
-        f"Data de referência da edição: {data_txt}\n"
-        f"Nomes para verificar o clube/organização atual:\n"
-        + "\n".join(f"- {n}" for n in lista_nomes)
-    )
-    if trechos:
-        conteudo_user += "\n\nContexto curto das menções (apenas para desambiguação):\n" + "\n".join(trechos[:12])
-    elif contexto:
-        conteudo_user += f"\n\nContexto: {contexto[:400]}"
+    eh_en = str(idioma or "pt").strip().lower().startswith("en")
+    data_txt = data_edicao or ("current date" if eh_en else "data atual")
+    if eh_en:
+        conteudo_user = (
+            f"Edition reference date: {data_txt}\n"
+            f"Names to verify current affiliation/role:\n"
+            + "\n".join(f"- {n}" for n in lista_nomes)
+        )
+        if trechos:
+            conteudo_user += "\n\nShort mention context (disambiguation only):\n" + "\n".join(trechos[:12])
+        elif contexto:
+            conteudo_user += f"\n\nContext: {contexto[:400]}"
+    else:
+        conteudo_user = (
+            f"Data de referência da edição: {data_txt}\n"
+            f"Nomes para verificar o clube/organização atual:\n"
+            + "\n".join(f"- {n}" for n in lista_nomes)
+        )
+        if trechos:
+            conteudo_user += "\n\nContexto curto das menções (apenas para desambiguação):\n" + "\n".join(trechos[:12])
+        elif contexto:
+            conteudo_user += f"\n\nContexto: {contexto[:400]}"
 
     if manchetes_rss:
         blocos = []
@@ -590,8 +882,38 @@ def _montar_prompt_grounding(entidades, data_edicao="", contexto="", manchetes_r
             if tits:
                 blocos.append(f"- {nome}: " + " | ".join(tits))
         if blocos:
-            conteudo_user += "\n\nManchetes recentes (Google News RSS):\n" + "\n".join(blocos)
+            rotulo_manch = (
+                "\n\nRecent headlines (Google News RSS) — prioritize newest [YYYY-MM-DD]:\n"
+                if eh_en
+                else "\n\nManchetes recentes (Google News RSS) — priorize a data [YYYY-MM-DD] mais recente:\n"
+            )
+            conteudo_user += rotulo_manch + "\n".join(blocos)
     return conteudo_user
+
+
+def _selecionar_modelos_por_preferencia(modelos=None, preferir_leve=True):
+    return _selecionar_modelos_leve_primeiro(modelos) if preferir_leve else _selecionar_modelos_grounding(modelos)
+
+
+def _obter_broker_gemini(gerenciador_gemini, api_keys, modelos, timeout_seg, client_factory):
+    if gerenciador_gemini is not None:
+        return gerenciador_gemini
+    chaves = list(api_keys if api_keys is not None else (config.GEMINI_API_KEYS or []))
+    if not chaves:
+        return None
+    if client_factory is not None:
+        factory_ef = client_factory
+    else:
+        http_opts = types.HttpOptions(timeout=int(timeout_seg) * 1000)
+        factory_ef = lambda k: genai.Client(api_key=k, http_options=http_opts)  # noqa: E731
+    modelos_base = list(modelos if modelos is not None else (config.GEMINI_MODELS or ["gemini-flash-latest"]))
+    return GerenciadorGemini(
+        chaves,
+        modelos_base,
+        timeout=timeout_seg,
+        client_factory=factory_ef,
+        caminho_cache_404=config.CACHE_MODELOS_404_PATH if client_factory is None else None,
+    )
 
 
 def consultar_vinculos_rss_e_gemini(
@@ -605,12 +927,14 @@ def consultar_vinculos_rss_e_gemini(
     rss_fetcher=None,
     perfil="esportes",
     idioma="pt",
+    gerenciador_gemini=None,
+    max_dias_rss=None,
 ):
-    """Camada primária sem search-tool pago: Google News RSS ao vivo + Gemini Flash-Lite JSON regular."""
+    """Camada primária gratuita: Google News RSS (filtrado por `<pubDate>`) + `GerenciadorGemini.gerar_json`."""
     if not entidades:
         return [], ""
     chaves = list(api_keys if api_keys is not None else (config.GEMINI_API_KEYS or []))
-    if not chaves:
+    if gerenciador_gemini is None and not chaves:
         return [], ""
 
     lista_nomes = [e["nome"] if isinstance(e, dict) else str(e) for e in entidades]
@@ -621,15 +945,17 @@ def consultar_vinculos_rss_e_gemini(
         fetcher=rss_fetcher,
         perfil=perfil,
         idioma=idioma,
+        data_referencia=data_edicao,
+        max_dias=max_dias_rss,
     )
     com_manchete = sum(1 for v in manchetes_rss.values() if v)
     if com_manchete == 0:
         log_detalhe.info("[dim]  ℹ Grounding RSS: nenhuma manchete retornada para os candidatos.[/dim]")
         return [], ""
 
-    if client_factory is None:
-        http_opts = types.HttpOptions(timeout=timeout_seg * 1000)
-        client_factory = lambda k: genai.Client(api_key=k, http_options=http_opts)  # noqa: E731
+    broker = _obter_broker_gemini(gerenciador_gemini, chaves, modelos, timeout_seg, client_factory)
+    if broker is None:
+        return [], ""
 
     modelos_cand = _selecionar_modelos_leve_primeiro(modelos)
     conteudo_rss = _montar_prompt_grounding(
@@ -637,35 +963,21 @@ def consultar_vinculos_rss_e_gemini(
         data_edicao=data_edicao,
         contexto=contexto,
         manchetes_rss=manchetes_rss,
+        idioma=idioma,
     )
-    cfg_rss = types.GenerateContentConfig(
-        system_instruction=_prompt_sistema_rss_por_perfil(perfil=perfil, idioma=idioma),
-        response_mime_type="application/json",
+    texto_resp, modelo_usado = broker.gerar_json(
+        conteudo_rss,
+        _prompt_sistema_rss_por_perfil(perfil=perfil, idioma=idioma),
+        modelos=modelos_cand,
         temperature=0.0,
+        timeout_override=timeout_seg,
+        preferir_leve=True,
+        abortar_em_429_total=True,
+        rotulo_log="Grounding RSS+Gemini",
     )
-
-    for modelo in modelos_cand:
-        quota_erros = 0
-        for chave in chaves:
-            try:
-                cliente = client_factory(chave)
-                resp = cliente.models.generate_content(
-                    model=modelo,
-                    contents=[conteudo_rss],
-                    config=cfg_rss,
-                )
-                itens = parsear_resposta_grounding_json(getattr(resp, "text", ""))
-                if itens:
-                    return itens, f"rss_gemini:{modelo}"
-            except Exception as exc:
-                msg = str(exc)[:120]
-                if _eh_erro_quota_429(msg):
-                    quota_erros += 1
-                log_detalhe.warning(
-                    f"[yellow]  ⚠ Grounding RSS+Gemini ({escape(modelo)}) falhou: {escape(msg)}[/yellow]"
-                )
-        if quota_erros >= len(chaves):
-            continue
+    itens = parsear_resposta_grounding_json(texto_resp)
+    if itens:
+        return itens, f"rss_gemini:{modelo_usado or modelos_cand[0]}"
     return [], ""
 
 
@@ -683,15 +995,17 @@ def consultar_vinculos_gemini_search(
     usar_fallback_perplexity=None,
     perfil="esportes",
     idioma="pt",
+    gerenciador_gemini=None,
+    max_dias_rss=None,
 ):
-    """Consulta vínculos atuais (Camada A gratuita: RSS + Gemini JSON; Camadas B/C pagas só via opt-in)."""
+    """Consulta vínculos atuais (Camada A gratuita: RSS + GerenciadorGemini JSON; Camadas B/C pagas só via opt-in)."""
     def _retornar(itens, provedor=""):
         return (itens, provedor) if retornar_meta else itens
 
     if not entidades:
         return _retornar([], "")
     chaves = list(api_keys if api_keys is not None else (config.GEMINI_API_KEYS or []))
-    if not chaves:
+    if gerenciador_gemini is None and not chaves:
         log_detalhe.info("[dim]  ℹ Grounding de entidades ignorado: nenhuma GEMINI_API_KEY configurada.[/dim]")
         return _retornar([], "")
 
@@ -707,8 +1021,7 @@ def consultar_vinculos_gemini_search(
         else bool(usar_fallback_perplexity)
     )
 
-    # Prioriza Camada A gratuita (Google News RSS + Gemini JSON regular) sempre que não for teste isolado de GoogleSearch
-    if client_factory is None or rss_fetcher is not None or not usar_gs:
+    if gerenciador_gemini is not None or client_factory is None or rss_fetcher is not None or not usar_gs:
         itens_rss, prov_rss = consultar_vinculos_rss_e_gemini(
             entidades,
             data_edicao=data_edicao,
@@ -720,54 +1033,34 @@ def consultar_vinculos_gemini_search(
             rss_fetcher=rss_fetcher,
             perfil=perfil,
             idioma=idioma,
+            gerenciador_gemini=gerenciador_gemini,
+            max_dias_rss=max_dias_rss,
         )
         if itens_rss:
             return _retornar(itens_rss, prov_rss)
 
     erros = []
-    conteudo_user = _montar_prompt_grounding(entidades, data_edicao=data_edicao, contexto=contexto)
+    conteudo_user = _montar_prompt_grounding(entidades, data_edicao=data_edicao, contexto=contexto, idioma=idioma)
 
     if usar_gs:
         modelos_cand = _selecionar_modelos_grounding(modelos)
-        if client_factory is None:
-            http_opts = types.HttpOptions(timeout=timeout_seg * 1000)
-            client_factory = lambda k: genai.Client(api_key=k, http_options=http_opts)  # noqa: E731
-
-        cfg_call = types.GenerateContentConfig(
-            system_instruction=_PROMPT_SISTEMA_GROUNDING,
-            tools=[types.Tool(google_search=types.GoogleSearch())],
-            temperature=0.0,
-        )
-
-        for modelo in modelos_cand:
-            quota_erros = 0
-            for chave in chaves:
-                try:
-                    cliente = client_factory(chave)
-                    resp = cliente.models.generate_content(
-                        model=modelo,
-                        contents=[conteudo_user],
-                        config=cfg_call,
-                    )
-                    itens = parsear_resposta_grounding_json(getattr(resp, "text", ""))
-                    if itens:
-                        return _retornar(itens, f"google_search:{modelo}")
-                    erros.append(f"{modelo}: JSON vazio/inválido")
-                except Exception as exc:
-                    msg = str(exc)[:120]
-                    erros.append(f"{modelo}: {msg[:80]}")
-                    if _eh_erro_quota_429(msg):
-                        quota_erros += 1
-                    log_detalhe.warning(
-                        f"[yellow]  ⚠ Grounding Google Search ({escape(modelo)}) falhou: {escape(msg)}[/yellow]"
-                    )
-                    continue
-            if quota_erros >= len(chaves):
-                log_detalhe.warning(
-                    f"[yellow]  ⚠ Grounding Google Search abortado após {quota_erros} falhas de cota 429 "
-                    f"em {escape(modelo)} (evitando loop de modelos).[/yellow]"
-                )
-                break
+        broker = _obter_broker_gemini(gerenciador_gemini, chaves, modelos_cand, timeout_seg, client_factory)
+        if broker is not None:
+            texto_gs, modelo_gs = broker.gerar_json(
+                conteudo_user,
+                _prompt_sistema_google_search(idioma=idioma),
+                modelos=modelos_cand,
+                temperature=0.0,
+                timeout_override=timeout_seg,
+                tools=[types.Tool(google_search=types.GoogleSearch())],
+                preferir_leve=False,
+                abortar_em_429_total=True,
+                rotulo_log="Grounding Google Search",
+            )
+            itens = parsear_resposta_grounding_json(texto_gs)
+            if itens:
+                return _retornar(itens, f"google_search:{modelo_gs or modelos_cand[0]}")
+            erros.append("google_search: sem JSON válido")
     else:
         log_detalhe.info(
             "[dim]  ℹ Grounding RSS sem resposta útil; Google Search nativo desativado (USAR_GOOGLE_SEARCH_NATIVO=false).[/dim]"
@@ -780,7 +1073,7 @@ def consultar_vinculos_gemini_search(
                 json={
                     "model": config.PERPLEXITY_MODEL,
                     "messages": [
-                        {"role": "system", "content": _PROMPT_SISTEMA_GROUNDING},
+                        {"role": "system", "content": _prompt_sistema_google_search(idioma=idioma)},
                         {"role": "user", "content": conteudo_user},
                     ],
                     "temperature": 0.0,
@@ -852,6 +1145,8 @@ def inserir_ancora_vinculos_topo(markdown, vinculos_ordenados, data_referencia="
         v_limpo = re.sub(r"\s+", " ", str(vinculo or "").strip())
         if not n_limpo or not v_limpo:
             continue
+        if _eh_partido_ou_instituicao(n_limpo):
+            continue
         if _vinculo_redundante_ou_autoreferencial(n_limpo, v_limpo) or _eh_vinculo_generico_bloqueado(v_limpo):
             continue
         chave = _norm(n_limpo)
@@ -902,6 +1197,80 @@ def _vinculos_equivalentes(v1, v2):
     return normalizar_time_agenda(v1) == normalizar_time_agenda(v2)
 
 
+_LOCK_CACHE_GROUNDING = threading.Lock()
+
+
+def _chave_cache_entidade(nome, perfil="esportes", idioma="pt"):
+    return f"{_norm(nome)}|{_norm(perfil)}|{_norm(idioma)}"
+
+
+def carregar_cache_grounding(caminho=None, ttl_horas=None, agora_epoch=None):
+    """Carrega mapa de vínculos confirmados em disco mantendo apenas entradas dentro do TTL (fail-open)."""
+    ttl_h = float(getattr(config, "GROUNDING_CACHE_TTL_HORAS", 48.0) if ttl_horas is None else ttl_horas)
+    if ttl_h <= 0:
+        return {}
+    arq = Path(caminho) if caminho is not None else Path(config.GROUNDING_CACHE_PATH)
+    if not arq.exists():
+        return {}
+    agora = time.time() if agora_epoch is None else float(agora_epoch)
+    ttl_seg = ttl_h * 3600.0
+    try:
+        dados = json.loads(arq.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(dados, dict):
+        return {}
+    validos = {}
+    for ch, reg in dados.items():
+        if not isinstance(reg, dict):
+            continue
+        ts = reg.get("ts")
+        if not isinstance(ts, (int, float)) or (agora - float(ts)) >= ttl_seg:
+            continue
+        nome = str(reg.get("nome") or "").strip()
+        vinculo = str(reg.get("vinculo") or "").strip()
+        if nome and vinculo and _eh_candidato_pessoa_valido(nome):
+            validos[ch] = {
+                "nome": nome,
+                "vinculo": vinculo,
+                "confianca": "alta",
+                "ts": float(ts),
+            }
+    return validos
+
+
+def salvar_cache_grounding(mapa, caminho=None, ttl_horas=None, agora_epoch=None):
+    """Persiste de forma atômica os vínculos confirmados dentro do TTL (fail-open)."""
+    ttl_h = float(getattr(config, "GROUNDING_CACHE_TTL_HORAS", 48.0) if ttl_horas is None else ttl_horas)
+    if ttl_h <= 0:
+        return False
+    arq = Path(caminho) if caminho is not None else Path(config.GROUNDING_CACHE_PATH)
+    agora = time.time() if agora_epoch is None else float(agora_epoch)
+    ttl_seg = ttl_h * 3600.0
+    filtrado = {
+        k: {
+            "nome": str(v.get("nome") or "").strip(),
+            "vinculo": str(v.get("vinculo") or "").strip(),
+            "confianca": "alta",
+            "ts": float(v.get("ts", agora)),
+        }
+        for k, v in (mapa or {}).items()
+        if isinstance(v, dict)
+        and isinstance(v.get("ts", agora), (int, float))
+        and (agora - float(v.get("ts", agora))) < ttl_seg
+        and v.get("nome")
+        and v.get("vinculo")
+    }
+    try:
+        arq.parent.mkdir(parents=True, exist_ok=True)
+        tmp = arq.with_name(f"{arq.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(filtrado, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, arq)
+        return True
+    except Exception:
+        return False
+
+
 def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
     """Injeta ou corrige ` (<Clube>)` de forma determinística na 1ª menção por seção quando confiança == 'alta'."""
     detalhes = {
@@ -911,6 +1280,7 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
         "ignorados_confianca": [],
         "ignorados_ja_explicitos": [],
         "ignorados_vinculo_invalido": [],
+        "ignorados_parentese_protegido": [],
         "alertas_causalidade": [],
     }
     if not markdown or not entidades_confirmadas:
@@ -923,9 +1293,9 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
         nome = re.sub(r"\s+", " ", str(item.get("nome") or "").strip())
         vinculo = re.sub(r"\s+", " ", str(item.get("vinculo") or "").strip())
         conf = str(item.get("confianca") or "").strip().lower()
-        if not nome or not vinculo:
+        if not nome or not vinculo or _eh_partido_ou_instituicao(nome):
             continue
-        if len(vinculo) < 2 or len(vinculo) > 40 or any(c in vinculo for c in "[]()\n\r"):
+        if len(vinculo) < 2 or len(vinculo) > 55 or any(c in vinculo for c in "[]()\n\r"):
             detalhes["ignorados_vinculo_invalido"].append(f"{nome} ({vinculo})")
             continue
         if _vinculo_redundante_ou_autoreferencial(nome, vinculo) or _eh_vinculo_generico_bloqueado(vinculo):
@@ -996,6 +1366,10 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
             m_par = _RE_VINCULO_PARENTETICO.match(trecho_pos[desloc_enfase:])
             if m_par:
                 vinculo_atual = re.sub(r"\s+", " ", m_par.group(1).strip())
+                if _eh_parentese_protegido_nao_vinculo(vinculo_atual, nome):
+                    detalhes["ignorados_parentese_protegido"].append(f"{nome} ({vinculo_atual})")
+                    injetados_na_secao.add(chave)
+                    continue
                 if _vinculos_equivalentes(vinculo_atual, vinculo):
                     detalhes["ignorados_ja_explicitos"].append(nome)
                     detalhes["confirmados_iguais"].append(f"{nome} ({vinculo_atual})")
@@ -1053,6 +1427,11 @@ def enriquecer_vinculos_entidades_detalhado(
     max_entidades=None,
     perfil=None,
     rss_fetcher=None,
+    gerenciador_gemini=None,
+    caminho_cache=None,
+    ttl_cache_horas=None,
+    usar_cache=True,
+    agora_epoch=None,
 ):
     """Etapa seletiva e fail-open de verificação e auditoria zero-trust de vínculos por perfil de programa."""
     perfil_efetivo = perfil or obter_perfil_grounding(programa)
@@ -1067,8 +1446,11 @@ def enriquecer_vinculos_entidades_detalhado(
         "confirmados_iguais": [],
         "ignorados_confianca": [],
         "ignorados_ja_explicitos": [],
+        "ignorados_parentese_protegido": [],
         "alertas_causalidade": [],
         "ancora_topo_inserida": False,
+        "cache_hits": 0,
+        "cache_misses": 0,
     }
     try:
         if not markdown or not str(markdown).strip():
@@ -1097,19 +1479,93 @@ def enriquecer_vinculos_entidades_detalhado(
         info["acionado"] = True
         info["entidades_consultadas"] = [c["nome"] for c in candidatos]
 
+        ttl_ef = float(getattr(config, "GROUNDING_CACHE_TTL_HORAS", 48.0) if ttl_cache_horas is None else ttl_cache_horas)
+        agora_ep = time.time() if agora_epoch is None else float(agora_epoch)
+
         if consultor is not None:
-            confirmadas = consultor(candidatos, data_edicao=data_referencia, idioma=idioma, timeout=timeout)
+            confirmadas = consultor(candidatos, data_edicao=data_referencia, idioma=idioma, timeout=timeout) or []
             info["provedor_usado"] = "consultor_custom"
         else:
-            confirmadas, provedor_usado = consultar_vinculos_gemini_search(
-                candidatos,
-                data_edicao=data_referencia,
-                timeout=timeout,
-                retornar_meta=True,
-                perfil=perfil_efetivo,
-                idioma=idioma,
-                rss_fetcher=rss_fetcher,
-            )
+            confirmadas = []
+            faltantes = list(candidatos)
+            cache_ativo = bool(usar_cache and ttl_ef > 0)
+            mapa_cache = {}
+            if cache_ativo:
+                with _LOCK_CACHE_GROUNDING:
+                    mapa_cache = carregar_cache_grounding(
+                        caminho=caminho_cache,
+                        ttl_horas=ttl_ef,
+                        agora_epoch=agora_ep,
+                    )
+                faltantes = []
+                for cand in candidatos:
+                    ch_cache = _chave_cache_entidade(cand["nome"], perfil=perfil_efetivo, idioma=idioma)
+                    hit = mapa_cache.get(ch_cache)
+                    if hit:
+                        confirmadas.append({
+                            "nome": cand["nome"],
+                            "vinculo": hit["vinculo"],
+                            "confianca": "alta",
+                        })
+                    else:
+                        faltantes.append(cand)
+                info["cache_hits"] = len(confirmadas)
+                info["cache_misses"] = len(faltantes)
+                log_detalhe.info(
+                    f"[dim]  ℹ Grounding cache ({escape(programa)}): "
+                    f"hits={info['cache_hits']}, misses={info['cache_misses']} (TTL={ttl_ef:.0f}h)[/dim]"
+                )
+
+            provedor_usado = "cache" if confirmadas and not faltantes else ""
+            novos_confirmados = []
+            if faltantes:
+                novos_confirmados, prov_remoto = consultar_vinculos_gemini_search(
+                    faltantes,
+                    data_edicao=data_referencia,
+                    timeout=timeout,
+                    retornar_meta=True,
+                    perfil=perfil_efetivo,
+                    idioma=idioma,
+                    rss_fetcher=rss_fetcher,
+                    gerenciador_gemini=gerenciador_gemini,
+                )
+                provedor_usado = prov_remoto or ("cache" if confirmadas else "nenhum")
+                confirmadas.extend(novos_confirmados or [])
+
+                if cache_ativo and novos_confirmados:
+                    alterou_cache = False
+                    for item in novos_confirmados:
+                        if not isinstance(item, dict):
+                            continue
+                        n_it = re.sub(r"\s+", " ", str(item.get("nome") or "").strip())
+                        v_it = re.sub(r"\s+", " ", str(item.get("vinculo") or "").strip())
+                        c_it = str(item.get("confianca") or "").strip().lower()
+                        if (
+                            c_it == "alta"
+                            and n_it
+                            and v_it
+                            and _eh_candidato_pessoa_valido(n_it)
+                            and not _vinculo_redundante_ou_autoreferencial(n_it, v_it)
+                            and not _eh_vinculo_generico_bloqueado(v_it)
+                            and not _eh_parentese_protegido_nao_vinculo(v_it, n_it)
+                        ):
+                            ch_cache = _chave_cache_entidade(n_it, perfil=perfil_efetivo, idioma=idioma)
+                            mapa_cache[ch_cache] = {
+                                "nome": n_it,
+                                "vinculo": v_it,
+                                "confianca": "alta",
+                                "ts": agora_ep,
+                            }
+                            alterou_cache = True
+                    if alterou_cache:
+                        with _LOCK_CACHE_GROUNDING:
+                            salvar_cache_grounding(
+                                mapa_cache,
+                                caminho=caminho_cache,
+                                ttl_horas=ttl_ef,
+                                agora_epoch=agora_ep,
+                            )
+
             info["provedor_usado"] = provedor_usado or "nenhum"
 
         novo_md, detalhes = aplicar_vinculos_entidades(markdown, confirmadas or [])
@@ -1118,6 +1574,7 @@ def enriquecer_vinculos_entidades_detalhado(
         info["confirmados_iguais"] = detalhes["confirmados_iguais"]
         info["ignorados_confianca"] = detalhes["ignorados_confianca"]
         info["ignorados_ja_explicitos"] = detalhes["ignorados_ja_explicitos"]
+        info["ignorados_parentese_protegido"] = detalhes["ignorados_parentese_protegido"]
         info["alertas_causalidade"] = detalhes["alertas_causalidade"]
 
         ancoras_pares = []

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import datetime
+from difflib import SequenceMatcher
 import logging
 from pathlib import Path
 import re
@@ -27,7 +28,13 @@ logger = logging.getLogger("EspelhoMagico")
 
 LIMITE_RESUMO_CHARS = 180
 MAX_ENTIDADES_SECAO = 16
-SCORE_MINIMO_CALLBACK = 3.0
+SCORE_MINIMO_CALLBACK = 4.5
+SCORE_MINIMO_SEM_TITULO_COMUM = 6.0
+
+_RE_DESC_IMAGEM_MEMORIA = re.compile(
+    r"\[(?:descri[çc][ãa]o\s+da\s+imagem|image\s+description|imagem|foto|ilustra[çc][ãa]o|legenda)\s*:[^\]]*(?:\]|$)",
+    re.I,
+)
 
 _MESES_MAP = {
     "janeiro": 1, "jan": 1, "january": 1,
@@ -46,8 +53,9 @@ _MESES_MAP = {
 
 _RE_SECAO_ESTRUTURAL = re.compile(
     r"^(?:"
-    r"resultados?\s+recentes|agenda(?:\s+do\s+dia)?|giro\s+de\s+not[íi]cias|"
-    r"tour\s+de\s+manchetes|quick\s+takes|headlines|markets|fechamento\s+de\s+mercado|"
+    r"resultados?\s+recentes|agenda(?:\s+do\s+dia)?|giro\s+(?:de\s+not[íi]cias|r[áa]pido|esportivo|pelo\s+mundo)|"
+    r"tiros\s+r[áa]pidos|notas\s+(?:curtas|r[áa]pidas)|rapidinhas?|"
+    r"tour\s+de\s+manchetes|quick\s+(?:picks?|takes?)|headlines|markets|fechamento\s+de\s+mercado|"
     r"cota[çc][õo]es|agenda\s+econ[ôo]mica|hoje\s+eu\s+aprendi|today\s+i\s+learned|"
     r"aspas?\s+do\s+dia|quote\s+of\s+the\s+day|enquete\s+do\s+dia|daily\s+poll|"
     r"voz\s+dos\s+ouvintes|listener\s+feedback|ia\s+por\s+a[íi]"
@@ -107,6 +115,12 @@ _TERMOS_GENERICOS_MEMORIA = {
     "boletim", "fechamento", "controle", "pipoca", "hackeando", "alucinacao",
     "diagnostico", "dispatch", "out of order", "eua", "usa", "ue", "onu", "tv",
     "pc", "us", "br", "pt", "en", "r$", "us$",
+    "playstation", "ps5", "ps4", "xbox", "nintendo", "switch", "steam", "console", "consoles",
+    "remake", "remaster", "rpg", "trailer", "gameplay", "estreia", "estudio", "estudios",
+    "desenvolvedora", "awards", "tga", "goty", "final", "parte", "pauta", "historia",
+    "historica", "movimentacao", "anuncio", "evento", "premiacao", "vencedor", "vencedores",
+    "lista", "publico", "global", "internacional", "nacional", "federal", "estadual",
+    "municipal", "contrato", "contratos", "bilhoes", "milhoes", "rebirth", "novidades",
 }
 
 _RE_TITULO_H1 = re.compile(r"^#\s+(.+?)\s*$", re.M)
@@ -286,8 +300,15 @@ def _extrair_metadados_md(
     return prog_out or "Programa Desconhecido", ed_out, data_out
 
 
+def _limpar_marcadores_imagem_memoria(texto: str) -> str:
+    """Remove tags `[Descrição da Imagem: ...]`, `[Image Description: ...]` etc. (inclusive truncadas)."""
+    limpo = _RE_DESC_IMAGEM_MEMORIA.sub(" ", str(texto or ""))
+    return re.sub(r"\s+", " ", limpo).strip()
+
+
 def _limpar_markdown_inline(texto: str) -> str:
-    s = (texto or "").replace("\\$", "$")
+    s = _limpar_marcadores_imagem_memoria(texto)
+    s = s.replace("\\$", "$")
     s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
     s = re.sub(r"[*_`]+", "", s)
     s = re.sub(r"\s+", " ", s)
@@ -297,6 +318,7 @@ def _limpar_markdown_inline(texto: str) -> str:
 def extrair_resumo_1_linha(corpo: str, limite: int = LIMITE_RESUMO_CHARS) -> str:
     """Extrai a primeira frase factual limpa (<= 180 chars) do corpo da seção sem inventar fatos."""
     sem_meta = _RE_BLOCKQUOTE_META.sub("", corpo or "")
+    sem_meta = _RE_DESC_IMAGEM_MEMORIA.sub("", sem_meta)
     linhas_limpas: list[str] = []
     for ln in sem_meta.splitlines():
         s = ln.strip()
@@ -583,6 +605,46 @@ def indexar_diretorios_memoria(
     }
 
 
+_MARCAS_TERMOS_AMPLOS_PADRAO = {
+    "microsoft", "windows", "google", "apple", "meta", "netflix", "amazon",
+    "sony", "nintendo", "extensao", "extensoes", "chrome", "universo dc",
+    "universo", "dc", "dcu", "marvel", "mcu", "ia", "ai", "jogo", "jogos",
+    "game", "games", "serie", "series", "filme", "filmes", "android", "ios",
+    "macos", "linux", "playstation", "xbox", "youtube", "instagram", "whatsapp",
+    "disney", "warner", "hbo", "navegador", "browser", "sistema", "aplicativo",
+    "app", "software", "hardware", "plataforma", "estudio", "franquia",
+    "cinema", "streaming", "atualizacao", "bug", "falha", "vazamento",
+    "recurso", "funcao", "empresa", "companhia",
+}
+
+
+def _obter_marcas_termos_amplos() -> set[str]:
+    extras = {
+        _normalizar_ascii(x)
+        for x in (getattr(config, "MEMORIA_MARCAS_TERMOS_AMPLOS_EXTRAS", None) or ())
+        if _normalizar_ascii(x)
+    }
+    return _MARCAS_TERMOS_AMPLOS_PADRAO | extras
+
+
+def _eh_marca_ou_termo_amplo(termo: str) -> bool:
+    """Retorna True se o termo for apenas marca ampla, SO ou categoria genérica (insuficiente sozinho)."""
+    norm = _normalizar_ascii(termo)
+    if not norm:
+        return True
+    amplos = _obter_marcas_termos_amplos()
+    if norm in amplos or norm in _TERMOS_GENERICOS_MEMORIA or norm in _STOPWORDS_ENTIDADE:
+        return True
+    palavras = [p for p in re.split(r"[\s/:-]+", norm) if p]
+    if not palavras:
+        return True
+    nao_numericas = [p for p in palavras if not p.isdigit()]
+    if not nao_numericas:
+        return True
+    neutros = amplos | _TERMOS_GENERICOS_MEMORIA | _STOPWORDS_ENTIDADE
+    return all(p in neutros for p in nao_numericas)
+
+
 def _tokens_especificos(entidades: list[str]) -> set[str]:
     tokens: set[str] = set()
     for ent in entidades:
@@ -600,6 +662,7 @@ def _tokens_especificos(entidades: list[str]) -> set[str]:
 def _pontuar_correspondencia(
     entidades_consulta: list[str],
     candidato: sqlite3.Row,
+    titulo_consulta: str = "",
 ) -> float:
     titulo_cand_norm = _normalizar_ascii(candidato["titulo_secao"])
     ent_cand_lista = [e.strip() for e in str(candidato["entidades_chave"] or "").split("|") if e.strip()]
@@ -608,41 +671,70 @@ def _pontuar_correspondencia(
     alvo_principal = f"{titulo_cand_norm} {' '.join(ent_cand_norm)}"
 
     tokens_cand_principais = _tokens_especificos(ent_cand_lista + [candidato["titulo_secao"]])
+    tokens_tit_cand = {t for t in _tokens_especificos([candidato["titulo_secao"]]) if not _eh_marca_ou_termo_amplo(t)}
+    tokens_tit_cons = {t for t in _tokens_especificos([titulo_consulta]) if not _eh_marca_ou_termo_amplo(t)} if titulo_consulta else set()
+    tem_token_comum_titulo = bool(tokens_tit_cand & tokens_tit_cons) if titulo_consulta else True
 
     score = 0.0
     vistos_match: set[str] = set()
+    matches_especificos: set[str] = set()
+
     for ent in entidades_consulta:
         norm = _normalizar_ascii(ent)
         if not norm or norm in vistos_match or not _termo_especifico_valido(ent):
             continue
+        eh_amplo = _eh_marca_ou_termo_amplo(ent)
         palavras = [p for p in re.split(r"[\s/:-]+", norm) if p]
         eh_frase = len(palavras) >= 2
         if eh_frase:
             if re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", alvo_principal):
-                score += 5.0
+                score += 1.0 if eh_amplo else 5.5
                 vistos_match.add(norm)
+                if not eh_amplo:
+                    matches_especificos.add(norm)
                 continue
             if re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", resumo_cand_norm):
-                score += 3.2
+                score += 0.5 if eh_amplo else 3.5
                 vistos_match.add(norm)
+                if not eh_amplo:
+                    matches_especificos.add(norm)
                 continue
         else:
-            if norm in ent_cand_norm or norm in tokens_cand_principais or re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", titulo_cand_norm):
-                score += 3.0
+            no_tit_ambos = bool(
+                (norm in tokens_tit_cons or re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", _normalizar_ascii(titulo_consulta)))
+                and (norm in tokens_tit_cand or re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", titulo_cand_norm))
+            )
+            if no_tit_ambos:
+                score += 1.0 if eh_amplo else 4.5
                 vistos_match.add(norm)
+                if not eh_amplo:
+                    matches_especificos.add(norm)
+                continue
+            if norm in ent_cand_norm or norm in tokens_cand_principais or re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", titulo_cand_norm):
+                score += 1.0 if eh_amplo else 2.5
+                vistos_match.add(norm)
+                if not eh_amplo:
+                    matches_especificos.add(norm)
                 continue
             if re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", resumo_cand_norm):
-                score += 1.5
+                score += 0.5 if eh_amplo else 1.2
                 vistos_match.add(norm)
+                if not eh_amplo:
+                    matches_especificos.add(norm)
+    if not matches_especificos:
+        return 0.0
+    if not tem_token_comum_titulo and score < SCORE_MINIMO_SEM_TITULO_COMUM:
+        return 0.0
     return score
 
 
 def _montar_query_fts5(entidades: list[str]) -> str:
     termos_fts: list[str] = []
     vistos: set[str] = set()
-    for ent in entidades:
-        if not _termo_especifico_valido(ent):
-            continue
+    especificas = [e for e in entidades if _termo_especifico_valido(e) and not _eh_marca_ou_termo_amplo(e)]
+    if not especificas:
+        return ""
+    for ent in especificas:
         limpo = re.sub(r"[\"'*():^]", " ", ent).strip()
         limpo = re.sub(r"\s+", " ", limpo)
         norm = _normalizar_ascii(limpo)
@@ -710,7 +802,7 @@ def buscar_callback_secao(
             and row["edicao"] == edicao_atual
         ):
             continue
-        score = _pontuar_correspondencia(entidades, row)
+        score = _pontuar_correspondencia(entidades, row, titulo_consulta=titulo_secao)
         if score < SCORE_MINIMO_CALLBACK:
             continue
         # Bônus discreto de desempate para data mais recente (cross-programa ou histórico recente relevante)
@@ -732,8 +824,173 @@ def formatar_callback_memoria(registro: dict[str, Any]) -> str:
         dt_br = datetime.date.fromisoformat(data_iso[:10]).strftime("%d/%m/%Y")
     except Exception:
         dt_br = data_iso or "data anterior"
-    resumo = str(registro.get("resumo_1_linha") or "").strip().rstrip(".")
+    resumo_bruto = _limpar_marcadores_imagem_memoria(str(registro.get("resumo_1_linha") or ""))
+    resumo = resumo_bruto.strip().rstrip(".")
+    if not resumo:
+        resumo = _limpar_marcadores_imagem_memoria(str(registro.get("titulo_secao") or "")).strip().rstrip(".")
     return f"> **Memória Central do Caos:** assunto já comentado no {programa}{ed_str} ({dt_br}) — {resumo}."
+
+
+def obter_ultimos_episodios_programa(
+    programa: str,
+    limite_episodios: int = 2,
+    caminho_db: Path | str | None = None,
+    edicao_excluir: int | None = None,
+) -> list[dict[str, Any]]:
+    """Retorna as seções dos últimos `limite_episodios` episódios de `programa` em `memoria_editorial.db`."""
+    alvo_db = _caminho_efetivo(caminho_db)
+    prog_norm = _normalizar_ascii(programa)
+    if not prog_norm or not alvo_db.exists() or limite_episodios <= 0:
+        return []
+    try:
+        with _abrir_conexao(alvo_db) as conn:
+            rows = conn.execute(
+                """
+                SELECT programa, edicao, data_iso, titulo_secao, entidades_chave, resumo_1_linha
+                FROM secoes_memoria
+                ORDER BY data_iso DESC, COALESCE(edicao, 0) DESC, id DESC
+                """
+            ).fetchall()
+    except sqlite3.Error as exc:
+        logger.debug(f"[Memória] Consulta últimos episódios ignorada ({exc}).")
+        return []
+
+    episodios_vistos: list[tuple[str, int | None]] = []
+    selecionadas: list[dict[str, Any]] = []
+    for row in rows:
+        if _normalizar_ascii(row["programa"]) != prog_norm:
+            continue
+        if edicao_excluir is not None and row["edicao"] == edicao_excluir:
+            continue
+        chave_ep = (str(row["data_iso"]), row["edicao"])
+        if chave_ep not in episodios_vistos:
+            if len(episodios_vistos) >= int(limite_episodios):
+                continue
+            episodios_vistos.append(chave_ep)
+        selecionadas.append(dict(row))
+    return selecionadas
+
+
+_RE_NOVO_DESDOBRAMENTO_EP = re.compile(
+    r"\b(?:atualiza[çc][ãa]o|adiad[oa]|cancelad[oa]|patch|corrigi[du]|novo\s+(?:trailer|recorde|adiamento)|"
+    r"subiu\s+para|caiu\s+para|agora|updated?|delayed|cancelled|new\s+record)\b",
+    re.I,
+)
+_RE_NUMEROS_SIGNIFICATIVOS_DEDUP = re.compile(r"\b\d+(?:[.,]\d+)?%|\b(?:R|US)?\$\s*\d+(?:[.,]\d+)?|\b\d{2,}\b")
+
+
+def _eh_pauta_repetida_episodio(titulo_atual: str, corpo_atual: str, sec_ant: dict[str, Any]) -> bool:
+    tit_ant = str(sec_ant.get("titulo_secao") or "")
+    res_ant = str(sec_ant.get("resumo_1_linha") or "")
+    if not tit_ant:
+        return False
+
+    t_cur_n = _normalizar_ascii(titulo_atual)
+    t_ant_n = _normalizar_ascii(tit_ant)
+    sim_tit = SequenceMatcher(None, t_cur_n, t_ant_n).ratio()
+
+    ents_cur = {_normalizar_ascii(e) for e in extrair_entidades_chave(titulo_atual, corpo_atual) if _termo_especifico_valido(e)}
+    ents_ant = {_normalizar_ascii(e) for e in str(sec_ant.get("entidades_chave") or "").split("|") if _termo_especifico_valido(e)}
+    toks_cur = _tokens_especificos(list(ents_cur) + [titulo_atual])
+    toks_ant = _tokens_especificos(list(ents_ant) + [tit_ant])
+
+    ents_comuns = ents_cur & ents_ant
+    toks_comuns = toks_cur & toks_ant
+    res_cur = _normalizar_ascii(extrair_resumo_1_linha(corpo_atual) or corpo_atual[:180])
+    sim_res = SequenceMatcher(None, res_cur, _normalizar_ascii(res_ant)).ratio() if res_ant else 0.0
+
+    correspondencia_alta = (
+        sim_tit >= 0.78
+        or (len(ents_comuns) >= 2 and sim_res >= 0.55)
+        or (len(toks_comuns) >= 2 and sim_res >= 0.62)
+    )
+    if not correspondencia_alta:
+        return False
+
+    # Se houver indicação explícita de atualização factual com número novo relevante, mantém a pauta
+    nums_ant = {
+        m.group(0).strip() for m in _RE_NUMEROS_SIGNIFICATIVOS_DEDUP.finditer(f"{tit_ant} {res_ant}")
+        if not (m.group(0).isdigit() and 2020 <= int(m.group(0)) <= 2035)
+    }
+    nums_cur = {
+        m.group(0).strip() for m in _RE_NUMEROS_SIGNIFICATIVOS_DEDUP.finditer(f"{titulo_atual} {res_cur}")
+        if not (m.group(0).isdigit() and 2020 <= int(m.group(0)) <= 2035)
+    }
+    if _RE_NOVO_DESDOBRAMENTO_EP.search(titulo_atual) and (nums_cur - nums_ant):
+        return False
+    return True
+
+
+def deduplicar_contra_ultimos_episodios(
+    md: str,
+    programa: str = "",
+    edicao_atual: int | None = None,
+    limite_episodios: int = 2,
+    caminho_db: Path | str | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Remove seções/itens de Giro idênticos aos últimos 2 episódios do mesmo programa na memória (fail-open)."""
+    info: dict[str, Any] = {"acionado": False, "removidos": []}
+    if not (md or "").strip() or not (programa or "").strip():
+        return md, info
+    try:
+        secoes_antigas = obter_ultimos_episodios_programa(
+            programa,
+            limite_episodios=limite_episodios,
+            caminho_db=caminho_db,
+            edicao_excluir=edicao_atual,
+        )
+        if not secoes_antigas:
+            return md, info
+
+        info["acionado"] = True
+        preambulo, secoes = dividir_secoes(md)
+        if not secoes:
+            return md, info
+
+        principais_restantes = sum(1 for s in secoes if _eh_secao_indexavel(s.get("titulo", ""), "\n".join(s.get("linhas", [])[1:])))
+        novas_secoes: list[dict[str, Any]] = []
+        alterou = False
+
+        for sec in secoes:
+            tit = (sec.get("titulo") or "").strip()
+            linhas_sec = list(sec.get("linhas") or [])
+            corpo = "\n".join(linhas_sec[1:]).strip()
+            eh_giro = bool(re.match(r"^(?:giro|tour\s+de\s+manchetes|quick\s+picks?|tiros\s+r[áa]pidos|notas\s+(?:curtas|r[áa]pidas))\b", tit, re.I))
+
+            if eh_giro:
+                linhas_filtradas = [linhas_sec[0]]
+                for ln in linhas_sec[1:]:
+                    if re.match(r"^\s*[-*•]\s+", ln):
+                        item_txt = re.sub(r"^\s*[-*•]\s+", "", ln).strip()
+                        if any(_eh_pauta_repetida_episodio(item_txt, item_txt, s_ant) for s_ant in secoes_antigas):
+                            info["removidos"].append(item_txt[:70])
+                            alterou = True
+                            continue
+                    linhas_filtradas.append(ln)
+                if len([l for l in linhas_filtradas[1:] if l.strip()]) > 0:
+                    novas_secoes.append({**sec, "linhas": linhas_filtradas})
+                else:
+                    alterou = True
+                continue
+
+            if not _eh_secao_indexavel(tit, corpo):
+                novas_secoes.append(sec)
+                continue
+
+            eh_rep = any(_eh_pauta_repetida_episodio(tit, corpo, s_ant) for s_ant in secoes_antigas)
+            if eh_rep and principais_restantes > 1:
+                principais_restantes -= 1
+                info["removidos"].append(tit)
+                alterou = True
+                continue
+            novas_secoes.append(sec)
+
+        if not alterou:
+            return md, info
+        return juntar_secoes(preambulo, novas_secoes), info
+    except Exception as exc:
+        logger.warning(f"[yellow]⚠ Deduplicação entre episódios ignorada ({escape(str(exc))}).[/yellow]")
+        return md, info
 
 
 def injetar_callbacks_memoria_detalhado(
