@@ -1973,9 +1973,10 @@ def consolidar_secoes_mesmo_assunto(texto, titulos_protegidos=None):
 _RE_SECAO_CONTAINER_NAO_REALINHAR = re.compile(
     r"^(?:resultados|agenda|fechamento\s+de\s+mercado|panorama\s+de\s+mercado|markets|"
     r"giro\b|tour\s+de\s+(?:manchetes|headlines)|tiros\s+r[áa]pidos|mundo\s+afora|brasil\s+adentro|"
+    r"global\s+and\s+national\s+updates|one\s+big\s+number|quick\s+(?:picks?|takes?)|"
     r"para\s+voc[êe]\s+n[aã]o\s+ficar\s+por\s+fora|curiosidade\s+do\s+dia|hoje\s+eu\s+aprendi|"
     r"pensei\s+no\s+chuveiro|(?:principais\s+)?lan[çc]amentos|estreias\b|tudo\s+o\s+que\s+chega|"
-    r"big\s+picture|extras?\b|quick\s+takes?|need\s+to\s+know|radar\b|ia\s+por\s+a[íi]|"
+    r"big\s+picture|extras?\b|need\s+to\s+know|radar\b|ia\s+por\s+a[íi]|"
     r"indicados\s+ao\b|universo\s+(?:marvel|dc)|playstation\b|xbox\b|nintendo\b)",
     re.I,
 )
@@ -2003,7 +2004,7 @@ _STOPWORDS_ANCORA_REALINHAR = {
     )
 }
 _RE_FRANQUIA_CURTA_REALINHAR = re.compile(
-    r"\b(gta(?:\s+vi|\s+5|\s+6)?|a24|007|x-?men|f1|nba|nfl|ufc|ps5|xbox|mcu)\b",
+    r"\b(gta(?:\s+vi|\s+5|\s+6)?|a24|007|x-?men|f1|nba|nfl|ufc|ps5|xbox|mcu|g20|g7|brics|otan|nato|onu|fmi|omc)\b",
     re.I,
 )
 _RE_SUBSECAO_MOCKBUSTER = re.compile(r"\b(?:mockbuster|par[oó]dia)\b", re.I)
@@ -2083,6 +2084,10 @@ def _extrair_entidades_intro_realinhar(intro_txt):
         tok = _sem_acento_consolidacao(m_sp.group(1))
         if tok not in _STOPWORDS_ANCORA_REALINHAR:
             ents.add(tok)
+    for m_fc in _RE_FRANQUIA_CURTA_REALINHAR.finditer(_sem_acento_consolidacao(intro_txt)):
+        fr_i = re.sub(r"\s+", " ", m_fc.group(1).strip())
+        if fr_i:
+            ents.add(fr_i)
     return ents
 
 
@@ -2111,10 +2116,60 @@ def _dividir_intro_e_subsecoes(linhas):
 
 _RE_SUBSECAO_SECAO_INDEPENDENTE = re.compile(
     r"^(?:entertainment\s+highlights|cultural\s+highlights|culture\s+highlights|"
+    r"global\s+briefs|news\s+briefs|world\s+briefs|canada\s+briefs|national\s+briefs|"
     r"trivia\b|fake\s+headline\s+detector|drop\s+the\s+pin|quiz\b|curiosidades?\b|"
     r"destaques\s+de\s+entretenimento|destaques\s+culturais)\b",
     re.I,
 )
+_RE_SUBSECAO_ANALITICA = re.compile(
+    r"^(?:by\s+the\s+numbers|why\s+it\s+matters|what\s+happened|what\s+they.?re\s+saying|"
+    r"global\s+context|market\s+context|economic\s+context|key\s+takeaways?|the\s+bottom\s+line|"
+    r"how\s+it\s+works|what.?s\s+next|background|timeline|"
+    r"diverg[êe]ncias?\b|regras\s+e\s+exce[çc][õo]es|exce[çc][õo]es\b|"
+    r"o\s+impacto\b|impacto\b|contexto\b|entenda\b|por\s+que\s+importa|"
+    r"o\s+que\s+aconteceu|o\s+que\s+dizem|pr[óo]ximos\s+passos|rea[çc][õo]es\b|"
+    r"n[úu]meros\s+do\s+caso|detalhes\b|resumo\b|an[áa]lise\b|desafios\b|"
+    r"trilha\s+sonora\b|or[çc]amento\s+e\s+produ[çc][ãa]o|participa[çc][õo]es\s+especiais|"
+    r"atualiza[çc][ãa]o\s+com\s+corre[çc][õo]es|roteiro\s+do\s+reboot|primeiro\s+trailer)",
+    re.I,
+)
+# Paises e termos politicos amplos que nao devem prender subsecoes de pautas independentes ao pai.
+_STOPWORDS_GEO_POL_REALINHAR = {
+    "canada", "canadian", "canadense", "ottawa", "brasil", "brazil", "brasilia", "brasileira", "brasileiro",
+    "estados", "unidos", "united", "states", "eua", "washington", "america", "american", "americano",
+    "americana", "china", "beijing", "pequim", "india", "alemanha", "germany", "espanha", "spain", "europa",
+    "europe", "london", "londres", "mundo", "world", "global", "nacional", "national", "governo", "government",
+    "federal", "publica", "publico", "public", "proposta", "criacao", "pais", "country",
+    "economico", "economica", "economic", "comercial", "comerciais", "trade", "mercado",
+    "market", "empresa", "empresas", "company", "ceos", "ceo",
+}
+
+
+def _eh_subsecao_analitica(titulo_h3):
+    return bool(_RE_SUBSECAO_ANALITICA.search((titulo_h3 or "").strip()))
+
+
+def _subsecao_possui_sujeito_independente(tit_h3, corpo_h3):
+    """Identifica se uma `###` nao-analitica possui entidade propria/tema autonomo suficiente para virar `##`."""
+    tit = (tit_h3 or "").strip()
+    if not tit or _eh_subsecao_analitica(tit):
+        return False
+    # Titulos descritivos com entidades proprias no proprio cabecalho (ex.: 'Passing of Paul Martin', 'OpenAI Financial Performance', 'Canada and India Trade Relations').
+    pals_cap_tit = re.findall(r"\b[A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÀ-ÿ0-9-]{2,}\b", tit)
+    significativas_tit = [
+        _sem_acento_consolidacao(p)
+        for p in pals_cap_tit
+        if _sem_acento_consolidacao(p) not in _STOPWORDS_ANCORA_REALINHAR
+        and _sem_acento_consolidacao(p) not in {"the", "and", "for", "with", "from", "para", "sobre"}
+    ]
+    if len(significativas_tit) >= 2:
+        return True
+    ents_corpo = _extrair_entidades_intro_realinhar(corpo_h3 or "")
+    ents_fortes = {
+        e for e in ents_corpo
+        if not all(p in _STOPWORDS_GEO_POL_REALINHAR for p in e.split())
+    }
+    return len(ents_fortes) >= 1 and len(tit.split()) >= 2
 
 
 def _subsecao_eh_pauta_avulsa(tit_h3, corpo_h3, best_q_tit_ancs, pai_tit_ancs):
@@ -2161,13 +2216,19 @@ def realinhar_subsecoes_desalinhadas_detalhado(texto):
             tit = s.get("titulo")
             intro, subs = _dividir_intro_e_subsecoes(s["linhas"])
             eh_container = (not tit) or bool(_RE_SECAO_CONTAINER_NAO_REALINHAR.match(tit))
-            tit_ancs = set() if eh_container else _ancoras_titulo_realinhar(tit)
+            tit_ancs = set() if eh_container else {
+                a for a in _ancoras_titulo_realinhar(tit) if a not in _STOPWORDS_GEO_POL_REALINHAR
+            }
             intro_base = "\n".join(intro[1:]) if intro else ""
             if not intro_base.strip() and subs and tit_ancs:
                 primeiro_txt = _sem_acento_consolidacao("\n".join(subs[0]["linhas"]))
                 if _contem_termo_ancora(primeiro_txt, tit_ancs):
                     intro_base = "\n".join(subs[0]["linhas"])
-            intro_ents = set() if eh_container else _extrair_entidades_intro_realinhar(intro_base)
+            intro_ents_brutas = set() if eh_container else _extrair_entidades_intro_realinhar(intro_base)
+            intro_ents = {
+                e for e in intro_ents_brutas
+                if not all(tok in _STOPWORDS_GEO_POL_REALINHAR for tok in e.split())
+            }
             registros.append({
                 "titulo": tit,
                 "eh_container": eh_container,
@@ -2175,6 +2236,7 @@ def realinhar_subsecoes_desalinhadas_detalhado(texto):
                 "subs": list(subs),
                 "tit_ancs": tit_ancs,
                 "intro_ents": intro_ents,
+                "sub_ents_validas": set(),
                 "extras": [],
             })
 
@@ -2182,6 +2244,22 @@ def realinhar_subsecoes_desalinhadas_detalhado(texto):
         for r in registros:
             if not r["eh_container"]:
                 todas_tit_ancs.update(r["tit_ancs"])
+
+        # Coleta entidades de subsecoes ja ancoradas ao proprio pai para ajudar a atrair subsecoes irmas coladas no ## errado.
+        for r in registros:
+            if r["eh_container"] or not r["subs"]:
+                continue
+            for sub in r["subs"]:
+                stxt = "\n".join(sub["linhas"])
+                snorm = _sem_acento_consolidacao(stxt)
+                if (r["tit_ancs"] and _contem_termo_ancora(snorm, r["tit_ancs"])) or (
+                    r["intro_ents"] and _contem_termo_ancora(snorm, r["intro_ents"])
+                ):
+                    sub_ancs = _ancoras_titulo_realinhar(sub["titulo"]) | _extrair_entidades_intro_realinhar(stxt)
+                    r["sub_ents_validas"].update(
+                        e for e in sub_ancs
+                        if e not in _STOPWORDS_GEO_POL_REALINHAR and not all(tok in _STOPWORDS_GEO_POL_REALINHAR for tok in e.split())
+                    )
 
         promovidas_apos = {}
         houve_mudanca = False
@@ -2202,6 +2280,9 @@ def realinhar_subsecoes_desalinhadas_detalhado(texto):
                     score_pai += 3
                 if ents_pai_seguras and _contem_termo_ancora(sub_norm, ents_pai_seguras):
                     score_pai += 2
+                if _eh_subsecao_analitica(sub["titulo"]) and score_pai >= 0:
+                    # Subsecao analitica legitima (ex.: 'Divergencias...', 'Why it matters') so e movida se apontar explicitamente outro ##.
+                    pass
 
                 if score_pai >= 2:
                     mantidas.append(sub)
@@ -2217,7 +2298,7 @@ def realinhar_subsecoes_desalinhadas_detalhado(texto):
                     for anc in reg_q["tit_ancs"]:
                         if re.search(rf"\b{re.escape(anc)}\b", sub_norm):
                             score_q += 4
-                    ents_q_excl = reg_q["intro_ents"] - reg_p["intro_ents"]
+                    ents_q_excl = (reg_q["intro_ents"] | reg_q["sub_ents_validas"]) - reg_p["intro_ents"]
                     for ent in ents_q_excl:
                         if re.search(rf"\b{re.escape(ent)}\b", sub_norm):
                             score_q += 2
@@ -2240,6 +2321,12 @@ def realinhar_subsecoes_desalinhadas_detalhado(texto):
                 elif ultimo_destino is not None:
                     ultimo_destino["extras"].append(sub)
                     info["redirecionadas"].append(f"{sub['titulo']} ({reg_p['titulo']} → {ultimo_destino['titulo']})")
+                    houve_mudanca = True
+                elif score_pai == 0 and _subsecao_possui_sujeito_independente(sub["titulo"], sub_txt):
+                    novas_linhas = [f"## {sub['titulo']}"] + sub["linhas"][1:]
+                    promovidas_apos.setdefault(idx_p, []).append(novas_linhas)
+                    info["promovidas"].append(f"{sub['titulo']} (ex-{reg_p['titulo']})")
+                    ultimo_destino = None
                     houve_mudanca = True
                 else:
                     mantidas.append(sub)

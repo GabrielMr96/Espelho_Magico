@@ -235,24 +235,34 @@ TRIAGEM_LIMIAR_CLUSTER_EVENTO = _env_float(
     minimo=0.1,
 )
 MEMORIA_EDITORIAL_CFG = _CONFIG.get("memoria_editorial", {})
+MEMORIA_INDEXACAO_AUTOMATICA_AO_RODAR = _env_bool(
+    "MEMORIA_INDEXACAO_AUTOMATICA_AO_RODAR",
+    bool(MEMORIA_EDITORIAL_CFG.get("indexacao_automatica_ao_rodar", True)),
+)
 MEMORIA_MARCAS_TERMOS_AMPLOS_EXTRAS = list(MEMORIA_EDITORIAL_CFG.get("marcas_termos_amplos_extras") or [])
+MEMORIA_STOPLIST_ENTIDADES_GENERICAS = list(MEMORIA_EDITORIAL_CFG.get("stoplist_entidades_genericas") or [])
+MEMORIA_BLOCKLIST_TITULOS_GENERICOS = list(MEMORIA_EDITORIAL_CFG.get("blocklist_titulos_genericos") or [])
 MEMORIA_LIMITE_RESUMO_CHARS = max(
     80,
     _env_int("MEMORIA_LIMITE_RESUMO_CHARS", int(MEMORIA_EDITORIAL_CFG.get("limite_resumo_chars", 280))),
 )
 MEMORIA_SCORE_MINIMO_MESMO_PROGRAMA = _env_float(
     "MEMORIA_SCORE_MINIMO_MESMO_PROGRAMA",
-    float(MEMORIA_EDITORIAL_CFG.get("score_minimo_mesmo_programa", 4.5)),
+    float(MEMORIA_EDITORIAL_CFG.get("score_minimo_mesmo_programa", 6.0)),
     minimo=0.5,
 )
 MEMORIA_SCORE_MINIMO_CROSS_PROGRAMA = _env_float(
     "MEMORIA_SCORE_MINIMO_CROSS_PROGRAMA",
-    float(MEMORIA_EDITORIAL_CFG.get("score_minimo_cross_programa", 6.0)),
+    float(MEMORIA_EDITORIAL_CFG.get("score_minimo_cross_programa", 7.0)),
     minimo=0.5,
 )
 MEMORIA_EXIGIR_ENTIDADE_MANCHETE_CROSS = _env_bool(
     "MEMORIA_EXIGIR_ENTIDADE_MANCHETE_CROSS",
     bool(MEMORIA_EDITORIAL_CFG.get("exigir_entidade_manchete_cross_programa", True)),
+)
+MEMORIA_EXIGIR_ENTIDADE_MANCHETE_MESMO = _env_bool(
+    "MEMORIA_EXIGIR_ENTIDADE_MANCHETE_MESMO",
+    bool(MEMORIA_EDITORIAL_CFG.get("exigir_entidade_manchete_mesmo_programa", True)),
 )
 MEMORIA_PALAVRAS_FINAIS_INVALIDAS_EXTRAS = list(
     MEMORIA_EDITORIAL_CFG.get("palavras_finais_invalidas_resumo_extras") or []

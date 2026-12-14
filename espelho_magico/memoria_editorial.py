@@ -33,8 +33,8 @@ logger = logging.getLogger("EspelhoMagico")
 
 LIMITE_RESUMO_CHARS = 280
 MAX_ENTIDADES_SECAO = 16
-SCORE_MINIMO_CALLBACK = 4.5
-SCORE_MINIMO_SEM_TITULO_COMUM = 6.0
+SCORE_MINIMO_CALLBACK = 6.0
+SCORE_MINIMO_SEM_TITULO_COMUM = 7.0
 
 _PALAVRAS_FINAIS_INCOMPLETAS = {
     "a", "as", "o", "os", "um", "uma", "uns", "umas",
@@ -58,7 +58,8 @@ _RE_INFINITIVO_PREPOSICIONADO_FINAL = re.compile(
 )
 
 _RE_DESC_IMAGEM_MEMORIA = re.compile(
-    r"\[(?:descri[çc][ãa]o\s+da\s+imagem|image\s+description|imagem|foto|ilustra[çc][ãa]o|legenda)\s*:[^\]]*(?:\]|$)",
+    r"\[(?:descri[çc][ãa]o\s+da\s+imagem|image\s+description|description\s+of\s+image|"
+    r"imagem|image|foto|photo|ilustra[çc][ãa]o|illustration|legenda(?:\s+da\s+imagem)?)\s*:[^\]]*(?:\]|$)",
     re.I,
 )
 
@@ -82,17 +83,31 @@ _RE_SECAO_ESTRUTURAL = re.compile(
     r"resultados?\s+recentes|agenda(?:\s+do\s+dia)?|giro\s+(?:de\s+not[íi]cias|r[áa]pido|esportivo|pelo\s+mundo)|"
     r"tiros\s+r[áa]pidos|notas\s+(?:curtas|r[áa]pidas)|rapidinhas?|"
     r"tour\s+de\s+manchetes|quick\s+(?:picks?|takes?)|headlines|markets|fechamento\s+de\s+mercado|"
+    r"global\s+and\s+national\s+updates|one\s+big\s+number|global\s+briefs|news\s+briefs|cultura\s+e\s+literatura|"
+    r"manchetes\s+do\s+dia|recomenda[çc][õo]es\s+culturais|"
     r"cota[çc][õo]es|agenda\s+econ[ôo]mica|hoje\s+eu\s+aprendi|today\s+i\s+learned|"
     r"aspas?\s+do\s+dia|quote\s+of\s+the\s+day|enquete\s+do\s+dia|daily\s+poll|"
-    r"voz\s+dos\s+ouvintes|listener\s+feedback|ia\s+por\s+a[íi]"
+    r"voz\s+dos\s+ouvintes|listener\s+feedback|ia\s+por\s+a[íi]|pensei\s+no\s+chuveiro"
     r")\b",
     re.I,
 )
 
 _RE_BLOCKQUOTE_META = re.compile(
-    r"^>[ \t]*\*\*(?:Mem[óo]ria Central do Caos|V[íi]nculos confirmados)[^*]*\*\*[^\n]*$",
+    r"^>[ \t]*\*\*(?:Mem[óo]ria Central do Caos|Central do Caos Memory|V[íi]nculos confirmados|Confirmed affiliations)[^*]*\*\*[^\n]*$",
     re.I | re.M,
 )
+
+_BLOCKLIST_TITULOS_PADRAO = {
+    "giro rapido", "giro de noticias", "giro esportivo", "giro pelo mundo",
+    "quick picks", "quick takes", "global and national updates", "one big number",
+    "markets", "fechamento de mercado", "agenda", "agenda do dia", "agenda economica",
+    "global briefs", "news briefs", "cultura e literatura", "resultados recentes",
+    "tiros rapidos", "notas curtas", "notas rapidas", "rapidinhas",
+    "tour de manchetes", "headlines", "cotacoes", "hoje eu aprendi", "today i learned",
+    "aspas do dia", "quote of the day", "enquete do dia", "daily poll",
+    "voz dos ouvintes", "listener feedback", "ia por ai", "pensei no chuveiro",
+    "manchetes do dia", "recomendacoes culturais",
+}
 
 _STOPWORDS_ENTIDADE = {
     "a", "o", "as", "os", "um", "uma", "uns", "umas", "de", "da", "do", "das", "dos",
@@ -167,11 +182,12 @@ _RE_DATA_EN = re.compile(
 _RE_DATA_BARRA = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
 _RE_DATA_ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 
+# Evita '.' dentro de tokens multi-palavra para nao fundir frases vizinhas (ex.: 'Nvidia. Pense').
 _RE_FRASE_PROPRIA = re.compile(
-    r"\b[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9.-]*(?:[ \t]+(?:de|da|do|dos|das|of|the|and|&|for|e)[ \t]+|[ \t]+)[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9.-]*(?:(?:[ \t]+(?:de|da|do|dos|das|of|the|and|&|for|e)[ \t]+|[ \t]+)[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9.-]*){0,2}\b"
+    r"\b[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9-]*(?:[ \t]+(?:de|da|do|dos|das|of|the|and|&|for|e)[ \t]+|[ \t]+)[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9-]*(?:(?:[ \t]+(?:de|da|do|dos|das|of|the|and|&|for|e)[ \t]+|[ \t]+)[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9-]*){0,2}\b"
 )
 _RE_IDENTIFICADOR = re.compile(
-    r"\b(?:[A-Z]{2,}[A-Za-z0-9.-]*|[A-Z][a-z]+[A-Z][A-Za-z0-9]*)\b"
+    r"\b(?:[A-Z]{2,}[A-Za-z0-9-]*|[A-Z][a-z]+[A-Z][A-Za-z0-9]*)\b"
 )
 _RE_PALAVRA_CAPITALIZADA = re.compile(r"\b[A-ZÀ-Ý][a-zà-ÿ0-9]{2,}\b")
 
@@ -288,6 +304,18 @@ def inicializar_banco_memoria(conn: sqlite3.Connection) -> None:
             last_modified TEXT NOT NULL DEFAULT '',
             atualizado_em TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS arquivos_memoria_sincronizados (
+            caminho_relativo TEXT PRIMARY KEY,
+            arquivo_nome TEXT NOT NULL,
+            mtime REAL NOT NULL,
+            tamanho INTEGER NOT NULL,
+            sha256 TEXT NOT NULL,
+            programa TEXT NOT NULL DEFAULT '',
+            edicao INTEGER,
+            secoes_count INTEGER NOT NULL DEFAULT 0,
+            sincronizado_em TEXT NOT NULL
+        );
         """
     )
 
@@ -366,13 +394,40 @@ def _extrair_metadados_md(
 
 
 def _limpar_marcadores_imagem_memoria(texto: str) -> str:
-    """Remove tags `[Descrição da Imagem: ...]`, `[Image Description: ...]` etc. (inclusive truncadas)."""
+    """Remove tags `[Descrição da Imagem: ...]`, `[Description of Image: ...]` etc. (inclusive truncadas)."""
     limpo = _RE_DESC_IMAGEM_MEMORIA.sub(" ", str(texto or ""))
     return re.sub(r"\s+", " ", limpo).strip()
 
 
-def _limpar_markdown_inline(texto: str) -> str:
+def _remover_emojis_simbolos_soltos(texto: str) -> str:
+    """Remove emojis e pictografos decorativos (ex.: `🖲`) mantendo pontuacao e acentuacao."""
+    filtrado = []
+    for ch in str(texto or ""):
+        cp = ord(ch)
+        cat = unicodedata.category(ch)
+        if cp in (0xFE0E, 0xFE0F, 0x200D):
+            continue
+        # Remove simbolos graficos/pictograficos (So), preservando sinais monetarios/matematicos comuns.
+        if cat == "So" and cp >= 0x2000:
+            continue
+        if 0x1F000 <= cp <= 0x1FAFF:
+            continue
+        filtrado.append(ch)
+    return "".join(filtrado)
+
+
+def sanitizar_snippet_memoria(texto: str) -> str:
+    """Higieniza snippets para gravacao e injecao removendo tags visuais, emojis soltos e bullets/numeros orfaos."""
     s = _limpar_marcadores_imagem_memoria(texto)
+    s = _remover_emojis_simbolos_soltos(s)
+    # Remove prefixo de numero/bullet orfao no inicio de trecho (ex.: '48. Measles...', '- ~8,000...')
+    s = re.sub(r"^\s*(?:[-*•▪▫▸►]+|\d{1,3}[.)](?=\s+\S))\s*", "", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def _limpar_markdown_inline(texto: str) -> str:
+    s = sanitizar_snippet_memoria(texto)
     s = s.replace("\\$", "$")
     s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
     s = re.sub(r"[*_`]+", "", s)
@@ -457,14 +512,14 @@ def _resumo_esta_truncado(texto: str) -> bool:
 
 
 def extrair_resumo_1_linha(corpo: str, limite: int | None = None) -> str:
-    """Extrai a 1ª frase factual completa (ou corte limpo terminado em `...`) sem cortar no meio de preposição."""
+    """Extrai a 1ª frase factual completa (ou corte limpo terminado em `...`) sem sujar com tags de imagem/emojis."""
     limite_ef = (
         max(60, int(getattr(config, "MEMORIA_LIMITE_RESUMO_CHARS", LIMITE_RESUMO_CHARS)))
         if limite is None
         else max(40, int(limite))
     )
     sem_meta = _RE_BLOCKQUOTE_META.sub("", corpo or "")
-    sem_meta = _RE_DESC_IMAGEM_MEMORIA.sub("", sem_meta)
+    sem_meta = sanitizar_snippet_memoria(sem_meta) if "\n" not in sem_meta else _RE_DESC_IMAGEM_MEMORIA.sub("", sem_meta)
     linhas_limpas: list[str] = []
     rx_fim_frase = re.compile(
         r"(?<!\bDr)(?<!\bSr)(?<!\bSra)(?<!\bvs)(?<!\d)[.!?](?=\s+[A-ZÀ-Ý0-9\"“(]|$)"
@@ -482,7 +537,7 @@ def extrair_resumo_1_linha(corpo: str, limite: int | None = None) -> str:
             if rx_fim_frase.search(acumulado) or len(acumulado) >= limite_ef + 160:
                 break
 
-    bloco = " ".join(linhas_limpas).strip()
+    bloco = sanitizar_snippet_memoria(" ".join(linhas_limpas).strip())
     if not bloco:
         return ""
 
@@ -515,9 +570,46 @@ def extrair_resumo_1_linha(corpo: str, limite: int | None = None) -> str:
     return corte_limpo + "..."
 
 
+def _obter_stoplist_entidades_genericas() -> set[str]:
+    extras = {
+        _normalizar_ascii(x)
+        for x in (getattr(config, "MEMORIA_STOPLIST_ENTIDADES_GENERICAS", None) or ())
+        if _normalizar_ascii(x)
+    }
+    return extras
+
+
+def _obter_blocklist_titulos_genericos() -> set[str]:
+    extras = {
+        _normalizar_ascii(x)
+        for x in (getattr(config, "MEMORIA_BLOCKLIST_TITULOS_GENERICOS", None) or ())
+        if _normalizar_ascii(x)
+    }
+    return _BLOCKLIST_TITULOS_PADRAO | extras
+
+
+def _titulo_eh_bloqueado_memoria(titulo: str) -> bool:
+    """Bloqueia indexação e injeção em seções agregadoras/genéricas (ex.: One Big Number, Global Briefs)."""
+    tit = (titulo or "").strip()
+    if not tit:
+        return True
+    if _RE_SECAO_ESTRUTURAL.match(tit):
+        return True
+    tit_norm = _normalizar_ascii(re.sub(r"[*_`:]+", " ", tit))
+    tit_norm = re.sub(r"\s+", " ", tit_norm).strip()
+    bloqueados = _obter_blocklist_titulos_genericos()
+    return tit_norm in bloqueados
+
+
 def _termo_especifico_valido(termo: str) -> bool:
     norm = _normalizar_ascii(termo)
-    if not norm or norm in _STOPWORDS_ENTIDADE or norm in _TERMOS_GENERICOS_MEMORIA:
+    stoplist_cfg = _obter_stoplist_entidades_genericas()
+    if (
+        not norm
+        or norm in _STOPWORDS_ENTIDADE
+        or norm in _TERMOS_GENERICOS_MEMORIA
+        or norm in stoplist_cfg
+    ):
         return False
     palavras = [p for p in re.split(r"[\s/:-]+", norm) if p]
     if not palavras:
@@ -528,11 +620,20 @@ def _termo_especifico_valido(termo: str) -> bool:
             return False
         if p.isdigit():
             return False
-        return p not in _STOPWORDS_ENTIDADE and p not in _TERMOS_GENERICOS_MEMORIA
+        return (
+            p not in _STOPWORDS_ENTIDADE
+            and p not in _TERMOS_GENERICOS_MEMORIA
+            and p not in stoplist_cfg
+        )
 
     significativas = [
         p for p in palavras
-        if p not in _STOPWORDS_ENTIDADE and p not in _TERMOS_GENERICOS_MEMORIA and (len(p) >= 2)
+        if (
+            p not in _STOPWORDS_ENTIDADE
+            and p not in _TERMOS_GENERICOS_MEMORIA
+            and p not in stoplist_cfg
+            and len(p) >= 2
+        )
     ]
     return len(significativas) >= 1
 
@@ -581,8 +682,7 @@ def extrair_entidades_chave(titulo_secao: str, corpo: str) -> list[str]:
 
 
 def _eh_secao_indexavel(titulo: str, corpo: str) -> bool:
-    tit = (titulo or "").strip()
-    if not tit or _RE_SECAO_ESTRUTURAL.match(tit):
+    if _titulo_eh_bloqueado_memoria(titulo):
         return False
     corpo_sem_meta = _RE_BLOCKQUOTE_META.sub("", corpo or "").strip()
     return len(corpo_sem_meta) >= 40
@@ -792,13 +892,31 @@ def _obter_marcas_termos_amplos() -> set[str]:
     return _MARCAS_TERMOS_AMPLOS_PADRAO | extras
 
 
+def _inferir_idioma_programa(programa: str = "", idioma: str | None = None) -> str:
+    """Resolve idioma editorial ('pt' ou 'en') a partir de parametro explicito ou config.PREFIXOS_INGLES."""
+    if idioma in ("pt", "en"):
+        return idioma
+    prog_norm = _normalizar_ascii(programa)
+    if not prog_norm:
+        return "pt"
+    prefixos_en = {_normalizar_ascii(p) for p in (getattr(config, "PREFIXOS_INGLES", None) or ()) if p}
+    mapa = getattr(config, "MAPEAMENTO_PREFIXOS", None) or {}
+    for pref, titulo in mapa.items():
+        if _normalizar_ascii(pref) in prefixos_en and _normalizar_ascii(titulo) == prog_norm:
+            return "en"
+    if "out of order dispatch" in prog_norm or prog_norm in prefixos_en:
+        return "en"
+    return "pt"
+
+
 def _eh_marca_ou_termo_amplo(termo: str) -> bool:
     """Retorna True se o termo for apenas marca ampla, SO ou categoria genérica (insuficiente sozinho)."""
     norm = _normalizar_ascii(termo)
     if not norm:
         return True
     amplos = _obter_marcas_termos_amplos()
-    if norm in amplos or norm in _TERMOS_GENERICOS_MEMORIA or norm in _STOPWORDS_ENTIDADE:
+    stop_cfg = _obter_stoplist_entidades_genericas()
+    if norm in amplos or norm in _TERMOS_GENERICOS_MEMORIA or norm in _STOPWORDS_ENTIDADE or norm in stop_cfg:
         return True
     palavras = [p for p in re.split(r"[\s/:-]+", norm) if p]
     if not palavras:
@@ -806,7 +924,7 @@ def _eh_marca_ou_termo_amplo(termo: str) -> bool:
     nao_numericas = [p for p in palavras if not p.isdigit()]
     if not nao_numericas:
         return True
-    neutros = amplos | _TERMOS_GENERICOS_MEMORIA | _STOPWORDS_ENTIDADE
+    neutros = amplos | _TERMOS_GENERICOS_MEMORIA | _STOPWORDS_ENTIDADE | stop_cfg
     return all(p in neutros for p in nao_numericas)
 
 
@@ -824,20 +942,40 @@ def _tokens_especificos(entidades: list[str]) -> set[str]:
     return tokens
 
 
+def _extrair_lead_limpo(corpo: str, limite_chars: int = 320) -> str:
+    sem_meta = _RE_BLOCKQUOTE_META.sub(" ", str(corpo or ""))
+    partes: list[str] = []
+    for ln in sem_meta.splitlines():
+        s = ln.strip()
+        if not s or s == "---" or s.startswith("#") or s.startswith(">"):
+            continue
+        s = sanitizar_snippet_memoria(s)
+        if s:
+            partes.append(s)
+        if len(" ".join(partes)) >= limite_chars:
+            break
+    return " ".join(partes)[:limite_chars]
+
+
 def _pontuar_correspondencia(
     entidades_consulta: list[str],
     candidato: sqlite3.Row,
     titulo_consulta: str = "",
     programa_atual: str = "",
+    corpo_consulta: str = "",
 ) -> float:
-    titulo_cand_norm = _normalizar_ascii(candidato["titulo_secao"])
+    titulo_cand_raw = str(candidato["titulo_secao"] or "")
+    if _titulo_eh_bloqueado_memoria(titulo_consulta) or _titulo_eh_bloqueado_memoria(titulo_cand_raw):
+        return 0.0
+
+    titulo_cand_norm = _normalizar_ascii(titulo_cand_raw)
     ent_cand_lista = [e.strip() for e in str(candidato["entidades_chave"] or "").split("|") if e.strip()]
     ent_cand_norm = {_normalizar_ascii(e) for e in ent_cand_lista}
     resumo_cand_norm = _normalizar_ascii(candidato["resumo_1_linha"])
     alvo_principal = f"{titulo_cand_norm} {' '.join(ent_cand_norm)}"
 
-    tokens_cand_principais = _tokens_especificos(ent_cand_lista + [candidato["titulo_secao"]])
-    tokens_tit_cand = {t for t in _tokens_especificos([candidato["titulo_secao"]]) if not _eh_marca_ou_termo_amplo(t)}
+    tokens_cand_principais = _tokens_especificos(ent_cand_lista + [titulo_cand_raw])
+    tokens_tit_cand = {t for t in _tokens_especificos([titulo_cand_raw]) if not _eh_marca_ou_termo_amplo(t)}
     tokens_tit_cons = {t for t in _tokens_especificos([titulo_consulta]) if not _eh_marca_ou_termo_amplo(t)} if titulo_consulta else set()
     tem_token_comum_titulo = bool(tokens_tit_cand & tokens_tit_cons) if titulo_consulta else True
 
@@ -845,13 +983,21 @@ def _pontuar_correspondencia(
     prog_cand_norm = _normalizar_ascii(candidato["programa"] or "")
     eh_cross = bool(prog_atual_norm and prog_cand_norm and prog_atual_norm != prog_cand_norm)
 
-    # Entidades/tokens específicos da manchete atual para exigir relevância real em cross-programa
-    ents_manchete_atual = (
-        extrair_entidades_chave(titulo_consulta, "") if titulo_consulta else []
-    )
+    # Restringe a comparacao a manchete + lead (evita que uma mencao tardia no corpo dispare callback desconexo).
+    lead_consulta = _extrair_lead_limpo(corpo_consulta, limite_chars=320) if corpo_consulta else ""
+    ents_tit_lead = extrair_entidades_chave(titulo_consulta, lead_consulta) if (titulo_consulta or lead_consulta) else entidades_consulta
+    if not ents_tit_lead:
+        ents_tit_lead = entidades_consulta
+
+    ents_manchete_atual = extrair_entidades_chave(titulo_consulta, "") if titulo_consulta else []
     tokens_manchete_atual = {
         t
         for t in (_tokens_especificos(ents_manchete_atual) | tokens_tit_cons)
+        if _termo_especifico_valido(t) and not _eh_marca_ou_termo_amplo(t)
+    }
+    tokens_tit_lead_atual = {
+        t
+        for t in (_tokens_especificos(ents_tit_lead) | tokens_tit_cons)
         if _termo_especifico_valido(t) and not _eh_marca_ou_termo_amplo(t)
     }
     tokens_cand_especificos = {
@@ -859,7 +1005,6 @@ def _pontuar_correspondencia(
         for t in (tokens_cand_principais | tokens_tit_cand)
         if _termo_especifico_valido(t) and not _eh_marca_ou_termo_amplo(t)
     }
-    # Frases específicas da manchete atual (ex.: "GTA VI", "OpenAI", "Path of Exile 2", "Godzilla Minus Zero")
     frases_manchete_atual = {
         _normalizar_ascii(e)
         for e in ents_manchete_atual
@@ -870,13 +1015,19 @@ def _pontuar_correspondencia(
     vistos_match: set[str] = set()
     matches_especificos: set[str] = set()
     matches_manchete_atual: set[str] = set()
+    matches_tit_cand: set[str] = set()
     tit_cons_norm = _normalizar_ascii(titulo_consulta)
 
-    for ent in entidades_consulta:
+    # Quando temos corpo_consulta, prioriza apenas entidades realmente presentes na manchete + lead.
+    ents_avaliar = ents_tit_lead if corpo_consulta else entidades_consulta
+
+    for ent in ents_avaliar:
         norm = _normalizar_ascii(ent)
         if not norm or norm in vistos_match or not _termo_especifico_valido(ent):
             continue
         eh_amplo = _eh_marca_ou_termo_amplo(ent)
+        if eh_amplo:
+            continue
         palavras = [p for p in re.split(r"[\s/:-]+", norm) if p]
         eh_frase = len(palavras) >= 2
         na_manchete_atual = bool(
@@ -887,65 +1038,80 @@ def _pontuar_correspondencia(
                 or re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", tit_cons_norm)
             )
         )
+        no_tit_cand = bool(re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", titulo_cand_norm))
         if eh_frase:
-            no_tit_cand = bool(re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", titulo_cand_norm))
             if na_manchete_atual and no_tit_cand:
-                score += 1.0 if eh_amplo else 7.5
+                score += 8.5
                 vistos_match.add(norm)
-                if not eh_amplo:
-                    matches_especificos.add(norm)
-                    matches_manchete_atual.add(norm)
+                matches_especificos.add(norm)
+                matches_manchete_atual.add(norm)
+                matches_tit_cand.add(norm)
                 continue
             if re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", alvo_principal):
-                score += 1.0 if eh_amplo else 5.5
+                score += 6.0 if na_manchete_atual else 4.5
                 vistos_match.add(norm)
-                if not eh_amplo:
-                    matches_especificos.add(norm)
-                    if na_manchete_atual:
-                        matches_manchete_atual.add(norm)
+                matches_especificos.add(norm)
+                if na_manchete_atual:
+                    matches_manchete_atual.add(norm)
+                if no_tit_cand:
+                    matches_tit_cand.add(norm)
                 continue
             if re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", resumo_cand_norm):
-                score += 0.5 if eh_amplo else 3.5
+                score += 3.5 if na_manchete_atual else 2.5
                 vistos_match.add(norm)
-                if not eh_amplo:
-                    matches_especificos.add(norm)
-                    if na_manchete_atual:
-                        matches_manchete_atual.add(norm)
+                matches_especificos.add(norm)
+                if na_manchete_atual:
+                    matches_manchete_atual.add(norm)
                 continue
         else:
             no_tit_ambos = bool(
                 titulo_consulta
                 and (norm in tokens_tit_cons or re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", tit_cons_norm))
-                and (norm in tokens_tit_cand or re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", titulo_cand_norm))
+                and (norm in tokens_tit_cand or no_tit_cand)
             )
             if no_tit_ambos:
-                score += 1.0 if eh_amplo else 6.0
+                score += 7.0
                 vistos_match.add(norm)
-                if not eh_amplo:
-                    matches_especificos.add(norm)
-                    matches_manchete_atual.add(norm)
+                matches_especificos.add(norm)
+                matches_manchete_atual.add(norm)
+                matches_tit_cand.add(norm)
                 continue
-            if norm in ent_cand_norm or norm in tokens_cand_principais or re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", titulo_cand_norm):
-                score += 1.0 if eh_amplo else 2.5
+            if norm in ent_cand_norm or norm in tokens_cand_principais or no_tit_cand:
+                score += 3.0 if na_manchete_atual else 2.2
                 vistos_match.add(norm)
-                if not eh_amplo:
-                    matches_especificos.add(norm)
-                    if na_manchete_atual:
-                        matches_manchete_atual.add(norm)
+                matches_especificos.add(norm)
+                if na_manchete_atual:
+                    matches_manchete_atual.add(norm)
+                if no_tit_cand:
+                    matches_tit_cand.add(norm)
                 continue
             if re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", resumo_cand_norm):
-                score += 0.5 if eh_amplo else 1.2
+                score += 1.5 if na_manchete_atual else 1.0
                 vistos_match.add(norm)
-                if not eh_amplo:
-                    matches_especificos.add(norm)
-                    if na_manchete_atual:
-                        matches_manchete_atual.add(norm)
+                matches_especificos.add(norm)
+                if na_manchete_atual:
+                    matches_manchete_atual.add(norm)
 
     if not matches_especificos:
         return 0.0
 
+    # Trava dupla de relevancia: exige >= 1 entidade propria no titulo candidato+manchete atual OU >= 2 termos raros em comum.
+    tokens_raros_comuns = tokens_tit_lead_atual & tokens_cand_especificos
+    tem_entidade_comum_manchetes = bool((tokens_tit_cons & tokens_tit_cand) or (matches_manchete_atual & matches_tit_cand))
+    if not tem_entidade_comum_manchetes and len(tokens_raros_comuns) < 2:
+        return 0.0
+
+    # Evita falso positivo por uma unica instituicao generica/hospital em pautas opostas (ex.: 'Einstein' em CUTIS-AI vs ataque hacker).
+    if len(matches_especificos) == 1:
+        unico_match = next(iter(matches_especificos))
+        eh_unico_token = len([p for p in re.split(r"[\s/:-]+", unico_match) if p]) == 1
+        tokens_cand_extras = {t for t in tokens_tit_cand if t not in tokens_tit_lead_atual}
+        if eh_cross and eh_unico_token and len(tokens_cand_extras) >= 3:
+            return 0.0
+
     exigir_manchete_cross = bool(getattr(config, "MEMORIA_EXIGIR_ENTIDADE_MANCHETE_CROSS", True))
-    if eh_cross and titulo_consulta and exigir_manchete_cross:
+    exigir_manchete_mesmo = bool(getattr(config, "MEMORIA_EXIGIR_ENTIDADE_MANCHETE_MESMO", True))
+    if titulo_consulta and ((eh_cross and exigir_manchete_cross) or (not eh_cross and exigir_manchete_mesmo)):
         sobreposicao_manchete = bool(
             (tokens_manchete_atual & tokens_cand_especificos)
             or matches_manchete_atual
@@ -954,7 +1120,7 @@ def _pontuar_correspondencia(
             return 0.0
 
     score_min_mesmo = float(getattr(config, "MEMORIA_SCORE_MINIMO_MESMO_PROGRAMA", SCORE_MINIMO_CALLBACK))
-    score_min_cross = float(getattr(config, "MEMORIA_SCORE_MINIMO_CROSS_PROGRAMA", 6.0))
+    score_min_cross = float(getattr(config, "MEMORIA_SCORE_MINIMO_CROSS_PROGRAMA", 7.0))
     if eh_cross and score < score_min_cross:
         return 0.0
     if not eh_cross and score < score_min_mesmo:
@@ -984,6 +1150,18 @@ def _montar_query_fts5(entidades: list[str]) -> str:
     return " OR ".join(termos_fts)
 
 
+def _texto_tem_sinal_pt_para_en(texto: str) -> bool:
+    """Garante que episodios em ingles nao recebam snippets antigos gravados em portugues."""
+    s = str(texto or "")
+    if not s:
+        return False
+    if re.search(r"[ãõçáéíóúâêôà]|(?:mem[óo]ria\s+central|assunto\s+j[áa]\s+comentado)", s, re.I):
+        return True
+    low_words = set(re.findall(r"\b[a-z]{2,}\b", s.lower()))
+    pt_markers = {"nao", "para", "pela", "pelo", "com", "sobre", "apenas", "durante", "apos", "entre", "ainda", "segundo"}
+    return len(low_words & pt_markers) >= 2
+
+
 def buscar_callback_secao(
     titulo_secao: str,
     corpo_secao: str,
@@ -992,13 +1170,16 @@ def buscar_callback_secao(
     data_atual_iso: str | None = None,
     caminho_db: Path | str | None = None,
     chaves_ja_usadas: set[str] | None = None,
+    idioma: str | None = None,
 ) -> tuple[dict[str, Any] | None, float]:
-    """Busca no FTS5 o melhor registro histórico (>= 1 dia atrás) para uma seção ``##``."""
+    """Busca no FTS5 o melhor registro histórico (>= 1 dia atrás) respeitando blocklist, trava dupla e idioma."""
     alvo_db = _caminho_efetivo(caminho_db)
     if not alvo_db.exists() or not _eh_secao_indexavel(titulo_secao, corpo_secao):
         return None, 0.0
 
-    entidades = extrair_entidades_chave(titulo_secao, corpo_secao)
+    idioma_ef = _inferir_idioma_programa(programa_atual, idioma=idioma)
+    lead = _extrair_lead_limpo(corpo_secao, limite_chars=360)
+    entidades = extrair_entidades_chave(titulo_secao, lead or corpo_secao)
     query_fts = _montar_query_fts5(entidades)
     if not query_fts:
         return None, 0.0
@@ -1032,6 +1213,8 @@ def buscar_callback_secao(
     for row in linhas:
         if row["chave_unica"] in usadas:
             continue
+        if _titulo_eh_bloqueado_memoria(row["titulo_secao"]):
+            continue
         if (
             prog_norm
             and edicao_atual is not None
@@ -1039,11 +1222,17 @@ def buscar_callback_secao(
             and row["edicao"] == edicao_atual
         ):
             continue
+        if idioma_ef == "en":
+            if _inferir_idioma_programa(row["programa"]) != "en":
+                continue
+            if _texto_tem_sinal_pt_para_en(f"{row['titulo_secao']} {row['resumo_1_linha']}"):
+                continue
         score = _pontuar_correspondencia(
             entidades,
             row,
             titulo_consulta=titulo_secao,
             programa_atual=programa_atual,
+            corpo_consulta=corpo_secao,
         )
         if score <= 0.0:
             continue
@@ -1056,19 +1245,29 @@ def buscar_callback_secao(
     return melhor, melhor_chave_ord[0]
 
 
-def formatar_callback_memoria(registro: dict[str, Any]) -> str:
-    """Formata o blockquote padronizado e factual de callback da memória editorial sem cauda decepada."""
+_MESES_EN_CURTOS = (
+    "", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+)
+
+
+def formatar_callback_memoria(registro: dict[str, Any], idioma: str | None = None) -> str:
+    """Formata o blockquote padronizado e localizado (`pt` ou `en`) sem lixo visual nem cauda decepada."""
     programa = str(registro.get("programa") or "Programa").strip()
+    idioma_ef = _inferir_idioma_programa(programa, idioma=idioma)
     edicao = registro.get("edicao")
     ed_str = f" #{int(edicao)}" if edicao is not None else ""
     data_iso = str(registro.get("data_iso") or "")
     try:
-        dt_br = datetime.date.fromisoformat(data_iso[:10]).strftime("%d/%m/%Y")
+        dt_obj = datetime.date.fromisoformat(data_iso[:10])
+        dt_br = dt_obj.strftime("%d/%m/%Y")
+        dt_en = f"{_MESES_EN_CURTOS[dt_obj.month]} {dt_obj.day}, {dt_obj.year}"
     except Exception:
         dt_br = data_iso or "data anterior"
-    resumo_bruto = _limpar_marcadores_imagem_memoria(str(registro.get("resumo_1_linha") or "")).strip()
+        dt_en = data_iso or "previous edition"
+    resumo_bruto = sanitizar_snippet_memoria(str(registro.get("resumo_1_linha") or ""))
     if not resumo_bruto:
-        resumo_bruto = _limpar_marcadores_imagem_memoria(str(registro.get("titulo_secao") or "")).strip()
+        resumo_bruto = sanitizar_snippet_memoria(str(registro.get("titulo_secao") or ""))
 
     truncado = _resumo_esta_truncado(resumo_bruto)
     if truncado:
@@ -1082,6 +1281,8 @@ def formatar_callback_memoria(registro: dict[str, Any]) -> str:
             texto_final = limpo
         else:
             texto_final = limpo.rstrip(".") + "."
+    if idioma_ef == "en":
+        return f"> **Central do Caos Memory:** previously covered in {programa}{ed_str} ({dt_en}) — {texto_final}"
     return f"> **Memória Central do Caos:** assunto já comentado no {programa}{ed_str} ({dt_br}) — {texto_final}"
 
 
@@ -1254,8 +1455,9 @@ def injetar_callbacks_memoria_detalhado(
     data_iso: str | None = None,
     caminho_db: Path | str | None = None,
     max_callbacks: int | None = None,
+    idioma: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """Injeta no máximo 1 callback por seção ``##`` e até ``max_callbacks`` (padrão 3) no documento."""
+    """Injeta no máximo 1 callback por seção ``##`` e até ``max_callbacks`` (padrão 3) respeitando blocklist e idioma."""
     teto = config.MEMORIA_EDITORIAL_MAX_CALLBACKS if max_callbacks is None else max(0, int(max_callbacks))
     info: dict[str, Any] = {"injetados": [], "acionado": False}
     alvo_db = _caminho_efetivo(caminho_db)
@@ -1268,6 +1470,7 @@ def injetar_callbacks_memoria_detalhado(
         edicao=edicao,
         data_iso=data_iso,
     )
+    idioma_ef = _inferir_idioma_programa(prog_meta, idioma=idioma)
     preambulo, secoes = dividir_secoes(md)
     if not secoes:
         return md, info
@@ -1278,9 +1481,13 @@ def injetar_callbacks_memoria_detalhado(
 
     for idx, sec in enumerate(secoes):
         titulo = (sec.get("titulo") or "").strip()
+        if _titulo_eh_bloqueado_memoria(titulo):
+            continue
         corpo_linhas = sec.get("linhas", [])[1:]
         corpo = "\n".join(corpo_linhas)
-        if _RE_BLOCKQUOTE_META.search(corpo) and "memória central do caos" in corpo.lower():
+        if _RE_BLOCKQUOTE_META.search(corpo) and (
+            "memória central do caos" in corpo.lower() or "central do caos memory" in corpo.lower()
+        ):
             continue
         reg, score = buscar_callback_secao(
             titulo,
@@ -1290,6 +1497,7 @@ def injetar_callbacks_memoria_detalhado(
             data_atual_iso=dt_meta,
             caminho_db=alvo_db,
             chaves_ja_usadas=chaves_usadas,
+            idioma=idioma_ef,
         )
         if reg is not None:
             chaves_usadas.add(reg["chave_unica"])
@@ -1311,7 +1519,7 @@ def injetar_callbacks_memoria_detalhado(
         resto = list(linhas_sec[1:])
         while resto and not resto[0].strip():
             resto.pop(0)
-        cb_linha = formatar_callback_memoria(reg)
+        cb_linha = formatar_callback_memoria(reg, idioma=idioma_ef)
         sec["linhas"] = [cab, "", cb_linha, ""] + resto if resto else [cab, "", cb_linha]
         info["injetados"].append(
             {
@@ -1325,6 +1533,213 @@ def injetar_callbacks_memoria_detalhado(
         )
 
     return juntar_secoes(preambulo, secoes), info
+
+
+def limpar_snippets_sujos_banco(caminho_db: Path | str | None = None) -> dict[str, int]:
+    """Rotina idempotente que remove seções bloqueadas e limpa snippets com `[Description of Image:]`/emojis no banco."""
+    alvo_db = _caminho_efetivo(caminho_db)
+    stats = {"removidos_bloqueados": 0, "removidos_curtos": 0, "limpos": 0}
+    if not alvo_db.exists():
+        return stats
+    try:
+        with _abrir_conexao(alvo_db) as conn:
+            linhas = conn.execute(
+                "SELECT id, titulo_secao, resumo_1_linha FROM secoes_memoria"
+            ).fetchall()
+            for r in linhas:
+                rid = r["id"]
+                tit = str(r["titulo_secao"] or "")
+                res_orig = str(r["resumo_1_linha"] or "")
+                if _titulo_eh_bloqueado_memoria(tit):
+                    conn.execute("DELETE FROM secoes_memoria WHERE id = ?", (rid,))
+                    stats["removidos_bloqueados"] += 1
+                    continue
+                res_limpo = sanitizar_snippet_memoria(res_orig)
+                if _resumo_esta_truncado(res_limpo):
+                    base_c = _limpar_cauda_truncada(re.sub(r"[.…\s]+$", "", res_limpo))
+                    if base_c:
+                        res_limpo = base_c + "..."
+                if len(res_limpo) < 20:
+                    conn.execute("DELETE FROM secoes_memoria WHERE id = ?", (rid,))
+                    stats["removidos_curtos"] += 1
+                    continue
+                if res_limpo != res_orig:
+                    conn.execute(
+                        "UPDATE secoes_memoria SET resumo_1_linha = ? WHERE id = ?",
+                        (res_limpo, rid),
+                    )
+                    stats["limpos"] += 1
+    except Exception as exc:
+        logger.warning(f"[yellow]⚠ Saneamento de snippets na memória ignorado ({escape(str(exc))}).[/yellow]")
+    return stats
+
+
+def sincronizar_memoria_incremental(
+    pasta: Path | str | None = None,
+    caminho_db: Path | str | None = None,
+    dry_run: bool = False,
+    limpar_sujos: bool = True,
+) -> dict[str, Any]:
+    """Sincroniza incrementalmente `.md` de episódios em `memoria_editorial.db` usando SHA-256 (zero duplicatas).
+
+    Em `dry_run=True`, apenas inspeciona e informa quantos arquivos seriam processados sem gravar no SQLite.
+    """
+    pasta_p = Path(pasta) if pasta is not None else Path(config.RESULTADOS_DIR)
+    alvo_db = _caminho_efetivo(caminho_db)
+    stats: dict[str, Any] = {
+        "dry_run": bool(dry_run),
+        "arquivos_processados": 0,
+        "pendentes_sync": 0,
+        "secoes_atualizadas": 0,
+        "inalterados": 0,
+        "removidos_sujos": 0,
+        "limpos_sujos": 0,
+        "total_banco": 0,
+    }
+    if not pasta_p.exists():
+        return stats
+
+    candidatos: list[Path] = []
+    for arq in sorted(pasta_p.rglob("*.md")):
+        if any(part.startswith("_dry_run") or part.startswith(".") for part in arq.parts):
+            continue
+        if arq.is_file():
+            candidatos.append(arq)
+
+    estado_previo: dict[str, tuple[float, int, str]] = {}
+    if alvo_db.exists():
+        try:
+            conn_ro = sqlite3.connect(str(alvo_db), timeout=10.0)
+            conn_ro.row_factory = sqlite3.Row
+            try:
+                existe_tab = conn_ro.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='arquivos_memoria_sincronizados'"
+                ).fetchone()
+                if existe_tab:
+                    for row in conn_ro.execute(
+                        "SELECT caminho_relativo, mtime, tamanho, sha256 FROM arquivos_memoria_sincronizados"
+                    ).fetchall():
+                        estado_previo[str(row["caminho_relativo"])] = (
+                            float(row["mtime"] or 0.0),
+                            int(row["tamanho"] or 0),
+                            str(row["sha256"] or ""),
+                        )
+                stats["total_banco"] = int(conn_ro.execute("SELECT COUNT(*) FROM secoes_memoria").fetchone()[0])
+            finally:
+                conn_ro.close()
+        except sqlite3.Error:
+            pass
+
+    pendentes: list[tuple[Path, str, str, float, int, str]] = []
+    for arq in candidatos:
+        try:
+            bruto_bytes = arq.read_bytes()
+            md_txt = bruto_bytes.decode("utf-8")
+        except Exception:
+            continue
+        m_h1 = _RE_TITULO_H1.search(md_txt)
+        h1 = m_h1.group(1) if m_h1 else ""
+        if not (_RE_PROG_ED.match(arq.stem) or _RE_PROG_ED.match(h1)):
+            continue
+        try:
+            rel = str(arq.resolve().relative_to(pasta_p.resolve())).replace("\\", "/")
+        except Exception:
+            rel = arq.name
+        st_arq = arq.stat()
+        mtime_cur = float(st_arq.st_mtime)
+        tam_cur = int(st_arq.st_size)
+        sha_cur = hashlib.sha256(bruto_bytes).hexdigest()
+
+        prev = estado_previo.get(rel)
+        if prev and prev[2] == sha_cur:
+            stats["inalterados"] += 1
+            continue
+        pendentes.append((arq, rel, md_txt, mtime_cur, tam_cur, sha_cur))
+
+    stats["pendentes_sync"] = len(pendentes)
+    if dry_run:
+        return stats
+
+    if limpar_sujos and alvo_db.exists():
+        st_sujos = limpar_snippets_sujos_banco(caminho_db=alvo_db)
+        stats["removidos_sujos"] = st_sujos["removidos_bloqueados"] + st_sujos["removidos_curtos"]
+        stats["limpos_sujos"] = st_sujos["limpos"]
+
+    if not pendentes and alvo_db.exists():
+        stats["total_banco"] = _contar_registros_banco(caminho_db=alvo_db)
+        return stats
+
+    agora_iso = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    with _abrir_conexao(alvo_db) as conn:
+        for arq, rel, md_txt, mtime_cur, tam_cur, sha_cur in pendentes:
+            try:
+                dt_fallback = datetime.date.fromtimestamp(mtime_cur)
+            except Exception:
+                dt_fallback = None
+            prog, ed, _ = _extrair_metadados_md(md_txt, nome_arquivo=arq.name, data_fallback=dt_fallback)
+            registros = extrair_secoes_para_memoria(
+                md_txt,
+                nome_arquivo=arq.name,
+                programa=prog,
+                edicao=ed,
+                data_fallback=dt_fallback,
+            )
+            # Remove antes seções antigas daquele arquivo/episódio para refletir edições manuais sem órfãos nem duplicatas.
+            if ed is not None:
+                conn.execute(
+                    "DELETE FROM secoes_memoria WHERE arquivo_origem = ? OR (lower(programa) = lower(?) AND edicao = ?)",
+                    (arq.name, prog, int(ed)),
+                )
+            else:
+                conn.execute("DELETE FROM secoes_memoria WHERE arquivo_origem = ?", (arq.name,))
+
+            for r in registros:
+                conn.execute(
+                    """
+                    INSERT INTO secoes_memoria (
+                        chave_unica, programa, edicao, data_iso, titulo_secao,
+                        entidades_chave, resumo_1_linha, arquivo_origem, indexado_em
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(chave_unica) DO UPDATE SET
+                        entidades_chave = excluded.entidades_chave,
+                        resumo_1_linha = excluded.resumo_1_linha,
+                        arquivo_origem = excluded.arquivo_origem,
+                        indexado_em = excluded.indexado_em
+                    """,
+                    (
+                        r["chave_unica"],
+                        r["programa"],
+                        r["edicao"],
+                        r["data_iso"],
+                        r["titulo_secao"],
+                        r["entidades_chave"],
+                        r["resumo_1_linha"],
+                        r["arquivo_origem"],
+                        agora_iso,
+                    ),
+                )
+            conn.execute(
+                """
+                INSERT INTO arquivos_memoria_sincronizados (
+                    caminho_relativo, arquivo_nome, mtime, tamanho, sha256,
+                    programa, edicao, secoes_count, sincronizado_em
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(caminho_relativo) DO UPDATE SET
+                    arquivo_nome = excluded.arquivo_nome,
+                    mtime = excluded.mtime,
+                    tamanho = excluded.tamanho,
+                    sha256 = excluded.sha256,
+                    programa = excluded.programa,
+                    edicao = excluded.edicao,
+                    secoes_count = excluded.secoes_count,
+                    sincronizado_em = excluded.sincronizado_em
+                """,
+                (rel, arq.name, mtime_cur, tam_cur, sha_cur, prog, ed, len(registros), agora_iso),
+            )
+            stats["arquivos_processados"] += 1
+            stats["secoes_atualizadas"] += len(registros)
+        stats["total_banco"] = int(conn.execute("SELECT COUNT(*) FROM secoes_memoria").fetchone()[0])
+    return stats
 
 
 _RE_EPISODIO_ARQUIVO = re.compile(r"^(.+?)\s+#(\d+)$")

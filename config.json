@@ -644,11 +644,39 @@
   },
 
   "memoria_editorial": {
+    "indexacao_automatica_ao_rodar": true,
     "marcas_termos_amplos_extras": [],
+    "stoplist_entidades_genericas": [
+      "eua", "estados unidos", "usa", "us", "brasil", "brazil", "china", "canada",
+      "alemanha", "germany", "espanha", "spain", "india", "reino unido", "uk",
+      "franca", "france", "italia", "italy", "japao", "japan", "russia", "mexico",
+      "europa", "europe", "asia", "north america", "america do norte", "america latina",
+      "governo", "government", "federal", "empresa", "empresas", "company",
+      "mercado", "markets", "mundo", "world", "global", "nacional", "national",
+      "tecnologia", "technology", "big tech", "ia", "ai", "numero", "number",
+      "anos", "years", "updates", "update", "news", "briefs", "brief",
+      "parlamento", "parliament", "congresso", "senado", "camara", "stf",
+      "supremo tribunal federal", "presidente", "president", "ministro", "minister",
+      "ceo", "cfo", "ipo", "pais", "country", "cidade", "city", "estado", "state",
+      "eleicao", "eleicoes", "election", "elections", "crise", "crisis", "lei", "law",
+      "relatorio", "report", "dados", "data"
+    ],
+    "blocklist_titulos_genericos": [
+      "giro rapido", "giro de noticias", "giro esportivo", "giro pelo mundo",
+      "quick picks", "quick takes", "global and national updates", "one big number",
+      "markets", "fechamento de mercado", "agenda", "agenda do dia", "agenda economica",
+      "global briefs", "news briefs", "cultura e literatura", "resultados recentes",
+      "tiros rapidos", "notas curtas", "notas rapidas", "rapidinhas",
+      "tour de manchetes", "headlines", "cotacoes", "hoje eu aprendi", "today i learned",
+      "aspas do dia", "quote of the day", "enquete do dia", "daily poll",
+      "voz dos ouvintes", "listener feedback", "ia por ai", "pensei no chuveiro",
+      "manchetes do dia", "recomendacoes culturais"
+    ],
     "limite_resumo_chars": 280,
-    "score_minimo_mesmo_programa": 4.5,
-    "score_minimo_cross_programa": 6.0,
+    "score_minimo_mesmo_programa": 6.0,
+    "score_minimo_cross_programa": 7.0,
     "exigir_entidade_manchete_cross_programa": true,
+    "exigir_entidade_manchete_mesmo_programa": true,
     "palavras_finais_invalidas_resumo_extras": []
   },
 

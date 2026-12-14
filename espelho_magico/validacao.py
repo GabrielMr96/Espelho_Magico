@@ -77,7 +77,7 @@ _RE_HIFEN_QUEBRADO_GROUNDING = re.compile(
     re.U,
 )
 _RE_BLOCO_MEMORIA_CENTRAL = re.compile(
-    r"^>[ \t]*\*\*Mem[óo]ria Central do Caos:\*\*[^\n]*$",
+    r"^>[ \t]*\*\*(?:Mem[óo]ria Central do Caos|Central do Caos Memory):\*\*[^\n]*$",
     re.I | re.M,
 )
 _RE_GERADO_EM = re.compile(r"^\s*(?:Gerado|Generated)\s+(?:em|on|at)\b.*$", re.I | re.M)
@@ -2424,8 +2424,14 @@ _RE_SUFIXO_PT_INEQUIVOCO = re.compile(
 )
 
 
+_RE_MEMORIA_PT_VAZADA_EN = re.compile(
+    r"(?:mem[óo]ria\s+central\s+do\s+caos|assunto\s+j[áa]\s+comentado)",
+    re.I,
+)
+
+
 def _detectar_vazamento_portugues_en(texto):
-    """Detecta parágrafos/linhas em português vazados dentro de Markdown `idioma='en'` (zero falsos positivos em nomes próprios)."""
+    """Detecta parágrafos/linhas em português vazados dentro de Markdown `idioma='en'` (incluindo blocos de memória em PT-BR)."""
     if not texto or not str(texto).strip():
         return []
     achados = []
@@ -2441,8 +2447,17 @@ def _detectar_vazamento_portugues_en(texto):
             continue
         if idx_l == 0 and st.startswith("# "):
             continue
-        if _RE_BLOCO_MEMORIA_CENTRAL.match(st):
+        # Bloco da memoria em PT-BR dentro de episodio EN deve ser acusado explicitamente como erro.
+        if _RE_MEMORIA_PT_VAZADA_EN.search(st):
+            amostra = " ".join(st.split())[:80]
+            if amostra.lower() not in vistos:
+                vistos.add(amostra.lower())
+                achados.append(amostra)
             continue
+        if re.match(r"^>[ \t]*\*\*Central do Caos Memory:\*\*", st, re.I):
+            apos_cab = re.sub(r"^>[ \t]*\*\*Central do Caos Memory:\*\*", "", st, flags=re.I).strip()
+            if not _RE_MEMORIA_PT_VAZADA_EN.search(apos_cab) and not re.search(r"[ãõçáéíóúâêôà]", apos_cab, re.I):
+                continue
         limpa = re.sub(r"`[^`\n]+`", " ", st)
         limpa = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", limpa)
         limpa = _RE_URL_TEXTO.sub(" ", limpa)
@@ -2556,11 +2571,12 @@ _RE_INFINITIVO_PREP_FINAL_QA = re.compile(r"\b(?:a|para|de|em|por)\s+[a-z]{2,}(?
 
 
 def detectar_callbacks_memoria_truncados(texto):
-    """Detecta blockquotes `> **Memória Central do Caos:**` com final decepado (ex.: `de.`, `pela.`, `a receber.`)."""
+    """Detecta blockquotes `> **Memória Central do Caos:**` / `> **Central do Caos Memory:**` com final decepado."""
     achados = []
     for ln in (texto or "").splitlines():
         s = ln.strip()
-        if not s.startswith(">") or "memória central do caos" not in s.lower():
+        low = s.lower()
+        if not s.startswith(">") or ("memória central do caos" not in low and "central do caos memory" not in low):
             continue
         trecho = s.split("—", 1)[1].strip() if "—" in s else (s.split(":**", 1)[1].strip() if ":**" in s else s)
         if not trecho:
@@ -2582,6 +2598,67 @@ def detectar_callbacks_memoria_truncados(texto):
         )
         if ultima_norm in _PALAVRAS_FIM_CALLBACK_TRUNCADO or _RE_INFINITIVO_PREP_FINAL_QA.search(sem_ac_final):
             achados.append(trecho[-60:])
+    return achados
+
+
+def detectar_subsecoes_desconexas(texto):
+    """Detecta subsecoes `###` nao-analiticas com zero afinidade tematica com o `##` pai."""
+    achados = []
+    if not texto or "### " not in texto:
+        return achados
+    try:
+        from .consolidacao import (
+            _RE_SECAO_CONTAINER_NAO_REALINHAR,
+            _STOPWORDS_GEO_POL_REALINHAR,
+            _ancoras_titulo_realinhar,
+            _contem_termo_ancora,
+            _dividir_h2,
+            _dividir_intro_e_subsecoes,
+            _eh_subsecao_analitica,
+            _extrair_entidades_intro_realinhar,
+            _sem_acento_consolidacao,
+            _subsecao_possui_sujeito_independente,
+        )
+    except Exception:
+        return achados
+
+    for sec in _dividir_h2(texto):
+        tit = sec.get("titulo")
+        if not tit or _RE_SECAO_CONTAINER_NAO_REALINHAR.match(tit):
+            continue
+        intro, subs = _dividir_intro_e_subsecoes(sec["linhas"])
+        if not subs:
+            continue
+        tit_ancs = {a for a in _ancoras_titulo_realinhar(tit) if a not in _STOPWORDS_GEO_POL_REALINHAR}
+        intro_ents = {
+            e for e in _extrair_entidades_intro_realinhar("\n".join(intro[1:]))
+            if not all(tok in _STOPWORDS_GEO_POL_REALINHAR for tok in e.split())
+        }
+        # Considera tambem entidades de subsecoes irmas ja ancoradas ao pai (ex.: Trump/Xi Jinping na cupula do G20).
+        sub_ents_ancoradas = set()
+        for sub_irm in subs:
+            txt_irm = "\n".join(sub_irm["linhas"])
+            norm_irm = _sem_acento_consolidacao(txt_irm)
+            if (tit_ancs and _contem_termo_ancora(norm_irm, tit_ancs)) or (
+                intro_ents and _contem_termo_ancora(norm_irm, intro_ents)
+            ):
+                anc_irm = _ancoras_titulo_realinhar(sub_irm.get("titulo") or "") | _extrair_entidades_intro_realinhar(txt_irm)
+                sub_ents_ancoradas.update(
+                    e for e in anc_irm
+                    if e not in _STOPWORDS_GEO_POL_REALINHAR
+                    and not all(tok in _STOPWORDS_GEO_POL_REALINHAR for tok in e.split())
+                )
+        for sub in subs:
+            tit_sub = sub.get("titulo") or ""
+            if _eh_subsecao_analitica(tit_sub):
+                continue
+            sub_txt = "\n".join(sub["linhas"])
+            sub_norm = _sem_acento_consolidacao(sub_txt)
+            tem_anc_pai = bool(tit_ancs and _contem_termo_ancora(sub_norm, tit_ancs))
+            tem_ent_pai = bool(intro_ents and _contem_termo_ancora(sub_norm, intro_ents))
+            tem_ent_irma = bool(sub_ents_ancoradas and _contem_termo_ancora(sub_norm, sub_ents_ancoradas))
+            if not tem_anc_pai and not tem_ent_pai and not tem_ent_irma and _subsecao_possui_sujeito_independente(tit_sub, sub_txt):
+                achados.append({"pai": tit, "subsecao": tit_sub})
     return achados
 
 
@@ -2812,10 +2889,11 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             "msg": f"Subseção(ões) ### vazia(s): {', '.join(h3_vazios[:3])}",
         })
 
-    # 8c) Tag [Descrição da Imagem:] dentro de callbacks de Memória Central do Caos
+    # 8c) Tag [Descrição da Imagem:] dentro de callbacks de Memória Central do Caos (PT ou EN)
     imgs_mem = []
     for ln_m in linhas_doc:
-        if "memória central do caos" in ln_m.lower() and _RE_IMG_DESC.search(ln_m):
+        low_m = ln_m.lower()
+        if ("memória central do caos" in low_m or "central do caos memory" in low_m) and _RE_IMG_DESC.search(ln_m):
             imgs_mem.append(ln_m.strip()[:60])
     if imgs_mem:
         alertas.append({
@@ -2835,6 +2913,19 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             })
     except Exception as exc:
         logger.debug(f"[QA] Verificação memoria_callback_truncado ignorada: {exc}")
+
+    # 8c-3) Subseções ### desconexas dentro de ## de outro assunto
+    try:
+        subs_desc = detectar_subsecoes_desconexas(texto)
+        if subs_desc:
+            amostra_s = f"'{subs_desc[0]['subsecao']}' dentro de '{subs_desc[0]['pai']}'"
+            alertas.append({
+                "nivel": "aviso",
+                "codigo": "subsecao_desconexa",
+                "msg": f"{len(subs_desc)} subseção(ões) ### desconexa(s) do título pai ({amostra_s})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação subsecao_desconexa ignorada: {exc}")
 
     # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
     if prog_alvo:

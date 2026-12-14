@@ -71,6 +71,7 @@ from .memoria_editorial import (
     indexar_drive_memoria,
     indexar_markdown_memoria,
     injetar_callbacks_memoria_detalhado,
+    sincronizar_memoria_incremental,
 )
 from .pos_producao import (
     ErroFFmpegAusente,
@@ -1638,6 +1639,7 @@ class Pipeline:
                     programa=cfg.titulo_base,
                     edicao=ed_cb,
                     caminho_db=self.caminho_memoria_editorial,
+                    idioma=idioma,
                 )
                 if info_mem.get("injetados"):
                     log_detalhe.info(
@@ -2362,6 +2364,42 @@ def executar_desfazer(filtros, sem_ui=False):
     return 0
 
 
+def _sincronizar_memoria_pos_execucao(opcoes, ui=None, pasta=None, caminho_db=None):
+    """Sincroniza incrementalmente `resultados_markdown/` com `memoria_editorial.db` ao fim da rodada."""
+    if not getattr(config, "MEMORIA_EDITORIAL_ATIVO", True):
+        return None
+    if not getattr(config, "MEMORIA_INDEXACAO_AUTOMATICA_AO_RODAR", True):
+        return None
+    if getattr(opcoes, "sem_memoria", False):
+        return None
+    try:
+        st = sincronizar_memoria_incremental(
+            pasta=pasta or config.RESULTADOS_DIR,
+            caminho_db=caminho_db or config.MEMORIA_EDITORIAL_PATH,
+            dry_run=bool(getattr(opcoes, "dry_run", False)),
+        )
+        if st.get("dry_run"):
+            msg = (
+                f"Memória (dry-run): {st.get('pendentes_sync', 0)} arquivo(s) seriam sincronizado(s), "
+                f"{st.get('inalterados', 0)} inalterado(s)"
+            )
+            logger.info(f"[dim]🧠 {msg}[/dim]")
+        else:
+            msg = (
+                f"Memória sincronizada: {st.get('arquivos_processados', 0)} arquivo(s) processado(s), "
+                f"{st.get('secoes_atualizadas', 0)} seção(ões) atualizada(s), "
+                f"{st.get('inalterados', 0)} inalterado(s)"
+            )
+            if st.get("arquivos_processados", 0) or st.get("limpos_sujos", 0) or st.get("removidos_sujos", 0):
+                logger.info(f"[cyan]🧠 {msg}[/cyan]")
+            else:
+                logger.info(f"[dim]🧠 {msg}[/dim]")
+        return st
+    except Exception as exc_sync:
+        logger.warning(f"[yellow]⚠ Sincronização automática da memória ignorada ({escape(str(exc_sync))}).[/yellow]")
+        return None
+
+
 def executar(opcoes):
     inicio = time.time()
     _limpar_cache_partes_antigo(config.CACHE_PARTES_DIR)
@@ -2453,6 +2491,7 @@ def executar(opcoes):
                 ),
                 fallback_texto="Nada para processar agora: nenhum e-mail novo e todas as fontes em dia.",
             )
+        _sincronizar_memoria_pos_execucao(opcoes, ui=ui)
         return 0
 
     try:
@@ -2477,6 +2516,7 @@ def executar(opcoes):
     if not configs:
         if not pipeline.em_standby and not rss_standby and not pipeline.ignorados_grade:
             logger.info("[yellow]Nenhum grupo corresponde aos filtros informados.[/yellow]")
+        _sincronizar_memoria_pos_execucao(opcoes, ui=ui)
         return 0
     ui.mostrar_renderable(_tabela_plano(configs))
 
@@ -2491,6 +2531,7 @@ def executar(opcoes):
         ui.mostrar_alertas_saude(diag_saude)
     except Exception:
         pass
+    _sincronizar_memoria_pos_execucao(opcoes, ui=ui)
     if any(r.tem_aviso for r in resultados):
         ui.mostrar_evento("Há avisos na dupla verificação/QA: vale revisar antes de gerar o podcast.", nivel="aviso")
 
