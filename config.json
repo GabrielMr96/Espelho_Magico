@@ -31,7 +31,15 @@
       "dias_semana": ["seg", "ter", "qua", "qui", "sex", "sab"]
     },
     "Gol Contra": {
-      "turno": "tarde",
+      "turno": "manha",
+      "turno_por_dia": {
+        "seg": "manha",
+        "ter": "manha",
+        "qua": "manha",
+        "qui": "manha",
+        "sex": "manha",
+        "sab": "tarde"
+      },
       "dias_semana": ["seg", "ter", "qua", "qui", "sex", "sab"]
     },
     "Diagnóstico Sincero": {

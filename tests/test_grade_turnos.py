@@ -36,7 +36,7 @@ def test_grade_config_json_completa_e_override_gol_contra_sabado():
         "Boletim Fora de Ordem": ("manha", ["seg", "ter", "qua", "qui", "sex", "sab", "dom"]),
         "Fechamento de Caixa": ("manha", ["seg", "ter", "qua", "qui", "sex"]),
         "The Out of Order Dispatch": ("manha", ["seg", "ter", "qua", "qui", "sex", "sab"]),
-        "Gol Contra": ("tarde", ["seg", "ter", "qua", "qui", "sex", "sab"]),
+        "Gol Contra": ("manha", ["seg", "ter", "qua", "qui", "sex", "sab"]),
         "Diagnóstico Sincero": ("manha", ["seg", "sex"]),
         "Ata de Reunião": ("manha", ["ter", "qui", "sex"]),
         "Alucinação Sintética": ("manha", ["ter", "qui"]),
@@ -49,18 +49,23 @@ def test_grade_config_json_completa_e_override_gol_contra_sabado():
         assert grade[nome]["turno"] == turno
         assert grade[nome]["dias_semana"] == dias
 
-    # Gol Contra suporta override futuro por dia da semana (ex.: sábado à tarde)
-    grade_sab_tarde = {
-        **grade,
-        "Gol Contra": {
-            "turno": "manha",
-            "dias_semana": ["seg", "ter", "qua", "qui", "sex", "sab"],
-            "turnos_por_dia": {"sab": "tarde"},
-        },
+    # Gol Contra resolve manha de seg a sex e tarde no sabado via turno_por_dia
+    assert grade["Gol Contra"]["turno_por_dia"] == {
+        "seg": "manha",
+        "ter": "manha",
+        "qua": "manha",
+        "qui": "manha",
+        "sex": "manha",
+        "sab": "tarde",
     }
-    sab = datetime.date(2026, 12, 12)
-    assert config.programa_elegivel_na_grade("Gol Contra", data=sab, turno="manha", grade=grade_sab_tarde)[0] is False
-    assert config.programa_elegivel_na_grade("Gol Contra", data=sab, turno="tarde", grade=grade_sab_tarde)[0] is True
+    seg = datetime.date(2026, 12, 14)
+    sab = datetime.date(2026, 12, 19)
+    assert config.resolver_turno_programa(grade["Gol Contra"], seg) == "manha"
+    assert config.resolver_turno_programa(grade["Gol Contra"], sab) == "tarde"
+    assert config.programa_elegivel_na_grade("Gol Contra", data=seg, turno="manha")[0] is True
+    assert config.programa_elegivel_na_grade("Gol Contra", data=seg, turno="tarde")[0] is False
+    assert config.programa_elegivel_na_grade("Gol Contra", data=sab, turno="manha")[0] is False
+    assert config.programa_elegivel_na_grade("Gol Contra", data=sab, turno="tarde")[0] is True
 
 
 def test_deteccao_automatica_turno_por_horario_e_filtro_semanal():
@@ -90,28 +95,29 @@ def test_deteccao_automatica_turno_por_horario_e_filtro_semanal():
         "Pipoca Vencida",
     ]
 
-    # Terça manhã (08/12/2026): inclui Ata e Alucinação; exclui Diagnóstico e programas da tarde (incl. Gol Contra)
+    # Terça manhã (08/12/2026): inclui Ata, Alucinação e Gol Contra (manha seg-sex); exclui Diagnóstico e programas da tarde
     ter = datetime.date(2026, 12, 8)
     ter_manha = config.listar_programas_na_grade(data=ter, turno="manha")
     assert set(ter_manha) == {
         "Boletim Fora de Ordem",
         "Fechamento de Caixa",
         "The Out of Order Dispatch",
+        "Gol Contra",
         "Ata de Reunião",
         "Alucinação Sintética",
     }
-    assert "Gol Contra" in config.listar_programas_na_grade(data=ter, turno="tarde")
+    assert "Gol Contra" not in config.listar_programas_na_grade(data=ter, turno="tarde")
 
-    # Quarta manhã (09/12/2026): NÃO inclui Ata, Alucinação, Diagnóstico nem Gol Contra (tarde)
+    # Quarta manhã (09/12/2026): inclui Gol Contra na manhã; NÃO inclui Ata, Alucinação, Diagnóstico nem programas da tarde
     qua = datetime.date(2026, 12, 9)
     qua_manha = config.listar_programas_na_grade(data=qua, turno="manha")
     assert set(qua_manha) == {
         "Boletim Fora de Ordem",
         "Fechamento de Caixa",
         "The Out of Order Dispatch",
+        "Gol Contra",
     }
     assert set(config.listar_programas_na_grade(data=qua, turno="tarde")) == {
-        "Gol Contra",
         "Hackeando o Problema",
         "Controle Quebrado",
         "Pipoca Vencida",
@@ -126,17 +132,18 @@ def test_deteccao_automatica_turno_por_horario_e_filtro_semanal():
         "Pipoca Vencida",
     }
 
-    # Sexta manhã (11/12/2026): inclui Diagnóstico e Ata, exclui Alucinação e Gol Contra (tarde)
+    # Sexta manhã (11/12/2026): inclui Diagnóstico, Ata e Gol Contra; exclui Alucinação e programas da tarde
     sex = datetime.date(2026, 12, 11)
     sex_manha = config.listar_programas_na_grade(data=sex, turno="manha")
     assert set(sex_manha) == {
         "Boletim Fora de Ordem",
         "Fechamento de Caixa",
         "The Out of Order Dispatch",
+        "Gol Contra",
         "Diagnóstico Sincero",
         "Ata de Reunião",
     }
-    assert "Gol Contra" in config.listar_programas_na_grade(data=sex, turno="tarde")
+    assert "Gol Contra" not in config.listar_programas_na_grade(data=sex, turno="tarde")
 
     # Domingo (13/12/2026): Gol Contra fica OFF na manhã e na tarde
     dom = datetime.date(2026, 12, 13)
@@ -267,3 +274,81 @@ def test_buscar_web_respeita_programas_permitidos_e_cli_turno(tmp_path):
     )
     assert any("thenews" in u for u in urls_chamadas)
     assert not any("rss-sec" in u for u in urls_chamadas)
+
+
+def test_turno_por_dia_retrocompatibilidade_validacao_e_aviso_outro_turno(tmp_path, caplog):
+    from espelho_magico.ui import formatar_aviso_emails_outro_turno
+
+    # 1) Gol Contra seg..sex=manha, sab=tarde
+    for dia_util in (
+        datetime.date(2026, 12, 14),  # seg
+        datetime.date(2026, 12, 15),  # ter
+        datetime.date(2026, 12, 16),  # qua
+        datetime.date(2026, 12, 17),  # qui
+        datetime.date(2026, 12, 18),  # sex
+    ):
+        assert config.resolver_turno_programa(config.GRADE_PROGRAMAS["Gol Contra"], dia_util) == "manha"
+    sabado = datetime.date(2026, 12, 19)
+    assert config.resolver_turno_programa(config.GRADE_PROGRAMAS["Gol Contra"], sabado) == "tarde"
+
+    # 2) Retrocompatibilidade total para programas apenas com string 'turno' + suporte a 'ambos' + warning em invalido
+    cfg_simples = {"turno": "tarde", "dias_semana": ["seg", "sab"]}
+    assert config.resolver_turno_programa(cfg_simples, datetime.date(2026, 12, 14)) == "tarde"
+    assert config.resolver_turno_programa(cfg_simples, sabado) == "tarde"
+
+    grade_custom = {
+        "Prog Ambos": {"turno": "manha", "turno_por_dia": {"sab": "ambos"}, "dias_semana": ["seg", "sab"]},
+        "Prog Invalido": {"turno": "manha", "turno_por_dia": {"seg": "madrugada"}, "dias_semana": ["seg"]},
+    }
+    assert config.programa_elegivel_na_grade("Prog Ambos", data=sabado, turno="manha", grade=grade_custom)[0] is True
+    assert config.programa_elegivel_na_grade("Prog Ambos", data=sabado, turno="tarde", grade=grade_custom)[0] is True
+    with caplog.at_level("WARNING"):
+        avisos = config.validar_grade_programas(grade_custom)
+    assert any("madrugada" in a and "Prog Invalido" in a for a in avisos)
+    # Valor invalido em turno_por_dia cai seguro no turno padrao 'manha'
+    assert config.resolver_turno_programa(grade_custom["Prog Invalido"], datetime.date(2026, 12, 14)) == "manha"
+
+    # 3) Alerta de outro turno reflete o turno efetivo do dia para o Gol Contra
+    email_gol_seg = _email_dummy("tns sports: rodada de segunda", "Mon, 14 Dec 2026 07:00:00 -0300")
+    pipe_seg_tarde = Pipeline(
+        Opcoes(dry_run=True, interativo=False, sem_ui=True, respeitar_grade=True, turno="tarde"),
+        _ExtratorDummy(),
+        None,
+        None,
+    )
+    pipe_seg_tarde.pasta_saida = tmp_path / "out_seg"
+    pipe_seg_tarde.pasta_historico = tmp_path / "hist_seg"
+    pipe_seg_tarde.pasta_saida.mkdir()
+    pipe_seg_tarde.pasta_historico.mkdir()
+    pipe_seg_tarde._agora_ref = datetime.datetime(2026, 12, 14, 15, 0)
+    pipe_seg_tarde._hoje_ref = datetime.date(2026, 12, 14)
+
+    assert pipe_seg_tarde.preparar_grupos([email_gol_seg]) == []
+    assert len(pipe_seg_tarde.emails_outro_turno) == 1
+    assert pipe_seg_tarde.emails_outro_turno[0]["programa"] == "Gol Contra"
+    assert pipe_seg_tarde.emails_outro_turno[0]["turno_programa"] == "manha"
+    aviso_seg = formatar_aviso_emails_outro_turno(pipe_seg_tarde.emails_outro_turno, label="Espelho_Magico")
+    assert "Gol Contra (manha)" in aviso_seg
+    assert "--turno manha" in aviso_seg
+
+    email_gol_sab = _email_dummy("tns sports: edição de sábado", "Sat, 19 Dec 2026 09:00:00 -0300")
+    pipe_sab_manha = Pipeline(
+        Opcoes(dry_run=True, interativo=False, sem_ui=True, respeitar_grade=True, turno="manha"),
+        _ExtratorDummy(),
+        None,
+        None,
+    )
+    pipe_sab_manha.pasta_saida = tmp_path / "out_sab"
+    pipe_sab_manha.pasta_historico = tmp_path / "hist_sab"
+    pipe_sab_manha.pasta_saida.mkdir()
+    pipe_sab_manha.pasta_historico.mkdir()
+    pipe_sab_manha._agora_ref = datetime.datetime(2026, 12, 19, 9, 0)
+    pipe_sab_manha._hoje_ref = datetime.date(2026, 12, 19)
+
+    assert pipe_sab_manha.preparar_grupos([email_gol_sab]) == []
+    assert len(pipe_sab_manha.emails_outro_turno) == 1
+    assert pipe_sab_manha.emails_outro_turno[0]["programa"] == "Gol Contra"
+    assert pipe_sab_manha.emails_outro_turno[0]["turno_programa"] == "tarde"
+    aviso_sab = formatar_aviso_emails_outro_turno(pipe_sab_manha.emails_outro_turno, label="Espelho_Magico")
+    assert "Gol Contra (tarde)" in aviso_sab
+    assert "--turno tarde" in aviso_sab

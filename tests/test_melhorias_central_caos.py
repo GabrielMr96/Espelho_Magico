@@ -712,7 +712,7 @@ def test_gol_contra_independente_no_turno_tarde_com_e_sem_email(tmp_path, monkey
     assert "Botafogo" in md_sab
     assert "Associação de Alzheimer" not in md_sab
 
-    # Cenário 2: Sexta à tarde COM e-mail tns sports -> unifica email + RSS/ESPN automaticamente
+    # Cenário 2: Sexta de manhã COM e-mail tns sports -> unifica email + RSS/ESPN automaticamente
     caplog.clear()
     email_tns = {
         "id": None,
@@ -733,7 +733,7 @@ def test_gol_contra_independente_no_turno_tarde_com_e_sem_email(tmp_path, monkey
     assert any(it.get("origem") == "rss" for it in recuperados_com_email)
 
     pipe_sex = Pipeline(
-        Opcoes(dry_run=True, interativo=False, sem_ui=True, sem_som=True, sem_memoria=True, respeitar_grade=True, turno="tarde"),
+        Opcoes(dry_run=True, interativo=False, sem_ui=True, sem_som=True, sem_memoria=True, respeitar_grade=True, turno="manha"),
         _ExtratorGolDummy(),
         None,
         None,
@@ -743,7 +743,7 @@ def test_gol_contra_independente_no_turno_tarde_com_e_sem_email(tmp_path, monkey
     pipe_sex.pasta_prompts_temp = tmp_path / "prompts2"
     pipe_sex.pasta_saida.mkdir()
     pipe_sex.pasta_historico.mkdir()
-    pipe_sex._agora_ref = datetime.datetime(2026, 12, 11, 16, 0)  # sexta 16h00
+    pipe_sex._agora_ref = datetime.datetime(2026, 12, 11, 9, 0)  # sexta 09h00 (turno manha)
     pipe_sex._hoje_ref = pipe_sex._agora_ref.date()
 
     with caplog.at_level(logging.INFO, logger="espelho_magico"):

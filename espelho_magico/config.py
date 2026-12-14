@@ -1,11 +1,15 @@
 """Configuração central: caminhos absolutos, variáveis de ambiente e config.json."""
 import datetime
 import json
+import logging
 import os
 import unicodedata
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+# Evita dependencia circular com log.py; usa o mesmo nome de logger do projeto.
+_logger_cfg = logging.getLogger("EspelhoMagico")
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -133,6 +137,7 @@ with open(CONFIG_JSON_PATH, "r", encoding="utf-8") as _f:
 MAPEAMENTO_PREFIXOS = _CONFIG["mapeamento_prefixos"]
 GRADE_PROGRAMAS = _CONFIG.get("grade_programas", {})
 DIAS_SEMANA_SIGLAS = ("seg", "ter", "qua", "qui", "sex", "sab", "dom")
+TURNOS_VALIDOS_GRADE = ("manha", "tarde", "ambos")
 TURNO_HORA_CORTE = 13
 _ALIAS_TITULO_GRADE = {
     "ata da reuniao": "ata de reuniao",
@@ -177,21 +182,110 @@ def obter_regra_grade(titulo_base, grade=None):
     return None
 
 
+def resolver_turno_programa(programa_cfg, data_ref=None):
+    """Resolve o turno efetivo ('manha', 'tarde' ou 'ambos') considerando `turno_por_dia` na data informada.
+
+    Prioriza a chave por dia (`turno_por_dia`, com suporte retrocompativel ao alias `turnos_por_dia`)
+    para permitir programas que mudam de janela em dias especificos sem duplicar regras no codigo.
+    """
+    try:
+        regra = obter_regra_grade(programa_cfg) if isinstance(programa_cfg, str) else programa_cfg
+        if not isinstance(regra, dict):
+            return ""
+        dia = sigla_dia_semana(data_ref)
+        turno_padrao_raw = str(regra.get("turno") or "").strip().lower()
+        turno_padrao = turno_padrao_raw if turno_padrao_raw in TURNOS_VALIDOS_GRADE else ""
+
+        mapa_bruto = regra.get("turno_por_dia")
+        if not isinstance(mapa_bruto, dict):
+            mapa_bruto = regra.get("turnos_por_dia")
+        if isinstance(mapa_bruto, dict):
+            turnos_dia = {
+                str(k).strip().lower(): str(v).strip().lower()
+                for k, v in mapa_bruto.items()
+                if str(k).strip()
+            }
+            if dia in turnos_dia:
+                turno_dia = turnos_dia[dia]
+                if turno_dia in TURNOS_VALIDOS_GRADE:
+                    return turno_dia
+                _logger_cfg.warning(
+                    f"Turno inválido '{turno_dia}' em turno_por_dia[{dia}]; usando fallback '{turno_padrao or 'indefinido'}'."
+                )
+        return turno_padrao
+    except Exception as exc:
+        _logger_cfg.warning(f"Falha ao resolver turno do programa ({exc}); usando fallback seguro.")
+        return ""
+
+
+def validar_grade_programas(grade=None, logger_obj=None):
+    """Valida turnos declarados em `grade_programas` (`manha`, `tarde`, `ambos`) e emite aviso claro se inválidos."""
+    mapa = GRADE_PROGRAMAS if grade is None else (grade or {})
+    log_ref = logger_obj or _logger_cfg
+    avisos = []
+    if not isinstance(mapa, dict):
+        return avisos
+
+    for nome, regra in mapa.items():
+        try:
+            if not isinstance(regra, dict):
+                msg = f"Configuração de grade inválida para '{nome}': esperado objeto JSON."
+                avisos.append(msg)
+                log_ref.warning(msg)
+                continue
+
+            turno_base = str(regra.get("turno") or "").strip().lower()
+            if turno_base and turno_base not in TURNOS_VALIDOS_GRADE:
+                msg = (
+                    f"Grade '{nome}': turno padrão inválido '{turno_base}' "
+                    f"(esperado: {', '.join(TURNOS_VALIDOS_GRADE)})."
+                )
+                avisos.append(msg)
+                log_ref.warning(msg)
+
+            mapa_dia = regra.get("turno_por_dia")
+            if not isinstance(mapa_dia, dict):
+                mapa_dia = regra.get("turnos_por_dia")
+            if isinstance(mapa_dia, dict):
+                for dia_k, turno_v in mapa_dia.items():
+                    dia_norm = str(dia_k).strip().lower()
+                    turno_norm = str(turno_v or "").strip().lower()
+                    if dia_norm not in DIAS_SEMANA_SIGLAS:
+                        msg = f"Grade '{nome}': dia inválido '{dia_k}' em turno_por_dia."
+                        avisos.append(msg)
+                        log_ref.warning(msg)
+                    if turno_norm not in TURNOS_VALIDOS_GRADE:
+                        msg = (
+                            f"Grade '{nome}': turno inválido '{turno_v}' em turno_por_dia['{dia_k}'] "
+                            f"(esperado: {', '.join(TURNOS_VALIDOS_GRADE)})."
+                        )
+                        avisos.append(msg)
+                        log_ref.warning(msg)
+        except Exception as exc:
+            msg = f"Erro ao validar grade de '{nome}': {exc}"
+            avisos.append(msg)
+            log_ref.warning(msg)
+    return avisos
+
+
 def programa_elegivel_na_grade(titulo_base, data=None, turno="todos", grade=None):
     """Verifica se o programa roda no dia/turno informados. Retorna `(elegivel, motivo_se_nao)`."""
-    regra = obter_regra_grade(titulo_base, grade=grade)
-    if not regra:
+    try:
+        regra = obter_regra_grade(titulo_base, grade=grade)
+        if not regra:
+            return True, ""
+        dia = sigla_dia_semana(data)
+        dias_cfg = [str(d).strip().lower() for d in (regra.get("dias_semana") or []) if str(d).strip()]
+        if dias_cfg and dia not in dias_cfg:
+            return False, f"fora da grade de {dia}"
+        turno_prog = resolver_turno_programa(regra, data_ref=data)
+        turno_sel = (turno or "").strip().lower()
+        if turno_sel and turno_sel != "todos" and turno_prog and turno_prog != "ambos" and turno_prog != turno_sel:
+            return False, f"turno '{turno_prog}' (rodando turno '{turno_sel}')"
         return True, ""
-    dia = sigla_dia_semana(data)
-    dias_cfg = [str(d).strip().lower() for d in (regra.get("dias_semana") or []) if str(d).strip()]
-    if dias_cfg and dia not in dias_cfg:
-        return False, f"fora da grade de {dia}"
-    turnos_dia = {str(k).strip().lower(): str(v).strip().lower() for k, v in (regra.get("turnos_por_dia") or {}).items()}
-    turno_prog = (turnos_dia.get(dia) or regra.get("turno") or "").strip().lower()
-    turno_sel = (turno or "").strip().lower()
-    if turno_sel and turno_sel != "todos" and turno_prog and turno_prog != turno_sel:
-        return False, f"turno '{turno_prog}' (rodando turno '{turno_sel}')"
-    return True, ""
+    except Exception as exc:
+        _logger_cfg.warning(f"Falha ao checar elegibilidade de '{titulo_base}' ({exc}); liberando por fail-open.")
+        return True, ""
 
 
 def listar_programas_na_grade(data=None, turno="todos", grade=None):
@@ -203,6 +297,9 @@ def listar_programas_na_grade(data=None, turno="todos", grade=None):
         if ok:
             saida.append(nome)
     return saida
+
+
+validar_grade_programas(GRADE_PROGRAMAS)
 
 
 PARES_FONTES = _CONFIG.get("pares_fontes", [])

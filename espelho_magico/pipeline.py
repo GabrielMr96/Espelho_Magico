@@ -495,11 +495,17 @@ class Pipeline:
                 if (e.get("origem") or "gmail") == "gmail" and not e.get("url")
             ]
             if emails_gmail:
-                m_t = re.search(r"turno\s+'([^']+)'", str(motivo))
-                turno_prog = m_t.group(1).strip() if m_t else ""
-                if not turno_prog:
+                turno_prog = ""
+                try:
+                    hoje_ref = self._hoje_ref or (self._agora_ref.date() if self._agora_ref else datetime.date.today())
                     regra = config.obter_regra_grade(titulo_base, grade=self.grade_programas) or {}
-                    turno_prog = str(regra.get("turno") or "").strip()
+                    # Resolve o turno efetivo da data (considerando turno_por_dia) para que o aviso nao exiba turno estatico errado.
+                    turno_prog = config.resolver_turno_programa(regra, data_ref=hoje_ref)
+                except Exception:
+                    turno_prog = ""
+                if not turno_prog:
+                    m_t = re.search(r"turno\s+'([^']+)'", str(motivo))
+                    turno_prog = m_t.group(1).strip() if m_t else ""
                 self.emails_outro_turno.append({
                     "programa": titulo_base,
                     "turno_programa": turno_prog or "outro turno",
