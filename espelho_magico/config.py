@@ -369,6 +369,50 @@ MEMORIA_PALAVRAS_FINAIS_INVALIDAS_EXTRAS = list(
 MEMORIA_ENTIDADES_ESPORTIVAS_RECORRENTES = list(
     MEMORIA_EDITORIAL_CFG.get("entidades_esportivas_recorrentes") or []
 )
+_MEMORIA_ALT_CFG = _CONFIG.get("memoria", {}) if isinstance(_CONFIG.get("memoria"), dict) else {}
+MEMORIA_JUIZ_SEMANTICO_ATIVO = _env_bool(
+    "MEMORIA_JUIZ_SEMANTICO_ATIVO",
+    bool(
+        MEMORIA_EDITORIAL_CFG.get(
+            "juiz_semantico_ativo",
+            _MEMORIA_ALT_CFG.get("juiz_semantico_ativo", True),
+        )
+    ),
+)
+MEMORIA_JUIZ_MAX_CANDIDATOS_SECAO = max(
+    1,
+    _env_int(
+        "MEMORIA_JUIZ_MAX_CANDIDATOS_SECAO",
+        int(
+            MEMORIA_EDITORIAL_CFG.get(
+                "juiz_semantico_max_candidatos_por_secao",
+                _MEMORIA_ALT_CFG.get("juiz_semantico_max_candidatos_por_secao", 2),
+            )
+        ),
+    ),
+)
+MEMORIA_JUIZ_TIMEOUT_SEGUNDOS = max(
+    5,
+    _env_int(
+        "MEMORIA_JUIZ_TIMEOUT_SEGUNDOS",
+        int(
+            MEMORIA_EDITORIAL_CFG.get(
+                "juiz_semantico_timeout_segundos",
+                _MEMORIA_ALT_CFG.get("juiz_semantico_timeout_segundos", 25),
+            )
+        ),
+    ),
+)
+MEMORIA_JUIZ_FALLBACK_SCORE_MINIMO = _env_float(
+    "MEMORIA_JUIZ_FALLBACK_SCORE_MINIMO",
+    float(
+        MEMORIA_EDITORIAL_CFG.get(
+            "juiz_semantico_fallback_score_minimo",
+            _MEMORIA_ALT_CFG.get("juiz_semantico_fallback_score_minimo", 20.0),
+        )
+    ),
+    minimo=0.0,
+)
 POS_PRODUCAO_CFG = _CONFIG.get("pos_producao", {})
 POS_PRODUCAO_MAX_WORKERS = max(1, _env_int("POS_PRODUCAO_MAX_WORKERS", int(POS_PRODUCAO_CFG.get("max_workers", 2))))
 RSS_CFG = _CONFIG.get("rss_config", {})
@@ -513,6 +557,14 @@ MEMORIA_EDITORIAL_MAX_CALLBACKS = _env_int("MEMORIA_EDITORIAL_MAX_CALLBACKS", 3)
 USAR_GOOGLE_SEARCH_NATIVO = _env_bool(
     "USAR_GOOGLE_SEARCH_NATIVO",
     bool(_CONFIG.get("usar_google_search_nativo", False)),
+)
+QA_AUTO_REPARO_ATIVO = _env_bool(
+    "QA_AUTO_REPARO_ATIVO",
+    bool(_CONFIG.get("qa_auto_reparo_ativo", True)),
+)
+QA_AUTO_REPARO_MAX_TENTATIVAS = max(
+    0,
+    _env_int("QA_AUTO_REPARO_MAX_TENTATIVAS", int(_CONFIG.get("qa_auto_reparo_max_tentativas", 1))),
 )
 USAR_FALLBACK_PERPLEXITY_GROUNDING = _env_bool("USAR_FALLBACK_PERPLEXITY_GROUNDING", False)
 GROUNDING_ENTIDADES_CFG = _CONFIG.get("grounding_entidades", {})

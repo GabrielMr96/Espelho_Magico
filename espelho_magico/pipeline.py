@@ -111,8 +111,10 @@ from .ui import (
 from .ui_terminal import ETAPAS_UI, UITerminal
 from .validacao import (
     AVISO,
+    CODIGOS_QA_REPARAVEIS,
     aplicar_dupla_verificacao,
     auditar_markdown_qa,
+    auto_reparar_qa_cirurgico,
     compactar_mega_edicao_detalhado,
     contar_noticias,
     encontrar_blocos_lista_extensa,
@@ -1646,7 +1648,23 @@ class Pipeline:
                     edicao=ed_cb,
                     caminho_db=self.caminho_memoria_editorial,
                     idioma=idioma,
+                    gerenciador_gemini=getattr(self.extrator, "gemini", None) if self.extrator else None,
+                    dry_run=bool(self.opcoes.dry_run),
                 )
+                juiz_info = info_mem.get("juiz_semantico") or {}
+                if juiz_info.get("acionado"):
+                    mod_juiz = juiz_info.get("modelo") or "n/d"
+                    if juiz_info.get("fallback_conservador"):
+                        log_detalhe.info(
+                            f"[yellow]🧠 Juiz Memória (fallback conservador): "
+                            f"{juiz_info.get('aprovados', 0)}/{juiz_info.get('avaliados', 0)} mantido(s)[/yellow]"
+                        )
+                    else:
+                        log_detalhe.info(
+                            f"[cyan]🧠 Juiz Memória ({escape(mod_juiz)}): "
+                            f"{juiz_info.get('aprovados', 0)} aprovado(s), "
+                            f"{juiz_info.get('rejeitados', 0)} rejeitado(s)[/cyan]"
+                        )
                 if info_mem.get("injetados"):
                     log_detalhe.info(
                         f"[cyan]🧠 Memória editorial: {len(info_mem['injetados'])} callback(s) injetado(s)[/cyan]"
@@ -1710,6 +1728,53 @@ class Pipeline:
                 )
         except Exception as exc_val:
             logger.warning(f"[yellow]⚠ Erro em validar_roteiro_md (fail-open): {escape(str(exc_val))}[/yellow]")
+
+        if (
+            self.extrator
+            and not self.opcoes.dry_run
+            and bool(getattr(config, "QA_AUTO_REPARO_ATIVO", True))
+        ):
+            try:
+                qa_pre_rep = auditar_markdown_qa(
+                    final,
+                    nome=nome,
+                    idioma=idioma,
+                    alertas_grounding=info_grounding.get("alertas_causalidade"),
+                    programa=cfg.titulo_base,
+                )
+                al_rep = [
+                    a for a in (qa_pre_rep.get("alertas") or [])
+                    if a.get("codigo") in CODIGOS_QA_REPARAVEIS
+                ]
+                if al_rep:
+                    def reparar_qa_flash(conteudo, prompt):
+                        return self._extrair_auxiliar(
+                            conteudo, prompt, apenas_tier_principal=False, preferir_leve=False
+                        )
+
+                    final, info_rep_qa = auto_reparar_qa_cirurgico(
+                        final,
+                        qa_pre_rep.get("alertas") or [],
+                        idioma=idioma,
+                        nome=nome,
+                        programa=cfg.titulo_base,
+                        alertas_grounding=info_grounding.get("alertas_causalidade"),
+                        reparar_ia=reparar_qa_flash,
+                    )
+                    if info_rep_qa.get("aceito"):
+                        if info_rep_qa.get("zerou_erros") and info_rep_qa.get("depois_reparaveis", 0) == 0:
+                            log_detalhe.info(
+                                f"[green]🩺 Auto-reparo QA ({escape(cfg.titulo_base)}): "
+                                f"{info_rep_qa.get('antes_reparaveis', 0)} problema(s) corrigido(s) — 0 erros restantes[/green]"
+                            )
+                        else:
+                            log_detalhe.info(
+                                f"[cyan]🩺 Auto-reparo QA ({escape(cfg.titulo_base)}): "
+                                f"alertas reparáveis {info_rep_qa.get('antes_reparaveis', 0)} → "
+                                f"{info_rep_qa.get('depois_reparaveis', 0)}[/cyan]"
+                            )
+            except Exception as exc_rep_qa:
+                logger.warning(f"[yellow]⚠ Erro no auto-reparo QA (fail-open): {escape(str(exc_rep_qa))}[/yellow]")
 
         final = escapar_cifroes_moeda_markdown(final)
 

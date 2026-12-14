@@ -31,12 +31,12 @@ Transform `<documento_entrada>` into a clean, complete Markdown script ready for
 
 <filtro_anti_ruido>
 - If the email is 100% promotional/administrative with zero real news, reply ONLY `[SEM_CONTEUDO_EDITORIAL]`.
-- Audio self-sufficiency in `## Quick Picks` (renamed from `Peak Picks`): keep ONLY items with concrete news facts formatted strictly as `- **Title:** ...` bullets (never loose paragraphs without `- `); EXCLUDE duplicates already covered in `##` sections above, orphan links, listicles, guides, or "Watch:/Read:" teasers without facts. Drop the section if empty.
+- Audio self-sufficiency in `## Quick Picks` (renamed from `Peak Picks`): keep ONLY items with concrete news facts formatted strictly as **100% atomic `- **Title:** ...` bullets** (1 self-contained story per bullet explicitly naming the subject/work/company — NEVER prose paragraphs combining multiple items or ambiguous connectors like *"However, the game..."* referring to the previous note); EXCLUDE duplicates already covered in `##` sections above, orphan links, listicles, guides, or "Watch:/Read:" teasers without facts. Drop the section if empty.
 - Remove 100% of ads, affiliate promos, `Peak Premium`, `Advertise with The Peak`, `Head Office` addresses, and pure photo credits (keep `[Image Description: ...]` only for data-rich charts/maps).
 </filtro_anti_ruido>
 
 <formato_markdown>
 - Output ONLY clean Markdown (no ``` fences, no commentary).
 - Mandatory single `# Month DD, YYYY` on line 1 (from `<metadados>` if missing in body; never repeat `#`).
-- Order: 1) Grouped main stories (`##` / `###`) + `## Markets`; 2) `## Quick Picks` / briefs / schedules. Never generate continuous blocks with more than 6 consecutive bullets: group large sets (market indicators, releases, short notes) into short `###` subsections (max 4–5 bullets each) or natural spoken paragraphs for podcast delivery. Headings `##` clear without trailing punctuation (`?`, `!`, `.`, `:`), 1 blank line around headings and lists.
+- Order: 1) Grouped main stories (`##` / `###`) + `## Markets`; 2) `## Quick Picks` / briefs / schedules. Keep `## Quick Picks` / `## News Briefs` strictly as atomic `- ` bullet lists (never running prose). Never generate continuous blocks with more than 6 consecutive bullets: group large sets into short `###` subsections (max 4–5 bullets each) or, outside Quick Picks/Briefs, natural spoken paragraphs for podcast delivery. Headings `##` clear without trailing punctuation (`?`, `!`, `.`, `:`), 1 blank line around headings and lists.
 </formato_markdown>

@@ -627,6 +627,9 @@
 
   "usar_google_search_nativo": false,
 
+  "qa_auto_reparo_ativo": true,
+  "qa_auto_reparo_max_tentativas": 1,
+
   "grounding_entidades": {
     "ativo": true,
     "programas": [
@@ -699,7 +702,11 @@
     "entidades_esportivas_recorrentes": [
       "selecao brasileira", "selecao", "verdao", "timao",
       "rubro-negro", "tricolor", "alvinegro"
-    ]
+    ],
+    "juiz_semantico_ativo": true,
+    "juiz_semantico_max_candidatos_por_secao": 2,
+    "juiz_semantico_timeout_segundos": 25,
+    "juiz_semantico_fallback_score_minimo": 20.0
   },
 
   "pos_producao": {

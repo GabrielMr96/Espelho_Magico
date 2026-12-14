@@ -1279,7 +1279,7 @@ def _texto_tem_sinal_pt_para_en(texto: str) -> bool:
     return len(low_words & pt_markers) >= 2
 
 
-def buscar_callback_secao(
+def buscar_candidatos_callback_secao(
     titulo_secao: str,
     corpo_secao: str,
     programa_atual: str = "",
@@ -1288,18 +1288,20 @@ def buscar_callback_secao(
     caminho_db: Path | str | None = None,
     chaves_ja_usadas: set[str] | None = None,
     idioma: str | None = None,
-) -> tuple[dict[str, Any] | None, float]:
-    """Busca no FTS5 o melhor registro histórico (>= 1 dia atrás) respeitando blocklist, trava dupla e idioma."""
+    max_candidatos: int = 2,
+) -> list[tuple[dict[str, Any], float]]:
+    """Busca no FTS5 até `max_candidatos` registros históricos relevantes (>= 1 dia atrás)."""
     alvo_db = _caminho_efetivo(caminho_db)
+    limite = max(1, int(max_candidatos or 1))
     if not alvo_db.exists() or not _eh_secao_indexavel(titulo_secao, corpo_secao):
-        return None, 0.0
+        return []
 
     idioma_ef = _inferir_idioma_programa(programa_atual, idioma=idioma)
     lead = _extrair_lead_limpo(corpo_secao, limite_chars=360)
     entidades = extrair_entidades_chave(titulo_secao, lead or corpo_secao)
     query_fts = _montar_query_fts5(entidades)
     if not query_fts:
-        return None, 0.0
+        return []
 
     data_ref = data_atual_iso or datetime.date.today().isoformat()
     prog_norm = _normalizar_ascii(programa_atual)
@@ -1323,12 +1325,13 @@ def buscar_callback_secao(
             ).fetchall()
         except sqlite3.Error as exc:
             logger.debug(f"[Memória] Consulta FTS5 ignorada ({exc}).")
-            return None, 0.0
+            return []
 
-    melhor: dict[str, Any] | None = None
-    melhor_chave_ord: tuple[float, int, str] = (0.0, 0, "")
+    ranqueados: list[tuple[tuple[float, int, str], dict[str, Any]]] = []
+    chaves_vistas: set[str] = set()
     for row in linhas:
-        if row["chave_unica"] in usadas:
+        chave_u = str(row["chave_unica"] or "")
+        if chave_u in usadas or chave_u in chaves_vistas:
             continue
         if _titulo_eh_bloqueado_memoria(row["titulo_secao"]):
             continue
@@ -1355,11 +1358,38 @@ def buscar_callback_secao(
             continue
         eh_mesmo_prog = 1 if (prog_norm and _normalizar_ascii(row["programa"]) == prog_norm) else 0
         chave_ord = (round(score, 2), eh_mesmo_prog, str(row["data_iso"]))
-        if chave_ord > melhor_chave_ord:
-            melhor_chave_ord = chave_ord
-            melhor = dict(row)
+        chaves_vistas.add(chave_u)
+        ranqueados.append((chave_ord, dict(row)))
 
-    return melhor, melhor_chave_ord[0]
+    ranqueados.sort(key=lambda item: item[0], reverse=True)
+    return [(reg, chave_ord[0]) for chave_ord, reg in ranqueados[:limite]]
+
+
+def buscar_callback_secao(
+    titulo_secao: str,
+    corpo_secao: str,
+    programa_atual: str = "",
+    edicao_atual: int | None = None,
+    data_atual_iso: str | None = None,
+    caminho_db: Path | str | None = None,
+    chaves_ja_usadas: set[str] | None = None,
+    idioma: str | None = None,
+) -> tuple[dict[str, Any] | None, float]:
+    """Busca no FTS5 o melhor registro histórico (>= 1 dia atrás) respeitando blocklist, trava dupla e idioma."""
+    candidatos = buscar_candidatos_callback_secao(
+        titulo_secao=titulo_secao,
+        corpo_secao=corpo_secao,
+        programa_atual=programa_atual,
+        edicao_atual=edicao_atual,
+        data_atual_iso=data_atual_iso,
+        caminho_db=caminho_db,
+        chaves_ja_usadas=chaves_ja_usadas,
+        idioma=idioma,
+        max_candidatos=1,
+    )
+    if not candidatos:
+        return None, 0.0
+    return candidatos[0]
 
 
 _MESES_EN_CURTOS = (
@@ -1565,6 +1595,161 @@ def deduplicar_contra_ultimos_episodios(
         return md, info
 
 
+_PROMPT_JUIZ_MEMORIA = {
+    "pt": (
+        "Você é o editor-chefe de memória jornalística do podcast Central do Caos.\n"
+        "Receberá um JSON com pares candidato-pauta (`indice`, `titulo_atual`, `lead_atual`, "
+        "`candidato_programa`, `candidato_data`, `candidato_titulo`, `candidato_texto`).\n"
+        "Para CADA par, decida com rigor máximo se o episódio anterior deve virar callback factual no episódio de hoje.\n\n"
+        "REGRAS INVIOLÁVEIS:\n"
+        "1. `aprovado: true` SOMENTE se o candidato for continuação direta, desdobramento, ou antecedente factual "
+        "do MESMO incidente, produto, projeto, obra/saga ou investigação/pessoa específica que agregue contexto direto "
+        "(ex.: assistente Muse da Meta -> privacidade do Muse; Judas/Ken Levine -> remake de BioShock com Ken Levine; "
+        "X-Men 2028 -> Ciclope em Guerras Secretas).\n"
+        "2. `aprovado: false` sempre que compartilharem apenas categoria ampla, linguagem de programação, sistema/plataforma, "
+        "tema genérico ou até o mesmo jogo/celebridade em assunto sem relação causal real "
+        "(ex.: dois malwares distintos como TZRat vs Mailbird; duas bibliotecas Python distintas como orjson vs zotero-mcp-server; "
+        "rotina de NPCs em GTA 6 vs banimento no Xbox por conquista; matéria ampla 'De Hollywood à Wall Street' vs Lady Gaga em The Witcher 4).\n"
+        "3. `resumo_limpo`: quando `aprovado: true`, escreva EXATAMENTE 1 frase completa, fechada com ponto final e em PORTUGUÊS "
+        "(máx. 220 caracteres, NUNCA truncada com `...` nem cortada em preposição/verbo), fiel aos fatos de `candidato_titulo` e `candidato_texto` "
+        "sem inventar dados. Quando `aprovado: false`, retorne string vazia `\"\"`.\n"
+        "4. Responda SOMENTE JSON válido no formato:\n"
+        '{"julgamentos": [{"indice": 0, "aprovado": true, "resumo_limpo": "Frase completa.", "motivo": "razao curta"}]}'
+    ),
+    "en": (
+        "You are the editorial memory gatekeeper for The Out of Order Dispatch.\n"
+        "You MUST output 100% English (NEVER output Portuguese).\n"
+        "You will receive a JSON array of candidate pairs (`indice`, `titulo_atual`, `lead_atual`, "
+        "`candidato_programa`, `candidato_data`, `candidato_titulo`, `candidato_texto`).\n\n"
+        "STRICT RULES:\n"
+        "1. `aprovado: true` ONLY if the candidate is a direct follow-up, continuation, or factual antecedent of the "
+        "EXACT SAME incident, product, project, work/franchise, or specific person/investigation that adds direct context.\n"
+        "2. `aprovado: false` if they share only a broad category, programming language, OS/platform, generic theme, "
+        "or even the same game/celebrity in an unrelated angle without direct causal relevance.\n"
+        "3. `resumo_limpo`: when `aprovado: true`, write ONE complete, grammatically closed sentence in ENGLISH "
+        "(max 220 chars, ending with `.` — NEVER truncated with `...`), strictly faithful to the candidate text without inventing facts. "
+        "When `aprovado: false`, return `\"\"`.\n"
+        "4. Return ONLY valid JSON matching:\n"
+        '{"julgamentos": [{"indice": 0, "aprovado": true, "resumo_limpo": "Complete English sentence.", "motivo": "short reason"}]}'
+    ),
+}
+
+
+def _extrair_json_juiz(texto_bruto: str) -> Any:
+    limpo = str(texto_bruto or "").strip()
+    if not limpo:
+        raise ValueError("resposta JSON vazia")
+    m_cerca = re.match(r"^```(?:json)?\s*([\s\S]*?)\s*```$", limpo, re.I)
+    if m_cerca:
+        limpo = m_cerca.group(1).strip()
+    try:
+        return json.loads(limpo)
+    except json.JSONDecodeError:
+        m_obj = re.search(r"(\{[\s\S]*\}|\[[\s\S]*\])", limpo)
+        if not m_obj:
+            raise
+        return json.loads(m_obj.group(1))
+
+
+def julgar_callbacks_semanticos_em_lote(
+    pares: list[dict[str, Any]],
+    idioma: str = "pt",
+    gerenciador_gemini: Any = None,
+    chamador_json: Any = None,
+    timeout_segundos: int | None = None,
+) -> tuple[dict[int, dict[str, Any]], dict[str, Any]]:
+    """Valida em 1 única chamada JSON em lote se os candidatos agregam contexto causal real ao episódio."""
+    meta: dict[str, Any] = {
+        "sucesso": False,
+        "modelo": "",
+        "avaliados": len(pares),
+        "erro": "",
+    }
+    if not pares:
+        meta["sucesso"] = True
+        return {}, meta
+
+    idioma_ef = "en" if str(idioma or "pt").strip().lower().startswith("en") else "pt"
+    prompt_sys = _PROMPT_JUIZ_MEMORIA[idioma_ef]
+    payload = json.dumps({"pares": pares}, ensure_ascii=False)
+    timeout = timeout_segundos if timeout_segundos is not None else int(
+        getattr(config, "MEMORIA_JUIZ_TIMEOUT_SEGUNDOS", 25)
+    )
+
+    try:
+        modelo_usado = ""
+        if chamador_json is not None:
+            bruto = chamador_json(payload, prompt_sys)
+            if isinstance(bruto, tuple):
+                texto_resp = str(bruto[0] or "")
+                modelo_usado = str(bruto[1] or "mock")
+            else:
+                texto_resp = str(bruto or "")
+                modelo_usado = "mock"
+        elif gerenciador_gemini is not None:
+            texto_resp, modelo_usado = gerenciador_gemini.gerar_json(
+                payload,
+                prompt_sys,
+                temperature=0.0,
+                timeout_override=timeout,
+                preferir_leve=False,
+                rotulo_log="Juiz Memória",
+            )
+        else:
+            meta["erro"] = "sem backend JSON configurado"
+            return {}, meta
+
+        meta["modelo"] = modelo_usado
+        if not str(texto_resp or "").strip():
+            meta["erro"] = "resposta vazia do modelo"
+            return {}, meta
+
+        dados = _extrair_json_juiz(texto_resp)
+        if isinstance(dados, dict):
+            itens = dados.get("julgamentos")
+            if itens is None:
+                itens = dados.get("results")
+        elif isinstance(dados, list):
+            itens = dados
+        else:
+            itens = None
+
+        if not isinstance(itens, list):
+            meta["erro"] = "JSON sem lista 'julgamentos'"
+            return {}, meta
+
+        decisoes: dict[int, dict[str, Any]] = {}
+        for item in itens:
+            if not isinstance(item, dict) or "indice" not in item:
+                continue
+            try:
+                idx_p = int(item["indice"])
+            except (TypeError, ValueError):
+                continue
+            aprovado = bool(item.get("aprovado", False))
+            resumo_raw = sanitizar_snippet_memoria(str(item.get("resumo_limpo") or ""))
+            # Garante que uma frase devolvida com '...' ou corte gramatical nao passe como resumo limpo.
+            if resumo_raw and _resumo_esta_truncado(resumo_raw):
+                resumo_raw = ""
+            if resumo_raw and idioma_ef == "en" and _texto_tem_sinal_pt_para_en(resumo_raw):
+                resumo_raw = ""
+            decisoes[idx_p] = {
+                "aprovado": aprovado,
+                "resumo_limpo": resumo_raw,
+                "motivo": str(item.get("motivo") or "").strip()[:160],
+            }
+
+        if not decisoes:
+            meta["erro"] = "nenhum julgamento indexado retornado"
+            return {}, meta
+
+        meta["sucesso"] = True
+        return decisoes, meta
+    except Exception as exc:
+        meta["erro"] = str(exc)
+        return {}, meta
+
+
 def injetar_callbacks_memoria_detalhado(
     md: str,
     programa: str = "",
@@ -1573,10 +1758,25 @@ def injetar_callbacks_memoria_detalhado(
     caminho_db: Path | str | None = None,
     max_callbacks: int | None = None,
     idioma: str | None = None,
+    gerenciador_gemini: Any = None,
+    chamador_json: Any = None,
+    usar_juiz_semantico: bool | None = None,
+    dry_run: bool = False,
 ) -> tuple[str, dict[str, Any]]:
-    """Injeta no máximo 1 callback por seção ``##`` e até ``max_callbacks`` (padrão 3) respeitando blocklist e idioma."""
+    """Injeta até ``max_callbacks`` callbacks validados em 2 estágios (SQLite + Juiz Semântico em lote)."""
     teto = config.MEMORIA_EDITORIAL_MAX_CALLBACKS if max_callbacks is None else max(0, int(max_callbacks))
-    info: dict[str, Any] = {"injetados": [], "acionado": False}
+    info: dict[str, Any] = {
+        "injetados": [],
+        "acionado": False,
+        "juiz_semantico": {
+            "acionado": False,
+            "avaliados": 0,
+            "aprovados": 0,
+            "rejeitados": 0,
+            "fallback_conservador": False,
+            "modelo": "",
+        },
+    }
     alvo_db = _caminho_efetivo(caminho_db)
     if teto == 0 or not (md or "").strip() or not alvo_db.exists():
         return md, info
@@ -1593,9 +1793,24 @@ def injetar_callbacks_memoria_detalhado(
         return md, info
 
     info["acionado"] = True
-    candidatos: list[tuple[float, int, dict[str, Any]]] = []
-    chaves_usadas: set[str] = set()
+    juiz_cfg = bool(getattr(config, "MEMORIA_JUIZ_SEMANTICO_ATIVO", True))
+    juiz_desejado = juiz_cfg if usar_juiz_semantico is None else bool(usar_juiz_semantico)
+    tem_backend = (chamador_json is not None) or (gerenciador_gemini is not None and not dry_run)
+    # Em testes offline sem backend explicito (usar_juiz_semantico is None) ou em --dry-run sem mock,
+    # pula a chamada externa sem falhar e preserva comportamento offline determinístico.
+    executar_juiz = bool(juiz_desejado and tem_backend)
+    forcar_fallback_sem_backend = bool(usar_juiz_semantico is True and not tem_backend)
 
+    if dry_run and juiz_desejado and chamador_json is None:
+        log_detalhe.info("[dim]🧠 Juiz semântico da memória pulado em --dry-run (sem chamada externa).[/dim]")
+
+    max_cands_sec = (
+        int(getattr(config, "MEMORIA_JUIZ_MAX_CANDIDATOS_SECAO", 2))
+        if (executar_juiz or forcar_fallback_sem_backend)
+        else 1
+    )
+
+    pool_candidatos: list[tuple[int, float, dict[str, Any], str]] = []
     for idx, sec in enumerate(secoes):
         titulo = (sec.get("titulo") or "").strip()
         if _titulo_eh_bloqueado_memoria(titulo):
@@ -1606,26 +1821,110 @@ def injetar_callbacks_memoria_detalhado(
             "memória central do caos" in corpo.lower() or "central do caos memory" in corpo.lower()
         ):
             continue
-        reg, score = buscar_callback_secao(
+        cands_sec = buscar_candidatos_callback_secao(
             titulo,
             corpo,
             programa_atual=prog_meta,
             edicao_atual=ed_meta,
             data_atual_iso=dt_meta,
             caminho_db=alvo_db,
-            chaves_ja_usadas=chaves_usadas,
             idioma=idioma_ef,
+            max_candidatos=max_cands_sec,
         )
-        if reg is not None:
-            chaves_usadas.add(reg["chave_unica"])
-            candidatos.append((score, idx, reg))
+        lead_sec = _extrair_lead_limpo(corpo, limite_chars=360)
+        for reg, score in cands_sec:
+            pool_candidatos.append((idx, score, reg, lead_sec))
 
-    if not candidatos:
+    if not pool_candidatos:
         return md, info
 
-    # Prioriza os matches mais fortes respeitando o teto global (max_callbacks = 3)
-    selecionados = sorted(candidatos, key=lambda x: (-x[0], x[1]))[:teto]
-    por_indice = {idx: (score, reg) for score, idx, reg in selecionados}
+    candidatos_aprovados: list[tuple[float, int, dict[str, Any]]] = []
+
+    if executar_juiz:
+        pares = []
+        for idx_par, (sec_idx, _score, reg, lead_sec) in enumerate(pool_candidatos):
+            tit_sec = (secoes[sec_idx].get("titulo") or "").strip()
+            pares.append(
+                {
+                    "indice": idx_par,
+                    "titulo_atual": tit_sec,
+                    "lead_atual": lead_sec,
+                    "candidato_programa": str(reg.get("programa") or ""),
+                    "candidato_data": str(reg.get("data_iso") or ""),
+                    "candidato_titulo": str(reg.get("titulo_secao") or ""),
+                    "candidato_texto": sanitizar_snippet_memoria(str(reg.get("resumo_1_linha") or "")),
+                }
+            )
+        decisoes, meta_juiz = julgar_callbacks_semanticos_em_lote(
+            pares,
+            idioma=idioma_ef,
+            gerenciador_gemini=gerenciador_gemini,
+            chamador_json=chamador_json,
+        )
+        info["juiz_semantico"]["acionado"] = True
+        info["juiz_semantico"]["avaliados"] = len(pares)
+        info["juiz_semantico"]["modelo"] = meta_juiz.get("modelo", "")
+
+        if meta_juiz.get("sucesso"):
+            aprov_count = 0
+            rejeit_count = 0
+            for idx_par, (sec_idx, score, reg, _lead) in enumerate(pool_candidatos):
+                dec = decisoes.get(idx_par)
+                if dec and dec.get("aprovado"):
+                    aprov_count += 1
+                    reg_copia = dict(reg)
+                    if dec.get("resumo_limpo"):
+                        reg_copia["resumo_1_linha"] = dec["resumo_limpo"]
+                    candidatos_aprovados.append((score, sec_idx, reg_copia))
+                else:
+                    rejeit_count += 1
+            info["juiz_semantico"]["aprovados"] = aprov_count
+            info["juiz_semantico"]["rejeitados"] = rejeit_count
+        else:
+            # Fail-safe conservador: em falha/JSON inválido do juiz, nunca injeta callback duvidoso no escuro.
+            limiar_fb = float(getattr(config, "MEMORIA_JUIZ_FALLBACK_SCORE_MINIMO", 20.0))
+            info["juiz_semantico"]["fallback_conservador"] = True
+            logger.warning(
+                f"[yellow]⚠ Juiz semântico da memória falhou ({escape(meta_juiz.get('erro') or 'erro desconhecido')}); "
+                f"aplicando fallback conservador (score >= {limiar_fb:.1f}).[/yellow]"
+            )
+            for _sec_idx, score, reg, _lead in pool_candidatos:
+                if limiar_fb > 0.0 and score >= limiar_fb:
+                    candidatos_aprovados.append((score, _sec_idx, reg))
+            info["juiz_semantico"]["aprovados"] = len(candidatos_aprovados)
+            info["juiz_semantico"]["rejeitados"] = len(pool_candidatos) - len(candidatos_aprovados)
+    elif forcar_fallback_sem_backend:
+        limiar_fb = float(getattr(config, "MEMORIA_JUIZ_FALLBACK_SCORE_MINIMO", 20.0))
+        info["juiz_semantico"]["fallback_conservador"] = True
+        logger.warning(
+            f"[yellow]⚠ Juiz semântico solicitado sem backend JSON ativo; "
+            f"aplicando fallback conservador (score >= {limiar_fb:.1f}).[/yellow]"
+        )
+        for sec_idx, score, reg, _lead in pool_candidatos:
+            if limiar_fb > 0.0 and score >= limiar_fb:
+                candidatos_aprovados.append((score, sec_idx, reg))
+        info["juiz_semantico"]["rejeitados"] = len(pool_candidatos) - len(candidatos_aprovados)
+        info["juiz_semantico"]["aprovados"] = len(candidatos_aprovados)
+    else:
+        for sec_idx, score, reg, _lead in pool_candidatos:
+            candidatos_aprovados.append((score, sec_idx, reg))
+
+    if not candidatos_aprovados:
+        return md, info
+
+    # Prioriza os matches mais fortes garantindo no máximo 1 callback por seção,
+    # sem repetir a mesma seção histórica entre pautas diferentes e respeitando `teto`.
+    por_indice: dict[int, tuple[float, dict[str, Any]]] = {}
+    chaves_usadas: set[str] = set()
+    for score, sec_idx, reg in sorted(candidatos_aprovados, key=lambda x: (-x[0], x[1])):
+        chave_u = str(reg.get("chave_unica") or "")
+        if sec_idx in por_indice or (chave_u and chave_u in chaves_usadas):
+            continue
+        por_indice[sec_idx] = (score, reg)
+        if chave_u:
+            chaves_usadas.add(chave_u)
+        if len(por_indice) >= teto:
+            break
 
     for idx, (score, reg) in sorted(por_indice.items()):
         sec = secoes[idx]

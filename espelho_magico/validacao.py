@@ -2818,6 +2818,74 @@ def detectar_problemas_giro(texto):
     return achados
 
 
+def detectar_giro_sem_bullets(texto):
+    """Detecta seções/subseções de Giro (`## Giro Rápido`, `## Quick Picks`, etc.) escritas como prosa sem bullets."""
+    achados = []
+    if not texto or not str(texto).strip():
+        return achados
+    try:
+        from .consolidacao import (
+            _RE_ITEM_SOLTO_NEGRITO_GIRO,
+            _RE_SECAO_GIRO_MANCHETES,
+        )
+    except Exception:
+        return achados
+
+    segmentos = []
+    em_giro = False
+    tit_h2_giro = ""
+    rotulo_seg = ""
+    buf_seg = []
+
+    def _fechar_seg():
+        nonlocal buf_seg
+        if em_giro and rotulo_seg and buf_seg:
+            segmentos.append((rotulo_seg, buf_seg))
+        buf_seg = []
+
+    for ln in str(texto).splitlines():
+        mc = _RE_CABECALHO_SEC.match(ln)
+        if mc:
+            _fechar_seg()
+            nivel = len(mc.group(1))
+            tit = mc.group(2).strip()
+            if nivel == 1:
+                em_giro = False
+                tit_h2_giro = ""
+                rotulo_seg = ""
+            elif nivel == 2:
+                em_giro = bool(_RE_SECAO_GIRO_MANCHETES.match(tit))
+                tit_h2_giro = tit if em_giro else ""
+                rotulo_seg = tit if em_giro else ""
+            elif nivel == 3:
+                if em_giro:
+                    rotulo_seg = f"{tit_h2_giro} > {tit}" if tit_h2_giro else tit
+                elif _RE_SECAO_GIRO_MANCHETES.match(tit):
+                    em_giro = True
+                    tit_h2_giro = ""
+                    rotulo_seg = tit
+            continue
+        if em_giro:
+            buf_seg.append(ln)
+    _fechar_seg()
+
+    for rotulo, lin_seg in segmentos:
+        bullets = 0
+        prosas = 0
+        for ln in lin_seg:
+            st = ln.strip()
+            if not st or st in ("---", "***", "___") or st.startswith((">", "```")):
+                continue
+            if re.match(r"^\s*[-*•–—]\s+\S", ln) or _RE_ITEM_SOLTO_NEGRITO_GIRO.match(ln):
+                bullets += 1
+            else:
+                prosas += 1
+        if prosas > 0 and bullets == 0 and rotulo not in achados:
+            achados.append(rotulo)
+
+    return achados
+
+
 def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, programa=""):
     """Executa pré-auditoria estrutural e de densidade para NotebookLM (usada em `--auditar`).
 
@@ -3106,6 +3174,18 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             })
     except Exception as exc:
         logger.debug(f"[QA] Verificação giro_duplicado_ou_paragrafo_solto ignorada: {exc}")
+
+    # 8c-6) Seção/subseção de Giro em prosa contínua sem lista de bullets (`- `)
+    try:
+        giros_sem_bul = detectar_giro_sem_bullets(texto)
+        if giros_sem_bul:
+            alertas.append({
+                "nivel": "erro",
+                "codigo": "giro_sem_bullets",
+                "msg": f"Seção/subseção de Giro em parágrafo corrido sem bullets (- ): {', '.join(giros_sem_bul[:3])}",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação giro_sem_bullets ignorada: {exc}")
 
     # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
     if prog_alvo:
@@ -3758,6 +3838,7 @@ def validar_roteiro_md(
             "memoria_callback_truncado",
             "enquete_fonte_vazada",
             "giro_duplicado_ou_paragrafo_solto",
+            "giro_sem_bullets",
         ):
             cod = al_num.get("codigo")
             warnings_rot.append(f"{cod}: {al_num.get('msg', '')}")
@@ -3975,3 +4056,157 @@ def reestruturar_listas_extensas_detalhado(
     info["acionada"] = True
     novo_texto = re.sub(r"\n{3,}", "\n\n", "\n".join(linhas)).strip()
     return novo_texto, info
+
+
+CODIGOS_QA_REPARAVEIS = frozenset({
+    "giro_sem_bullets",
+    "giro_duplicado_ou_paragrafo_solto",
+    "enquete_fonte_vazada",
+    "subsecao_desconexa",
+    "vazamento_portugues_en",
+    "memoria_callback_truncado",
+})
+
+PROMPT_AUTO_REPARO_QA = {
+    "pt": (
+        "Você é editor-chefe de qualidade estrutural. O Markdown abaixo será entregue para narração de podcast "
+        "e falhou nas verificações listadas em <problemas_qa>.\n"
+        "Corrija SOMENTE os trechos defeituosos apontados em <problemas_qa>, seguindo estas regras INVIOLÁVEIS:\n"
+        "- Se houver `giro_sem_bullets` ou `giro_duplicado_ou_paragrafo_solto`: converta integralmente o bloco de Giro "
+        "em bullets atômicos (`- **Assunto:** 1 frase objetiva com o sujeito/obra/empresa explicitado em cada item`), "
+        "removendo qualquer parágrafo corrido, conectores ambíguos referindo-se ao item anterior e redundâncias.\n"
+        "- Se houver `enquete_fonte_vazada`: remova seções/frases de enquete com ouvintes ou leitores mantendo 100% dos fatos reais.\n"
+        "- Se houver `subsecao_desconexa`: promova subseções `###` desconexas para seu próprio `##` independente (ou realoque sob o `##` correto).\n"
+        "- Se houver `memoria_callback_truncado`: complete/ajuste o blockquote de memória para frase fechada e íntegra sem `...` ou corte em preposição.\n"
+        "- PRESERVE integralmente todas as demais seções `##`, cabeçalho `#`, datas, placares, nomes próprios e números reais; "
+        "PROIBIDO inventar fatos ou acrescentar opiniões.\n"
+        "- Devolva APENAS o Markdown completo corrigido, sem cercas ``` e sem comentários extras."
+    ),
+    "en": (
+        "You are a senior structural quality editor. Output MUST be 100% English (NEVER Portuguese).\n"
+        "The Markdown below failed the structural QA checks listed in <qa_issues>.\n"
+        "Fix ONLY the defective sections indicated in <qa_issues> following these STRICT rules:\n"
+        "- For `giro_sem_bullets` or `giro_duplicado_ou_paragrafo_solto`: convert the entire Quick Picks / News Briefs "
+        "block into atomic `- **Subject:** ...` bullets (1 self-contained fact per bullet naming its subject/work/company explicitly, zero prose paragraphs).\n"
+        "- For `vazamento_portugues_en`: translate any leaked Portuguese lines into crisp 3rd-person English journalism matching the rest.\n"
+        "- For `subsecao_desconexa`: promote unrelated `###` subsections into independent top-level `##` headings.\n"
+        "- For `memoria_callback_truncado`: ensure any `> **Central do Caos Memory:**` line is a complete closed sentence without trailing truncation.\n"
+        "- PRESERVE all other `##` sections, the single `#` header, dates, scores, proper names, and real numbers 100%; NEVER invent facts.\n"
+        "- Return ONLY the corrected Markdown with zero ``` fences and zero commentary."
+    ),
+}
+
+
+def auto_reparar_qa_cirurgico(
+    md,
+    alertas,
+    idioma="pt",
+    nome="",
+    programa="",
+    alertas_grounding=None,
+    reparar_ia=None,
+    max_tentativas=None,
+):
+    """Dispara até `max_tentativas` passagem(ns) cirúrgica(s) via Gemini Flash quando há erros/avisos QA reparáveis."""
+    ativo_cfg = bool(getattr(config, "QA_AUTO_REPARO_ATIVO", True))
+    max_tent = (
+        max(0, int(max_tentativas))
+        if max_tentativas is not None
+        else max(0, int(getattr(config, "QA_AUTO_REPARO_MAX_TENTATIVAS", 1)))
+    )
+    reparaveis_ini = [a for a in (alertas or []) if a.get("codigo") in CODIGOS_QA_REPARAVEIS]
+    info = {
+        "acionado": False,
+        "tentativas": 0,
+        "codigos_alvo": [a.get("codigo") for a in reparaveis_ini],
+        "antes_reparaveis": len(reparaveis_ini),
+        "depois_reparaveis": len(reparaveis_ini),
+        "zerou_erros": not any(a.get("nivel") == "erro" for a in (alertas or [])),
+        "aceito": False,
+        "qa_final": None,
+    }
+    if not (md or "").strip() or not ativo_cfg or max_tent <= 0 or not reparaveis_ini or not reparar_ia:
+        return md, info
+
+    lang_key = "en" if str(idioma or "pt").strip().lower().startswith("en") else "pt"
+    prompt_sys = PROMPT_AUTO_REPARO_QA[lang_key]
+    atual = md
+    alertas_correntes = list(alertas or [])
+
+    for _ in range(max_tent):
+        reparaveis_cur = [a for a in alertas_correntes if a.get("codigo") in CODIGOS_QA_REPARAVEIS]
+        if not reparaveis_cur:
+            break
+        info["acionado"] = True
+        info["tentativas"] += 1
+        tag_issues = "qa_issues" if lang_key == "en" else "problemas_qa"
+        lista_probs = "\n".join(
+            f"- [{a.get('nivel', 'aviso')}] {a.get('codigo')}: {a.get('msg', '')}"
+            for a in reparaveis_cur
+        )
+        payload = f"<{tag_issues}>\n{lista_probs}\n</{tag_issues}>\n\n{atual}"
+
+        try:
+            resp = reparar_ia(payload, prompt_sys)
+        except Exception as exc:
+            logger.warning(f"[yellow]⚠ Auto-reparo QA falhou na chamada IA (fail-open): {escape(str(exc))}[/yellow]")
+            break
+
+        cand = _limpar_cercas_compact(resp)
+        if not cand or _RE_VAZAMENTO_ROTEIRO_COMPACT.search(cand):
+            logger.warning("[yellow]⚠ Auto-reparo QA descartado (resposta vazia ou vazamento de roteiro).[/yellow]")
+            break
+
+        try:
+            from .consolidacao import normalizar_tts
+
+            cand = normalizar_tts(cand, idioma=idioma)
+        except Exception:
+            pass
+
+        cand = sanitizar_markdown_estrutural(cand)
+
+        # Gate factual mínimo: não perder notícias nem números legítimos nem adicionar erros novos.
+        n_orig = contar_noticias(atual)
+        n_cand = contar_noticias(cand)
+        if n_orig >= 1 and n_cand < max(1, n_orig - 2):
+            logger.warning("[yellow]⚠ Auto-reparo QA rejeitado pelo gate de preservação de seções.[/yellow]")
+            break
+
+        codigos_cur = {a.get("codigo") for a in reparaveis_cur}
+        if "enquete_fonte_vazada" not in codigos_cur:
+            faltantes_num = set(_numeros(atual)) - set(_numeros(cand))
+            if faltantes_num:
+                logger.warning(
+                    f"[yellow]⚠ Auto-reparo QA rejeitado (omitiu número(s): {', '.join(sorted(faltantes_num)[:4])}).[/yellow]"
+                )
+                break
+
+        qa_novo = auditar_markdown_qa(
+            cand,
+            nome=nome or programa,
+            idioma=idioma,
+            alertas_grounding=alertas_grounding,
+            programa=programa,
+        )
+        alertas_novos = qa_novo.get("alertas") or []
+        erros_antes = sum(1 for a in alertas_correntes if a.get("nivel") == "erro")
+        erros_novos = sum(1 for a in alertas_novos if a.get("nivel") == "erro")
+        reparaveis_novos = [a for a in alertas_novos if a.get("codigo") in CODIGOS_QA_REPARAVEIS]
+
+        if erros_novos <= erros_antes and len(reparaveis_novos) < len(reparaveis_cur):
+            atual = cand
+            alertas_correntes = alertas_novos
+            info["aceito"] = True
+            info["depois_reparaveis"] = len(reparaveis_novos)
+            info["zerou_erros"] = (erros_novos == 0)
+            info["qa_final"] = qa_novo
+            if not reparaveis_novos and erros_novos == 0:
+                break
+        else:
+            logger.warning(
+                "[yellow]⚠ Auto-reparo QA não reduziu os problemas estruturais; mantendo texto anterior.[/yellow]"
+            )
+            break
+
+    return atual, info
