@@ -2662,6 +2662,162 @@ def detectar_subsecoes_desconexas(texto):
     return achados
 
 
+def detectar_enquetes_fonte_vazadas(texto):
+    """Detecta seções ou trechos isolados de enquete/pesquisa com ouvintes da fonte vazados no Markdown."""
+    achados = []
+    if not texto or not str(texto).strip():
+        return achados
+    try:
+        from .consolidacao import (
+            _RE_AUDIENCIA_NEWSLETTER_CORPO,
+            _RE_PESQUISA_JORNALISTICA_REAL,
+            _bloco_eh_audiencia_newsletter,
+            _dividir_frases_paragrafo,
+            _dividir_h2,
+            _regex_enquete_audiencia_combinada,
+        )
+    except Exception:
+        return achados
+
+    rx_enq = _regex_enquete_audiencia_combinada()
+    vistos = set()
+
+    def _registrar_amostra(item):
+        chave = item.lower()
+        if chave not in vistos:
+            vistos.add(chave)
+            achados.append(item)
+
+    for sec in _dividir_h2(texto):
+        tit = (sec.get("titulo") or "").strip()
+        corpo_linhas = [ln for ln in (sec.get("linhas") or [])[1:] if not ln.lstrip().startswith(">")]
+        corpo = "\n".join(corpo_linhas).strip()
+        if tit and _bloco_eh_audiencia_newsletter(tit, corpo):
+            _registrar_amostra(f"seção '{tit[:50]}'")
+            continue
+        for bloco in re.split(r"\n{2,}", corpo):
+            b = bloco.strip()
+            if not b or b.startswith("#"):
+                continue
+            for fr in _dividir_frases_paragrafo(b) or [b]:
+                if _RE_PESQUISA_JORNALISTICA_REAL.search(fr):
+                    continue
+                if rx_enq.search(fr):
+                    _registrar_amostra(fr[:70])
+                    break
+            else:
+                if (
+                    not _RE_PESQUISA_JORNALISTICA_REAL.search(b)
+                    and _RE_AUDIENCIA_NEWSLETTER_CORPO.search(b)
+                ):
+                    _registrar_amostra(b[:70])
+    return achados
+
+
+def detectar_problemas_giro(texto):
+    """Detecta parágrafos de prosa soltos, clickbait sem sujeito ou prefixos/bullets duplicados em Giro."""
+    achados = []
+    if not texto or not str(texto).strip():
+        return achados
+    try:
+        from .consolidacao import (
+            _RE_CLICKBAIT_VAGO_GIRO,
+            _RE_ITEM_SOLTO_NEGRITO_GIRO,
+            _RE_PREFIXO_BULLET_GIRO,
+            _RE_SECAO_GIRO_MANCHETES,
+            _norm_paragrafo,
+            _obter_giro_prefixos_genericos,
+            _sem_acento_consolidacao,
+            _STOPWORDS_TOPICO,
+            _tokens_paragrafo,
+        )
+    except Exception:
+        return achados
+
+    prefixos_gen = _obter_giro_prefixos_genericos()
+    linhas = str(texto).splitlines()
+    blocos = []
+    em_giro = False
+    tit_atual = ""
+    buf = []
+
+    for ln in linhas:
+        mc = _RE_CABECALHO_SEC.match(ln)
+        if mc:
+            if em_giro and buf:
+                blocos.append((tit_atual, buf))
+            nivel = len(mc.group(1))
+            tit = mc.group(2).strip()
+            if nivel == 1:
+                em_giro = False
+                tit_atual = ""
+            elif nivel == 2:
+                em_giro = bool(_RE_SECAO_GIRO_MANCHETES.match(tit))
+                tit_atual = tit if em_giro else ""
+            elif nivel == 3:
+                em_giro = em_giro or bool(_RE_SECAO_GIRO_MANCHETES.match(tit))
+                if em_giro and not tit_atual:
+                    tit_atual = tit
+            buf = []
+            continue
+        if em_giro:
+            buf.append(ln)
+    if em_giro and buf:
+        blocos.append((tit_atual, buf))
+
+    for tit_b, lin_b in blocos:
+        bullets = []
+        prosas = []
+        for ln in lin_b:
+            st = ln.strip()
+            if not st or st in ("---", "***", "___") or st.startswith((">", "```")):
+                continue
+            m_bul = re.match(r"^\s*[-*•–—]\s+(.*)$", ln)
+            if m_bul:
+                bullets.append(m_bul.group(1).strip())
+            elif _RE_ITEM_SOLTO_NEGRITO_GIRO.match(ln):
+                bullets.append(st)
+            else:
+                prosas.append(st)
+
+        if bullets and prosas:
+            achados.append(f"parágrafo solto em '{tit_b}' ({prosas[0][:55]})")
+        elif any(_RE_CLICKBAIT_VAGO_GIRO.search(p) for p in prosas + bullets):
+            achados.append(f"clickbait sem sujeito em '{tit_b}'")
+
+        prefs_vistos = {}
+        norms_vistos = []
+        for b_txt in bullets:
+            norm_b = _norm_paragrafo(b_txt)
+            toks_b = {t for t in _tokens_paragrafo(norm_b) if len(t) >= 3 and t not in _STOPWORDS_TOPICO}
+            dup_encontrado = False
+            for norm_ant, toks_ant in norms_vistos:
+                if norm_b == norm_ant:
+                    dup_encontrado = True
+                    break
+                if toks_b and toks_ant:
+                    inter = len(toks_b & toks_ant)
+                    uniao = len(toks_b | toks_ant)
+                    menor = min(len(toks_b), len(toks_ant))
+                    if inter >= 3 and ((inter / uniao) >= 0.72 or (inter / menor) >= 0.85):
+                        dup_encontrado = True
+                        break
+            if dup_encontrado:
+                achados.append(f"bullet duplicado em '{tit_b}' ({b_txt[:45]})")
+            norms_vistos.append((norm_b, toks_b))
+
+            m_pr = _RE_PREFIXO_BULLET_GIRO.match(f"- {b_txt}")
+            if m_pr:
+                pref_raw = m_pr.group(1).strip()
+                pref_norm = _sem_acento_consolidacao(pref_raw).strip(" .:;-").lower()
+                if pref_norm and pref_norm not in prefixos_gen and not re.fullmatch(r"\d+\.?", pref_norm):
+                    if pref_norm in prefs_vistos:
+                        achados.append(f"prefixo repetido em '{tit_b}': '{pref_raw}'")
+                    else:
+                        prefs_vistos[pref_norm] = pref_raw
+    return achados
+
+
 def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, programa=""):
     """Executa pré-auditoria estrutural e de densidade para NotebookLM (usada em `--auditar`).
 
@@ -2926,6 +3082,30 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             })
     except Exception as exc:
         logger.debug(f"[QA] Verificação subsecao_desconexa ignorada: {exc}")
+
+    # 8c-4) Enquetes ou pesquisas com ouvintes vazadas da fonte original
+    try:
+        enq_vaz = detectar_enquetes_fonte_vazadas(texto)
+        if enq_vaz:
+            alertas.append({
+                "nivel": "aviso",
+                "codigo": "enquete_fonte_vazada",
+                "msg": f"{len(enq_vaz)} trecho(s)/seção(ões) de enquete com ouvintes vazada(s) ({enq_vaz[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação enquete_fonte_vazada ignorada: {exc}")
+
+    # 8c-5) Parágrafo solto em Giro, clickbait sem sujeito ou prefixos/bullets duplicados
+    try:
+        probs_giro = detectar_problemas_giro(texto)
+        if probs_giro:
+            alertas.append({
+                "nivel": "aviso",
+                "codigo": "giro_duplicado_ou_paragrafo_solto",
+                "msg": f"{len(probs_giro)} problema(s) em Giro ({probs_giro[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação giro_duplicado_ou_paragrafo_solto ignorada: {exc}")
 
     # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
     if prog_alvo:
@@ -3426,6 +3606,20 @@ def validar_roteiro_md(
     except Exception as exc:
         logger.debug(f"[validar_roteiro_md] Checagem de ### ignorada ({exc}).")
 
+    # (b2) Zero enquete interna ou pesquisa com ouvintes vazada da newsletter original
+    try:
+        from .consolidacao import remover_enquetes_e_feedback_newsletter
+
+        sem_enq = remover_enquetes_e_feedback_newsletter(atual)
+        if sem_enq != atual:
+            if auto_corrigir:
+                atual = sanitizar_markdown_estrutural(sem_enq)
+                correcoes.append("enquete_fonte_removida")
+            else:
+                warnings_rot.append("enquete_fonte_vazada")
+    except Exception as exc:
+        logger.debug(f"[validar_roteiro_md] Checagem de enquete ignorada ({exc}).")
+
     # (c) Zero duplicata entre destaques e Giro + bullets `- ` padronizados + teto do Giro
     try:
         from .consolidacao import (
@@ -3559,7 +3753,12 @@ def validar_roteiro_md(
         programa=prog_alvo,
     )
     for al_num in qa_res.get("alertas") or []:
-        if al_num.get("codigo") in ("lista_numerada_quebrada", "memoria_callback_truncado"):
+        if al_num.get("codigo") in (
+            "lista_numerada_quebrada",
+            "memoria_callback_truncado",
+            "enquete_fonte_vazada",
+            "giro_duplicado_ou_paragrafo_solto",
+        ):
             cod = al_num.get("codigo")
             warnings_rot.append(f"{cod}: {al_num.get('msg', '')}")
             logger.warning(f"[yellow]⚠ [validar_roteiro_md] {escape(al_num.get('msg', ''))}[/yellow]")

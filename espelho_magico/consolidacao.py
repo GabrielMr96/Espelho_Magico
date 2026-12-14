@@ -291,10 +291,13 @@ _RE_AUDIENCIA_NEWSLETTER_TITULO = re.compile(
 )
 _RE_PARAGRAFO_ENQUETE_AUDIENCIA = re.compile(
     r"(?:"
-    r"enquete\s+com\s+os\s+(?:ouvintes|leitores)|"
+    r"enquete\s+com\s+(?:o\s+p[úu]blico|os\s+(?:ouvintes|leitores))|"
+    r"pesquisa\s+realizada\s+com\s+(?:os\s+|nossos\s+|a\s+)?(?:ouvintes|leitores|audi[eê]ncia|p[úu]blico)|"
     r"consulta\s+ao\s+p[úu]blico|"
     r"votaram\s+['\"“”]?(?:sim|n[aã]o)['\"“”]?|"
     r"\d+\s*%\s+(?:de\s+voc[eê]s\s+)?votaram\s+em|"
+    r"\d+\s*%\s+dos\s+(?:ouvintes|leitores)\s+(?:responderam|votaram|disseram|afirmaram|acham|consideram)|"
+    r"(?:ouvintes|leitores)\s+(?:responderam|votaram|participaram)\s+(?:na|da|em)\s+enquete|"
     r"questionamento\s+do\s+dia|"
     r"cr[íi]tica\s+anti-(?:esquerda|direita)|elogio\s+de\s+ouvinte\s+que\s+votou\s+imparcial|"
     r"edi[cç][aã]o\s+de\s+(?:hoje|ontem)\s+foi\s+imparcial|"
@@ -307,6 +310,44 @@ _RE_PARAGRAFO_ENQUETE_AUDIENCIA = re.compile(
     r")",
     re.I,
 )
+_RE_CONTINUACAO_PCT_ENQUETE = re.compile(
+    r"^(?:j[aá]\s+(?:outros|apenas)\s+|outros\s+|os\s+demais\s+|apenas\s+)\d{1,3}\s*%\b",
+    re.I,
+)
+_RE_TITULO_PERGUNTA_INTERATIVA_AUDIENCIA = re.compile(
+    r"^(?:qual\s+(?:[ée]\s+)?(?:a\s+sua|sua|o\s+seu|seu)\s+(?:rela[cç][aã]o|opini[aã]o|nota|palpite|vis[aã]o)|"
+    r"o\s+que\s+(?:voc[eê]|os\s+(?:ouvintes|leitores))\s+(?:acha|acham|pensa|pensam)|"
+    r"como\s+voc[eê]\s+(?:acompanha|avalia|v[êe])|"
+    r"voc[eê]\s+(?:acompanha|costuma|prefere|j[aá]|considera))\b.*\?$",
+    re.I,
+)
+
+
+def _regex_enquete_audiencia_combinada():
+    """Combina padrões base de enquete de audiência com extras configuráveis de `config.json`."""
+    padroes = [_RE_PARAGRAFO_ENQUETE_AUDIENCIA.pattern]
+    for extra in (getattr(config, "CONSOLIDACAO_PADROES_ENQUETE_EXTRAS", None) or ()):
+        pad = str(extra or "").strip()
+        if not pad:
+            continue
+        try:
+            re.compile(pad, re.I)
+            padroes.append(pad)
+        except re.error as exc:
+            logger.debug(f"[consolidacao] Padrão de enquete inválido ignorado ({pad!r}): {exc}")
+    return re.compile("(?:" + "|".join(padroes) + ")", re.I)
+
+
+def _dividir_frases_paragrafo(texto):
+    """Divide um parágrafo em frases preservando abreviações numéricas e decimais comuns."""
+    txt = str(texto or "").strip()
+    if not txt:
+        return []
+    return [
+        p.strip()
+        for p in re.split(r"(?<=[.!?])\s+(?=[\"'“(\[]?[A-ZÁÉÍÓÚÂÊÔÃÕÇ0-9])", txt)
+        if p.strip()
+    ]
 _RE_AUDIENCIA_NEWSLETTER_CORPO = re.compile(
     r"(?:"
     + _RE_PARAGRAFO_ENQUETE_AUDIENCIA.pattern
@@ -2472,7 +2513,8 @@ def remover_quadros_visuais_newsletter(texto):
 
 def _bloco_eh_audiencia_newsletter(titulo, corpo):
     """Detecta enquetes internas e feedback de leitores/produtos da newsletter sem atingir pesquisas reais."""
-    tit_limpo = re.sub(r"[*_`?!.:]+", " ", (titulo or "")).strip()
+    tit_raw = (titulo or "").strip()
+    tit_limpo = re.sub(r"[*_`?!.:]+", " ", tit_raw).strip()
     tit_limpo = re.sub(r"\s+", " ", tit_limpo)
     if _RE_AUDIENCIA_NEWSLETTER_TITULO.match(tit_limpo):
         return True
@@ -2482,26 +2524,102 @@ def _bloco_eh_audiencia_newsletter(titulo, corpo):
     texto_bloco = f"{tit_limpo}\n{corpo_str}"
     if _RE_PESQUISA_JORNALISTICA_REAL.search(texto_bloco):
         return False
-    return bool(_RE_AUDIENCIA_NEWSLETTER_CORPO.search(corpo_str))
+    rx_enq = _regex_enquete_audiencia_combinada()
+    if _RE_TITULO_PERGUNTA_INTERATIVA_AUDIENCIA.match(tit_raw) and (
+        rx_enq.search(corpo_str) or _RE_AUDIENCIA_NEWSLETTER_CORPO.search(corpo_str)
+    ):
+        return True
+    if tit_raw.endswith("?") and (
+        rx_enq.search(corpo_str)
+        or (
+            re.search(r"\b(?:ouvintes|leitores|audi[eê]ncia)\b", corpo_str, re.I)
+            and re.search(r"\b\d{1,3}\s*%", corpo_str)
+        )
+    ):
+        return True
+    if not rx_enq.search(corpo_str) and not _RE_AUDIENCIA_NEWSLETTER_CORPO.search(corpo_str):
+        return False
+    # Só descarta a seção inteira quando não sobra nenhum conteúdo jornalístico após filtrar enquetes,
+    # evitando apagar notícias reais que carregam 1 frase de enquete no parágrafo final.
+    restante = filtrar_paragrafos_enquete_audiencia(corpo_str)
+    return not bool(restante)
 
 
 def filtrar_paragrafos_enquete_audiencia(texto):
-    """Remove parágrafos isolados de enquete interna/consulta ao público sem atingir pesquisas reais."""
+    """Remove seções/parágrafos/frases isoladas de enquete interna sem apagar fatos jornalísticos do mesmo parágrafo."""
     if not texto or not str(texto).strip():
         return texto or ""
+    rx_enq = _regex_enquete_audiencia_combinada()
     blocos = re.split(r"\n{2,}", str(texto).strip())
     mantidos = []
+    prev_foi_enquete = False
     for bloco in blocos:
         b = bloco.strip()
         if not b:
             continue
+        if b.startswith("#"):
+            prev_foi_enquete = False
+            mantidos.append(b)
+            continue
+
+        # Parágrafo de continuação de distribuição percentual logo após enquete da audiência.
         if (
-            not b.startswith("#")
+            prev_foi_enquete
             and not _RE_PESQUISA_JORNALISTICA_REAL.search(b)
-            and _RE_PARAGRAFO_ENQUETE_AUDIENCIA.search(b)
+            and _RE_CONTINUACAO_PCT_ENQUETE.match(b)
         ):
             continue
-        mantidos.append(b)
+
+        tem_padrao_enquete = bool(rx_enq.search(b))
+        tem_padrao_corpo = bool(_RE_AUDIENCIA_NEWSLETTER_CORPO.search(b))
+        if not tem_padrao_enquete and not tem_padrao_corpo:
+            prev_foi_enquete = False
+            mantidos.append(b)
+            continue
+
+        # Se todo o bloco tem uma pesquisa jornalística real e NENHUM padrão explícito de enquete interna, preserva.
+        if _RE_PESQUISA_JORNALISTICA_REAL.search(b) and not tem_padrao_enquete:
+            prev_foi_enquete = False
+            mantidos.append(b)
+            continue
+
+        frases = _dividir_frases_paragrafo(b)
+        if len(frases) <= 1:
+            if not _RE_PESQUISA_JORNALISTICA_REAL.search(b):
+                prev_foi_enquete = True
+                continue
+            prev_foi_enquete = False
+            mantidos.append(b)
+            continue
+
+        # Filtra em nível de frase para salvar fatos jornalísticos no mesmo parágrafo da enquete.
+        if tem_padrao_corpo and not tem_padrao_enquete and not _RE_PESQUISA_JORNALISTICA_REAL.search(b):
+            prev_foi_enquete = True
+            continue
+
+        frases_mantidas = []
+        removeu_frase = False
+        removeu_anterior_no_paragrafo = False
+        for fr in frases:
+            eh_pesq_real = bool(_RE_PESQUISA_JORNALISTICA_REAL.search(fr))
+            eh_enquete_fr = bool(rx_enq.search(fr)) and not eh_pesq_real
+            eh_cont_fr = (
+                removeu_anterior_no_paragrafo
+                and not eh_pesq_real
+                and bool(_RE_CONTINUACAO_PCT_ENQUETE.match(fr))
+            )
+            if eh_enquete_fr or eh_cont_fr:
+                removeu_frase = True
+                removeu_anterior_no_paragrafo = True
+                continue
+            removeu_anterior_no_paragrafo = False
+            frases_mantidas.append(fr)
+
+        if not frases_mantidas:
+            prev_foi_enquete = True
+            continue
+        prev_foi_enquete = removeu_frase
+        mantidos.append(" ".join(frases_mantidas))
     return "\n\n".join(mantidos).strip()
 
 
@@ -2705,17 +2823,118 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
 _RE_ITEM_SOLTO_NEGRITO_GIRO = re.compile(
     r"^\s*(\*\*[^*\n]{2,80}:\*\*\s+\S.*|\*\*[^*\n]{2,80}\*\*:\s+\S.*)$"
 )
+_RE_PREFIXO_BULLET_GIRO = re.compile(
+    r"^\s*-\s+\*\*([^*\n]{2,80}?)(?::\*\*|\*\*:)\s+(.*)$"
+)
+_RE_CLICKBAIT_VAGO_GIRO = re.compile(
+    r"\b(?:um|uma)\s+(?:goleiro|jogador|atleta|t[eé]cnico|treinador|atacante|zagueiro|meia|"
+    r"lateral|volante|clube|time|sele[cç][aã]o|personagem|ator|atriz)\s+que\s+"
+    r"(?:balan[cç]ou\s+as\s+redes|surpreendeu|roubou\s+a\s+cena|fez\s+hist[oó]ria|virou\s+assunto)\b",
+    re.I,
+)
+_RE_META_RESUMO_GIRO = re.compile(
+    r"^(?:na\s+se[cç][aã]o\s+de\s+(?:destaques\s+breves|giro(?:\s+r[aá]pido)?|notas\s+curtas)|"
+    r"(?:a\s+)?lista\s+de\s+(?:novidades|destaques)\s+(?:ainda\s+)?inclui|"
+    r"(?:entre\s+)?os\s+destaques\s+(?:r[aá]pidos|breves)\s+est[aã]o)\b",
+    re.I,
+)
+_GIRO_PREFIXOS_CATEGORIA_PADRAO = {
+    "saude", "politica", "economia", "mercado", "mercados",
+    "tecnologia", "ia", "seguranca", "cinema", "games",
+    "esportes", "futebol", "mundo", "brasil", "negocios", "curtas",
+}
+
+
+def _obter_giro_prefixos_genericos():
+    """Retorna categorias genéricas em que bullets de Giro não devem ser mesclados apenas pelo prefixo."""
+    extras = {
+        _sem_acento_consolidacao(str(x or "")).strip().lower()
+        for x in (getattr(config, "CONSOLIDACAO_GIRO_PREFIXOS_GENERICOS", None) or ())
+        if str(x or "").strip()
+    }
+    return _GIRO_PREFIXOS_CATEGORIA_PADRAO | extras
+
+
+def _limpar_clausula_clickbait_vaga(frase):
+    """Remove ou reprova orações de teaser vago sem sujeito identificável dentro de parágrafos de Giro."""
+    if not _RE_CLICKBAIT_VAGO_GIRO.search(frase or ""):
+        return frase, False
+    # Se a frase inteira só lista itens sem sujeito novo além de metas/clickbait, descarta por inteiro.
+    sem_vago = re.sub(
+        r"(?:,?\s*(?:e\s+)?a\s+participa[cç][aã]o\s+de\s+)?[^,.;\n]*"
+        + _RE_CLICKBAIT_VAGO_GIRO.pattern
+        + r"[^,.;\n]*",
+        "",
+        frase,
+        flags=re.I,
+    )
+    sem_vago = re.sub(r"\s{2,}", " ", re.sub(r"^[,;\s]+|[,;\s]+$", "", sem_vago)).strip()
+    return sem_vago, True
+
+
+def _frase_prosa_coberta_por_bullets_giro(frase, textos_bullets):
+    """Indica se frase de prosa solta em seção Giro apenas repete fatos já presentes nos bullets."""
+    if not frase or not textos_bullets:
+        return False
+    limpa = _RE_META_RESUMO_GIRO.sub("", frase).strip(" ,:-")
+    norm_fr = _norm_paragrafo(limpa or frase)
+    toks_fr = {
+        t for t in _tokens_paragrafo(norm_fr)
+        if len(t) >= 3 and t not in _STOPWORDS_TOPICO and t not in _STOPWORDS_GIRO_MANCHETE
+    }
+    nums_fr = set(_numeros(frase))
+    if not toks_fr and not nums_fr:
+        return bool(_RE_CLICKBAIT_VAGO_GIRO.search(frase))
+
+    uniao_toks = set()
+    uniao_nums = set()
+    for tb in textos_bullets:
+        norm_b = _norm_paragrafo(tb)
+        toks_b = {
+            t for t in _tokens_paragrafo(norm_b)
+            if len(t) >= 3 and t not in _STOPWORDS_TOPICO and t not in _STOPWORDS_GIRO_MANCHETE
+        }
+        nums_b = set(_numeros(tb))
+        uniao_toks |= toks_b
+        uniao_nums |= nums_b
+        inter = len(toks_fr & toks_b)
+        inter_num = len(nums_fr & nums_b)
+        if toks_fr and (inter / len(toks_fr)) >= 0.55 and (inter >= 2 or inter_num >= 1):
+            return True
+        if inter >= 2 and inter_num >= 1:
+            return True
+
+    if toks_fr:
+        inter_uniao = len(toks_fr & uniao_toks)
+        cobertura = inter_uniao / len(toks_fr)
+        if (cobertura >= 0.55 and inter_uniao >= 3) or (
+            bool(_RE_META_RESUMO_GIRO.search(frase)) and cobertura >= 0.4
+        ):
+            return True
+    return False
 
 
 def _normalizar_bullets_e_dedup_bloco_giro(linhas):
-    """Padroniza bullets (incluindo itens soltos `**Title:** ...`) para `- ` e deduplica repetições no Giro/Quick Picks."""
+    """Padroniza bullets (incluindo itens soltos `**Title:** ...`), mescla prefixos específicos e remove redundâncias."""
     saida = []
-    bullets_vistos = []  # (norm_str, tokens_set, idx_saida)
+    bullets_vistos = []  # (norm_str, tokens_set, idx_saida, prefix_norm)
     mudou = False
+    prefixos_genericos = _obter_giro_prefixos_genericos()
 
     def _toks_bullet(txt):
         norm = _norm_paragrafo(txt)
         return {t for t in _tokens_paragrafo(norm) if len(t) >= 3 and t not in _STOPWORDS_TOPICO}
+
+    def _prefixo_especifico(linha_pad):
+        m_pr = _RE_PREFIXO_BULLET_GIRO.match(linha_pad)
+        if not m_pr:
+            return "", "", ""
+        pref_raw = m_pr.group(1).strip()
+        corpo_raw = m_pr.group(2).strip()
+        pref_norm = _sem_acento_consolidacao(pref_raw).strip(" .:;-").lower()
+        if not pref_norm or pref_norm in prefixos_genericos or re.fullmatch(r"\d+\.?", pref_norm):
+            return "", pref_raw, corpo_raw
+        return pref_norm, pref_raw, corpo_raw
 
     for ln in linhas:
         m_bul = re.match(r"^\s*([-*•–—])\s+(.*)$", ln)
@@ -2736,9 +2955,11 @@ def _normalizar_bullets_e_dedup_bloco_giro(linhas):
         linha_pad = f"- {conteudo}"
         norm_b = _norm_paragrafo(conteudo)
         toks_b = _toks_bullet(conteudo)
+        pref_norm, pref_raw, corpo_novo = _prefixo_especifico(linha_pad)
 
         dup_idx = None
-        for norm_ant, toks_ant, idx_ant in bullets_vistos:
+        mesclar_mesmo_prefixo = False
+        for norm_ant, toks_ant, idx_ant, pref_ant in bullets_vistos:
             if norm_b == norm_ant:
                 dup_idx = idx_ant
                 break
@@ -2751,19 +2972,92 @@ def _normalizar_bullets_e_dedup_bloco_giro(linhas):
                 if inter >= 3 and (jaccard >= 0.72 or cont >= 0.85):
                     dup_idx = idx_ant
                     break
+            if pref_norm and pref_ant == pref_norm:
+                dup_idx = idx_ant
+                mesclar_mesmo_prefixo = True
+                break
+
         if dup_idx is not None:
             mudou = True
-            if len(linha_pad) > len(saida[dup_idx]):
+            if mesclar_mesmo_prefixo:
+                _, pref_ant_raw, corpo_ant = _prefixo_especifico(saida[dup_idx])
+                if corpo_ant and corpo_novo and corpo_novo.lower() not in corpo_ant.lower():
+                    ponto = "" if corpo_ant.endswith((".", "!", "?")) else "."
+                    tit_usado = pref_ant_raw or pref_raw
+                    cauda_ant = saida[dup_idx].split(pref_ant_raw, 1)[1][:5] if pref_ant_raw and pref_ant_raw in saida[dup_idx] else ""
+                    if "**:" in cauda_ant:
+                        combinado = f"- **{tit_usado}**: {corpo_ant}{ponto} {corpo_novo}"
+                    else:
+                        combinado = f"- **{tit_usado}:** {corpo_ant}{ponto} {corpo_novo}"
+                    saida[dup_idx] = combinado
+                    norm_comb = _norm_paragrafo(combinado[2:])
+                    toks_comb = _toks_bullet(combinado[2:])
+                    bullets_vistos = [
+                        (norm_comb, toks_comb, idx_ant, pref_ant) if idx_ant == dup_idx else item
+                        for item in bullets_vistos
+                    ]
+            elif len(linha_pad) > len(saida[dup_idx]):
                 saida[dup_idx] = linha_pad
                 bullets_vistos = [
-                    (norm_b, toks_b, idx_ant) if idx_ant == dup_idx else item
+                    (norm_b, toks_b, idx_ant, pref_ant) if idx_ant == dup_idx else item
                     for item in bullets_vistos
                 ]
             continue
 
         idx_novo = len(saida)
         saida.append(linha_pad)
-        bullets_vistos.append((norm_b, toks_b, idx_novo))
+        bullets_vistos.append((norm_b, toks_b, idx_novo, pref_norm))
+
+    # Remove linhas em branco que quebram a continuidade entre bullets do mesmo bloco de Giro.
+    if len(bullets_vistos) >= 1:
+        compactada = []
+        for idx_s, ln_s in enumerate(saida):
+            if not ln_s.strip():
+                ant_eh_bullet = bool(compactada and re.match(r"^\s*-\s+", compactada[-1]))
+                prox_eh_bullet = False
+                for fut in saida[idx_s + 1:]:
+                    if fut.strip():
+                        prox_eh_bullet = bool(re.match(r"^\s*-\s+", fut))
+                        break
+                if ant_eh_bullet and prox_eh_bullet:
+                    mudou = True
+                    continue
+            compactada.append(ln_s)
+        saida = compactada
+
+        # Limpa parágrafos de prosa órfãos dentro de Giro já estruturado com bullets.
+        textos_bullets = [re.sub(r"^\s*-\s+", "", l).strip() for l in saida if re.match(r"^\s*-\s+", l)]
+        filtrada = []
+        for ln_s in saida:
+            st_s = ln_s.strip()
+            if (
+                not st_s
+                or re.match(r"^\s*-\s+", ln_s)
+                or st_s.startswith((">", "#", "```", "---"))
+            ):
+                filtrada.append(ln_s)
+                continue
+            frases_ln = _dividir_frases_paragrafo(st_s)
+            mantidas_fr = []
+            alterou_ln = False
+            for fr in frases_ln:
+                fr_limpa, tinha_vago = _limpar_clausula_clickbait_vaga(fr)
+                if tinha_vago:
+                    alterou_ln = True
+                    if not fr_limpa or _frase_prosa_coberta_por_bullets_giro(fr, textos_bullets):
+                        continue
+                    fr = fr_limpa
+                if _frase_prosa_coberta_por_bullets_giro(fr, textos_bullets):
+                    alterou_ln = True
+                    continue
+                mantidas_fr.append(fr)
+            if alterou_ln:
+                mudou = True
+                if mantidas_fr:
+                    filtrada.append(" ".join(mantidas_fr))
+            else:
+                filtrada.append(ln_s)
+        saida = filtrada
 
     return saida, mudou
 
@@ -2812,7 +3106,7 @@ def normalizar_e_deduplicar_giro(texto):
         else:
             saida.append(ln)
     _descarregar_bloco()
-    return "\n".join(saida).strip(), stats
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(saida)).strip(), stats
 
 
 def remover_subsecoes_h3_vazias_ou_duplicadas(texto):

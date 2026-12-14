@@ -383,6 +383,16 @@
     "codinomes_obras_numericos": [
       "007"
     ],
+    "padroes_enquete_audiencia_extras": [
+      "pesquisa\\s+realizada\\s+com\\s+os\\s+(?:ouvintes|leitores)",
+      "enquete\\s+com\\s+o\\s+p[úu]blico",
+      "ouvintes\\s+responderam\\s+que"
+    ],
+    "giro_prefixos_categoria_genericos": [
+      "saude", "politica", "economia", "mercado", "mercados",
+      "tecnologia", "ia", "seguranca", "cinema", "games",
+      "esportes", "futebol", "mundo", "brasil", "negocios", "curtas"
+    ],
     "entidades_ombrela": [
       "marvel", "marvel studios", "dc", "universo dc", "disney", "disney plus",
       "netflix", "prime video", "amazon", "hbo", "hbo max", "max", "warner", "warner bros",
@@ -685,7 +695,11 @@
     "score_minimo_cross_programa": 7.0,
     "exigir_entidade_manchete_cross_programa": true,
     "exigir_entidade_manchete_mesmo_programa": true,
-    "palavras_finais_invalidas_resumo_extras": []
+    "palavras_finais_invalidas_resumo_extras": [],
+    "entidades_esportivas_recorrentes": [
+      "selecao brasileira", "selecao", "verdao", "timao",
+      "rubro-negro", "tricolor", "alvinegro"
+    ]
   },
 
   "pos_producao": {

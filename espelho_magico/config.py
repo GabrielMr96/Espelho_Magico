@@ -321,6 +321,8 @@ PROCESSAR_PEAK_WEEKEND_READER = _env_bool(
 )
 FUTEBOL = _CONFIG["futebol"]
 CONSOLIDACAO = _CONFIG.get("consolidacao", {})
+CONSOLIDACAO_PADROES_ENQUETE_EXTRAS = list(CONSOLIDACAO.get("padroes_enquete_audiencia_extras") or [])
+CONSOLIDACAO_GIRO_PREFIXOS_GENERICOS = list(CONSOLIDACAO.get("giro_prefixos_categoria_genericos") or [])
 TRIAGEM_EDITORIAL = _CONFIG.get("triagem_editorial", {})
 BLACKLIST_GUIAS_GAMES = list(TRIAGEM_EDITORIAL.get("blacklist_guias_games") or [])
 TERMOS_CINEMA_ANIME_BLOQUEADOS_GAMES = list(TRIAGEM_EDITORIAL.get("termos_cinema_anime_bloqueados_games") or [])
@@ -363,6 +365,9 @@ MEMORIA_EXIGIR_ENTIDADE_MANCHETE_MESMO = _env_bool(
 )
 MEMORIA_PALAVRAS_FINAIS_INVALIDAS_EXTRAS = list(
     MEMORIA_EDITORIAL_CFG.get("palavras_finais_invalidas_resumo_extras") or []
+)
+MEMORIA_ENTIDADES_ESPORTIVAS_RECORRENTES = list(
+    MEMORIA_EDITORIAL_CFG.get("entidades_esportivas_recorrentes") or []
 )
 POS_PRODUCAO_CFG = _CONFIG.get("pos_producao", {})
 POS_PRODUCAO_MAX_WORKERS = max(1, _env_int("POS_PRODUCAO_MAX_WORKERS", int(POS_PRODUCAO_CFG.get("max_workers", 2))))

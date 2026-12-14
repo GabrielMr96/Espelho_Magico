@@ -892,6 +892,108 @@ def _obter_marcas_termos_amplos() -> set[str]:
     return _MARCAS_TERMOS_AMPLOS_PADRAO | extras
 
 
+_TERMOS_CONTEXTO_ESPORTIVO_IRRELEVANTES = {
+    "copa", "titulo", "titulos", "campeonato", "torneio", "competicao",
+    "partida", "partidas", "disputa", "confronto", "confrontos", "duelo",
+    "selecao", "brasileiro", "brasileira", "brasileiros", "brasileiras",
+    "vitoria", "derrota", "empate", "vence", "vencem", "perde", "empata",
+    "avanca", "estreia", "classificacao", "campanha", "temporada", "rodada",
+    "turno", "fase", "grupos", "mata", "semifinal", "quartas", "oitavas",
+    "decisao", "ex-atleta", "atleta", "jogador", "jogadora", "tecnico",
+    "contrato", "contrata", "contratacao", "reforco", "elenco", "campo",
+    "gramado", "torcida", "torcedor", "torcedores", "edicao", "clube",
+    "clubes", "time", "times", "equipe", "jogo", "jogos", "futebol",
+    "apos", "sobre", "contra", "entre", "ano", "anos", "mes", "dia",
+}
+_COMPETICOES_COMPOSTAS_ESPORTIVAS = (
+    "copa do brasil", "copa do mundo", "copa america", "copa libertadores",
+    "copa sul-americana", "copa sul americana", "copa rio", "champions league",
+    "premier league", "europa league", "conference league", "nations league",
+    "liga dos campeoes", "serie a", "serie b", "world cup", "pan-americano",
+    "wtt finals", "supercopa do brasil", "recopa sul-americana",
+)
+
+
+def _obter_entidades_esportivas_recorrentes() -> set[str]:
+    """Consolida clubes e seleções recorrentes a partir de `config.json` (zero hardcoding isolado)."""
+    futebol_cfg = getattr(config, "FUTEBOL", None) or {}
+    bruto = (
+        list(getattr(config, "MEMORIA_ENTIDADES_ESPORTIVAS_RECORRENTES", None) or ())
+        + list(futebol_cfg.get("clubes_destaque") or ())
+        + list(futebol_cfg.get("selecoes_destaque") or ())
+    )
+    saida: set[str] = set()
+    for item in bruto:
+        norm = _normalizar_ascii(str(item or "")).strip()
+        if norm:
+            saida.add(norm)
+    return saida
+
+
+def _matches_apenas_entidade_esportiva_recorrente(matches_especificos: set[str]) -> set[str]:
+    """Se todos os matches forem 1 único clube/seleção recorrente, retorna os tokens a excluir."""
+    if not matches_especificos:
+        return set()
+    recorrentes = _obter_entidades_esportivas_recorrentes()
+    if not recorrentes:
+        return set()
+    canon_encontrados: set[str] = set()
+    tokens_excl: set[str] = set()
+    for m in matches_especificos:
+        limpo = re.sub(r"^(?:(?:a|o|as|os|the)\s+)?(?:clube|time)\s+(?:do|da|de\s+)?", "", m).strip()
+        limpo = re.sub(r"^(?:a|o|as|os|the)\s+", "", limpo).strip()
+        cand_hit = m if m in recorrentes else (limpo if limpo in recorrentes else "")
+        if not cand_hit:
+            palavras_m = [p for p in re.split(r"[\s/:-]+", limpo or m) if p]
+            correspondente = next(
+                (r for r in recorrentes if len(palavras_m) == 1 and palavras_m[0] in re.split(r"[\s/:-]+", r)),
+                "",
+            )
+            if not correspondente:
+                return set()
+            cand_hit = correspondente
+        canon_encontrados.add(cand_hit)
+        tokens_excl.add(cand_hit)
+        tokens_excl.update(p for p in re.split(r"[\s/:-]+", cand_hit) if p)
+        tokens_excl.update(p for p in re.split(r"[\s/:-]+", m) if p)
+    # Colapsa aliases que são subconjunto de outro mais completo (ex.: 'selecao' dentro de 'selecao brasileira').
+    canon_raiz = {
+        c for c in canon_encontrados
+        if not any(
+            outro != c and set(re.split(r"[\s/:-]+", c)).issubset(set(re.split(r"[\s/:-]+", outro)))
+            for outro in canon_encontrados
+        )
+    }
+    return tokens_excl if len(canon_raiz) == 1 else set()
+
+
+def _extrair_termos_contexto_esportivo(texto: str, tokens_excluir: set[str]) -> set[str]:
+    """Extrai termos temáticos, competições e pessoas fora do clube/seleção recorrente e stoplists."""
+    norm = _normalizar_ascii(texto)
+    if not norm:
+        return set()
+    termos: set[str] = set()
+    # Preserva nomes compostos de competições antes de descartar palavras genéricas como 'copa'/'brasil'.
+    for comp in _COMPETICOES_COMPOSTAS_ESPORTIVAS:
+        if re.search(rf"(?<!\w){re.escape(comp)}(?!\w)", norm):
+            termos.add(comp.replace(" ", "_"))
+    stop_cfg = _obter_stoplist_entidades_genericas()
+    amplos = _obter_marcas_termos_amplos()
+    neutros = (
+        tokens_excluir
+        | _STOPWORDS_ENTIDADE
+        | _TERMOS_GENERICOS_MEMORIA
+        | _TERMOS_CONTEXTO_ESPORTIVO_IRRELEVANTES
+        | stop_cfg
+        | amplos
+    )
+    for tok in re.findall(r"[a-z0-9-]+", norm):
+        if len(tok) < 3 or tok.isdigit() or tok in neutros:
+            continue
+        termos.add(tok)
+    return termos
+
+
 def _inferir_idioma_programa(programa: str = "", idioma: str | None = None) -> str:
     """Resolve idioma editorial ('pt' ou 'en') a partir de parametro explicito ou config.PREFIXOS_INGLES."""
     if idioma in ("pt", "en"):
@@ -1107,6 +1209,21 @@ def _pontuar_correspondencia(
         eh_unico_token = len([p for p in re.split(r"[\s/:-]+", unico_match) if p]) == 1
         tokens_cand_extras = {t for t in tokens_tit_cand if t not in tokens_tit_lead_atual}
         if eh_cross and eh_unico_token and len(tokens_cand_extras) >= 3:
+            return 0.0
+
+    # Quando a única interseção é um clube ou seleção recorrente isolada (ex.: Palmeiras ou Seleção Brasileira),
+    # exige ao menos 1 termo compartilhado de assunto/competição/pessoa em título+lead para evitar callbacks soltos.
+    excl_esportiva = _matches_apenas_entidade_esportiva_recorrente(matches_especificos)
+    if excl_esportiva:
+        ctx_atual = _extrair_termos_contexto_esportivo(
+            f"{titulo_consulta} {lead_consulta} {' '.join(ents_avaliar)}",
+            excl_esportiva,
+        )
+        ctx_cand = _extrair_termos_contexto_esportivo(
+            f"{titulo_cand_raw} {candidato['resumo_1_linha']} {' '.join(ent_cand_lista)}",
+            excl_esportiva,
+        )
+        if not (ctx_atual & ctx_cand):
             return 0.0
 
     exigir_manchete_cross = bool(getattr(config, "MEMORIA_EXIGIR_ENTIDADE_MANCHETE_CROSS", True))
