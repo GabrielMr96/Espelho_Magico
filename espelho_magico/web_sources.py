@@ -761,6 +761,46 @@ def _eh_cinema_anime_sem_foco_game(titulo, url="", corpo=""):
     return not tem_foco_game
 
 
+def _eh_esporte_sem_gancho_audiovisual(titulo, url="", corpo=""):
+    """Bloqueia no `Pipoca Vencida` disputas puramente esportivas sem gancho cinematográfico ou de série."""
+    try:
+        termos_esp = tuple(
+            dict.fromkeys(
+                _norm_sem_acento_rss(x)
+                for x in (getattr(config, "TERMOS_ESPORTE_BLOQUEADOS_PIPOCA", None) or ())
+                if _norm_sem_acento_rss(x)
+            )
+        )
+        if not termos_esp:
+            return False
+        t_norm = _norm_sem_acento_rss(titulo)
+        u_norm = _norm_sem_acento_rss(url).replace("-", " ").replace("_", " ")
+        c_norm = _norm_sem_acento_rss(_limpar_html_breve_escopo(corpo)[:400])
+        alvo = f"{t_norm} {u_norm} {c_norm[:260]}".strip()
+
+        tem_esporte = any(
+            re.search(rf"(?<!\w){re.escape(te)}(?!\w)", alvo)
+            for te in termos_esp
+        )
+        if not tem_esporte:
+            return False
+
+        exc_av = tuple(
+            dict.fromkeys(
+                _norm_sem_acento_rss(x)
+                for x in (getattr(config, "TERMOS_AUDIOVISUAL_EXCECAO_PIPOCA", None) or ())
+                if _norm_sem_acento_rss(x)
+            )
+        )
+        tem_gancho_audiovisual = bool(_RE_AUDIOVISUAL_EXCECAO.search(alvo)) or any(
+            re.search(rf"(?<!\w){re.escape(av)}(?!\w)", alvo)
+            for av in exc_av
+        )
+        return not tem_gancho_audiovisual
+    except Exception:
+        return False
+
+
 def eh_fora_de_escopo_programa(titulo, url="", corpo="", programa=""):
     """Verifica filtros temáticos estritos por programa. Retorna `(bloqueado, motivo)` (fail-open)."""
     try:
@@ -780,6 +820,7 @@ def eh_fora_de_escopo_programa(titulo, url="", corpo="", programa=""):
                 or any(p in tit_url for p in _BLACKLIST_GAMES_CONSOLE_HACK)
             )
             if eh_game and not _RE_CIBER_EXCECAO.search(texto_ini):
+                logger.info(f"escopo_rss: barrado em '{escape(programa)}' (games): {escape(str(titulo)[:70])}")
                 return True, "fora_escopo_games_hackeando"
 
         elif "pipoca" in prog_norm or "entretenimento" in prog_norm or "cinema" in prog_norm:
@@ -788,18 +829,23 @@ def eh_fora_de_escopo_programa(titulo, url="", corpo="", programa=""):
                 or _RE_GAMES_CONSOLES_BLOQUEADOS.search(tit_url)
             )
             if eh_game_puro and not _RE_AUDIOVISUAL_EXCECAO.search(texto_ini):
+                logger.info(f"escopo_rss: barrado em '{escape(programa)}' (game puro): {escape(str(titulo)[:70])}")
                 return True, "fora_escopo_games_pipoca"
+            if _eh_esporte_sem_gancho_audiovisual(titulo, url=url, corpo=corpo):
+                logger.info(f"escopo_rss: barrado em '{escape(programa)}' (esporte sem audiovisual): {escape(str(titulo)[:70])}")
+                return True, "fora_escopo_esporte_pipoca"
 
         elif "controle quebrado" in prog_norm or "noticias de games" in prog_norm or "games" in prog_norm:
             if _eh_guia_detonado_games(titulo, url, corpo=corpo):
-                logger.debug(f"[Escopo] Guia/detonado barrado em '{escape(programa)}': {escape(str(titulo)[:70])}")
+                logger.info(f"escopo_rss: barrado em '{escape(programa)}' (guia/detonado): {escape(str(titulo)[:70])}")
                 return True, "guia_detonado_controle_quebrado"
             if _eh_cinema_anime_sem_foco_game(titulo, url, corpo=corpo):
-                logger.debug(f"[Escopo] Cinema/anime sem foco em game barrado em '{escape(programa)}': {escape(str(titulo)[:70])}")
+                logger.info(f"escopo_rss: barrado em '{escape(programa)}' (cinema/série/anime): {escape(str(titulo)[:70])}")
                 return True, "fora_escopo_cinema_anime_controle_quebrado"
 
         elif "gol contra" in prog_norm or "tns sports" in prog_norm or "esporte" in prog_norm:
             if _RE_FORA_ESPORTE_GATILHOS.search(texto_ini) and not _regex_contexto_esportivo().search(texto_ini):
+                logger.info(f"escopo_rss: barrado em '{escape(programa)}' (fora esportes): {escape(str(titulo)[:70])}")
                 return True, "fora_escopo_esportes"
 
         return False, ""
@@ -903,8 +949,32 @@ def filtrar_itens_rss_seo_e_watermark(itens, urls_vistas=None, max_itens=10, pro
 
 
 def _tokens_titulo_rss(titulo):
-    limpo = re.sub(r"[^a-z0-9]+", " ", config._norm_chave_grade(titulo or "")).strip()
-    return {t for t in limpo.split() if len(t) >= 4 and t not in _STOPWORDS_RSS_AGRUP}
+    raw = str(titulo or "")
+    # Preserva marcas com ponto/hífen como 'Character.AI' tanto unidas quanto particionadas.
+    extras_pont = set()
+    for m_p in re.finditer(r"\b([A-Za-zÀ-ÿ0-9]+)\.([A-Za-zÀ-ÿ0-9]{2,})\b", raw):
+        extras_pont.add(config._norm_chave_grade(m_p.group(1) + m_p.group(2)))
+    limpo = re.sub(r"[^a-z0-9]+", " ", config._norm_chave_grade(raw)).strip()
+    toks = {t for t in limpo.split() if len(t) >= 4 and t not in _STOPWORDS_RSS_AGRUP}
+    return toks | {x for x in extras_pont if len(x) >= 4}
+
+
+def _extrair_assinaturas_numericas_rss(texto):
+    """Normaliza valores PT/EN ('US$ 24,7 milhões', '$24.7M', '52 milhões') para agrupar feeds bilíngues."""
+    assinaturas = set()
+    bruto = _norm_sem_acento_rss(texto)
+    for m in re.finditer(
+        r"(\d+(?:[.,]\d+)?)\s*(milhoes|milhao|million|m|bilhoes|bilhao|billion|b)\b",
+        bruto,
+        re.I,
+    ):
+        num = m.group(1).replace(",", ".")
+        if "." in num:
+            num = num.rstrip("0").rstrip(".")
+        un = m.group(2).lower()
+        suf = "b" if un.startswith("b") else "m"
+        assinaturas.add(f"num_{num}{suf}")
+    return assinaturas
 
 
 def _timestamp_item_evento(item):
@@ -963,9 +1033,10 @@ def _tokens_evento_titulo_e_lead(item):
     tit = (item or {}).get("assunto") or (item or {}).get("titulo") or ""
     toks_tit = _tokens_titulo_rss(tit)
     corpo_html = str((item or {}).get("conteudo_html") or "")
-    lead_limpo = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", corpo_html)).strip()[:260]
+    lead_limpo = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", corpo_html)).strip()[:320]
     toks_lead = toks_tit | _tokens_titulo_rss(lead_limpo)
-    return toks_tit, toks_lead
+    nums_ev = _extrair_assinaturas_numericas_rss(f"{tit} {lead_limpo}")
+    return toks_tit, toks_lead, nums_ev
 
 
 def clusterizar_eventos_por_recencia(itens, limiar=None):
@@ -990,14 +1061,12 @@ def clusterizar_eventos_por_recencia(itens, limiar=None):
 
     grupos = []
     for idx, it in enumerate(lista):
-        toks_tit, toks_lead = _tokens_evento_titulo_e_lead(it)
+        toks_tit, toks_lead, nums_ev = _tokens_evento_titulo_e_lead(it)
         alvo = None
         if toks_tit:
             for g in grupos:
-                for m_tit, m_lead in g["membros"]:
+                for m_tit, m_lead, m_nums in g["membros"]:
                     comuns_tit = toks_tit & m_tit
-                    if not comuns_tit:
-                        continue
                     uniao_tit = toks_tit | m_tit
                     min_tit = min(len(toks_tit), len(m_tit))
                     jac_tit = (len(comuns_tit) / len(uniao_tit)) if uniao_tit else 0.0
@@ -1007,20 +1076,24 @@ def clusterizar_eventos_por_recencia(itens, limiar=None):
                     uniao_lead = toks_lead | m_lead
                     jac_lead = (len(comuns_lead) / len(uniao_lead)) if uniao_lead else 0.0
 
+                    comuns_num = nums_ev & m_nums
+                    toks_nao_num_comuns = {t for t in comuns_lead if not t.isdigit() and len(t) >= 5}
+                    casa_entidade_e_numero = bool(comuns_num and toks_nao_num_comuns)
+
                     casa_titulo = (
                         (len(comuns_tit) >= 2 and jac_tit >= limiar_ef)
                         or (len(comuns_tit) >= 3 and cont_tit >= max(0.50, limiar_ef))
                     )
                     casa_tit_e_lead = len(comuns_tit) >= 1 and len(comuns_lead) >= 3 and jac_lead >= limiar_ef
-                    if casa_titulo or casa_tit_e_lead:
+                    if casa_titulo or casa_tit_e_lead or casa_entidade_e_numero:
                         alvo = g
                         break
                 if alvo is not None:
                     break
         if alvo is None:
-            grupos.append({"membros": [(toks_tit, toks_lead)], "itens": [(idx, dict(it))]})
+            grupos.append({"membros": [(toks_tit, toks_lead, nums_ev)], "itens": [(idx, dict(it))]})
         else:
-            alvo["membros"].append((toks_tit, toks_lead))
+            alvo["membros"].append((toks_tit, toks_lead, nums_ev))
             alvo["itens"].append((idx, dict(it)))
 
     saida = []

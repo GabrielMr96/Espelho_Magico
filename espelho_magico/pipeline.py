@@ -1808,6 +1808,9 @@ class Pipeline:
                 "h3_vazio",
                 "giro_requenta_pauta_principal",
                 "giro_duplicado_secoes",
+                "bullet_duplicado_giro",
+                "paragrafo_redundante_secao",
+                "secao_clickbait_ou_lista_vazia",
             }
             try:
                 qa_pre_limpeza = auditar_markdown_qa(

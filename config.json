@@ -177,10 +177,14 @@
     "termos_cinema_anime_bloqueados_games": [
       "anime", "animes", "manga", "mangas", "studio ghibli", "hayao miyazaki",
       "slam dunk", "ethan hawke", "cinema", "cinemas", "bilheteria",
-      "box office", "roteiro", "cineasta", "longa-metragem", "movie",
-      "movies", "serie de tv", "tv series", "live-action", "live action",
-      "crunchyroll", "oscar", "emmy", "globo de ouro", "banheiros publicos",
-      "kamakura", "angry birds movie"
+      "box office", "roteiro", "cineasta", "longa-metragem", "longa", "movie",
+      "movies", "serie de tv", "tv series", "serie", "series", "temporada",
+      "live-action", "live action", "crunchyroll", "oscar", "emmy", "globo de ouro",
+      "banheiros publicos", "kamakura", "angry birds movie",
+      "teaser trailer", "trailer do filme", "elenco do filme", "estreia nos cinemas",
+      "nos cinemas", "filme", "filmes", "ator", "atriz", "diretor",
+      "netflix", "hbo", "prime video", "disney+", "apple tv+", "paramount+",
+      "o senhor dos aneis", "lord of the rings", "a cacada por gollum", "hunt for gollum"
     ],
     "url_padroes_cinema_anime_games": [
       "/movies/", "/tv/", "/anime/", "/cinema/", "/series/", "/filmes/",
@@ -196,6 +200,19 @@
       "rockstar", "capcom", "ubisoft", "fromsoftware", "naughty dog",
       "grinding gear", "the game awards", "goty", "lista de desejos",
       "wishlist", "jogabilidade", "nintendo", "zelda", "dungeons & dragons"
+    ],
+    "termos_esporte_bloqueados_pipoca": [
+      "nba", "nfl", "mlb", "nhl", "los angeles lakers", "lakers",
+      "charter communications", "direitos de transmissao", "transmissao dos jogos",
+      "taxas de licenciamento", "brasileirao", "campeonato brasileiro",
+      "copa libertadores", "champions league", "premier league", "laliga",
+      "futebol", "clube esportivo", "liga esportiva"
+    ],
+    "termos_audiovisual_excecao_pipoca": [
+      "filme", "filmes", "documentario", "documentarios", "serie", "series",
+      "minisserie", "cinema", "cinemas", "oscar", "emmy", "ator", "atriz",
+      "diretor", "netflix", "hbo", "disney+", "prime video", "apple tv+",
+      "paramount+", "estreia nos cinemas", "teaser", "trailer"
     ]
   },
 
@@ -413,7 +430,30 @@
     "padroes_bullets_ocos": [
       "^(?:confira|veja|saiba\\s+mais|leia\\s+mais|acesse|clique\\s+aqui|mais\\s+detalhes)\\b",
       "^(?:confira|veja|leia)\\s+(?:a\\s+lista|o\\s+guia|os\\s+detalhes|a\\s+mat[ée]ria|no\\s+link|tudo\\s+sobre)\\b",
-      "\\b(?:confira|veja)\\s+os\\s+detalhes\\s+(?:no\\s+link|na\\s+mat[ée]ria|completa)\\b"
+      "\\b(?:confira|veja)\\s+os\\s+detalhes\\s+(?:no\\s+link|na\\s+mat[ée]ria|completa)\\b",
+      "\\batualizou\\s+(?:as\\s+)?suas\\s+previs[õo]es\\b",
+      "\\bpublicou\\s+(?:as\\s+)?suas\\s+previs[õo]es\\b",
+      "\\blistou\\s+(?:os|as)\\s+\\d+\\b"
+    ],
+    "giro_dedup_limiar_contencao": 0.45,
+    "giro_dedup_min_tokens_comuns": 3,
+    "paragrafo_redundante_limiar_sobreposicao": 0.42,
+    "paragrafo_redundante_min_tokens_comuns": 6,
+    "padroes_secao_clickbait_sem_sujeito": [
+      "\\bainda\\s+n[ãa]o\\s+nomeado\\b",
+      "\\bsem\\s+nome\\s+(?:revelado|definido|oficial|divulgado)\\b",
+      "\\b(?:jogo|filme|s[ée]rie|produto|projeto)\\s+(?:misterioso|secreto|n[ãa]o\\s+revelado)\\b"
+    ],
+    "padroes_secao_lista_vazia": [
+      "\\blistaram\\s+\\d+\\s+(?:melhorias|itens|mudan[çc]as|dicas|motivos|raz[õo]es|novidades|recursos)\\b",
+      "\\breuniram\\s+\\d+\\s+(?:melhorias|itens|pedidos|sugest[õo]es)\\b",
+      "\\b(?:lista|re[úu]ne|elenca)\\s+\\d+\\s+(?:melhorias|coisas|motivos|dicas)\\b"
+    ],
+    "palavras_ingles_soltas_pt": [
+      "adjustment", "adjustments", "improvement", "improvements",
+      "announcement", "announcements", "exaggerated", "directed",
+      "reportedly", "allegedly", "currently", "meanwhile",
+      "unfortunately", "previously", "recently"
     ],
     "secoes_notas_dedup_extras": [
       "tecnologia e ia",
@@ -434,7 +474,10 @@
       "h2_vazio": "erro",
       "h3_vazio": "aviso",
       "giro_requenta_pauta_principal": "erro",
-      "enquete_fonte_vazada": "erro"
+      "enquete_fonte_vazada": "erro",
+      "bullet_duplicado_giro": "erro",
+      "paragrafo_redundante_secao": "aviso",
+      "secao_clickbait_ou_lista_vazia": "erro"
     },
     "giro_prefixos_categoria_genericos": [
       "saude", "politica", "economia", "mercado", "mercados",

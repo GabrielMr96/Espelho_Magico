@@ -2392,6 +2392,28 @@ def _detectar_vazamento_ingles_pt(texto):
             if low not in vistos:
                 vistos.add(low)
                 achados.append(trecho)
+
+    palavras_soltas = [
+        str(p).strip() for p in (getattr(config, "CONSOLIDACAO_PALAVRAS_INGLES_SOLTAS_PT", None) or ()) if str(p).strip()
+    ]
+    if palavras_soltas:
+        rx_soltas = re.compile(
+            r"(?<![A-Za-zÀ-ÿ-])\b(?:" + "|".join(re.escape(p) for p in palavras_soltas) + r")\b(?![A-Za-zÀ-ÿ-])"
+        )
+        for m in rx_soltas.finditer(corpo):
+            ini, fim = m.span()
+            if any(not (fim <= s or ini >= e) for s, e in spans_cobertos):
+                continue
+            palavra = m.group(0).strip()
+            ctx_ini = max(0, ini - 16)
+            ctx_fim = min(len(corpo), fim + 16)
+            janela = re.sub(r"\s+", " ", corpo[ctx_ini:ctx_fim].lower())
+            if any(w in janela for w in _WHITELIST_EN_VAZAMENTO):
+                continue
+            spans_cobertos.append((ini, fim))
+            if palavra not in vistos:
+                vistos.add(palavra)
+                achados.append(palavra)
     return achados
 
 
@@ -3026,6 +3048,36 @@ def detectar_memorias_contraditorias(texto):
         return []
 
 
+def detectar_bullets_duplicados_giro(texto):
+    """Detecta pares de bullets redundantes dentro do mesmo bloco em `Giro Rápido` / notas temáticas."""
+    try:
+        from .consolidacao import encontrar_bullets_duplicados_internos_giro
+
+        return encontrar_bullets_duplicados_internos_giro(texto)
+    except Exception:
+        return []
+
+
+def detectar_paragrafos_redundantes_secao(texto):
+    """Detecta seções `##` cujo parágrafo final apenas reconta os anteriores."""
+    try:
+        from .consolidacao import encontrar_paragrafos_redundantes_secao
+
+        return encontrar_paragrafos_redundantes_secao(texto)
+    except Exception:
+        return []
+
+
+def detectar_secoes_clickbait_e_listas_vazias(texto):
+    """Detecta seções clickbait sem produto nomeado ou listas vazias sem itens concretos."""
+    try:
+        from .consolidacao import encontrar_secoes_clickbait_e_listas_vazias
+
+        return encontrar_secoes_clickbait_e_listas_vazias(texto)
+    except Exception:
+        return []
+
+
 def detectar_giro_requentando_pauta_principal(texto):
     """Detecta bullets de Giro cujo sujeito e substância já tenham sido cobertos em `##` do mesmo episódio."""
     if not texto or not str(texto).strip():
@@ -3421,6 +3473,42 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             })
     except Exception as exc:
         logger.debug(f"[QA] Verificação memoria_contraditoria ignorada: {exc}")
+
+    # 8c-14) Bullets duplicados entre si dentro do mesmo bloco do Giro Rápido
+    try:
+        giro_dups_int = detectar_bullets_duplicados_giro(texto)
+        if giro_dups_int:
+            alertas.append({
+                "nivel": _severidade_qa("bullet_duplicado_giro", "erro"),
+                "codigo": "bullet_duplicado_giro",
+                "msg": f"{len(giro_dups_int)} bullet(s) duplicado(s) no mesmo bloco do Giro ({giro_dups_int[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação bullet_duplicado_giro ignorada: {exc}")
+
+    # 8c-15) Parágrafo final redundante colado de segunda fonte na mesma seção `##`
+    try:
+        par_red = detectar_paragrafos_redundantes_secao(texto)
+        if par_red:
+            alertas.append({
+                "nivel": _severidade_qa("paragrafo_redundante_secao", "aviso"),
+                "codigo": "paragrafo_redundante_secao",
+                "msg": f"{len(par_red)} seção(ões) com parágrafo final repetitivo ({par_red[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação paragrafo_redundante_secao ignorada: {exc}")
+
+    # 8c-16) Seções/subseções clickbait sem produto nomeado ou listas vazias sem itens concretos
+    try:
+        cb_vaz = detectar_secoes_clickbait_e_listas_vazias(texto)
+        if cb_vaz:
+            alertas.append({
+                "nivel": _severidade_qa("secao_clickbait_ou_lista_vazia", "erro"),
+                "codigo": "secao_clickbait_ou_lista_vazia",
+                "msg": f"{len(cb_vaz)} bloco(s) clickbait sem sujeito ou lista vazia ({cb_vaz[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação secao_clickbait_ou_lista_vazia ignorada: {exc}")
 
     # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
     if prog_alvo:
@@ -4374,6 +4462,9 @@ CODIGOS_QA_REPARAVEIS = frozenset({
     "ativo_mercado_duplicado",
     "memoria_contraditoria",
     "bullet_oco_sem_fato",
+    "bullet_duplicado_giro",
+    "paragrafo_redundante_secao",
+    "secao_clickbait_ou_lista_vazia",
     "memoria_callback_truncado",
     "contradicao_temporal",
     "contradicao_numerica",
@@ -4538,6 +4629,9 @@ PROMPT_AUTO_REPARO_QA = {
         "- Se houver `enquete_fonte_vazada`: remova seções/frases de enquete com ouvintes ou leitores mantendo 100% dos fatos reais.\n"
         "- Se houver `subsecao_desconexa`: promova subseções `###` desconexas para seu próprio `##` independente (ou realoque sob o `##` correto).\n"
         "- Se houver `secao_metatexto` ou `bullet_oco_sem_fato`: remova trechos placeholder sem notícia real e bullets ocos de chamada.\n"
+        "- Se houver `bullet_duplicado_giro`: unifique bullets repetidos no mesmo bloco do Giro preservando todos os números inéditos sem duplicar.\n"
+        "- Se houver `paragrafo_redundante_secao`: funda detalhes inéditos curtos do parágrafo repetido na abertura e apague a repetição.\n"
+        "- Se houver `secao_clickbait_ou_lista_vazia`: descarte seções de produto não nomeado ou de lista sem itens concretos.\n"
         "- Se houver `ativo_mercado_duplicado`: mescle bullets duplicados do mesmo ativo/empresa em um único bullet com preço, variação e motivo.\n"
         "- Se houver `memoria_contraditoria`: remova o blockquote `> **Memória Central do Caos:**` conflitante.\n"
         "- Se houver `vazamento_ingles_pt`: traduza termos soltos em inglês no meio de frases PT-BR para português natural.\n"
@@ -4652,6 +4746,9 @@ def auto_reparar_qa_cirurgico(
                 "memoria_contraditoria",
                 "secao_metatexto",
                 "bullet_oco_sem_fato",
+                "bullet_duplicado_giro",
+                "paragrafo_redundante_secao",
+                "secao_clickbait_ou_lista_vazia",
             }
         )
         if not permite_ajuste_numerico:

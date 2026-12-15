@@ -430,6 +430,19 @@ CONSOLIDACAO = _CONFIG.get("consolidacao", {})
 CONSOLIDACAO_PADROES_ENQUETE_EXTRAS = list(CONSOLIDACAO.get("padroes_enquete_audiencia_extras") or [])
 CONSOLIDACAO_PADROES_METATEXTO = list(CONSOLIDACAO.get("padroes_secao_metatexto") or [])
 CONSOLIDACAO_PADROES_BULLETS_OCOS = list(CONSOLIDACAO.get("padroes_bullets_ocos") or [])
+CONSOLIDACAO_GIRO_DEDUP_LIMIAR_CONTENCAO = float(CONSOLIDACAO.get("giro_dedup_limiar_contencao", 0.45))
+CONSOLIDACAO_GIRO_DEDUP_MIN_TOKENS = max(1, int(CONSOLIDACAO.get("giro_dedup_min_tokens_comuns", 3)))
+CONSOLIDACAO_PARAGRAFO_REDUNDANTE_LIMIAR = float(
+    CONSOLIDACAO.get("paragrafo_redundante_limiar_sobreposicao", 0.42)
+)
+CONSOLIDACAO_PARAGRAFO_REDUNDANTE_MIN_TOKENS = max(
+    2, int(CONSOLIDACAO.get("paragrafo_redundante_min_tokens_comuns", 6))
+)
+CONSOLIDACAO_PADROES_CLICKBAIT_SEM_SUJEITO = list(
+    CONSOLIDACAO.get("padroes_secao_clickbait_sem_sujeito") or []
+)
+CONSOLIDACAO_PADROES_LISTA_VAZIA = list(CONSOLIDACAO.get("padroes_secao_lista_vazia") or [])
+CONSOLIDACAO_PALAVRAS_INGLES_SOLTAS_PT = list(CONSOLIDACAO.get("palavras_ingles_soltas_pt") or [])
 CONSOLIDACAO_SECOES_NOTAS_DEDUP_EXTRAS = list(CONSOLIDACAO.get("secoes_notas_dedup_extras") or [])
 QA_SEVERIDADES = dict(CONSOLIDACAO.get("qa_severidades") or {})
 CONSOLIDACAO_GIRO_PREFIXOS_GENERICOS = list(CONSOLIDACAO.get("giro_prefixos_categoria_genericos") or [])
@@ -438,6 +451,8 @@ BLACKLIST_GUIAS_GAMES = list(TRIAGEM_EDITORIAL.get("blacklist_guias_games") or [
 TERMOS_CINEMA_ANIME_BLOQUEADOS_GAMES = list(TRIAGEM_EDITORIAL.get("termos_cinema_anime_bloqueados_games") or [])
 URL_PADROES_CINEMA_ANIME_GAMES = list(TRIAGEM_EDITORIAL.get("url_padroes_cinema_anime_games") or [])
 TERMOS_FOCO_GAME_EXCECAO = list(TRIAGEM_EDITORIAL.get("termos_foco_game_excecao") or [])
+TERMOS_ESPORTE_BLOQUEADOS_PIPOCA = list(TRIAGEM_EDITORIAL.get("termos_esporte_bloqueados_pipoca") or [])
+TERMOS_AUDIOVISUAL_EXCECAO_PIPOCA = list(TRIAGEM_EDITORIAL.get("termos_audiovisual_excecao_pipoca") or [])
 TRIAGEM_LIMIAR_CLUSTER_EVENTO = _env_float(
     "TRIAGEM_LIMIAR_CLUSTER_EVENTO",
     float(TRIAGEM_EDITORIAL.get("limiar_cluster_evento", 0.45)),

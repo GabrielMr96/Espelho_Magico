@@ -856,6 +856,136 @@ def deduplicar_paragrafos_intra_secao(texto, limiar=0.70):
     return re.sub(r"\n{3,}", "\n\n", reconstruido).strip()
 
 
+_RE_TRANSICAO_CONTINUIDADE_PARAGRAFO = re.compile(
+    r"^(?:al[ée]m\s+d(?:isso|os?|as?)|paralelamente|por\s+outro\s+lado|no\s+entanto|"
+    r"entretanto|contudo|todavia|apesar\s+d(?:isso|e)|em\s+nota|procurad[oa]s?|"
+    r"segundo\s+especialistas|os\s+especialistas|cr[íi]ticos|em\s+resposta|"
+    r"enquanto\s+isso|j[áa]\s+(?:o|a|os|as|em|no|na)|a\s+\w+\s+contesta)\b",
+    re.I,
+)
+
+
+def _analisar_paragrafo_final_redundante(secao_dict):
+    """Verifica se o último parágrafo de prosa de uma seção `##` apenas reconta os anteriores."""
+    tit = secao_dict.get("titulo") or ""
+    if not tit:
+        return False, 0.0
+    rx_ignorar = re.compile(
+        r"^(?:resultados|agenda|fechamento\s+de\s+mercado|markets|curiosidade|quiz|trivia|drop\s+the\s+pin|giro|quick\s+picks|notas)\b",
+        re.I,
+    )
+    if rx_ignorar.match(tit.strip()):
+        return False, 0.0
+    linhas_sec = secao_dict.get("linhas") or []
+    corpo_raw = "\n".join(linhas_sec[1:]).strip()
+    if not corpo_raw:
+        return False, 0.0
+
+    # Isola a introdução principal antes de eventuais subtópicos ### para não apagar fechamento de outra subseção.
+    blocos = [b.strip() for b in re.split(r"\n{2,}", corpo_raw) if b.strip()]
+    prosas = []
+    for idx_b, b in enumerate(blocos):
+        eh_prosa = (
+            not b.startswith(("#", "-", "*", "•", ">", "---"))
+            and not re.match(r"^\d+[.)]\s+", b)
+            and "\n" not in b
+        )
+        if eh_prosa:
+            prosas.append((idx_b, b))
+    if len(prosas) < 2:
+        return False, 0.0
+
+    idx_ult, p_ult = prosas[-1]
+    # Exige que o parágrafo repetido esteja na cauda (último bloco da seção e sem ### imediatamente acima).
+    if idx_ult != len(blocos) - 1 or (idx_ult > 0 and blocos[idx_ult - 1].startswith("### ")):
+        return False, 0.0
+    if _RE_TRANSICAO_CONTINUIDADE_PARAGRAFO.match(p_ult):
+        return False, 0.0
+
+    toks_ult = {
+        t for t in _tokens_paragrafo(_norm_paragrafo(p_ult))
+        if len(t) >= 4 and not t.isdigit() and t not in _STOPWORDS_TOPICO
+    }
+    if len(toks_ult) < 8:
+        return False, 0.0
+    stems_ult = {t[:5] if len(t) >= 5 else t for t in toks_ult}
+
+    blocos_prev = [b for _, b in prosas[:-1]]
+    texto_prev = f"{tit}\n" + "\n".join(blocos_prev)
+    toks_prev = {
+        t for t in _tokens_paragrafo(_norm_paragrafo(texto_prev))
+        if len(t) >= 4 and not t.isdigit() and t not in _STOPWORDS_TOPICO
+    }
+    stems_prev = {t[:5] if len(t) >= 5 else t for t in toks_prev}
+
+    comuns = stems_ult & stems_prev
+    ratio = len(comuns) / max(1, len(stems_ult))
+    limiar = float(getattr(config, "CONSOLIDACAO_PARAGRAFO_REDUNDANTE_LIMIAR", 0.42))
+    min_toks = int(getattr(config, "CONSOLIDACAO_PARAGRAFO_REDUNDANTE_MIN_TOKENS", 6))
+    if len(comuns) < min_toks or ratio < limiar:
+        return False, ratio
+
+    # Confirma que a abertura do parágrafo final retoma o sujeito principal do título ou da abertura (padrão colado).
+    abertura_norm = _norm_paragrafo(p_ult[:110])
+    toks_ancora = _tokens_paragrafo(_norm_paragrafo(f"{tit} {prosas[0][1][:140]}")) - _STOPWORDS_TOPICO
+    toks_abertura = _tokens_paragrafo(abertura_norm) - _STOPWORDS_TOPICO
+    if not (toks_ancora & toks_abertura):
+        return False, ratio
+
+    return True, ratio
+
+
+def encontrar_paragrafos_redundantes_secao(texto):
+    """Lista títulos de seções cujo parágrafo final apenas reconta os parágrafos anteriores."""
+    if not texto or not str(texto).strip():
+        return []
+    try:
+        achados = []
+        for s in _dividir_h2(str(texto)):
+            eh_red, _ = _analisar_paragrafo_final_redundante(s)
+            if eh_red and s.get("titulo"):
+                achados.append(s["titulo"])
+        return achados
+    except Exception:
+        return []
+
+
+def remover_paragrafos_redundantes_secao(texto):
+    """Remove parágrafo final redundante colado de segunda fonte na mesma seção `##`."""
+    if not texto or not str(texto).strip():
+        return texto
+    try:
+        secoes = _dividir_h2(str(texto))
+        alterou = False
+        novas_secoes = []
+        for s in secoes:
+            eh_red, ratio = _analisar_paragrafo_final_redundante(s)
+            if eh_red:
+                linhas_sec = s["linhas"]
+                corpo_raw = "\n".join(linhas_sec[1:]).strip()
+                blocos = [b.strip() for b in re.split(r"\n{2,}", corpo_raw) if b.strip()]
+                novo_corpo = "\n\n".join(blocos[:-1]).strip()
+                novas_secoes.append({"titulo": s.get("titulo"), "linhas": [linhas_sec[0], ""] + novo_corpo.splitlines()})
+                alterou = True
+                logger.info(
+                    f"Saneamento: removido parágrafo final redundante em '{s.get('titulo', '')}' "
+                    f"(sobreposição={ratio:.2f})."
+                )
+            else:
+                novas_secoes.append(s)
+        if not alterou:
+            return texto
+        reconstruido = "\n\n".join(
+            re.sub(r"\n{3,}", "\n\n", "\n".join(s["linhas"]).strip())
+            for s in novas_secoes
+            if any(l.strip() for l in s["linhas"])
+        )
+        return re.sub(r"\n{3,}", "\n\n", reconstruido).strip()
+    except Exception as exc:
+        logger.warning(f"Erro ao remover parágrafo redundante na seção (fail-open): {exc}")
+        return texto
+
+
 def _remover_paragrafos_redundantes(texto):
     """Remove parágrafos de ficha técnica/sinopse SEO repetidos entre seções `##`/`###` distintas e descarta
     seções `##` subsequentes cujo corpo (>65% dos parágrafos, min 3) já foi coberto em seção anterior.
@@ -3228,6 +3358,191 @@ def _normalizar_bullets_e_dedup_bloco_giro(linhas):
     return saida, mudou
 
 
+_ENTS_IGNORAR_BULLET_GIRO = {
+    "apos", "empresa", "governo", "segundo", "pesquisa", "nova", "novo", "novas", "novos",
+    "plataforma", "programa", "aquisicao", "versao", "apesar", "durante", "embora",
+    "fabricantes", "comissao", "tribunal", "estado", "paises", "pais", "cidade",
+}
+
+
+def _extrair_perfil_bullet_giro(linha):
+    """Extrai tokens, stems, entidades próprias e números de um bullet de Giro para comparação intra-bloco."""
+    conteudo = re.sub(r"^\s*[-*•–—]\s+", "", str(linha or "")).strip()
+    norm = _norm_paragrafo(conteudo)
+    toks = {
+        t for t in _tokens_paragrafo(norm)
+        if len(t) >= 4 and not t.isdigit() and t not in _STOPWORDS_TOPICO and t not in _STOPWORDS_GIRO_MANCHETE
+    }
+    stems = {t[:5] if len(t) >= 5 else t for t in toks}
+    ents = set()
+    for m in re.finditer(r"\b([A-ZÀ-Ý][A-Za-zÀ-ÿ0-9.-]{2,})\b", conteudo):
+        bruto = m.group(1).strip(".,;:!?\"'()")
+        low_asc = re.sub(r"[^a-z0-9]", "", _sem_acento_consolidacao(bruto).lower())
+        if len(low_asc) >= 3 and low_asc not in _ENTS_IGNORAR_BULLET_GIRO and low_asc not in _STOPWORDS_TOPICO:
+            ents.add(low_asc)
+        if "." in bruto:
+            for parte in bruto.split("."):
+                p_asc = re.sub(r"[^a-z0-9]", "", _sem_acento_consolidacao(parte).lower())
+                if len(p_asc) >= 3 and p_asc not in _ENTS_IGNORAR_BULLET_GIRO:
+                    ents.add(p_asc)
+    nums = {n.replace(",", ".") for n in _numeros(conteudo)}
+    return {"linha": linha, "conteudo": conteudo, "toks": toks, "stems": stems, "ents": ents, "nums": nums}
+
+
+def _bullets_giro_sao_duplicados(p1, p2):
+    """Decide se dois bullets do mesmo bloco de Giro tratam da mesma nota redundante."""
+    limiar = float(getattr(config, "CONSOLIDACAO_GIRO_DEDUP_LIMIAR_CONTENCAO", 0.45))
+    min_tok = int(getattr(config, "CONSOLIDACAO_GIRO_DEDUP_MIN_TOKENS", 3))
+    inter_stems = p1["stems"] & p2["stems"]
+    if not inter_stems:
+        return False
+    menor = max(1, min(len(p1["stems"]), len(p2["stems"])))
+    cont = len(inter_stems) / menor
+    inter_ents = p1["ents"] & p2["ents"]
+    inter_nums = p1["nums"] & p2["nums"]
+
+    if len(inter_ents) >= 2 and inter_nums and len(inter_stems) >= 2:
+        return True
+    if inter_ents and len(inter_stems) >= min_tok and cont >= max(0.30, limiar - 0.12):
+        return True
+    if len(inter_stems) >= max(4, min_tok + 1) and cont >= limiar:
+        return True
+    return False
+
+
+def _mesclar_par_bullets_giro(base_linha, extra_linha):
+    """Mantém o bullet mais completo como base e incorpora valor numérico/exclusão curto inédito se houver."""
+    if len(extra_linha) > len(base_linha):
+        base_linha, extra_linha = extra_linha, base_linha
+    base_sem_ponto = base_linha.rstrip().rstrip(".")
+    base_nums = {n.replace(",", ".") for n in _numeros(base_linha)}
+    extra_conteudo = re.sub(r"^\s*[-*•–—]\s+", "", extra_linha).strip()
+    extras_curtos = []
+
+    # Procura equivalência em reais ou detalhe numérico curto ausente no bullet escolhido.
+    for m_rs in re.finditer(r"(?:cerca\s+de\s+)?(?:R\\?\$|US\\?\$)\s*\d[\d.,]*(?:\s*(?:milh[õo]es|bilh[õo]es)(?:\s+de\s+reais)?)?", extra_conteudo, re.I):
+        trecho = m_rs.group(0).strip()
+        nums_t = {n.replace(",", ".") for n in _numeros(trecho)}
+        if nums_t and not (nums_t & base_nums):
+            extras_curtos.append(trecho)
+            base_nums.update(nums_t)
+            break
+
+    # Verifica cláusulas curtas exclusivas ou quantificadores numéricos inéditos (ex.: '51 empresas', '52 milhões de cidadãos').
+    clausulas = [c.strip().rstrip(".") for c in re.split(r"[,;]", extra_conteudo) if c.strip()]
+    base_low = _sem_acento_consolidacao(base_linha).lower()
+    for cl in clausulas:
+        nums_cl = {n.replace(",", ".") for n in _numeros(cl)}
+        if nums_cl and (nums_cl - base_nums) and len(cl) <= 60:
+            cl_low = _sem_acento_consolidacao(cl).lower()
+            if cl_low not in base_low:
+                extras_curtos.append(cl)
+                base_nums.update(nums_cl)
+    for m_q in re.finditer(
+        r"\b\d[\d.,]*\s+(?:milh[õo]es|bilh[õo]es|empresas|pa[íi]ses|territ[óo]rios|cidad[ãa]os|anos|localidades|cidades|dias|meses)\b"
+        r"(?:\s+d[eao]s?\s+[a-zà-ÿ]+)?",
+        extra_conteudo,
+        re.I,
+    ):
+        trecho_q = m_q.group(0).strip()
+        nums_q = {n.replace(",", ".") for n in _numeros(trecho_q)}
+        if nums_q and (nums_q - base_nums):
+            extras_curtos.append(trecho_q)
+            base_nums.update(nums_q)
+
+    if not extras_curtos:
+        return f"{base_sem_ponto}."
+    return f"{base_sem_ponto} ({'; '.join(extras_curtos[:2])})."
+
+
+def encontrar_bullets_duplicados_internos_giro(texto):
+    """Detecta pares de bullets duplicados dentro do mesmo bloco em `Giro Rápido` ou notas temáticas."""
+    if not texto or not str(texto).strip():
+        return []
+    try:
+        achados = []
+        for s in _dividir_h2(str(texto)):
+            tit = s.get("titulo") or ""
+            if not tit or not _secao_eh_bloco_notas_dedup(tit):
+                continue
+            perfis_bloco = []
+            for ln in (s.get("linhas") or [])[1:]:
+                if ln.startswith("### "):
+                    perfis_bloco = []
+                    continue
+                if re.match(r"^\s*[-*•–—]\s+", ln):
+                    p_novo = _extrair_perfil_bullet_giro(ln)
+                    if any(_bullets_giro_sao_duplicados(p_ant, p_novo) for p_ant in perfis_bloco):
+                        achados.append(p_novo["conteudo"][:70])
+                    else:
+                        perfis_bloco.append(p_novo)
+                elif ln.strip():
+                    perfis_bloco = []
+        return achados
+    except Exception:
+        return []
+
+
+def deduplicar_bullets_internos_giro(texto):
+    """Funde pares de bullets redundantes dentro do mesmo bloco de `Giro Rápido` / notas temáticas."""
+    if not texto or not str(texto).strip():
+        return texto
+    try:
+        linhas = str(texto).splitlines()
+        saida = []
+        em_bloco_dedup = False
+        perfis_bloco = []  # lista de (idx_na_saida, perfil)
+        alterou = False
+
+        for ln in linhas:
+            mc = re.match(r"^(#{1,3})\s+(.+)$", ln)
+            if mc:
+                nivel = len(mc.group(1))
+                tit = mc.group(2).strip()
+                perfis_bloco = []
+                if nivel == 1:
+                    em_bloco_dedup = False
+                elif nivel == 2:
+                    em_bloco_dedup = _secao_eh_bloco_notas_dedup(tit)
+                elif nivel == 3:
+                    em_bloco_dedup = em_bloco_dedup or _secao_eh_bloco_notas_dedup(tit)
+                saida.append(ln)
+                continue
+
+            if em_bloco_dedup and re.match(r"^\s*[-*•–—]\s+", ln):
+                ln_pad = "- " + re.sub(r"^\s*[-*•–—]\s+", "", ln).strip()
+                p_novo = _extrair_perfil_bullet_giro(ln_pad)
+                idx_match = None
+                for i_list, (pos_saida, p_ant) in enumerate(perfis_bloco):
+                    if _bullets_giro_sao_duplicados(p_ant, p_novo):
+                        idx_match = i_list
+                        break
+                if idx_match is not None:
+                    pos_saida, _ = perfis_bloco[idx_match]
+                    mesclada = _mesclar_par_bullets_giro(saida[pos_saida], ln_pad)
+                    saida[pos_saida] = mesclada
+                    perfis_bloco[idx_match] = (pos_saida, _extrair_perfil_bullet_giro(mesclada))
+                    alterou = True
+                    logger.info(
+                        f"Saneamento Giro: fundido bullet duplicado ({p_novo['conteudo'][:65]}...)."
+                    )
+                    continue
+                perfis_bloco.append((len(saida), p_novo))
+                saida.append(ln_pad)
+                continue
+
+            if ln.strip():
+                perfis_bloco = []
+            saida.append(ln)
+
+        if not alterou:
+            return texto
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(saida)).strip()
+    except Exception as exc:
+        logger.warning(f"Erro ao deduplicar bullets internos do Giro (fail-open): {exc}")
+        return texto
+
+
 def normalizar_e_deduplicar_giro(texto):
     """Padroniza todos os bullets de seções Giro/Tour para `- ` e remove repetições internas."""
     if not texto or not texto.strip():
@@ -3525,12 +3840,123 @@ def eh_bullet_oco_sem_fato(linha):
         padroes = _compilar_padroes_config(getattr(config, "CONSOLIDACAO_PADROES_BULLETS_OCOS", None))
         if not padroes or not any(rx.search(alvo) for rx in padroes):
             return False
-        # Se houver números concretos (valores, datas, placares, percentuais) ou explicação longa, preserva por segurança.
-        if re.search(r"\d", alvo):
+        # Preserva apenas se houver números concretos de fato (descartando anos ou contagem genérica de lista '24 categorias').
+        alvo_num = re.sub(r"\b\d+\s+(?:categorias?|itens?|previs[õo]es|motivos?|dicas?|coisas?)\b", " ", alvo, flags=re.I)
+        alvo_num = re.sub(r"\b(?:19|20)\d{2}\b", " ", alvo_num)
+        if re.search(r"\d", alvo_num):
             return False
-        return len(alvo) <= 130
+        return len(alvo) <= 170
     except Exception:
         return False
+
+
+def eh_secao_clickbait_ou_lista_vazia(titulo, corpo):
+    """Detecta seções/subseções clickbait sem produto nomeado ou de lista que promete N itens sem listar nenhum."""
+    try:
+        corpo_str = str(corpo or "").strip()
+        if not corpo_str or len(corpo_str) > 520:
+            return False, ""
+        padroes_cb = _compilar_padroes_config(
+            getattr(config, "CONSOLIDACAO_PADROES_CLICKBAIT_SEM_SUJEITO", None)
+        )
+        if padroes_cb and any(rx.search(corpo_str) for rx in padroes_cb):
+            return True, "clickbait_sem_sujeito"
+
+        padroes_lv = _compilar_padroes_config(
+            getattr(config, "CONSOLIDACAO_PADROES_LISTA_VAZIA", None)
+        )
+        tem_item_lista = any(
+            re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", ln)
+            for ln in corpo_str.splitlines()
+        )
+        if not tem_item_lista and padroes_lv and any(rx.search(corpo_str) for rx in padroes_lv):
+            return True, "lista_vazia"
+        return False, ""
+    except Exception:
+        return False, ""
+
+
+def encontrar_secoes_clickbait_e_listas_vazias(texto):
+    """Lista títulos `##`/`###` que sejam clickbait sem sujeito ou listas vazias sem itens concretos."""
+    if not texto or not str(texto).strip():
+        return []
+    try:
+        achados = []
+        for s in _dividir_h2(str(texto)):
+            tit_h2 = s.get("titulo") or ""
+            if not tit_h2:
+                continue
+            intro_txt, subs = _dividir_blocos_com_h3("\n".join((s.get("linhas") or [])[1:]))
+            if not subs:
+                bloq, _ = eh_secao_clickbait_ou_lista_vazia(tit_h2, intro_txt)
+                if bloq:
+                    achados.append(tit_h2)
+                continue
+            for sub in subs:
+                tit_h3 = sub.get("titulo") or ""
+                corpo_h3 = "\n".join(sub.get("linhas") or []).strip()
+                bloq_h3, _ = eh_secao_clickbait_ou_lista_vazia(tit_h3, corpo_h3)
+                if bloq_h3:
+                    achados.append(tit_h3 or tit_h2)
+        return achados
+    except Exception:
+        return []
+
+
+def remover_secoes_clickbait_e_listas_vazias(texto):
+    """Remove seções `##` e subseções `###` identificadas como clickbait sem sujeito ou listas vazias."""
+    if not texto or not str(texto).strip():
+        return texto
+    try:
+        secoes = _dividir_h2(str(texto))
+        novas = []
+        alterou = False
+        for s in secoes:
+            tit_h2 = s.get("titulo")
+            linhas_s = list(s.get("linhas") or [])
+            if not tit_h2:
+                novas.append("\n".join(linhas_s))
+                continue
+            intro_txt, subs = _dividir_blocos_com_h3("\n".join(linhas_s[1:]))
+            if not subs:
+                bloq, motivo = eh_secao_clickbait_ou_lista_vazia(tit_h2, intro_txt)
+                if bloq:
+                    alterou = True
+                    logger.info(f"Saneamento: removida seção '{tit_h2}' ({motivo}).")
+                    continue
+                novas.append("\n".join(linhas_s))
+                continue
+
+            subs_mantidas = []
+            for sub in subs:
+                tit_h3 = sub.get("titulo") or ""
+                corpo_h3 = "\n".join(sub.get("linhas") or []).strip()
+                bloq_h3, motivo_h3 = eh_secao_clickbait_ou_lista_vazia(tit_h3, corpo_h3)
+                if bloq_h3:
+                    alterou = True
+                    logger.info(f"Saneamento: removida subseção '### {tit_h3}' ({motivo_h3}).")
+                    continue
+                subs_mantidas.append(sub)
+
+            if len(subs_mantidas) == len(subs):
+                novas.append("\n".join(linhas_s))
+                continue
+
+            partes_sec = [f"## {tit_h2}"]
+            if intro_txt and intro_txt.strip():
+                partes_sec.extend(["", intro_txt.strip()])
+            for sub_ok in subs_mantidas:
+                corpo_ok = "\n".join(sub_ok.get("linhas") or []).strip()
+                partes_sec.extend(["", f"### {sub_ok.get('titulo', '')}", "", corpo_ok])
+            if len(partes_sec) > 1:
+                novas.append("\n".join(partes_sec).strip())
+
+        if not alterou:
+            return texto
+        return remover_secoes_vazias(re.sub(r"\n{3,}", "\n\n", "\n\n".join(b for b in novas if b.strip())).strip())
+    except Exception as exc:
+        logger.warning(f"Erro ao remover seções clickbait/listas vazias (fail-open): {exc}")
+        return texto
 
 
 def filtrar_bullets_ocos_sem_fato(texto):
@@ -4935,6 +5361,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = colapsar_dupla_introducao(limpo)
     limpo = deduplicar_paragrafos_intra_secao(limpo)
     limpo = remover_bullets_resumo_redundantes(limpo)
+    limpo = remover_paragrafos_redundantes_secao(limpo)
     limpo = limpar_sinopses_repetidas_subsecoes(limpo)
     limpo = condensar_premiacoes_extensas(limpo)
     limpo = remover_quadros_visuais_newsletter(limpo)
@@ -4943,11 +5370,13 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = deduplicar_secoes(limpo, consolidar=consolidar)
     limpo, _ = unificar_secoes_giro_duplicadas(limpo)
     limpo, _ = normalizar_e_deduplicar_giro(limpo)
+    limpo = deduplicar_bullets_internos_giro(limpo)
     if consolidar:
         limpo = deduplicar_giros_contra_manchetes(limpo)
     limpo, _ = remover_subsecoes_h3_vazias_ou_duplicadas(limpo)
     limpo = realocar_em_alta_em_baixa(limpo)
     limpo = deduplicar_fechamento_mercado(limpo)
+    limpo = remover_secoes_clickbait_e_listas_vazias(limpo)
     limpo = remover_secoes_metatexto_e_vazias(limpo)
     return re.sub(r"\n{3,}", "\n\n", limpo).strip()
 
