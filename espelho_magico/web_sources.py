@@ -288,39 +288,73 @@ def programa_ja_gerado_hoje(
     if not titulo:
         return False, ""
 
-    pastas_visto = set()
-    for p in (pasta_saida, pasta_historico):
-        if not p:
-            continue
-        p_path = Path(p)
-        chave_p = str(p_path.resolve()) if p_path.exists() else str(p_path)
-        if chave_p in pastas_visto:
-            continue
-        pastas_visto.add(chave_p)
-        if p_path.exists() and ultima_data_extraida_local(p_path, titulo) == dt_hoje:
-            return True, f"já gerado hoje ({dt_hoje:%d/%m}) · arquivo .md existente"
-
-    arq_ed = Path(caminho_controle_edicoes) if caminho_controle_edicoes else None
-    if arq_ed and arq_ed.exists():
-        try:
-            dados_ed = json.loads(arq_ed.read_text(encoding="utf-8"))
-        except Exception:
-            dados_ed = {}
-        if isinstance(dados_ed, dict):
-            alvo_norm = config._norm_chave_grade(titulo)
-            for k, val in dados_ed.items():
-                if config._norm_chave_grade(k) == alvo_norm and isinstance(val, dict):
-                    if str(val.get("ultima_data") or "").strip()[:10] == iso_hoje:
-                        return True, f"já gerado hoje ({dt_hoje:%d/%m}) · registrado no controle de edições"
+    chaves_informadas = {str(c).strip().lower() for c in (chaves_fontes or []) if str(c).strip()}
+    fontes_indep = config.fontes_independentes_do_programa(titulo)
+    somente_indep = bool(chaves_informadas) and chaves_informadas.issubset(fontes_indep)
 
     arq_ft = Path(caminho_controle_fontes) if caminho_controle_fontes else None
-    if arq_ft and arq_ft.exists():
-        controle_ft = carregar_controle_fontes(arq_ft)
+    controle_ft = carregar_controle_fontes(arq_ft) if (arq_ft and arq_ft.exists()) else {}
+
+    # Fontes independentes (ex.: tns better work em Ata de Reunião) não devem bloquear nem ser bloqueadas
+    # pelo .md/controle_edicoes compartilhado com o par principal do mesmo programa no mesmo dia.
+    if somente_indep:
+        for ch_f in chaves_informadas:
+            reg = controle_ft.get(ch_f) or {}
+            if str(reg.get("ultima_data") or "").strip()[:10] == iso_hoje:
+                return True, f"já gerado hoje ({dt_hoje:%d/%m}) · registrado no controle de fontes"
+        return False, ""
+
+    edicao_pode_ser_de_fonte_indep = False
+    if fontes_indep and controle_ft:
+        indep_hoje = any(
+            str((controle_ft.get(f) or {}).get("ultima_data") or "").strip()[:10] == iso_hoje
+            for f in fontes_indep
+        )
+        outras_chaves = {
+            pref.strip().lower()
+            for pref, dest in (config.MAPEAMENTO_PREFIXOS or {}).items()
+            if config._norm_chave_grade(dest) == config._norm_chave_grade(titulo)
+            and pref.strip().lower() not in fontes_indep
+        } | (chaves_informadas - fontes_indep)
+        outras_hoje = any(
+            str((controle_ft.get(f) or {}).get("ultima_data") or "").strip()[:10] == iso_hoje
+            for f in outras_chaves
+        )
+        edicao_pode_ser_de_fonte_indep = indep_hoje and not outras_hoje
+
+    if not edicao_pode_ser_de_fonte_indep:
+        pastas_visto = set()
+        for p in (pasta_saida, pasta_historico):
+            if not p:
+                continue
+            p_path = Path(p)
+            chave_p = str(p_path.resolve()) if p_path.exists() else str(p_path)
+            if chave_p in pastas_visto:
+                continue
+            pastas_visto.add(chave_p)
+            if p_path.exists() and ultima_data_extraida_local(p_path, titulo) == dt_hoje:
+                return True, f"já gerado hoje ({dt_hoje:%d/%m}) · arquivo .md existente"
+
+        arq_ed = Path(caminho_controle_edicoes) if caminho_controle_edicoes else None
+        if arq_ed and arq_ed.exists():
+            try:
+                dados_ed = json.loads(arq_ed.read_text(encoding="utf-8"))
+            except Exception:
+                dados_ed = {}
+            if isinstance(dados_ed, dict):
+                alvo_norm = config._norm_chave_grade(titulo)
+                for k, val in dados_ed.items():
+                    if config._norm_chave_grade(k) == alvo_norm and isinstance(val, dict):
+                        if str(val.get("ultima_data") or "").strip()[:10] == iso_hoje:
+                            return True, f"já gerado hoje ({dt_hoje:%d/%m}) · registrado no controle de edições"
+
+    if controle_ft:
         titulo_norm = config._norm_chave_grade(titulo)
-        chaves_alvo = {str(c).strip().lower() for c in (chaves_fontes or []) if str(c).strip()}
+        chaves_alvo = set(chaves_informadas)
         for pref, dest in (config.MAPEAMENTO_PREFIXOS or {}).items():
             if config._norm_chave_grade(dest) == titulo_norm:
                 chaves_alvo.add(pref.strip().lower())
+        chaves_alvo -= fontes_indep
         for ch_f in chaves_alvo:
             reg = controle_ft.get(ch_f) or {}
             if str(reg.get("ultima_data") or "").strip()[:10] == iso_hoje:
@@ -2009,6 +2043,24 @@ def _datas_par_necessarias(chave, itens_coletados, mapeamento, pares_fontes):
     return necessarias
 
 
+def _obrigatorias_satisfeitas_itens(itens_disponiveis, obrigatorias, complementares, chave_padrao=""):
+    """Confere se todas as fontes obrigatórias do dia têm item não-complementar coletado."""
+    if not obrigatorias:
+        return True
+    compl = {str(c).strip().lower() for c in (complementares or ("rss",)) if str(c).strip()}
+    disponiveis = set()
+    for it in (itens_disponiveis or ()):
+        if not isinstance(it, dict):
+            continue
+        origem = str(it.get("origem") or "gmail").strip().lower()
+        if origem in compl:
+            continue
+        ch_it = str(it.get("fonte_chave") or chave_padrao or "").strip().lower()
+        if ch_it:
+            disponiveis.add(ch_it)
+    return all(ob in disponiveis for ob in obrigatorias)
+
+
 def buscar_edicoes_faltantes_na_web(
     emails_atuais,
     pasta_resultados=None,
@@ -2020,6 +2072,7 @@ def buscar_edicoes_faltantes_na_web(
     pares_fontes=None,
     caminho_controle_noticias=None,
     forcar_pares=False,
+    forcar=False,
     agora=None,
     so_rss=False,
     standby_rss=None,
@@ -2083,6 +2136,8 @@ def buscar_edicoes_faltantes_na_web(
 
     rss_aguardando_hora = []
     rss_ja_extraidos_hoje = []
+    rss_aguardando_obrigatoria = []
+    tarefas_rss_adiadas = []
     tarefas = []
 
     for ordem_idx, (chave, cfg_web) in enumerate(fontes_web.items()):
@@ -2107,7 +2162,8 @@ def buscar_edicoes_faltantes_na_web(
                 continue
             forcado_filtro = True
         elif permitidos_norm is not None and config._norm_chave_grade(titulo_base) not in permitidos_norm:
-            continue
+            if not config.fonte_isenta_de_turno([chave_low]):
+                continue
 
         emails_grupo = grupos_map.get(chave, [])
         eh_pareada = chave_low in fontes_pareadas
@@ -2126,7 +2182,7 @@ def buscar_edicoes_faltantes_na_web(
 
         if rss_urls_esporte:
             cfg_esp_rss = {**cfg_web, "urls": rss_urls_esporte, "tipo": "rss"}
-            tarefas.append({
+            tarefa_rss_esp = {
                 "ordem": f"{ordem_idx}:rss",
                 "chave": chave,
                 "chave_low": chave_low,
@@ -2139,7 +2195,24 @@ def buscar_edicoes_faltantes_na_web(
                 "esperado_dia": 1,
                 "mesclar_com_email": True,
                 "urls_processadas": set(),
-            })
+            }
+            obrigatorias_dia, complementares_dia = config.obter_fontes_obrigatorias_programa(
+                titulo_base, data_ref=agora_brt.date()
+            )
+            forcar_bypass_esp = bool(so_rss or forcar_pares or forcar or forcado_filtro)
+            # Nos dias em que o programa exige fonte obrigatória (ex.: tns sports seg–sex),
+            # adiamos a coleta RSS até checar Gmail + site direto para não queimar URLs do RSS à toa.
+            adiar_rss_esp = (
+                bool(obrigatorias_dia)
+                and not forcar_bypass_esp
+                and not _obrigatorias_satisfeitas_itens(
+                    emails_grupo, obrigatorias_dia, complementares_dia, chave_padrao=chave_low
+                )
+            )
+            if adiar_rss_esp:
+                tarefas_rss_adiadas.append((tarefa_rss_esp, obrigatorias_dia, complementares_dia))
+            else:
+                tarefas.append(tarefa_rss_esp)
             arquivo_url_esp = cfg_web.get("arquivo_url") or ""
             if (
                 not so_rss
@@ -2165,10 +2238,11 @@ def buscar_edicoes_faltantes_na_web(
                 })
             continue
 
+        isenta_turno = config.fonte_isenta_de_turno([chave_low])
         if tipo != "rss":
             if len(emails_grupo) >= esperado_dia:
                 continue
-            if not eh_pareada and esperado_dia == 1 and titulo_base in titulos_presentes:
+            if not eh_pareada and not isenta_turno and esperado_dia == 1 and titulo_base in titulos_presentes:
                 continue
 
         if tipo == "rss":
@@ -2214,7 +2288,7 @@ def buscar_edicoes_faltantes_na_web(
             "esperado_dia": esperado_dia,
             "urls_processadas": set(reg_fonte.get("urls") or ()),
             "datas_necessarias": _datas_par_necessarias(chave_low, list(emails_atuais), mapeamento, pares_fontes),
-            "permitir_mesma_data": eh_pareada and not reg_fonte,
+            "permitir_mesma_data": (eh_pareada or isenta_turno) and not reg_fonte,
         })
 
     def _executar_tarefa(t, datas_extra=None):
@@ -2299,6 +2373,26 @@ def buscar_edicoes_faltantes_na_web(
                     logger.warning(f"[yellow]  ⚠ [Web] Falha inesperada em '{escape(t['titulo_base'])}': {escape(str(e))}[/yellow]")
                     resultados_por_ordem[t["ordem"]] = []
 
+    # Libera RSS adiado apenas se a fonte obrigatória foi obtida via site direto na 1ª onda.
+    for tarefa_rss, obrig_dia, compl_dia in tarefas_rss_adiadas:
+        ch_low = tarefa_rss["chave_low"]
+        itens_web_chave = [
+            it
+            for t_item in tarefas
+            if t_item["tipo"] != "rss" and t_item["chave_low"] == ch_low
+            for it in resultados_por_ordem.get(t_item["ordem"], [])
+        ]
+        if _obrigatorias_satisfeitas_itens(
+            list(tarefa_rss["emails_grupo"]) + itens_web_chave,
+            obrig_dia,
+            compl_dia,
+            chave_padrao=ch_low,
+        ):
+            tarefas.append(tarefa_rss)
+            resultados_por_ordem[tarefa_rss["ordem"]] = _executar_tarefa(tarefa_rss)
+        else:
+            rss_aguardando_obrigatoria.append((tarefa_rss["chave"], tarefa_rss["titulo_base"], obrig_dia))
+
     # 2ª onda (pares): se uma fonte pareada trouxe item novo na 1ª onda, verifica se desbloqueou data necessária no parceiro
     coletados_onda1 = [
         item for t_item in tarefas for item in resultados_por_ordem.get(t_item["ordem"], [])
@@ -2327,14 +2421,30 @@ def buscar_edicoes_faltantes_na_web(
         if (
             t["tipo"] != "rss"
             and not t["eh_pareada"]
+            and not config.fonte_isenta_de_turno([t["chave_low"]])
             and t["esperado_dia"] == 1
             and t["titulo_base"] in titulos_recuperados_nao_pareados
         ):
             continue
         recuperados.extend(novos)
-        if t["tipo"] != "rss" and not t["eh_pareada"] and len(t["emails_grupo"]) + len(novos) >= t["esperado_dia"]:
+        if (
+            t["tipo"] != "rss"
+            and not t["eh_pareada"]
+            and not config.fonte_isenta_de_turno([t["chave_low"]])
+            and len(t["emails_grupo"]) + len(novos) >= t["esperado_dia"]
+        ):
             titulos_recuperados_nao_pareados.add(t["titulo_base"])
 
+    for chave, titulo_base, obrig_dia in rss_aguardando_obrigatoria:
+        if standby_rss is not None:
+            standby_rss.append({
+                "chave": chave,
+                "titulo": titulo_base,
+                "motivo": "fonte_obrigatoria",
+                "aguardando": ", ".join(obrig_dia),
+                "hora_minima": "",
+                "data": agora_brt.date(),
+            })
     for chave, titulo_base, hora_min in rss_aguardando_hora:
         if standby_rss is not None:
             standby_rss.append({
@@ -2355,6 +2465,14 @@ def buscar_edicoes_faltantes_na_web(
             })
 
     destino_rss_log = log_detalhe if standby_rss is not None else logger
+    if rss_aguardando_obrigatoria:
+        for _, tit_ob, obrig_list in rss_aguardando_obrigatoria:
+            alvos_txt = ", ".join(obrig_list)
+            destino_rss_log.info(
+                f"[yellow]  ⏸ [{escape(tit_ob)}] Em stand by: aguardando fonte obrigatória "
+                f"'{escape(alvos_txt)}' (Gmail ou site) — coleta RSS adiada "
+                f"(use --forcar-pares, --so-rss ou --grupo para liberar)[/yellow]"
+            )
     if rss_aguardando_hora:
         nomes_h = ", ".join(t for _, t, _ in rss_aguardando_hora)
         hora_ref = rss_aguardando_hora[0][2]

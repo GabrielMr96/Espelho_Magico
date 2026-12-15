@@ -190,6 +190,14 @@ def painel_standby(itens_standby, rss_standby=None):
 
     rss_hora = [r for r in (rss_standby or []) if r.get("motivo") == "hora"]
     rss_diario = [r for r in (rss_standby or []) if r.get("motivo") == "diario"]
+    rss_obrig = [r for r in (rss_standby or []) if r.get("motivo") == "fonte_obrigatoria"]
+    for r in rss_obrig:
+        tit_ob = escape(r.get("titulo") or "")
+        ag_ob = escape(r.get("aguardando") or "fonte principal")
+        linhas.append(
+            f"⏸ [bold]{tit_ob}[/bold]: aguardando fonte obrigatória [cyan]{ag_ob}[/cyan] (Gmail ou site) "
+            f"— RSS adiado [dim]· use --forcar-pares, --so-rss ou --grupo para liberar[/dim]"
+        )
     if rss_hora:
         nomes = ", ".join(escape(r["titulo"]) for r in rss_hora)
         hora_ref = escape(rss_hora[0].get("hora_minima") or "16:50")

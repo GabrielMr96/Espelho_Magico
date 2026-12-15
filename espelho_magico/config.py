@@ -261,6 +261,20 @@ def validar_grade_programas(grade=None, logger_obj=None):
                         )
                         avisos.append(msg)
                         log_ref.warning(msg)
+
+            mapa_obrig = regra.get("fontes_obrigatorias_por_dia")
+            if isinstance(mapa_obrig, dict):
+                for dia_k, fontes_v in mapa_obrig.items():
+                    dia_norm = str(dia_k).strip().lower()
+                    dia_int_valido = dia_norm.isdigit() and 0 <= int(dia_norm) <= 6
+                    if dia_norm not in DIAS_SEMANA_SIGLAS and not dia_int_valido:
+                        msg = f"Grade '{nome}': dia inválido '{dia_k}' em fontes_obrigatorias_por_dia."
+                        avisos.append(msg)
+                        log_ref.warning(msg)
+                    if not isinstance(fontes_v, list):
+                        msg = f"Grade '{nome}': fontes_obrigatorias_por_dia['{dia_k}'] deve ser lista."
+                        avisos.append(msg)
+                        log_ref.warning(msg)
         except Exception as exc:
             msg = f"Erro ao validar grade de '{nome}': {exc}"
             avisos.append(msg)
@@ -314,6 +328,98 @@ PREFIXOS_DEDUPLICAR_NOTICIAS = {
 }
 DICAS_POR_PREFIXO = {k.lower(): v for k, v in _CONFIG.get("dicas_por_prefixo", {}).items()}
 FONTES_WEB = {k.lower(): v for k, v in _CONFIG.get("fontes_web", {}).items()}
+FONTES_SEM_RESTRICAO_TURNO = {
+    str(k).strip().lower()
+    for k in (_CONFIG.get("fontes_sem_restricao_turno") or [])
+    if str(k).strip()
+} | {
+    chave.lower()
+    for chave, cfg_w in FONTES_WEB.items()
+    if isinstance(cfg_w, dict) and str(cfg_w.get("turno_override") or "").strip().lower() == "ambos"
+}
+
+
+def _resolver_chave_dia_flex(mapa, dia_sigla, dia_idx):
+    """Lê valor de dicionário por sigla ('seg'..'dom') ou índice inteiro/string ('0'..'6')."""
+    if not isinstance(mapa, dict):
+        return None
+    for k, v in mapa.items():
+        k_norm = str(k).strip().lower()
+        if k_norm == dia_sigla or (dia_idx is not None and k_norm == str(dia_idx)):
+            return v
+    return None
+
+
+def obter_fontes_obrigatorias_programa(programa_cfg, data_ref=None, grade=None):
+    """Retorna `(obrigatorias, complementares)` para `programa_cfg` na data informada.
+
+    Permite impedir que fontes complementares (como RSS/ESPN no Gol Contra em dias úteis)
+    disparem uma edição antes da chegada da fonte principal obrigatória.
+    """
+    try:
+        regra = obter_regra_grade(programa_cfg, grade=grade) if isinstance(programa_cfg, str) else programa_cfg
+        if not isinstance(regra, dict):
+            return [], {"rss"}
+        dt = data_ref
+        if isinstance(dt, datetime.datetime):
+            dt = dt.date()
+        elif dt is None:
+            dt = datetime.date.today()
+        dia_sigla = sigla_dia_semana(dt)
+        dia_idx = dt.weekday()
+
+        mapa_obrig = regra.get("fontes_obrigatorias_por_dia")
+        bruto_obrig = _resolver_chave_dia_flex(mapa_obrig, dia_sigla, dia_idx)
+        obrigatorias = [
+            str(f).strip().lower()
+            for f in (bruto_obrig or [])
+            if str(f).strip()
+        ]
+        comp_cfg = regra.get("fontes_complementares")
+        complementares = (
+            {str(c).strip().lower() for c in comp_cfg if str(c).strip()}
+            if isinstance(comp_cfg, (list, tuple, set)) and comp_cfg
+            else {"rss"}
+        )
+        return obrigatorias, complementares
+    except Exception as exc:
+        _logger_cfg.warning(f"Falha ao obter fontes obrigatórias ({exc}); liberando por fail-open.")
+        return [], {"rss"}
+
+
+def fonte_isenta_de_turno(chaves_fontes, fontes_isentas=None):
+    """Retorna True se todas as chaves informadas forem isentas de restrição de turno na grade."""
+    try:
+        isentas = (
+            {str(x).strip().lower() for x in fontes_isentas if str(x).strip()}
+            if fontes_isentas is not None
+            else FONTES_SEM_RESTRICAO_TURNO
+        )
+        chaves = [str(c).strip().lower() for c in (chaves_fontes or []) if str(c).strip()]
+        return bool(chaves) and all(c in isentas for c in chaves)
+    except Exception:
+        return False
+
+
+def fontes_independentes_do_programa(titulo_base, mapeamento=None, fontes_isentas=None):
+    """Lista chaves de fontes do programa configuradas como independentes/isentas de turno."""
+    try:
+        mapa = MAPEAMENTO_PREFIXOS if mapeamento is None else (mapeamento or {})
+        isentas = (
+            {str(x).strip().lower() for x in fontes_isentas if str(x).strip()}
+            if fontes_isentas is not None
+            else FONTES_SEM_RESTRICAO_TURNO
+        )
+        alvo = _norm_chave_grade(titulo_base)
+        if not alvo or not isentas:
+            return set()
+        return {
+            str(pref).strip().lower()
+            for pref, dest in mapa.items()
+            if _norm_chave_grade(dest) == alvo and str(pref).strip().lower() in isentas
+        }
+    except Exception:
+        return set()
 VERIFICAR_FONTES_WEB = _env_bool("VERIFICAR_FONTES_WEB", True)
 PROCESSAR_PEAK_WEEKEND_READER = _env_bool(
     "PROCESSAR_PEAK_WEEKEND_READER",

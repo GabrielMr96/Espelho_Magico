@@ -680,6 +680,7 @@ def test_gol_contra_independente_no_turno_tarde_com_e_sem_email(tmp_path, monkey
         mapeamento=mapa_gol,
         get=lambda url, **_kw: _Resp(rss_trivela if "trivela" in url else "<html></html>"),
         caminho_controle_fontes=tmp_path / "cf1.json",
+        agora=datetime.datetime(2026, 12, 12, 16, 0),
     )
     assert len(itens_sem_email) == 1
     assert itens_sem_email[0]["origem"] == "rss"

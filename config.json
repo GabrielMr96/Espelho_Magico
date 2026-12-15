@@ -40,18 +40,26 @@
         "sex": "manha",
         "sab": "tarde"
       },
-      "dias_semana": ["seg", "ter", "qua", "qui", "sex", "sab"]
+      "dias_semana": ["seg", "ter", "qua", "qui", "sex", "sab"],
+      "fontes_obrigatorias_por_dia": {
+        "seg": ["tns sports"],
+        "ter": ["tns sports"],
+        "qua": ["tns sports"],
+        "qui": ["tns sports"],
+        "sex": ["tns sports"]
+      },
+      "fontes_complementares": ["rss"]
     },
     "Diagnóstico Sincero": {
       "turno": "manha",
       "dias_semana": ["seg", "sex"]
     },
     "Ata de Reunião": {
-      "turno": "manha",
+      "turno": "tarde",
       "dias_semana": ["ter", "qui", "sex"]
     },
     "Alucinação Sintética": {
-      "turno": "manha",
+      "turno": "tarde",
       "dias_semana": ["ter", "qui"]
     },
     "Hackeando o Problema": {
@@ -67,6 +75,8 @@
       "dias_semana": ["seg", "ter", "qua", "qui", "sex", "sab", "dom"]
     }
   },
+
+  "fontes_sem_restricao_turno": ["tns better work"],
 
   "pares_fontes": [
     {
@@ -230,7 +240,8 @@
     },
     "tns better work": {
       "tipo": "beehiiv",
-      "arquivo_url": "https://thejobs.com.br/archive"
+      "arquivo_url": "https://thejobs.com.br/archive",
+      "turno_override": "ambos"
     },
     "aidrops": {
       "tipo": "beehiiv",
@@ -257,7 +268,9 @@
       "urls": [
         "https://ovicio.com.br/category/filmes/feed/",
         "https://ovicio.com.br/category/series/feed/",
-        "https://ovicio.com.br/category/streaming/feed/"
+        "https://ovicio.com.br/category/streaming/feed/",
+        "https://variety.com/feed/",
+        "https://www.hollywoodreporter.com/feed/"
       ],
       "hora_minima": "16:50",
       "max_paginas": 5,

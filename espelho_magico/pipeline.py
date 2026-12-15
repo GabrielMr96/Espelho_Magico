@@ -520,7 +520,8 @@ class Pipeline:
     def _deve_ignorar_por_grade_ou_duplicata(self, titulo_base, chaves_fontes, turno_efetivo):
         """Retorna motivo para ignorar o programa por grade/turno ou duplicata no dia; '' se liberado."""
         hoje = self._hoje_ref or (self._agora_ref.date() if self._agora_ref else datetime.date.today())
-        if turno_efetivo is not None:
+        isenta_turno = config.fonte_isenta_de_turno(chaves_fontes)
+        if turno_efetivo is not None and not isenta_turno:
             elegivel, motivo_grade = config.programa_elegivel_na_grade(
                 titulo_base,
                 data=hoje,
@@ -792,6 +793,42 @@ class Pipeline:
 
             if self._aguardar_edicao_night_sozinha(chave, titulo_base, emails_grupo):
                 continue
+
+            hoje_gate = self._hoje_ref or (self._agora_ref.date() if self._agora_ref else datetime.date.today())
+            obrigatorias_dia, complementares_dia = config.obter_fontes_obrigatorias_programa(
+                titulo_base, data_ref=hoje_gate, grade=self.grade_programas
+            )
+            bypass_obrig = bool(
+                self.opcoes.forcar_pares
+                or getattr(self.opcoes, "forcar", False)
+                or self.opcoes.so_rss
+                or self.opcoes.grupos
+                or self.opcoes.urls
+            )
+            if obrigatorias_dia and not bypass_obrig:
+                disponiveis_ob = {
+                    (e.get("fonte_chave") or chave or "").strip().lower()
+                    for e in emails_grupo
+                    if (e.get("origem") or "gmail").strip().lower() not in complementares_dia
+                }
+                faltantes_ob = [ob for ob in obrigatorias_dia if ob not in disponiveis_ob]
+                if faltantes_ob:
+                    aguardando_txt = ", ".join(faltantes_ob)
+                    self.em_standby.append(
+                        ItemStandBy(
+                            titulo_base=titulo_base,
+                            fonte_recebida="rss/complementar",
+                            data_recebida=hoje_gate,
+                            aguardando=aguardando_txt,
+                            data_esperada=hoje_gate,
+                            expira_em=hoje_gate + datetime.timedelta(days=1),
+                        )
+                    )
+                    log_detalhe.info(
+                        f"[yellow]⏸ {escape(titulo_base)} em stand by: aguardando fonte obrigatória "
+                        f"'{escape(aguardando_txt)}' (Gmail ou site) — fonte complementar não dispara sozinha.[/yellow]"
+                    )
+                    continue
 
             if chave == "peak" and any(eh_peak_weekend_reader(e) for e in emails_grupo):
                 wr_opt = (getattr(self.opcoes, "weekend_reader", "auto") or "auto").strip().lower()
@@ -2578,6 +2615,7 @@ def executar(opcoes):
                     config.RESULTADOS_DIR,
                     opcoes.grupos,
                     forcar_pares=opcoes.forcar_pares,
+                    forcar=getattr(opcoes, "forcar", False),
                     standby_rss=rss_standby,
                     programas_permitidos=permitidos_web,
                 )
