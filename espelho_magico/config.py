@@ -428,6 +428,10 @@ PROCESSAR_PEAK_WEEKEND_READER = _env_bool(
 FUTEBOL = _CONFIG["futebol"]
 CONSOLIDACAO = _CONFIG.get("consolidacao", {})
 CONSOLIDACAO_PADROES_ENQUETE_EXTRAS = list(CONSOLIDACAO.get("padroes_enquete_audiencia_extras") or [])
+CONSOLIDACAO_PADROES_METATEXTO = list(CONSOLIDACAO.get("padroes_secao_metatexto") or [])
+CONSOLIDACAO_PADROES_BULLETS_OCOS = list(CONSOLIDACAO.get("padroes_bullets_ocos") or [])
+CONSOLIDACAO_SECOES_NOTAS_DEDUP_EXTRAS = list(CONSOLIDACAO.get("secoes_notas_dedup_extras") or [])
+QA_SEVERIDADES = dict(CONSOLIDACAO.get("qa_severidades") or {})
 CONSOLIDACAO_GIRO_PREFIXOS_GENERICOS = list(CONSOLIDACAO.get("giro_prefixos_categoria_genericos") or [])
 TRIAGEM_EDITORIAL = _CONFIG.get("triagem_editorial", {})
 BLACKLIST_GUIAS_GAMES = list(TRIAGEM_EDITORIAL.get("blacklist_guias_games") or [])
@@ -518,6 +522,16 @@ MEMORIA_JUIZ_FALLBACK_SCORE_MINIMO = _env_float(
         )
     ),
     minimo=0.0,
+)
+MEMORIA_PADROES_CONFLITO_SAIDA = list(
+    MEMORIA_EDITORIAL_CFG.get("padroes_conflito_status_saida")
+    or _MEMORIA_ALT_CFG.get("padroes_conflito_status_saida")
+    or []
+)
+MEMORIA_PADROES_CONFLITO_ATIVO = list(
+    MEMORIA_EDITORIAL_CFG.get("padroes_conflito_status_ativo")
+    or _MEMORIA_ALT_CFG.get("padroes_conflito_status_ativo")
+    or []
 )
 POS_PRODUCAO_CFG = _CONFIG.get("pos_producao", {})
 POS_PRODUCAO_MAX_WORKERS = max(1, _env_int("POS_PRODUCAO_MAX_WORKERS", int(POS_PRODUCAO_CFG.get("max_workers", 2))))

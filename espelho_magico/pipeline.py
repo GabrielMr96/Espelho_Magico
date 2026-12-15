@@ -114,6 +114,7 @@ from .validacao import (
     CODIGOS_AUDITOR_SEMANTICO,
     CODIGOS_QA_REPARAVEIS,
     aplicar_dupla_verificacao,
+    aplicar_limpeza_estrutural_pos_auditoria,
     auditar_consistencia_semantica_detalhado,
     auditar_markdown_qa,
     auto_reparar_qa_cirurgico,
@@ -1794,6 +1795,56 @@ class Pipeline:
                             )
                 except Exception as exc_aud_sem:
                     logger.warning(f"[yellow]⚠ Auditor semântico QA falhou (fail-open): {escape(str(exc_aud_sem))}[/yellow]")
+
+            # Passagem única determinística (0 tokens LLM) antes de acionar auto-reparo com IA:
+            # evita gastar chamadas de modelo quando a própria limpeza estrutural resolve tudo.
+            _CODIGOS_LIMPEZA_POS_AUDITORIA = {
+                "secao_metatexto",
+                "ativo_mercado_duplicado",
+                "memoria_contraditoria",
+                "bullet_oco_sem_fato",
+                "enquete_fonte_vazada",
+                "h2_vazio",
+                "h3_vazio",
+                "giro_requenta_pauta_principal",
+                "giro_duplicado_secoes",
+            }
+            try:
+                qa_pre_limpeza = auditar_markdown_qa(
+                    final,
+                    nome=nome,
+                    idioma=idioma,
+                    alertas_grounding=info_grounding.get("alertas_causalidade"),
+                    programa=cfg.titulo_base,
+                )
+                al_limp = [
+                    a for a in (qa_pre_limpeza.get("alertas") or [])
+                    if a.get("codigo") in _CODIGOS_LIMPEZA_POS_AUDITORIA
+                ]
+                if al_limp:
+                    cods_log = ", ".join(sorted({str(a.get("codigo")) for a in al_limp}))
+                    logger.info(
+                        f"Limpeza pós-auditoria ({escape(cfg.titulo_base)}): acionada para corrigir [{cods_log}]."
+                    )
+                    final_limpo = aplicar_limpeza_estrutural_pos_auditoria(final, idioma=idioma)
+                    if final_limpo and final_limpo.strip() and final_limpo != final:
+                        final = final_limpo
+                        qa_pos_limpeza = auditar_markdown_qa(
+                            final,
+                            nome=nome,
+                            idioma=idioma,
+                            alertas_grounding=info_grounding.get("alertas_causalidade"),
+                            programa=cfg.titulo_base,
+                        )
+                        alertas_pos = qa_pos_limpeza.get("alertas") or []
+                        qtd_erros_pos = sum(1 for a in alertas_pos if a.get("nivel") == "erro")
+                        qtd_avisos_pos = sum(1 for a in alertas_pos if a.get("nivel") == "aviso")
+                        logger.info(
+                            f"Re-auditoria pós-limpeza ({escape(cfg.titulo_base)}): "
+                            f"{qtd_erros_pos} erro(s), {qtd_avisos_pos} aviso(s)."
+                        )
+            except Exception as exc_limp_qa:
+                logger.warning(f"[yellow]⚠ Limpeza pós-auditoria falhou (fail-open): {escape(str(exc_limp_qa))}[/yellow]")
 
             if bool(getattr(config, "QA_AUTO_REPARO_ATIVO", True)):
                 try:

@@ -399,8 +399,43 @@
     "padroes_enquete_audiencia_extras": [
       "pesquisa\\s+realizada\\s+com\\s+os\\s+(?:ouvintes|leitores)",
       "enquete\\s+com\\s+o\\s+p[úu]blico",
-      "ouvintes\\s+responderam\\s+que"
+      "ouvintes\\s+responderam\\s+que",
+      "votaram\\s+na\\s+enquete",
+      "\\d+%\\s+(?:dos\\s+)?(?:ouvintes|leitores|torcedores)\\s+(?:responderam|votaram|disseram)",
+      "qual\\s+(?:a\\s+)?sua\\s+rela[çc][ãa]o\\s+com\\b"
     ],
+    "padroes_secao_metatexto": [
+      "^\\(?se[çc][ãa]o\\s+iniciada\\s+na\\s+fonte\\b",
+      "^\\(?conte[úu]do\\s+(?:em\\s+desenvolvimento|n[ãa]o\\s+detalhado|restrito\\s+ao\\s+t[íi]tulo)\\b",
+      "^\\(?para\\s+an[áa]lise\\s+de\\s+tend[êe]ncias\\s+futuras\\b",
+      "^\\(?t[óo]pico\\s+(?:apenas\\s+mencionado|sem\\s+desenvolvimento\\s+na\\s+fonte)\\b"
+    ],
+    "padroes_bullets_ocos": [
+      "^(?:confira|veja|saiba\\s+mais|leia\\s+mais|acesse|clique\\s+aqui|mais\\s+detalhes)\\b",
+      "^(?:confira|veja|leia)\\s+(?:a\\s+lista|o\\s+guia|os\\s+detalhes|a\\s+mat[ée]ria|no\\s+link|tudo\\s+sobre)\\b",
+      "\\b(?:confira|veja)\\s+os\\s+detalhes\\s+(?:no\\s+link|na\\s+mat[ée]ria|completa)\\b"
+    ],
+    "secoes_notas_dedup_extras": [
+      "tecnologia e ia",
+      "negocios e mercado",
+      "economia e negocios",
+      "mercado e economia",
+      "agro e geral",
+      "cinema e series",
+      "games e tecnologia",
+      "curtas"
+    ],
+    "qa_severidades": {
+      "secao_metatexto": "erro",
+      "ativo_mercado_duplicado": "erro",
+      "memoria_contraditoria": "erro",
+      "bullet_oco_sem_fato": "aviso",
+      "vazamento_ingles_pt": "erro",
+      "h2_vazio": "erro",
+      "h3_vazio": "aviso",
+      "giro_requenta_pauta_principal": "erro",
+      "enquete_fonte_vazada": "erro"
+    },
     "giro_prefixos_categoria_genericos": [
       "saude", "politica", "economia", "mercado", "mercados",
       "tecnologia", "ia", "seguranca", "cinema", "games",
@@ -721,7 +756,39 @@
     "juiz_semantico_ativo": true,
     "juiz_semantico_max_candidatos_por_secao": 2,
     "juiz_semantico_timeout_segundos": 25,
-    "juiz_semantico_fallback_score_minimo": 20.0
+    "juiz_semantico_fallback_score_minimo": 20.0,
+    "padroes_conflito_status_saida": [
+      "renunciou",
+      "deixou o cargo",
+      "saiu do cargo",
+      "pediu demiss[ãa]o",
+      "foi demitid[oa]",
+      "foi afastad[oa]",
+      "aposentou-se",
+      "faleceu",
+      "morreu",
+      "encerrou a carreira",
+      "desligou-se"
+    ],
+    "padroes_conflito_status_ativo": [
+      "ceo da",
+      "ceo do",
+      "presidente da",
+      "presidente do",
+      "comandando a",
+      "liderando a",
+      "anunciou como ceo",
+      "passa a",
+      "segue como",
+      "atual ceo",
+      "atual presidente",
+      "no comando da",
+      "à frente da",
+      "a frente da",
+      "chefe da",
+      "t[ée]cnico d[ao]",
+      "treinador d[ao]"
+    ]
   },
 
   "pos_producao": {

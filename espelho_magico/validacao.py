@@ -2339,6 +2339,10 @@ _RE_EN_PREP_THE_VAZAMENTO = re.compile(
 _RE_EN_THE_LOWER_VAZAMENTO = re.compile(
     r"(?<![A-Za-zÀ-ÿ-])\bthe\s+[a-zà-ÿ]{3,}\b"
 )
+_RE_EN_IN_YEAR_PT = re.compile(
+    r"(?<![A-Za-zÀ-ÿ-])\bin\s+(?:19|20)\d{2}\b",
+    re.I,
+)
 _WHITELIST_EN_VAZAMENTO = {
     "the news", "the biz", "the stories", "the shift", "the briefing",
     "the verge", "the guardian", "the athletic", "the economist", "the intercept",
@@ -2369,7 +2373,7 @@ def _detectar_vazamento_ingles_pt(texto):
     vistos = set()
     spans_cobertos = []
 
-    for rx in (_RE_EN_PREP_THE_VAZAMENTO, _RE_EN_THE_LOWER_VAZAMENTO):
+    for rx in (_RE_EN_PREP_THE_VAZAMENTO, _RE_EN_THE_LOWER_VAZAMENTO, _RE_EN_IN_YEAR_PT):
         for m in rx.finditer(corpo):
             ini, fim = m.span()
             if any(not (fim <= s or ini >= e) for s, e in spans_cobertos):
@@ -2926,6 +2930,102 @@ def detectar_paragrafos_orfaos_resultados(texto):
     return achados
 
 
+def _severidade_qa(codigo, padrao="erro"):
+    """Consulta severidade configurável em `config.json` para manter níveis ajustáveis sem código rígido."""
+    mapa = getattr(config, "QA_SEVERIDADES", None) or {}
+    val = str(mapa.get(codigo) or padrao).strip().lower()
+    return val if val in ("erro", "aviso") else padrao
+
+
+def detectar_secoes_metatexto(texto):
+    """Detecta seções ou linhas com meta-texto editorial placeholder sem conteúdo real."""
+    if not texto or not str(texto).strip():
+        return []
+    try:
+        from .consolidacao import (
+            _compilar_padroes_config,
+            _dividir_h2,
+            eh_texto_metatexto_placeholder,
+        )
+
+        padroes = _compilar_padroes_config(getattr(config, "CONSOLIDACAO_PADROES_METATEXTO", None))
+        if not padroes:
+            return []
+        achados = []
+        for s in _dividir_h2(texto):
+            tit = s.get("titulo") or ""
+            corpo = "\n".join((s.get("linhas") or [])[1:]).strip()
+            if eh_texto_metatexto_placeholder(corpo):
+                achados.append(tit or corpo[:50])
+                continue
+            for ln in (s.get("linhas") or [])[1:]:
+                st = ln.strip()
+                if st and not st.startswith("#"):
+                    st_norm = re.sub(r"^[*_`\"']+|[*_`\"']+$", "", st).strip()
+                    if any(rx.search(st_norm) for rx in padroes):
+                        achados.append(f"{tit}: {st_norm[:45]}" if tit else st_norm[:50])
+        return achados
+    except Exception:
+        return []
+
+
+def detectar_ativos_mercado_duplicados(texto):
+    """Detecta ativos/empresas repetidos em `Fechamento de Mercado` usando a normalização canônica."""
+    try:
+        from .consolidacao import encontrar_ativos_mercado_duplicados
+
+        return encontrar_ativos_mercado_duplicados(texto)
+    except Exception:
+        return []
+
+
+def detectar_bullets_ocos(texto):
+    """Detecta bullets ocos de chamada ('Confira...', 'Veja...') sem dado concreto."""
+    if not texto or not str(texto).strip():
+        return []
+    try:
+        from .consolidacao import eh_bullet_oco_sem_fato
+
+        achados = []
+        for ln in str(texto).splitlines():
+            if eh_bullet_oco_sem_fato(ln):
+                achados.append(re.sub(r"^\s*[-*•]\s+", "", ln).strip()[:65])
+        return achados
+    except Exception:
+        return []
+
+
+def detectar_memorias_contraditorias(texto):
+    """Detecta blocos `> **Memória Central do Caos:**` contraditórios com a seção onde foram injetados."""
+    if not texto or not str(texto).strip() or not _RE_BLOCO_MEMORIA_CENTRAL.search(texto):
+        return []
+    try:
+        from .consolidacao import _dividir_h2
+        from .memoria_editorial import detectar_contradicao_memoria_secao
+
+        achados = []
+        for s in _dividir_h2(texto):
+            tit = s.get("titulo") or ""
+            linhas_sec = (s.get("linhas") or [])[1:]
+            linhas_mem = [ln for ln in linhas_sec if _RE_BLOCO_MEMORIA_CENTRAL.match(ln.strip())]
+            if not linhas_mem:
+                continue
+            corpo_sem_mem = "\n".join(
+                ln for ln in linhas_sec if not _RE_BLOCO_MEMORIA_CENTRAL.match(ln.strip())
+            ).strip()
+            for ln_m in linhas_mem:
+                motivo = detectar_contradicao_memoria_secao(
+                    texto_secao=corpo_sem_mem,
+                    texto_memoria=ln_m,
+                    titulo_secao=tit,
+                )
+                if motivo:
+                    achados.append(f"{tit}: {motivo}" if tit else motivo)
+        return achados
+    except Exception:
+        return []
+
+
 def detectar_giro_requentando_pauta_principal(texto):
     """Detecta bullets de Giro cujo sujeito e substância já tenham sido cobertos em `##` do mesmo episódio."""
     if not texto or not str(texto).strip():
@@ -3262,17 +3362,65 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
     except Exception as exc:
         logger.debug(f"[QA] Verificação paragrafo_orfao_resultados ignorada: {exc}")
 
-    # 8c-9) Bullets de Giro requentando matéria principal já coberta acima no mesmo .md
+    # 8c-9) Bullets de Giro/notas temáticas requentando matéria principal já coberta acima no mesmo .md
     try:
         giro_req = detectar_giro_requentando_pauta_principal(texto)
         if giro_req:
             alertas.append({
-                "nivel": "erro",
+                "nivel": _severidade_qa("giro_requenta_pauta_principal", "erro"),
                 "codigo": "giro_requenta_pauta_principal",
                 "msg": f"{len(giro_req)} item(ns) no Giro requentando matéria principal ({giro_req[0]})",
             })
     except Exception as exc:
         logger.debug(f"[QA] Verificação giro_requenta_pauta_principal ignorada: {exc}")
+
+    # 8c-10) Seções ou linhas de meta-texto editorial placeholder sem fato real
+    try:
+        meta_achados = detectar_secoes_metatexto(texto)
+        if meta_achados:
+            alertas.append({
+                "nivel": _severidade_qa("secao_metatexto", "erro"),
+                "codigo": "secao_metatexto",
+                "msg": f"{len(meta_achados)} trecho(s) com meta-texto placeholder sem fatos ({meta_achados[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação secao_metatexto ignorada: {exc}")
+
+    # 8c-11) Ativos/empresas duplicados em `Fechamento de Mercado` (`Em alta` / `Em baixa`)
+    try:
+        ativos_dup = detectar_ativos_mercado_duplicados(texto)
+        if ativos_dup:
+            alertas.append({
+                "nivel": _severidade_qa("ativo_mercado_duplicado", "erro"),
+                "codigo": "ativo_mercado_duplicado",
+                "msg": f"{len(ativos_dup)} ativo(s) duplicado(s) no Fechamento de Mercado ({', '.join(ativos_dup[:3])})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação ativo_mercado_duplicado ignorada: {exc}")
+
+    # 8c-12) Bullets ocos de chamada ('Confira...', 'Veja...') sem dado concreto
+    try:
+        bullets_ocos = detectar_bullets_ocos(texto)
+        if bullets_ocos:
+            alertas.append({
+                "nivel": _severidade_qa("bullet_oco_sem_fato", "aviso"),
+                "codigo": "bullet_oco_sem_fato",
+                "msg": f"{len(bullets_ocos)} bullet(s) oco(s) sem fato concreto ({bullets_ocos[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação bullet_oco_sem_fato ignorada: {exc}")
+
+    # 8c-13) Callbacks de Memória Central do Caos contradizendo cargo/status da seção atual
+    try:
+        mem_contr = detectar_memorias_contraditorias(texto)
+        if mem_contr:
+            alertas.append({
+                "nivel": _severidade_qa("memoria_contraditoria", "erro"),
+                "codigo": "memoria_contraditoria",
+                "msg": f"{len(mem_contr)} callback(s) de memória contraditório(s) ({mem_contr[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação memoria_contraditoria ignorada: {exc}")
 
     # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
     if prog_alvo:
@@ -3640,6 +3788,60 @@ PROMPT_REESTRUTURACAO_LISTA = {
         "- FORBIDDEN to emit tables (`|`), ``` fences, or host dialogue. Return ONLY the reorganized snippet."
     ),
 }
+
+
+def aplicar_limpeza_estrutural_pos_auditoria(md, idioma="pt"):
+    """Executa 1 passagem determinística (0 tokens LLM) removendo lixo estrutural e memórias contraditórias."""
+    if not md or not str(md).strip():
+        return md
+    try:
+        from .consolidacao import _dividir_h2, sanitizar_markdown_final
+        from .memoria_editorial import detectar_contradicao_memoria_secao
+
+        atual = str(md)
+        # Primeiro remove callbacks de memória contraditórios detectados após a injeção.
+        if _RE_BLOCO_MEMORIA_CENTRAL.search(atual):
+            secoes = _dividir_h2(atual)
+            blocos_limpos = []
+            removidos_mem = 0
+            for s in secoes:
+                linhas_s = list(s.get("linhas") or [])
+                if not s.get("titulo"):
+                    if linhas_s:
+                        blocos_limpos.append("\n".join(linhas_s))
+                    continue
+                linhas_mem = [ln for ln in linhas_s[1:] if _RE_BLOCO_MEMORIA_CENTRAL.match(ln.strip())]
+                if linhas_mem:
+                    corpo_sem_mem = "\n".join(
+                        ln for ln in linhas_s[1:] if not _RE_BLOCO_MEMORIA_CENTRAL.match(ln.strip())
+                    ).strip()
+                    linhas_filtradas = [linhas_s[0]]
+                    for ln in linhas_s[1:]:
+                        if _RE_BLOCO_MEMORIA_CENTRAL.match(ln.strip()):
+                            motivo = detectar_contradicao_memoria_secao(
+                                texto_secao=corpo_sem_mem,
+                                texto_memoria=ln,
+                                titulo_secao=s.get("titulo") or "",
+                            )
+                            if motivo:
+                                removidos_mem += 1
+                                logger.warning(
+                                    f"Limpeza pós-auditoria: removido callback contraditório em '{s.get('titulo')}' ({motivo})."
+                                )
+                                continue
+                        linhas_filtradas.append(ln)
+                    linhas_s = linhas_filtradas
+                blocos_limpos.append("\n".join(linhas_s))
+            if removidos_mem:
+                atual = re.sub(r"\n{3,}", "\n\n", "\n\n".join(b for b in blocos_limpos if b.strip())).strip()
+
+        # Reaplica a bateria determinística unificada (meta-texto, ativos duplicados, bullets ocos, enquetes, giros e cabeçalhos vazios).
+        atual = sanitizar_markdown_final(atual, idioma=idioma, consolidar=True)
+        atual = sanitizar_markdown_estrutural(atual)
+        return atual
+    except Exception as exc:
+        logger.warning(f"Erro na limpeza estrutural pós-auditoria (fail-open): {exc}")
+        return md
 
 
 def sanitizar_markdown_estrutural(texto):
@@ -4167,6 +4369,11 @@ CODIGOS_QA_REPARAVEIS = frozenset({
     "enquete_fonte_vazada",
     "subsecao_desconexa",
     "vazamento_portugues_en",
+    "vazamento_ingles_pt",
+    "secao_metatexto",
+    "ativo_mercado_duplicado",
+    "memoria_contraditoria",
+    "bullet_oco_sem_fato",
     "memoria_callback_truncado",
     "contradicao_temporal",
     "contradicao_numerica",
@@ -4330,6 +4537,10 @@ PROMPT_AUTO_REPARO_QA = {
         "- Se houver `giro_requenta_pauta_principal`: remova do Giro itens já cobertos em `##` principais acima (ou mova detalhes inéditos para a matéria correspondente) e remova o `## Giro Rápido` se ficar vazio.\n"
         "- Se houver `enquete_fonte_vazada`: remova seções/frases de enquete com ouvintes ou leitores mantendo 100% dos fatos reais.\n"
         "- Se houver `subsecao_desconexa`: promova subseções `###` desconexas para seu próprio `##` independente (ou realoque sob o `##` correto).\n"
+        "- Se houver `secao_metatexto` ou `bullet_oco_sem_fato`: remova trechos placeholder sem notícia real e bullets ocos de chamada.\n"
+        "- Se houver `ativo_mercado_duplicado`: mescle bullets duplicados do mesmo ativo/empresa em um único bullet com preço, variação e motivo.\n"
+        "- Se houver `memoria_contraditoria`: remova o blockquote `> **Memória Central do Caos:**` conflitante.\n"
+        "- Se houver `vazamento_ingles_pt`: traduza termos soltos em inglês no meio de frases PT-BR para português natural.\n"
         "- Se houver `memoria_callback_truncado`: complete/ajuste o blockquote de memória para frase fechada e íntegra sem `...` ou corte em preposição.\n"
         "- Se houver `contradicao_temporal`, `contradicao_numerica`, `entidade_corrompida` ou `redundancia_interna`: corrija estritamente a inconsistência apontada sem inventar fatos nem apagar outras pautas.\n"
         "- PRESERVE integralmente todas as demais seções `##`, cabeçalho `#`, datas, placares, nomes próprios e números reais; "
@@ -4437,6 +4648,10 @@ def auto_reparar_qa_cirurgico(
                 "contradicao_numerica",
                 "redundancia_interna",
                 "giro_requenta_pauta_principal",
+                "ativo_mercado_duplicado",
+                "memoria_contraditoria",
+                "secao_metatexto",
+                "bullet_oco_sem_fato",
             }
         )
         if not permite_ajuste_numerico:

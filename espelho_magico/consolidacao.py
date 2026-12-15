@@ -2858,7 +2858,60 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
         t for t in pals_cand
         if len(t) >= 3 and not t.isdigit() and t not in _STOPWORDS_TOPICO and t not in _STOPWORDS_GIRO_MANCHETE
     }
+    _categorias_rotulo_giro = {
+        "podcast", "podcasts", "year", "film", "films", "movie", "movies",
+        "series", "book", "books", "music", "show", "award", "awards",
+        "game", "games", "ano", "filme", "filmes", "serie", "livro",
+        "livros", "categoria", "destaque", "premio", "premios",
+    }
+    obras_cand = {
+        _limpar_nome_obra(m_ob.group(1))
+        for m_ob in re.finditer(r"(?<!\*)\*([^* \n][^*\n]{2,60})\*(?!\*)", texto_cand or "")
+        if m_ob.group(1).strip()
+    }
+    toks_sujeito_explicit = set()
+    m_suj_b = re.match(r"^\s*(?:[-*•]\s+)?\*\*([^:*\n]{2,45}):\*\*", texto_cand or "")
+    if m_suj_b:
+        suj_limpo = re.sub(r"\s*\([^)]*\)\s*", " ", m_suj_b.group(1)).strip()
+        suj_norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(suj_limpo).lower()).strip()
+        prefixos_gen = {
+            re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(str(x)).lower()).strip()
+            for x in (getattr(config, "CONSOLIDACAO_GIRO_PREFIXOS_GENERICOS", None) or [])
+            if str(x).strip()
+        } | _categorias_rotulo_giro
+        if suj_norm and suj_norm not in prefixos_gen:
+            toks_sujeito_explicit = {
+                (w.rstrip("s") if len(w) >= 4 else w)
+                for w in suj_norm.split()
+                if len(w) >= 3
+                and not w.isdigit()
+                and w not in _STOPWORDS_TOPICO
+                and w not in _STOPWORDS_GIRO_MANCHETE
+                and w not in _categorias_rotulo_giro
+            }
+
     for m_info in manchetes_dedicadas:
+        # Quando o bullet começa com sujeito próprio explícito ('**Perplexity:**'), só compara contra
+        # manchetes que realmente citem esse sujeito (ou obra em itálico equivalente) no título/entidades/corpo.
+        if toks_sujeito_explicit:
+            obra_m = _limpar_nome_obra(m_info.get("titulo", ""))
+            if not (obra_m and obra_m in obras_cand):
+                vocab_m = set()
+                for t_val in (
+                    [m_info.get("titulo", ""), m_info.get("secao_pai", "")]
+                    + list(m_info.get("tokens") or ())
+                    + list(m_info.get("ents_tit") or ())
+                    + list(m_info.get("ents_corpo") or ())
+                    + list(m_info.get("ents_corpo_todas") or ())
+                    + list(m_info.get("toks_corpo") or ())
+                ):
+                    for w in re.findall(r"[a-zA-ZÀ-ÿ0-9]{2,}", str(t_val or "")):
+                        wl = _sem_acento_consolidacao(w).lower()
+                        vocab_m.add(wl)
+                        if len(wl) >= 4:
+                            vocab_m.add(wl.rstrip("s"))
+                if not (toks_sujeito_explicit & vocab_m):
+                    continue
         comuns_tok = {
             t for t in m_info["tokens"]
             if t in tokens_cand or re.search(rf"\b{re.escape(t)}\b", norm_cand)
@@ -3399,12 +3452,131 @@ def unificar_secoes_giro_duplicadas(texto):
         return texto, {"unificadas": 0, "titulos": []}
 
 
+def _compilar_padroes_config(lista_padroes):
+    """Compila regexes vindas do config.json com fallback seguro caso algum padrão seja inválido."""
+    compilados = []
+    for padrao in (lista_padroes or []):
+        if not padrao or not str(padrao).strip():
+            continue
+        try:
+            compilados.append(re.compile(str(padrao), re.I))
+        except re.error as exc:
+            logger.warning(f"Regex inválida em consolidacao config ({padrao}): {exc}")
+    return compilados
+
+
+def eh_texto_metatexto_placeholder(corpo):
+    """Detecta se o corpo contém apenas meta-texto editorial placeholder sem fatos reais."""
+    try:
+        linhas = [ln.strip() for ln in str(corpo or "").splitlines() if ln.strip() and ln.strip() != "---"]
+        if not linhas:
+            return False
+        padroes = _compilar_padroes_config(getattr(config, "CONSOLIDACAO_PADROES_METATEXTO", None))
+        if not padroes:
+            return False
+        for ln in linhas:
+            ln_limpa = re.sub(r"^[*_`\"']+|[*_`\"']+$", "", ln).strip()
+            if not any(rx.search(ln_limpa) for rx in padroes):
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def remover_secoes_metatexto_e_vazias(texto):
+    """Remove frases de meta-texto placeholder e descarta seções `##`/`###` que ficarem vazias."""
+    if not texto or not str(texto).strip():
+        return texto
+    try:
+        padroes = _compilar_padroes_config(getattr(config, "CONSOLIDACAO_PADROES_METATEXTO", None))
+        if padroes:
+            linhas_limpas = []
+            removidas_meta = 0
+            for ln in str(texto).splitlines():
+                st = ln.strip()
+                if st and not st.startswith("#"):
+                    st_norm = re.sub(r"^[*_`\"']+|[*_`\"']+$", "", st).strip()
+                    if any(rx.search(st_norm) for rx in padroes):
+                        removidas_meta += 1
+                        continue
+                linhas_limpas.append(ln)
+            if removidas_meta:
+                logger.info(f"Saneamento: removida(s) {removidas_meta} linha(s) de meta-texto placeholder.")
+            texto_sem_meta = "\n".join(linhas_limpas)
+        else:
+            texto_sem_meta = str(texto)
+        return remover_secoes_vazias(texto_sem_meta)
+    except Exception as exc:
+        logger.warning(f"Erro ao remover meta-texto e seções vazias (fail-open): {exc}")
+        return remover_secoes_vazias(texto)
+
+
+def eh_bullet_oco_sem_fato(linha):
+    """Detecta bullets de chamada vazia ('Confira...', 'Veja...') sem dado numérico ou fato concreto."""
+    try:
+        if not re.match(r"^\s*[-*•]\s+", str(linha or "")):
+            return False
+        conteudo = re.sub(r"^\s*[-*•]\s+", "", str(linha)).strip()
+        # Remove prefixo de rótulo em negrito caso exista (ex.: '- **Lista:** Veja no link')
+        conteudo_sem_rot = re.sub(r"^\*{0,2}[^:*\n]{2,40}:\*{0,2}\s*", "", conteudo).strip()
+        alvo = re.sub(r"[*_`]+", "", conteudo_sem_rot or conteudo).strip()
+        if not alvo:
+            return True
+        padroes = _compilar_padroes_config(getattr(config, "CONSOLIDACAO_PADROES_BULLETS_OCOS", None))
+        if not padroes or not any(rx.search(alvo) for rx in padroes):
+            return False
+        # Se houver números concretos (valores, datas, placares, percentuais) ou explicação longa, preserva por segurança.
+        if re.search(r"\d", alvo):
+            return False
+        return len(alvo) <= 130
+    except Exception:
+        return False
+
+
+def filtrar_bullets_ocos_sem_fato(texto):
+    """Remove bullets ocos de link/chamada que não agregam fatos ao áudio."""
+    if not texto or not str(texto).strip():
+        return texto
+    try:
+        linhas_out = []
+        removidos = 0
+        for ln in str(texto).splitlines():
+            if eh_bullet_oco_sem_fato(ln):
+                removidos += 1
+                continue
+            linhas_out.append(ln)
+        if removidos:
+            logger.info(f"Saneamento: removido(s) {removidos} bullet(s) oco(s) sem fato concreto.")
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(linhas_out)).strip()
+    except Exception as exc:
+        logger.warning(f"Erro ao filtrar bullets ocos (fail-open): {exc}")
+        return texto
+
+
+def _secao_eh_bloco_notas_dedup(titulo):
+    """Identifica seções de giro ou notas temáticas que não devem repetir manchetes `##` acima."""
+    tit = (titulo or "").strip()
+    if not tit:
+        return False
+    if _RE_SECAO_GIRO_MANCHETES.match(tit):
+        return True
+    extras = getattr(config, "CONSOLIDACAO_SECOES_NOTAS_DEDUP_EXTRAS", None) or []
+    if not extras:
+        return False
+    tit_norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(tit).lower()).strip()
+    extras_norm = {
+        re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(str(x)).lower()).strip()
+        for x in extras if str(x).strip()
+    }
+    return tit_norm in extras_norm
+
+
 def _coletar_manchetes_dedicadas_para_giro(secoes):
     """Mapeia assinaturas de título e corpo de todas as seções `##` principais para detectar eco no Giro."""
     manchetes_dedicadas = []
     for s in secoes:
         tit = s["titulo"]
-        if not tit or _RE_SECAO_GIRO_MANCHETES.match(tit) or _eh_secao_especial_nao_fundir(tit, linhas=s["linhas"]):
+        if not tit or _secao_eh_bloco_notas_dedup(tit) or _eh_secao_especial_nao_fundir(tit, linhas=s["linhas"]):
             continue
         h3_tits = [l[4:].strip() for l in s["linhas"][1:] if l.startswith("### ")]
         obras_destacadas = []
@@ -3445,7 +3617,7 @@ def _coletar_manchetes_dedicadas_para_giro(secoes):
 
 
 def encontrar_giros_requentando_manchetes(texto):
-    """Lista bullets de seções de Giro cujo sujeito e substância já foram cobertos em seções `##` principais."""
+    """Lista bullets de seções de Giro ou notas temáticas cujo sujeito e substância já foram cobertos em `##` principais."""
     if not texto or not str(texto).strip():
         return []
     secoes = _dividir_h2(texto)
@@ -3455,7 +3627,7 @@ def encontrar_giros_requentando_manchetes(texto):
     achados = []
     for s in secoes:
         tit = s.get("titulo") or ""
-        if not tit or not _RE_SECAO_GIRO_MANCHETES.match(tit):
+        if not tit or not _secao_eh_bloco_notas_dedup(tit):
             continue
         for ln in s.get("linhas", [])[1:]:
             if re.match(r"^\s*[-*•]\s+", ln):
@@ -3465,7 +3637,7 @@ def encontrar_giros_requentando_manchetes(texto):
 
 
 def deduplicar_giros_contra_manchetes(texto):
-    """Padroniza Giro (`- `) e remove de Giro/Tour subitens/frases já cobertos em `##`/`###` acima."""
+    """Padroniza Giro (`- `) e remove de Giro/Notas temáticas subitens/frases já cobertos em `##`/`###` acima."""
     if not texto or not texto.strip():
         return texto
 
@@ -3480,7 +3652,7 @@ def deduplicar_giros_contra_manchetes(texto):
     mudou = texto_norm != texto
     for s in secoes:
         tit = s["titulo"]
-        if not tit or not _RE_SECAO_GIRO_MANCHETES.match(tit):
+        if not tit or not _secao_eh_bloco_notas_dedup(tit):
             alteradas.append(s)
             continue
 
@@ -3502,6 +3674,7 @@ def deduplicar_giros_contra_manchetes(texto):
                     continue
                 if re.match(r"^\s*[-*•]\s+", raw):
                     if _frase_ou_bloco_duplica_manchete(st, manchetes_dedicadas):
+                        logger.info(f"Poda de repetição em '{tit}': removido bullet duplicado de manchete ({st[:65]}...)")
                         continue
                     linhas_f.append(raw)
                     continue
@@ -4183,70 +4356,195 @@ def normalizar_rankings_h3_em_bullets(texto):
     ).strip()
 
 
+def _normalizar_chave_ativo_mercado(rotulo):
+    """Normaliza nome/ticker de ativo de mercado para agrupar duplicatas como 'Minerva' e 'Minerva (BEEF3)'."""
+    raw = re.sub(r"[*`]+", "", str(rotulo or "")).strip()
+    # Remove ticker entre parênteses no final (ex.: 'Minerva (BEEF3)' -> 'Minerva')
+    sem_ticker = re.sub(r"\s*\(\s*[A-Z]{2,6}\d{0,2}\s*\)\s*$", "", raw).strip()
+    # Remove classe de ação B3 solta no fim (ON/PN/UNT)
+    sem_classe = re.sub(r"\s+(?:ON|PN[AB]?|UNT|UNIT)\s*$", "", sem_ticker, flags=re.I).strip()
+    norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(sem_classe).lower()).strip()
+    for a in _ATIVOS_PRIMARIOS_MERCADO:
+        a_norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(a).lower()).strip()
+        if norm == a_norm or norm.startswith(a_norm + " "):
+            return f"primario:{a_norm}"
+    return norm
+
+
+def encontrar_ativos_mercado_duplicados(texto):
+    """Identifica ativos/empresas repetidos em bullets dentro de `Fechamento de Mercado`."""
+    if not texto or not str(texto).strip() or not _RE_FECHAMENTO_MERCADO.search(texto):
+        return []
+    try:
+        linhas = str(texto).splitlines()
+        idx_fech = next((i for i, l in enumerate(linhas) if _RE_FECHAMENTO_MERCADO.match(l)), None)
+        if idx_fech is None:
+            return []
+        nivel_fech = len(_HEADING.match(linhas[idx_fech]).group(1))
+        idx_fim = idx_fech + 1
+        while idx_fim < len(linhas):
+            m_nx = _HEADING.match(linhas[idx_fim])
+            if m_nx and len(m_nx.group(1)) <= nivel_fech:
+                break
+            idx_fim += 1
+
+        vistos = {}
+        duplicados = []
+        sub_atual = ""
+        for l in linhas[idx_fech:idx_fim]:
+            m_h = _HEADING.match(l)
+            if m_h and len(m_h.group(1)) == 3:
+                sub_atual = _norm_titulo_chave(m_h.group(2))
+                continue
+            m_b = re.match(r"^\s*[-*•]\s+\*{0,2}([^:*\n]{2,55}):\*{0,2}\s*(.+)$", l)
+            if not m_b:
+                continue
+            rot_raw = m_b.group(1).strip()
+            chave = _normalizar_chave_ativo_mercado(rot_raw)
+            if not chave:
+                continue
+            chave_escopo = chave if chave.startswith("primario:") else f"{sub_atual}|{chave}"
+            if chave_escopo in vistos:
+                duplicados.append(rot_raw)
+            else:
+                vistos[chave_escopo] = rot_raw
+        return duplicados
+    except Exception:
+        return []
+
+
+def _colapsar_subsecoes_mercado_repetidas(bloco):
+    """Funde blocos `### Em alta` / `### Em baixa` repetidos dentro de `Fechamento de Mercado` preservando a ordem."""
+    if not bloco:
+        return bloco
+    saida_topo = []
+    subs_ordem = []
+    subs_mapa = {}
+    sub_atual = None
+    for l in bloco:
+        m_h = _HEADING.match(l)
+        if m_h and len(m_h.group(1)) == 3:
+            chave_sub = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(m_h.group(2)).lower()).strip()
+            if chave_sub in subs_mapa:
+                sub_atual = subs_mapa[chave_sub]
+            else:
+                sub_atual = {"cab": l, "linhas": []}
+                subs_mapa[chave_sub] = sub_atual
+                subs_ordem.append(sub_atual)
+            continue
+        if sub_atual is None:
+            saida_topo.append(l)
+        else:
+            if l.strip() or (sub_atual["linhas"] and sub_atual["linhas"][-1].strip()):
+                sub_atual["linhas"].append(l)
+    resultado = list(saida_topo)
+    for sub in subs_ordem:
+        while resultado and not resultado[-1].strip():
+            resultado.pop()
+        resultado.extend(["", sub["cab"], ""])
+        linhas_s = [ln for ln in sub["linhas"] if ln.strip()]
+        resultado.extend(linhas_s)
+    return resultado
+
+
 def deduplicar_fechamento_mercado(texto):
     """Mescla bullets repetidos dentro de `Fechamento de Mercado`, preservando contexto analítico sem duplicar/conflitar fechamentos."""
     if not texto or not texto.strip() or not _RE_FECHAMENTO_MERCADO.search(texto):
         return texto
-    linhas = texto.splitlines()
-    idx_fech = next((i for i, l in enumerate(linhas) if _RE_FECHAMENTO_MERCADO.match(l)), None)
-    if idx_fech is None:
-        return texto
-    nivel_fech = len(_HEADING.match(linhas[idx_fech]).group(1))
-    idx_fim = idx_fech + 1
-    while idx_fim < len(linhas):
-        m_nx = _HEADING.match(linhas[idx_fim])
-        if m_nx and len(m_nx.group(1)) <= nivel_fech:
-            break
-        idx_fim += 1
+    try:
+        linhas = texto.splitlines()
+        idx_fech = next((i for i, l in enumerate(linhas) if _RE_FECHAMENTO_MERCADO.match(l)), None)
+        if idx_fech is None:
+            return texto
+        nivel_fech = len(_HEADING.match(linhas[idx_fech]).group(1))
+        idx_fim = idx_fech + 1
+        while idx_fim < len(linhas):
+            m_nx = _HEADING.match(linhas[idx_fim])
+            if m_nx and len(m_nx.group(1)) <= nivel_fech:
+                break
+            idx_fim += 1
 
-    bloco = linhas[idx_fech:idx_fim]
-    vistos_ativo = {}
-    vistos_empresa = {}
-    novo_bloco = []
-    for l in bloco:
-        m_b = re.match(r"^\s*[-*•]\s+\*{0,2}([^:*\n]{2,35}):\*{0,2}\s*(.+)$", l)
-        if m_b:
-            rot_low = m_b.group(1).strip().lower()
-            corpo_b = m_b.group(2).strip()
-            ativo = next((a for a in _ATIVOS_PRIMARIOS_MERCADO if rot_low == a or rot_low.startswith(a + " ")), None)
-            if ativo:
-                pos_ant = vistos_ativo.get(ativo)
-                if pos_ant is not None:
-                    nums_ant = set(_numeros(novo_bloco[pos_ant]))
-                    nums_nov = set(_numeros(l))
-                    frases = [f.strip() for f in re.split(r"(?<=[.!?])\s+", corpo_b) if f.strip()]
-                    extras_analiticos = (
-                        [f.rstrip(".") for f in frases[1:] if f.strip()]
-                        if (frases and _RE_FECHAMENTO_DIA_PURO.match(frases[0]) and not _RE_PERIODO_ACUMULADO.search(frases[0]))
-                        else []
-                    )
-                    if not (nums_nov - nums_ant):
-                        if not extras_analiticos:
-                            continue
-                        complemento = ". ".join(extras_analiticos)
-                    elif frases and _RE_FECHAMENTO_DIA_PURO.match(frases[0]) and not _RE_PERIODO_ACUMULADO.search(frases[0]):
-                        if not extras_analiticos:
-                            continue
-                        complemento = ". ".join(extras_analiticos)
-                    else:
-                        complemento = corpo_b.rstrip(".")
-                    base = novo_bloco[pos_ant].rstrip().rstrip(".")
-                    novo_bloco[pos_ant] = f"{base}; {complemento}."
-                    continue
-                vistos_ativo[ativo] = len(novo_bloco)
-            else:
-                pos_emp = vistos_empresa.get(rot_low)
-                if pos_emp is not None:
-                    nums_ant = set(_numeros(novo_bloco[pos_emp]))
-                    nums_nov = set(_numeros(l))
-                    if not (nums_nov - nums_ant) and len(corpo_b) <= 60:
+        bloco = _colapsar_subsecoes_mercado_repetidas(linhas[idx_fech:idx_fim])
+        vistos_ativo = {}
+        vistos_empresa = {}
+        novo_bloco = []
+        sub_atual = ""
+        for l in bloco:
+            m_h = _HEADING.match(l)
+            if m_h and len(m_h.group(1)) == 3:
+                sub_atual = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(m_h.group(2)).lower()).strip()
+                novo_bloco.append(l)
+                continue
+            m_b = re.match(r"^\s*[-*•]\s+\*{0,2}([^:*\n]{2,55}):\*{0,2}\s*(.+)$", l)
+            if m_b:
+                rot_raw = m_b.group(1).strip()
+                chave_norm = _normalizar_chave_ativo_mercado(rot_raw)
+                corpo_b = m_b.group(2).strip()
+                if chave_norm.startswith("primario:"):
+                    ativo = chave_norm
+                    pos_ant = vistos_ativo.get(ativo)
+                    if pos_ant is not None:
+                        nums_ant = set(_numeros(novo_bloco[pos_ant]))
+                        nums_nov = set(_numeros(l))
+                        frases = [f.strip() for f in re.split(r"(?<=[.!?])\s+", corpo_b) if f.strip()]
+                        extras_analiticos = (
+                            [f.rstrip(".") for f in frases[1:] if f.strip()]
+                            if (frases and _RE_FECHAMENTO_DIA_PURO.match(frases[0]) and not _RE_PERIODO_ACUMULADO.search(frases[0]))
+                            else []
+                        )
+                        if not (nums_nov - nums_ant):
+                            if not extras_analiticos:
+                                continue
+                            complemento = ". ".join(extras_analiticos)
+                        elif frases and _RE_FECHAMENTO_DIA_PURO.match(frases[0]) and not _RE_PERIODO_ACUMULADO.search(frases[0]):
+                            if not extras_analiticos:
+                                continue
+                            complemento = ". ".join(extras_analiticos)
+                        else:
+                            complemento = corpo_b.rstrip(".")
+                        base = novo_bloco[pos_ant].rstrip().rstrip(".")
+                        novo_bloco[pos_ant] = f"{base}; {complemento}."
+                        logger.info(f"Fechamento de Mercado: mesclado índice duplicado '{rot_raw}'.")
                         continue
+                    vistos_ativo[ativo] = len(novo_bloco)
                 else:
-                    vistos_empresa[rot_low] = len(novo_bloco)
-        novo_bloco.append(l)
+                    chave_emp = f"{sub_atual}|{chave_norm}"
+                    pos_emp = vistos_empresa.get(chave_emp)
+                    if pos_emp is not None:
+                        base_linha = novo_bloco[pos_emp]
+                        corpo_ant = re.sub(r"^\s*[-*•]\s+\*{0,2}[^:*\n]{2,55}:\*{0,2}\s*", "", base_linha).strip()
+                        nums_ant = set(_numeros(base_linha))
+                        nums_nov = set(_numeros(l))
+                        norm_ant = _sem_acento_consolidacao(corpo_ant).lower()
+                        norm_nov = _sem_acento_consolidacao(corpo_b).lower()
+                        # Só acrescenta se trouxer número inédito ou informação textual substantiva ausente do bullet base.
+                        toks_ant = _tokens_paragrafo(_norm_paragrafo(corpo_ant))
+                        toks_nov = _tokens_paragrafo(_norm_paragrafo(corpo_b))
+                        novas_palavras = toks_nov - toks_ant
+                        if norm_nov in norm_ant or (not (nums_nov - nums_ant) and len(novas_palavras) <= 1):
+                            logger.info(f"Fechamento de Mercado: removido ativo duplicado redundante '{rot_raw}'.")
+                            continue
+                        # Evita repetir variação percentual já presente no bullet base ao incorporar preço/motivo novo.
+                        frases_b = [f.strip().rstrip(".") for f in re.split(r"(?<=[.;])\s+", corpo_b) if f.strip()]
+                        partes_novas = []
+                        for fr in frases_b:
+                            toks_fr = _tokens_paragrafo(_norm_paragrafo(fr))
+                            nums_fr = set(_numeros(fr))
+                            if (nums_fr - nums_ant) or len(toks_fr - toks_ant) >= 2:
+                                partes_novas.append(fr)
+                        complemento = "; ".join(partes_novas) if partes_novas else corpo_b.rstrip(".")
+                        base = base_linha.rstrip().rstrip(".")
+                        novo_bloco[pos_emp] = f"{base}; {complemento}."
+                        logger.info(f"Fechamento de Mercado: unificado ativo duplicado '{rot_raw}'.")
+                        continue
+                    vistos_empresa[chave_emp] = len(novo_bloco)
+            novo_bloco.append(l)
 
-    saida = linhas[:idx_fech] + novo_bloco + linhas[idx_fim:]
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(saida)).strip()
+        saida = linhas[:idx_fech] + novo_bloco + linhas[idx_fim:]
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(saida)).strip()
+    except Exception as exc:
+        logger.warning(f"Erro ao deduplicar Fechamento de Mercado (fail-open): {exc}")
+        return texto
 
 
 def _detectar_plataforma_e_mes(titulo):
@@ -4641,6 +4939,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = condensar_premiacoes_extensas(limpo)
     limpo = remover_quadros_visuais_newsletter(limpo)
     limpo = remover_enquetes_e_feedback_newsletter(limpo)
+    limpo = filtrar_bullets_ocos_sem_fato(limpo)
     limpo = deduplicar_secoes(limpo, consolidar=consolidar)
     limpo, _ = unificar_secoes_giro_duplicadas(limpo)
     limpo, _ = normalizar_e_deduplicar_giro(limpo)
@@ -4649,7 +4948,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo, _ = remover_subsecoes_h3_vazias_ou_duplicadas(limpo)
     limpo = realocar_em_alta_em_baixa(limpo)
     limpo = deduplicar_fechamento_mercado(limpo)
-    limpo = remover_secoes_vazias(limpo)
+    limpo = remover_secoes_metatexto_e_vazias(limpo)
     return re.sub(r"\n{3,}", "\n\n", limpo).strip()
 
 

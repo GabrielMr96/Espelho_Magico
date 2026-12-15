@@ -1398,6 +1398,93 @@ _MESES_EN_CURTOS = (
 )
 
 
+_RE_RETORNO_CARGO_MEMORIA = re.compile(
+    r"\b(?:voltou|retornou|retorno|reassumiu|retomou|recontratad[oa]|desistiu\s+d[aeo]\s+(?:ren[úu]ncia|sa[íi]da)|"
+    r"ex-ceo|former\s+ceo|ap[óo]s\s+(?:renunciar|deixar|sair)|despite\s+stepping\s+down|returned\s+as)\b",
+    re.I,
+)
+
+
+def _compilar_padroes_contradicao_memoria(lista_padroes: list[str] | None) -> list[re.Pattern[str]]:
+    """Compila regexes configuráveis de conflito de status evitando quebra por padrão inválido."""
+    compilados: list[re.Pattern[str]] = []
+    for padrao in (lista_padroes or []):
+        if not padrao or not str(padrao).strip():
+            continue
+        try:
+            compilados.append(re.compile(str(padrao), re.I))
+        except re.error as exc:
+            logger.warning(f"Regex inválida em memoria_editorial ({padrao}): {exc}")
+    return compilados
+
+
+def _extrair_nomes_proprios_conflito(texto: str) -> set[str]:
+    """Extrai nomes próprios completos ou tokens distintivos para cruzar sujeito entre memória e seção."""
+    nomes: set[str] = set()
+    for m in re.finditer(r"\b([A-ZÀ-Ý][a-zà-ÿ]{2,}(?:\s+(?:de|da|do|dos|das|von|van)?\s*[A-ZÀ-Ý][a-zà-ÿ]{2,})+)\b", str(texto or "")):
+        cand = _normalizar_ascii(re.sub(r"\s+", " ", m.group(1)).strip()).lower()
+        if cand:
+            nomes.add(cand)
+    return nomes
+
+
+def detectar_contradicao_memoria_secao(
+    texto_secao: str,
+    texto_memoria: str,
+    titulo_secao: str = "",
+    titulo_memoria: str = "",
+) -> str | None:
+    """Detecta conflito factual entre memória de saída/demissão/óbito e seção atual em cargo ativo."""
+    try:
+        bloco_sec = f"{titulo_secao or ''}\n{texto_secao or ''}".strip()
+        bloco_mem = f"{titulo_memoria or ''}\n{texto_memoria or ''}".strip()
+        if not bloco_sec or not bloco_mem:
+            return None
+
+        padroes_saida = _compilar_padroes_contradicao_memoria(
+            getattr(config, "MEMORIA_PADROES_CONFLITO_SAIDA", None)
+        )
+        padroes_ativo = _compilar_padroes_contradicao_memoria(
+            getattr(config, "MEMORIA_PADROES_CONFLITO_ATIVO", None)
+        )
+        if not padroes_saida or not padroes_ativo:
+            return None
+
+        # Se a seção atual já menciona transição cronológica, retorno ao cargo ou saída, não bloqueia.
+        if _RE_RETORNO_CARGO_MEMORIA.search(bloco_sec):
+            return None
+        if any(rx.search(bloco_sec) for rx in padroes_saida):
+            return None
+
+        frases_mem = [f.strip() for f in re.split(r"(?<=[.!?\n])\s+", bloco_mem) if f.strip()]
+        frases_sec = [f.strip() for f in re.split(r"(?<=[.!?\n])\s+", bloco_sec) if f.strip()]
+
+        frases_mem_saida = [f for f in frases_mem if any(rx.search(f) for rx in padroes_saida)]
+        frases_sec_ativo = [f for f in frases_sec if any(rx.search(f) for rx in padroes_ativo)]
+        if not frases_mem_saida or not frases_sec_ativo:
+            return None
+
+        nomes_mem = _extrair_nomes_proprios_conflito("\n".join(frases_mem_saida))
+        nomes_sec = _extrair_nomes_proprios_conflito("\n".join(frases_sec_ativo))
+        nomes_comuns = nomes_mem & nomes_sec
+
+        # Fallback por entidades específicas indexáveis caso o nome completo esteja abreviado em uma das frases.
+        ents_mem = _tokens_especificos(extrair_entidades_chave(titulo_memoria, "\n".join(frases_mem_saida)))
+        ents_sec = _tokens_especificos(extrair_entidades_chave(titulo_secao, "\n".join(frases_sec_ativo)))
+        ents_comuns = ents_mem & ents_sec
+
+        if not nomes_comuns and not ents_comuns:
+            return None
+
+        sujeitos = sorted(nomes_comuns or ents_comuns)[:3]
+        alvo_saida = next((rx.pattern for rx in padroes_saida if rx.search(frases_mem_saida[0])), "saida")
+        alvo_ativo = next((rx.pattern for rx in padroes_ativo if rx.search(frases_sec_ativo[0])), "cargo_ativo")
+        return f"conflito de status para {', '.join(sujeitos)} (memória='{alvo_saida}' vs. atual='{alvo_ativo}')"
+    except Exception as exc:
+        logger.warning(f"Erro ao checar contradição de memória (fail-open): {exc}")
+        return None
+
+
 def formatar_callback_memoria(registro: dict[str, Any], idioma: str | None = None) -> str:
     """Formata o blockquote padronizado e localizado (`pt` ou `en`) sem lixo visual nem cauda decepada."""
     programa = str(registro.get("programa") or "Programa").strip()
@@ -1767,6 +1854,7 @@ def injetar_callbacks_memoria_detalhado(
     teto = config.MEMORIA_EDITORIAL_MAX_CALLBACKS if max_callbacks is None else max(0, int(max_callbacks))
     info: dict[str, Any] = {
         "injetados": [],
+        "suprimidos_contradicao": [],
         "acionado": False,
         "juiz_semantico": {
             "acionado": False,
@@ -1919,6 +2007,30 @@ def injetar_callbacks_memoria_detalhado(
     for score, sec_idx, reg in sorted(candidatos_aprovados, key=lambda x: (-x[0], x[1])):
         chave_u = str(reg.get("chave_unica") or "")
         if sec_idx in por_indice or (chave_u and chave_u in chaves_usadas):
+            continue
+        sec_cand = secoes[sec_idx]
+        corpo_cand = "\n".join(sec_cand.get("linhas") or [])
+        motivo_contr = detectar_contradicao_memoria_secao(
+            texto_secao=corpo_cand,
+            texto_memoria=str(reg.get("resumo_1_linha") or ""),
+            titulo_secao=str(sec_cand.get("titulo") or ""),
+            titulo_memoria=str(reg.get("titulo_secao") or ""),
+        )
+        if motivo_contr:
+            logger.warning(
+                f"WARNING: memória suprimida por contradição factual na seção '{sec_cand.get('titulo', '')}' "
+                f"— revisar edição '{reg.get('programa', '')} #{reg.get('edicao', '')}' "
+                f"({reg.get('data_iso', '')}) no SQLite [{motivo_contr}]."
+            )
+            info["suprimidos_contradicao"].append(
+                {
+                    "secao": sec_cand.get("titulo", ""),
+                    "origem_programa": reg.get("programa", ""),
+                    "origem_edicao": reg.get("edicao"),
+                    "origem_data_iso": reg.get("data_iso", ""),
+                    "motivo": motivo_contr,
+                }
+            )
             continue
         por_indice[sec_idx] = (score, reg)
         if chave_u:
