@@ -2886,6 +2886,57 @@ def detectar_giro_sem_bullets(texto):
     return achados
 
 
+def detectar_giros_duplicados(texto):
+    """Detecta mais de uma seção `##` de Giro no mesmo Markdown (ex.: `## Giro Rápido` + `## Giro de Notícias`)."""
+    if not texto or not str(texto).strip():
+        return []
+    try:
+        from .consolidacao import _RE_SECAO_GIRO_MANCHETES, _dividir_h2
+    except Exception:
+        return []
+    tits = [
+        s["titulo"].strip()
+        for s in _dividir_h2(texto)
+        if s.get("titulo") and _RE_SECAO_GIRO_MANCHETES.match(s["titulo"].strip())
+    ]
+    return tits if len(tits) >= 2 else []
+
+
+def detectar_paragrafos_orfaos_resultados(texto):
+    """Detecta parágrafos corridos soltos dentro de `## RESULTADOS RECENTES` (onde só deve haver `###` e bullets)."""
+    if not texto or not str(texto).strip():
+        return []
+    achados = []
+    em_resultados = False
+    for raw in str(texto).splitlines():
+        st = raw.strip()
+        if st.startswith("# "):
+            em_resultados = False
+            continue
+        if st.startswith("## "):
+            em_resultados = bool(_RE_RESULTADOS_ESPORTE.match(st[3:].strip()))
+            continue
+        if not em_resultados or not st:
+            continue
+        if st.startswith("### ") or st.startswith(">") or st.startswith("```") or st in ("---", "***", "___"):
+            continue
+        if re.match(r"^\s*[-*•]\s+\S", raw):
+            continue
+        achados.append(st[:70])
+    return achados
+
+
+def detectar_giro_requentando_pauta_principal(texto):
+    """Detecta bullets de Giro cujo sujeito e substância já tenham sido cobertos em `##` do mesmo episódio."""
+    if not texto or not str(texto).strip():
+        return []
+    try:
+        from .consolidacao import encontrar_giros_requentando_manchetes
+    except Exception:
+        return []
+    return encontrar_giros_requentando_manchetes(texto)
+
+
 def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, programa=""):
     """Executa pré-auditoria estrutural e de densidade para NotebookLM (usada em `--auditar`).
 
@@ -3186,6 +3237,42 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             })
     except Exception as exc:
         logger.debug(f"[QA] Verificação giro_sem_bullets ignorada: {exc}")
+
+    # 8c-7) Múltiplas seções ## de Giro no mesmo episódio
+    try:
+        giros_dup = detectar_giros_duplicados(texto)
+        if giros_dup:
+            alertas.append({
+                "nivel": "erro",
+                "codigo": "giro_duplicado_secoes",
+                "msg": f"Múltiplas seções de Giro no mesmo episódio: {', '.join(giros_dup[:4])}",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação giro_duplicado_secoes ignorada: {exc}")
+
+    # 8c-8) Parágrafo corrido órfão dentro de ## RESULTADOS RECENTES
+    try:
+        res_orfaos = detectar_paragrafos_orfaos_resultados(texto)
+        if res_orfaos:
+            alertas.append({
+                "nivel": "erro",
+                "codigo": "paragrafo_orfao_resultados",
+                "msg": f"{len(res_orfaos)} parágrafo(s) órfão(s) em RESULTADOS RECENTES ({res_orfaos[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação paragrafo_orfao_resultados ignorada: {exc}")
+
+    # 8c-9) Bullets de Giro requentando matéria principal já coberta acima no mesmo .md
+    try:
+        giro_req = detectar_giro_requentando_pauta_principal(texto)
+        if giro_req:
+            alertas.append({
+                "nivel": "erro",
+                "codigo": "giro_requenta_pauta_principal",
+                "msg": f"{len(giro_req)} item(ns) no Giro requentando matéria principal ({giro_req[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação giro_requenta_pauta_principal ignorada: {exc}")
 
     # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
     if prog_alvo:
@@ -3700,22 +3787,25 @@ def validar_roteiro_md(
     except Exception as exc:
         logger.debug(f"[validar_roteiro_md] Checagem de enquete ignorada ({exc}).")
 
-    # (c) Zero duplicata entre destaques e Giro + bullets `- ` padronizados + teto do Giro
+    # (c) Zero duplicata entre destaques e Giro + unificação de múltiplos Giros + bullets `- ` + teto do Giro
     try:
         from .consolidacao import (
             deduplicar_giros_contra_manchetes,
             limitar_itens_giro_markdown,
             normalizar_e_deduplicar_giro,
+            unificar_secoes_giro_duplicadas,
         )
 
-        giro_norm, st_g = normalizar_e_deduplicar_giro(atual)
+        giro_unif, info_unif_g = unificar_secoes_giro_duplicadas(atual)
+        giro_norm, st_g = normalizar_e_deduplicar_giro(giro_unif)
         giro_dedup = deduplicar_giros_contra_manchetes(giro_norm)
         giro_final, remov_teto_giro = limitar_itens_giro_markdown(giro_dedup, programa=programa)
         if giro_final != atual:
             if auto_corrigir:
                 atual = sanitizar_markdown_estrutural(giro_final)
                 detalhe_giro = (
-                    f"giro_dedup: bullets_pad={st_g.get('bullets_padronizados', 0)}, "
+                    f"giro_dedup: unif={info_unif_g.get('unificadas', 0)}, "
+                    f"bullets_pad={st_g.get('bullets_padronizados', 0)}, "
                     f"dups_internos={st_g.get('duplicados_removidos', 0)}"
                 )
                 if remov_teto_giro > 0:
@@ -3839,6 +3929,9 @@ def validar_roteiro_md(
             "enquete_fonte_vazada",
             "giro_duplicado_ou_paragrafo_solto",
             "giro_sem_bullets",
+            "giro_duplicado_secoes",
+            "paragrafo_orfao_resultados",
+            "giro_requenta_pauta_principal",
         ):
             cod = al_num.get("codigo")
             warnings_rot.append(f"{cod}: {al_num.get('msg', '')}")
@@ -4058,14 +4151,171 @@ def reestruturar_listas_extensas_detalhado(
     return novo_texto, info
 
 
+CODIGOS_AUDITOR_SEMANTICO = frozenset({
+    "contradicao_temporal",
+    "contradicao_numerica",
+    "entidade_corrompida",
+    "redundancia_interna",
+})
+
 CODIGOS_QA_REPARAVEIS = frozenset({
     "giro_sem_bullets",
     "giro_duplicado_ou_paragrafo_solto",
+    "giro_duplicado_secoes",
+    "paragrafo_orfao_resultados",
+    "giro_requenta_pauta_principal",
     "enquete_fonte_vazada",
     "subsecao_desconexa",
     "vazamento_portugues_en",
     "memoria_callback_truncado",
+    "contradicao_temporal",
+    "contradicao_numerica",
+    "entidade_corrompida",
+    "redundancia_interna",
 })
+
+_PROMPT_AUDITOR_SEMANTICO = {
+    "pt": (
+        "Você é o Auditor Semântico de Consistência do Espelho Mágico.\n"
+        "Receberá a data oficial da edição e o Markdown jornalístico consolidado.\n"
+        "Identifique SOMENTE erros objetivos reais dentre as 4 categorias abaixo:\n"
+        "1. `contradicao_temporal`: afirmações incompatíveis de 'hoje/ontem/amanhã' ou datas sobre o mesmo evento "
+        "(ex.: evento de 2 dias descrito como 'começou hoje... até amanhã' em um bloco e 'teve início ontem... termina hoje' em outro).\n"
+        "2. `contradicao_numerica`: totais, somas, médias ou valores matematicamente incompatíveis dentro da mesma seção "
+        "(ex.: afirmar 'totaling US$ 2.5 million' para vários casos junto de '$2M–$2.5M cada' ou '$7M para dois').\n"
+        "3. `entidade_corrompida`: nome de rede social, botão de compartilhamento ou artefato HTML tratado como clube, empresa ou pessoa real "
+        "(ex.: 'Manchester City enfrenta o Facebook', 'segundo o Compartilhar').\n"
+        "4. `redundancia_interna`: parágrafo inteiro na mesma seção repetindo exatamente os mesmos números/fatos já informados acima nela.\n\n"
+        "REGRAS RÍGIDAS:\n"
+        "- NÃO invente erros nem aponte estilo editorial; se o texto estiver consistente, retorne lista vazia `{\"erros\": []}`.\n"
+        "- Responda EXCLUSIVAMENTE JSON válido neste formato:\n"
+        '{"erros": [{"codigo": "contradicao_temporal|contradicao_numerica|entidade_corrompida|redundancia_interna", "secao": "Título ##", "msg": "descrição objetiva curta"}]}'
+    ),
+    "en": (
+        "You are the Semantic Consistency Auditor for The Out of Order Dispatch.\n"
+        "Output MUST be 100% English (NEVER output Portuguese).\n"
+        "You will receive the official edition date and the consolidated journalistic Markdown.\n"
+        "Report ONLY objective factual/consistency errors among these 4 codes:\n"
+        "1. `contradicao_temporal`: conflicting today/yesterday/tomorrow or date claims about the same event.\n"
+        "2. `contradicao_numerica`: mathematically incompatible totals, sums, or per-case amounts in the same section "
+        "(e.g., claiming 'totaling US$2.5 million' across a dozen payouts of '$2M to $2.5M' each).\n"
+        "3. `entidade_corrompida`: social/share button or HTML artifact leaked as a real team, company, or person (e.g., 'faces Facebook').\n"
+        "4. `redundancia_interna`: a full paragraph inside the same section repeating the exact figures/facts already stated earlier in that section.\n\n"
+        "STRICT RULES:\n"
+        "- Do NOT nitpick style; if consistent, return `{\"erros\": []}`.\n"
+        "- Reply EXCLUSIVELY with valid JSON:\n"
+        '{"erros": [{"codigo": "contradicao_temporal|contradicao_numerica|entidade_corrompida|redundancia_interna", "secao": "## Heading", "msg": "concise objective issue"}]}'
+    ),
+}
+
+
+def auditar_consistencia_semantica_detalhado(
+    md,
+    data_edicao="",
+    idioma="pt",
+    gerenciador_gemini=None,
+    chamador_json=None,
+    timeout_segundos=None,
+    ativo=None,
+    dry_run=False,
+):
+    """Executa 1 chamada JSON em lote no Flash para acusar contradições/entidades corrompidas pré-Drive (fail-open)."""
+    meta = {
+        "acionado": False,
+        "sucesso": False,
+        "modelo": "",
+        "erros_encontrados": 0,
+        "erro": "",
+    }
+    flag_ativo = bool(getattr(config, "QA_AUDITOR_SEMANTICO_ATIVO", True)) if ativo is None else bool(ativo)
+    if not (md or "").strip() or not flag_ativo:
+        return [], meta
+
+    tem_backend = (chamador_json is not None) or (gerenciador_gemini is not None and not dry_run)
+    if not tem_backend:
+        if dry_run and gerenciador_gemini is not None:
+            logger.info("[dim]🕵 Auditor semântico QA pulado em --dry-run (sem chamada externa).[/dim]")
+        return [], meta
+
+    lang_key = "en" if str(idioma or "pt").strip().lower().startswith("en") else "pt"
+    prompt_sys = _PROMPT_AUDITOR_SEMANTICO[lang_key]
+    if hasattr(data_edicao, "strftime"):
+        data_ref = data_edicao.strftime("%d/%m/%Y")
+    else:
+        data_ref = str(data_edicao or "").strip()
+    if not data_ref:
+        m_h1 = re.match(r"^#\s+([^\n]+)", str(md).lstrip())
+        data_ref = m_h1.group(1).strip() if m_h1 else ""
+    payload = json.dumps({"data_edicao": data_ref, "markdown": md}, ensure_ascii=False)
+    timeout = timeout_segundos if timeout_segundos is not None else int(
+        getattr(config, "QA_AUDITOR_SEMANTICO_TIMEOUT_SEGUNDOS", 25)
+    )
+
+    meta["acionado"] = True
+    try:
+        modelo_usado = ""
+        if chamador_json is not None:
+            bruto = chamador_json(payload, prompt_sys)
+            if isinstance(bruto, tuple):
+                resp_txt, modelo_usado = str(bruto[0] or ""), str(bruto[1] or "mock")
+            else:
+                resp_txt, modelo_usado = str(bruto or ""), "mock"
+        else:
+            resp_txt, modelo_usado = gerenciador_gemini.gerar_json(
+                payload,
+                prompt_sys,
+                temperature=0.0,
+                timeout_override=timeout,
+                preferir_leve=False,
+                rotulo_log="Auditor Semântico",
+            )
+        meta["modelo"] = modelo_usado
+
+        limpo = str(resp_txt or "").strip()
+        if not limpo:
+            raise ValueError("resposta vazia do auditor")
+        m_cerca = re.match(r"^```(?:json)?\s*([\s\S]*?)\s*```$", limpo, re.I)
+        if m_cerca:
+            limpo = m_cerca.group(1).strip()
+        try:
+            dados = json.loads(limpo)
+        except json.JSONDecodeError:
+            m_obj = re.search(r"(\{[\s\S]*\}|\[[\s\S]*\])", limpo)
+            if not m_obj:
+                raise
+            dados = json.loads(m_obj.group(1))
+
+        itens = dados.get("erros") if isinstance(dados, dict) else (dados if isinstance(dados, list) else None)
+        if not isinstance(itens, list):
+            raise ValueError("JSON sem lista 'erros'")
+
+        alertas = []
+        vistos = set()
+        for it in itens:
+            if not isinstance(it, dict):
+                continue
+            cod = str(it.get("codigo") or "").strip().lower()
+            if cod not in CODIGOS_AUDITOR_SEMANTICO:
+                continue
+            sec = re.sub(r"\s+", " ", str(it.get("secao") or "").strip())
+            msg = re.sub(r"\s+", " ", str(it.get("msg") or "").strip())
+            if not msg:
+                continue
+            txt_msg = f"{sec}: {msg}" if sec and sec.lower() not in msg.lower() else msg
+            chave_u = (cod, txt_msg.lower())
+            if chave_u in vistos:
+                continue
+            vistos.add(chave_u)
+            alertas.append({"nivel": "erro", "codigo": cod, "msg": txt_msg[:220]})
+
+        meta["sucesso"] = True
+        meta["erros_encontrados"] = len(alertas)
+        return alertas, meta
+    except Exception as exc:
+        meta["erro"] = str(exc)
+        logger.warning(f"[yellow]⚠ Auditor semântico QA falhou (fail-open, seguindo sem bloqueio): {escape(str(exc))}[/yellow]")
+        return [], meta
+
 
 PROMPT_AUTO_REPARO_QA = {
     "pt": (
@@ -4075,9 +4325,13 @@ PROMPT_AUTO_REPARO_QA = {
         "- Se houver `giro_sem_bullets` ou `giro_duplicado_ou_paragrafo_solto`: converta integralmente o bloco de Giro "
         "em bullets atômicos (`- **Assunto:** 1 frase objetiva com o sujeito/obra/empresa explicitado em cada item`), "
         "removendo qualquer parágrafo corrido, conectores ambíguos referindo-se ao item anterior e redundâncias.\n"
+        "- Se houver `giro_duplicado_secoes`: consolide múltiplas seções de Giro em uma única seção preservando todas as notas sem duplicar.\n"
+        "- Se houver `paragrafo_orfao_resultados`: remova ou realoque qualquer parágrafo solto que tenha caído dentro de `## RESULTADOS RECENTES`.\n"
+        "- Se houver `giro_requenta_pauta_principal`: remova do Giro itens já cobertos em `##` principais acima (ou mova detalhes inéditos para a matéria correspondente) e remova o `## Giro Rápido` se ficar vazio.\n"
         "- Se houver `enquete_fonte_vazada`: remova seções/frases de enquete com ouvintes ou leitores mantendo 100% dos fatos reais.\n"
         "- Se houver `subsecao_desconexa`: promova subseções `###` desconexas para seu próprio `##` independente (ou realoque sob o `##` correto).\n"
         "- Se houver `memoria_callback_truncado`: complete/ajuste o blockquote de memória para frase fechada e íntegra sem `...` ou corte em preposição.\n"
+        "- Se houver `contradicao_temporal`, `contradicao_numerica`, `entidade_corrompida` ou `redundancia_interna`: corrija estritamente a inconsistência apontada sem inventar fatos nem apagar outras pautas.\n"
         "- PRESERVE integralmente todas as demais seções `##`, cabeçalho `#`, datas, placares, nomes próprios e números reais; "
         "PROIBIDO inventar fatos ou acrescentar opiniões.\n"
         "- Devolva APENAS o Markdown completo corrigido, sem cercas ``` e sem comentários extras."
@@ -4088,9 +4342,11 @@ PROMPT_AUTO_REPARO_QA = {
         "Fix ONLY the defective sections indicated in <qa_issues> following these STRICT rules:\n"
         "- For `giro_sem_bullets` or `giro_duplicado_ou_paragrafo_solto`: convert the entire Quick Picks / News Briefs "
         "block into atomic `- **Subject:** ...` bullets (1 self-contained fact per bullet naming its subject/work/company explicitly, zero prose paragraphs).\n"
+        "- For `giro_duplicado_secoes` or `giro_requenta_pauta_principal`: merge duplicate briefs sections into one and drop items already covered in main `##` stories above.\n"
         "- For `vazamento_portugues_en`: translate any leaked Portuguese lines into crisp 3rd-person English journalism matching the rest.\n"
         "- For `subsecao_desconexa`: promote unrelated `###` subsections into independent top-level `##` headings.\n"
         "- For `memoria_callback_truncado`: ensure any `> **Central do Caos Memory:**` line is a complete closed sentence without trailing truncation.\n"
+        "- For `contradicao_temporal`, `contradicao_numerica`, `entidade_corrompida`, or `redundancia_interna`: fix strictly the pointed inconsistency without inventing data.\n"
         "- PRESERVE all other `##` sections, the single `#` header, dates, scores, proper names, and real numbers 100%; NEVER invent facts.\n"
         "- Return ONLY the corrected Markdown with zero ``` fences and zero commentary."
     ),
@@ -4174,7 +4430,16 @@ def auto_reparar_qa_cirurgico(
             break
 
         codigos_cur = {a.get("codigo") for a in reparaveis_cur}
-        if "enquete_fonte_vazada" not in codigos_cur:
+        permite_ajuste_numerico = bool(
+            codigos_cur
+            & {
+                "enquete_fonte_vazada",
+                "contradicao_numerica",
+                "redundancia_interna",
+                "giro_requenta_pauta_principal",
+            }
+        )
+        if not permite_ajuste_numerico:
             faltantes_num = set(_numeros(atual)) - set(_numeros(cand))
             if faltantes_num:
                 logger.warning(
@@ -4190,16 +4455,17 @@ def auto_reparar_qa_cirurgico(
             programa=programa,
         )
         alertas_novos = qa_novo.get("alertas") or []
-        erros_antes = sum(1 for a in alertas_correntes if a.get("nivel") == "erro")
+        erros_est_antes = sum(1 for a in alertas_correntes if a.get("nivel") == "erro" and a.get("codigo") not in CODIGOS_AUDITOR_SEMANTICO)
         erros_novos = sum(1 for a in alertas_novos if a.get("nivel") == "erro")
         reparaveis_novos = [a for a in alertas_novos if a.get("codigo") in CODIGOS_QA_REPARAVEIS]
+        sem_correntes = [a for a in alertas_correntes if a.get("codigo") in CODIGOS_AUDITOR_SEMANTICO]
 
-        if erros_novos <= erros_antes and len(reparaveis_novos) < len(reparaveis_cur):
+        if cand.strip() != atual.strip() and erros_novos <= erros_est_antes and len(reparaveis_novos) < len(reparaveis_cur):
             atual = cand
             alertas_correntes = alertas_novos
             info["aceito"] = True
             info["depois_reparaveis"] = len(reparaveis_novos)
-            info["zerou_erros"] = (erros_novos == 0)
+            info["zerou_erros"] = (erros_novos == 0 and (len(sem_correntes) == 0 or erros_novos == 0))
             info["qa_final"] = qa_novo
             if not reparaveis_novos and erros_novos == 0:
                 break

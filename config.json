@@ -629,6 +629,8 @@
 
   "qa_auto_reparo_ativo": true,
   "qa_auto_reparo_max_tentativas": 1,
+  "qa_auditor_semantico_ativo": true,
+  "qa_auditor_semantico_timeout_segundos": 25,
 
   "grounding_entidades": {
     "ativo": true,

@@ -566,6 +566,17 @@ QA_AUTO_REPARO_MAX_TENTATIVAS = max(
     0,
     _env_int("QA_AUTO_REPARO_MAX_TENTATIVAS", int(_CONFIG.get("qa_auto_reparo_max_tentativas", 1))),
 )
+QA_AUDITOR_SEMANTICO_ATIVO = _env_bool(
+    "QA_AUDITOR_SEMANTICO_ATIVO",
+    bool(_CONFIG.get("qa_auditor_semantico_ativo", True)),
+)
+QA_AUDITOR_SEMANTICO_TIMEOUT_SEGUNDOS = max(
+    5,
+    _env_int(
+        "QA_AUDITOR_SEMANTICO_TIMEOUT_SEGUNDOS",
+        int(_CONFIG.get("qa_auditor_semantico_timeout_segundos", 25)),
+    ),
+)
 USAR_FALLBACK_PERPLEXITY_GROUNDING = _env_bool("USAR_FALLBACK_PERPLEXITY_GROUNDING", False)
 GROUNDING_ENTIDADES_CFG = _CONFIG.get("grounding_entidades", {})
 GROUNDING_ENTIDADES_ATIVO = _env_bool(

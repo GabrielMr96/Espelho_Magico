@@ -1397,7 +1397,7 @@ def _tem_conflito_obra_principal(
             ents_ant_relev = [
                 e for e in ents_tit_ant
                 if len(e) >= 4 and not e.isdigit() and not _eh_entidade_ombrela(e)
-            ]
+                ]
             if ents_ant_relev and not any(
                 re.search(rf"\b{re.escape(e)}\b", texto_nov_norm) for e in ents_ant_relev
             ):
@@ -1473,7 +1473,7 @@ def _filtrar_blocos_redundantes_para_anexacao(corpo_str, vistos_alvo, bullets_al
                 if not l.strip()
                 or _norm_paragrafo(re.sub(r"^\s*[-*•]\s+", "", l)) not in bullets_alvo_norm
                 or bool(set(_numeros(l)) - nums_alvo_set)
-            ]
+                ]
             if not any(l.strip() for l in filtradas_b):
                 continue
             b_str = "\n".join(filtradas_b).strip()
@@ -1614,7 +1614,7 @@ def _mesclar_subsecao_duplicada(bloco_base_txt, corpo_dup_txt):
                     _norm_paragrafo(re.sub(r"^\s*[-*•]\s+", "", l)) not in bullets_base_norm
                     and bool(set(_numeros(l)) - nums_base or len(_norm_paragrafo(l)) >= 35)
                 )
-            ]
+                ]
             if novas_bullets:
                 adicoes.append("\n".join(novas_bullets).strip())
                 nums_base.update(_numeros("\n".join(novas_bullets)))
@@ -1663,7 +1663,7 @@ def _realocar_h3_deslocados(secoes):
         ancoras_distintivas_p = [
             e for e in (ents_p | obras_p)
             if len(e) >= 4 and not e.isdigit() and not _eh_entidade_ombrela(e)
-        ]
+            ]
 
         subs_mantidos = []
         extraidos = []
@@ -1945,7 +1945,7 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto, titulos_protegidos=None):
                 (_norm_paragrafo(b), _tokens_paragrafo(_norm_paragrafo(b)))
                 for b in re.split(r"\n{2,}", "\n".join(conteudo_alvo[1:]))
                 if len(_norm_paragrafo(b)) >= 55 or _eh_rodape_seo_curto(_norm_paragrafo(b))
-            ]
+                ]
             vistos_ents = _entidades_paragrafo("\n".join(conteudo_alvo[1:]))
             bullets_alvo_norm = {
                 _norm_paragrafo(re.sub(r"^\s*[-*•]\s+", "", l))
@@ -2041,6 +2041,12 @@ _STOPWORDS_ANCORA_REALINHAR = {
             "sony", "hbo", "universal", "fox", "apple", "dreamworks", "blizzard", "skydance",
             "durante", "embora", "apesar", "enquanto", "atualmente", "recentemente", "diferente",
             "segundo", "conforme", "ontem", "hoje", "amanha", "agora", "entao", "tambem",
+            "during", "although", "despite", "while", "currently", "recently", "different",
+            "concerns", "concern", "security", "global", "national", "update", "updates",
+            "report", "reports", "issues", "issue", "crisis", "news", "market", "markets",
+            "policy", "plan", "plans", "deal", "deals", "talks", "risk", "risks",
+            "warning", "warnings", "preocupacoes", "preocupacao", "seguranca", "crise",
+            "risco", "riscos", "alerta", "alertas", "mundial", "nacional", "economia",
         ]
     )
 }
@@ -2112,7 +2118,7 @@ def _extrair_entidades_intro_realinhar(intro_txt):
         partes = [
             _sem_acento_consolidacao(p).strip(".,;:!?")
             for p in frase.split()
-        ]
+            ]
         while partes and partes[0] in _STOPWORDS_ANCORA_REALINHAR:
             partes.pop(0)
         pals_fortes = [p for p in partes if len(p) >= 3 and p not in _STOPWORDS_ANCORA_REALINHAR and not p.isdigit()]
@@ -2710,6 +2716,15 @@ _PALAVRAS_CAP_GENERICAS_GIRO = {
     "Com", "Sem", "Por", "The", "And", "For", "New", "All", "Top", "Pro",
     "Max", "Pop", "Via", "Giro", "Rapido", "Noticias", "Tour", "Manchetes",
 }
+# Instituições públicas amplas, países e cargos recorrentes não identificam sozinhos a mesma pauta.
+_ENTIDADES_AMPLAS_GIRO = {
+    "brasil", "canada", "canadian", "estados unidos", "eua", "usa", "china", "russia",
+    "europa", "european", "policia", "federal", "policia federal", "supremo", "tribunal",
+    "supremo tribunal", "tribunal federal", "supremo tribunal federal", "stf", "stj",
+    "tse", "pgr", "agu", "governo", "government", "ministro", "ministra", "minister",
+    "presidente", "president", "senado", "camara", "congresso", "justica", "uniao",
+    "ai", "ia", "tecnologia", "economia", "politica", "security",
+}
 
 
 def _tokens_manchete_distintivos(titulo):
@@ -2787,6 +2802,50 @@ def _entidades_recorrentes_corpo_secao(linhas_secao):
     return {ent for ent, c in cont.items() if c >= 2}
 
 
+def _sujeitos_independentes_giro(conjunto):
+    """Filtra entidades amplas e colapsa sub-tokens contidos em n-gramas maiores."""
+    ordenados = sorted(
+        (
+            s for s in (conjunto or ())
+            if s and _sem_acento_consolidacao(s) not in _ENTIDADES_AMPLAS_GIRO
+        ),
+        key=len,
+        reverse=True,
+    )
+    unicos = []
+    for s in ordenados:
+        s_norm = _sem_acento_consolidacao(s)
+        if any(s_norm in _sem_acento_consolidacao(u) for u in unicos):
+            continue
+        unicos.append(s)
+    return unicos
+
+
+def _metadados_corpo_secao_giro(linhas_secao):
+    """Extrai entidades próprias, identificadores, tokens e números do corpo de uma seção `##`."""
+    corpo_txt = "\n".join(linhas_secao or [])
+    ents_todas = {
+        e for e in (
+            _entidades_especificas_texto(corpo_txt)
+            | _palavras_cap_manchete(corpo_txt)
+            | _identificadores_distintivos_manchete(corpo_txt)
+        )
+        if (
+            e
+            and not e.isdigit()
+            and e not in _STOPWORDS_GIRO_MANCHETE
+            and _sem_acento_consolidacao(e) not in _ENTIDADES_AMPLAS_GIRO
+            and len(e) >= 4
+        )
+    }
+    toks_corpo = {
+        t for t in _palavras_topico(corpo_txt)
+        if len(t) >= 3 and not t.isdigit() and t not in _STOPWORDS_TOPICO and t not in _STOPWORDS_GIRO_MANCHETE
+    }
+    nums_corpo = {n for n in _numeros(corpo_txt) if len(n) >= 2}
+    return ents_todas, toks_corpo, nums_corpo
+
+
 def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
     tokens_cand = _tokens_manchete_distintivos(texto_cand)
     ents_cand = _entidades_especificas_texto(texto_cand)
@@ -2794,6 +2853,11 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
     cap_cand = _palavras_cap_manchete(texto_cand)
     norm_cand = _limpar_nome_obra(texto_cand)
     pals_cand = set(_palavras_topico(texto_cand))
+    nums_cand = {n for n in _numeros(texto_cand) if len(n) >= 2}
+    toks_cand_corpo = {
+        t for t in pals_cand
+        if len(t) >= 3 and not t.isdigit() and t not in _STOPWORDS_TOPICO and t not in _STOPWORDS_GIRO_MANCHETE
+    }
     for m_info in manchetes_dedicadas:
         comuns_tok = {
             t for t in m_info["tokens"]
@@ -2811,12 +2875,61 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
             toks_f = set(frase_ev.split())
             if frase_ev in norm_cand or (toks_f and toks_f.issubset(pals_cand)):
                 return True
-        # 1 âncora do título + >= 1 entidade recorrente do corpo da mesma pauta principal (anti-eco)
-        if (comuns_tok or comuns_ent) and (m_info.get("ents_corpo", set()) & (ents_cand | tokens_cand)):
+        toks_sub = m_info.get("toks_corpo", set()) & toks_cand_corpo
+        nums_sub = m_info.get("nums_corpo", set()) & nums_cand
+        # 1 âncora do título + >= 1 entidade distinta presente no corpo da mesma pauta principal (anti-eco)
+        ancoras_titulo = {
+            a for a in (comuns_tok | comuns_ent)
+            if len(a) >= 3 and _sem_acento_consolidacao(a) not in _ENTIDADES_AMPLAS_GIRO
+        }
+        ents_corpo_distintas = _sujeitos_independentes_giro(
+            ((m_info.get("ents_corpo_todas", set()) | m_info.get("ents_corpo", set())) - ancoras_titulo)
+            & (ents_cand | cap_cand | tokens_cand)
+        )
+        ents_corpo_rec_distintas = _sujeitos_independentes_giro(
+            (m_info.get("ents_corpo", set()) - ancoras_titulo) & (ents_cand | tokens_cand)
+        )
+        pals_excl_anc = {
+            p
+            for item in (ancoras_titulo | set(ents_corpo_distintas))
+            for p in _sem_acento_consolidacao(item).split()
+            if p
+        }
+        toks_sub_sem_anc = {
+            t for t in toks_sub
+            if _sem_acento_consolidacao(t) not in pals_excl_anc
+            and _sem_acento_consolidacao(t) not in _ENTIDADES_AMPLAS_GIRO
+        }
+        if ancoras_titulo and (
+            ents_corpo_rec_distintas
+            or (ents_corpo_distintas and (len(toks_sub_sem_anc) >= 1 or bool(nums_sub)))
+        ):
             return True
         # Caso combinado: 1 entidade específica do título + 1 palavra de tópico (ex.: Netflix + Copa)
         if comuns_ent and any(re.search(rf"\b{re.escape(w)}\b", norm_cand) for w in m_info.get("palavras_tema", set())):
             return True
+        # Cruzamento direto sujeito+substância contra o corpo da seção ## (quando o título ## omite o nome específico)
+        ents_corpo_todas = m_info.get("ents_corpo_todas", set())
+        if ents_corpo_todas:
+            sujeitos_indep = _sujeitos_independentes_giro(ents_corpo_todas & (ents_cand | cap_cand | ids_cand))
+            if sujeitos_indep:
+                palavras_suj = {
+                    p for s in sujeitos_indep for p in _sem_acento_consolidacao(s).split() if p
+                }
+                toks_sub_sem_suj = {
+                    t for t in toks_sub
+                    if _sem_acento_consolidacao(t) not in palavras_suj
+                    and _sem_acento_consolidacao(t) not in _ENTIDADES_AMPLAS_GIRO
+                }
+                suj_fortes = [s for s in sujeitos_indep if s in m_info.get("ents_corpo", set()) or " " in s]
+                if (
+                    len(sujeitos_indep) >= 2 and (len(toks_sub_sem_suj) >= 1 or bool(nums_sub))
+                ) or (
+                    suj_fortes and (len(toks_sub_sem_suj) >= 2 or bool(nums_sub))
+                ) or (
+                    len(toks_sub_sem_suj) >= 3
+                ):
+                    return True
     return False
 
 
@@ -2995,13 +3108,13 @@ def _normalizar_bullets_e_dedup_bloco_giro(linhas):
                     bullets_vistos = [
                         (norm_comb, toks_comb, idx_ant, pref_ant) if idx_ant == dup_idx else item
                         for item in bullets_vistos
-                    ]
+                        ]
             elif len(linha_pad) > len(saida[dup_idx]):
                 saida[dup_idx] = linha_pad
                 bullets_vistos = [
                     (norm_b, toks_b, idx_ant, pref_ant) if idx_ant == dup_idx else item
                     for item in bullets_vistos
-                ]
+                    ]
             continue
 
         idx_novo = len(saida)
@@ -3189,13 +3302,105 @@ def remover_subsecoes_h3_vazias_ou_duplicadas(texto):
     return re.sub(r"\n{3,}", "\n\n", reconstruido).strip(), stats
 
 
-def deduplicar_giros_contra_manchetes(texto):
-    """Padroniza Giro (`- `) e remove de Giro/Tour subitens/frases já cobertos em `##`/`###` acima."""
-    if not texto or not texto.strip():
-        return texto
+def unificar_secoes_giro_duplicadas(texto):
+    """Consolida múltiplas seções de Giro (`## Giro Rápido` + `## Giro de Notícias`) em uma única seção sem perder notas."""
+    info = {"unificadas": 0, "titulos": []}
+    if not texto or not str(texto).strip():
+        return texto, info
 
-    texto_norm, _ = normalizar_e_deduplicar_giro(texto)
-    secoes = _dividir_h2(texto_norm)
+    try:
+        secoes = _dividir_h2(texto)
+        idxs_giro = [
+            i for i, s in enumerate(secoes)
+            if s.get("titulo") and _RE_SECAO_GIRO_MANCHETES.match(s["titulo"].strip())
+        ]
+        if len(idxs_giro) < 2:
+            return texto, info
+
+        tits_giro = [secoes[i]["titulo"].strip() for i in idxs_giro]
+        info["unificadas"] = len(idxs_giro) - 1
+        info["titulos"] = tits_giro
+
+        # Prioriza títulos canônicos padrão se já presentes na lista.
+        titulo_canon = next(
+            (t for t in tits_giro if t.lower() in ("giro rápido", "quick picks")),
+            tits_giro[0],
+        )
+
+        subs_ordenadas = []  # lista de dicts {"titulo": str, "chave": str, "linhas": list[str]}
+        subs_mapa = {}
+        rabo_final = []
+
+        for idx_g in idxs_giro:
+            sec_g = secoes[idx_g]
+            conteudo, rabo = _separar_rabo(sec_g["linhas"][1:])
+            if rabo and not rabo_final:
+                rabo_final = list(rabo)
+            _, subs_g = _dividir_blocos_com_h3("\n".join(conteudo))
+            for sub in subs_g:
+                t_sub = (sub.get("titulo") or "").strip()
+                if not t_sub:
+                    continue
+                ch_sub = _norm_titulo_chave(t_sub)
+                linhas_sub = [l for l in (sub.get("linhas") or []) if l.strip()]
+                if not linhas_sub:
+                    continue
+                if ch_sub in subs_mapa:
+                    dest = subs_mapa[ch_sub]
+                    novas = _mesclar_bullets_sem_duplicar([f"### {dest['titulo']}", *dest["linhas"]], linhas_sub)
+                    dest["linhas"].extend(novas)
+                else:
+                    item_sub = {"titulo": t_sub, "chave": ch_sub, "linhas": linhas_sub}
+                    subs_mapa[ch_sub] = item_sub
+                    subs_ordenadas.append(item_sub)
+
+        # Reconstrói corretamente caso a introdução da 2ª seção tenha sido mesclada acima:
+        intro_linhas_finais = []
+        for idx_g in idxs_giro:
+            conteudo_g, _ = _separar_rabo(secoes[idx_g]["linhas"][1:])
+            intro_g, _ = _dividir_blocos_com_h3("\n".join(conteudo_g))
+            if not intro_g or not intro_g.strip():
+                continue
+            cand_lns = [l for l in intro_g.strip().splitlines() if l.strip()]
+            if not intro_linhas_finais:
+                intro_linhas_finais.extend(cand_lns)
+            else:
+                novas_intro = _mesclar_bullets_sem_duplicar(
+                    [f"## {titulo_canon}", *intro_linhas_finais],
+                    cand_lns,
+                )
+                intro_linhas_finais.extend(novas_intro)
+
+        bloco_giro_unif = [f"## {titulo_canon}"]
+        if intro_linhas_finais:
+            bloco_giro_unif.extend(["", *intro_linhas_finais])
+        for item_sub in subs_ordenadas:
+            bloco_giro_unif.extend(["", f"### {item_sub['titulo']}", "", *item_sub["linhas"]])
+        bloco_giro_unif.extend(rabo_final)
+
+        primeiro_idx = idxs_giro[0]
+        set_secundarios = set(idxs_giro[1:])
+        novos_blocos = []
+        for i, s in enumerate(secoes):
+            if i == primeiro_idx:
+                novos_blocos.append("\n".join(bloco_giro_unif).strip())
+            elif i in set_secundarios:
+                continue
+            else:
+                txt_s = "\n".join(s["linhas"]).strip()
+                if txt_s:
+                    novos_blocos.append(txt_s)
+
+        junto = re.sub(r"\n{3,}", "\n\n", "\n\n".join(novos_blocos).strip())
+        norm_out, _ = normalizar_e_deduplicar_giro(junto)
+        return norm_out, info
+    except Exception as exc:
+        logger.warning(f"[yellow]⚠ Erro ao unificar seções de Giro duplicadas (fail-open): {escape(str(exc))}[/yellow]")
+        return texto, {"unificadas": 0, "titulos": []}
+
+
+def _coletar_manchetes_dedicadas_para_giro(secoes):
+    """Mapeia assinaturas de título e corpo de todas as seções `##` principais para detectar eco no Giro."""
     manchetes_dedicadas = []
     for s in secoes:
         tit = s["titulo"]
@@ -3210,6 +3415,7 @@ def deduplicar_giros_contra_manchetes(texto):
                     obras_destacadas.append(obra_txt)
         fontes_tit = [tit] + h3_tits + obras_destacadas
         ents_corpo_sec = _entidades_recorrentes_corpo_secao(s["linhas"][1:])
+        ents_corpo_todas, toks_corpo, nums_corpo = _metadados_corpo_secao_giro(s["linhas"][1:])
         for t_ref in fontes_tit:
             toks = _tokens_manchete_distintivos(t_ref)
             ents_tit = _entidades_especificas_texto(t_ref)
@@ -3223,14 +3429,49 @@ def deduplicar_giros_contra_manchetes(texto):
             if len(toks) >= 2 or len(ents_tit) >= 2 or ids_unicos or len(cap_pals) >= 2 or frases_ev or (ents_tit and pals_tema):
                 manchetes_dedicadas.append({
                     "titulo": t_ref,
+                    "secao_pai": tit,
                     "tokens": toks,
                     "ents_tit": ents_tit,
                     "ents_corpo": ents_corpo_sec,
+                    "ents_corpo_todas": ents_corpo_todas,
+                    "toks_corpo": toks_corpo,
+                    "nums_corpo": nums_corpo,
                     "ids_unicos": ids_unicos,
                     "cap_palavras": cap_pals,
                     "frases_evento": frases_ev,
                     "palavras_tema": pals_tema,
                 })
+    return manchetes_dedicadas
+
+
+def encontrar_giros_requentando_manchetes(texto):
+    """Lista bullets de seções de Giro cujo sujeito e substância já foram cobertos em seções `##` principais."""
+    if not texto or not str(texto).strip():
+        return []
+    secoes = _dividir_h2(texto)
+    manchetes_dedicadas = _coletar_manchetes_dedicadas_para_giro(secoes)
+    if not manchetes_dedicadas:
+        return []
+    achados = []
+    for s in secoes:
+        tit = s.get("titulo") or ""
+        if not tit or not _RE_SECAO_GIRO_MANCHETES.match(tit):
+            continue
+        for ln in s.get("linhas", [])[1:]:
+            if re.match(r"^\s*[-*•]\s+", ln):
+                if _frase_ou_bloco_duplica_manchete(ln, manchetes_dedicadas):
+                    achados.append(re.sub(r"^\s*[-*•]\s+", "", ln).strip()[:70])
+    return achados
+
+
+def deduplicar_giros_contra_manchetes(texto):
+    """Padroniza Giro (`- `) e remove de Giro/Tour subitens/frases já cobertos em `##`/`###` acima."""
+    if not texto or not texto.strip():
+        return texto
+
+    texto_norm, _ = normalizar_e_deduplicar_giro(texto)
+    secoes = _dividir_h2(texto_norm)
+    manchetes_dedicadas = _coletar_manchetes_dedicadas_para_giro(secoes)
 
     if not manchetes_dedicadas:
         return texto_norm
@@ -3305,14 +3546,14 @@ def deduplicar_giros_contra_manchetes(texto):
                 frases_rest = [
                     f for f in re.split(r"(?<=[.!?])\s+", corpo_filtrado)
                     if f.strip() and not _frase_ou_bloco_duplica_manchete(f, manchetes_dedicadas)
-                ]
+                    ]
                 if not frases_rest:
                     mudou = True
                     continue
                 corpo_filtrado = " ".join(frases_rest).strip()
             novas_subs.append({"titulo": tit_sub, "linhas": corpo_filtrado.splitlines()})
 
-        if not intro_limpa and not novas_subs and not rabo:
+        if not intro_limpa and not novas_subs:
             mudou = True
             continue
 
@@ -3587,7 +3828,7 @@ def remover_bullets_resumo_redundantes(texto):
             l.strip()
             for l in resto_linhas
             if l.strip() and not l.lstrip().startswith("#") and not re.match(r"^\s*[-*•]\s+", l) and l.strip() != "---"
-        ]
+            ]
         if len(" ".join(prosa_abaixo)) < 200:
             alteradas.append(s)
             continue
@@ -4401,6 +4642,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = remover_quadros_visuais_newsletter(limpo)
     limpo = remover_enquetes_e_feedback_newsletter(limpo)
     limpo = deduplicar_secoes(limpo, consolidar=consolidar)
+    limpo, _ = unificar_secoes_giro_duplicadas(limpo)
     limpo, _ = normalizar_e_deduplicar_giro(limpo)
     if consolidar:
         limpo = deduplicar_giros_contra_manchetes(limpo)
@@ -4621,7 +4863,7 @@ _STOPWORDS_SUJEITO_RECONC = {
             "relatorio", "relatorios", "pesquisa", "numeros", "cifras", "abertura", "estreia", "semana",
             "dias", "mes", "ano", "anos", "comparativos", "investimentos", "ordem", "deve", "podem", "pode",
             "aponta", "apontam", "apontou", "indica", "indicam", "mostra", "mostram",
-        ]
+            ]
     )
 } - _SUJEITOS_CONCRETOS_RECONC
 _STOPWORDS_CURTAS_TITULO = {"de", "da", "do", "das", "dos", "e", "em", "na", "no", "the", "of", "in", "and", "to", "a"}
@@ -4826,7 +5068,7 @@ def _detectar_conflitos_secao(secao, placares_resultados_globais=None, apenas_pl
                 (val, escala, txt_v, eh_aprox, st, en)
                 for val, escala, txt_v, eh_aprox, st, en in _parse_valor_metrica_com_spans(frase)
                 if escala != "unidade" or val >= 100
-            ]
+                ]
             if not vals_frase:
                 continue
             for m_nome, m_rx in _GRUPOS_METRICAS:
@@ -4987,7 +5229,7 @@ def identificar_secoes_multifonte(texto, fontes_preparadas, titulos_concatenados
             tok
             for tok in re.findall(r"[a-z0-9]+", _sem_acento_consolidacao(tit))
             if len(tok) >= 3 and tok not in _STOPWORDS_SUJEITO_RECONC and not tok.isdigit()
-        ]
+            ]
         if not toks_tit:
             continue
         min_hits = 1 if len(toks_tit) == 1 else max(2, (len(toks_tit) + 1) // 2)

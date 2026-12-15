@@ -35,18 +35,21 @@ _RE_SECOES_IGNORADAS = re.compile(
     r"Voz\s+dos\s+Ouvintes|Listener\s+Feedback)\b",
     re.I,
 )
+_PARTICULAS_NOME = r"(?:da|de|do|dos|das|del|della|di|du|van|von|la|las|los)"
+_NOME_PESSOA_COMPOSTO = (
+    rf"[A-ZÀ-Ý][A-Za-zÀ-ÿ']{{1,}}"
+    rf"(?:\s+{_PARTICULAS_NOME}\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{{1,}}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{{1,}})+"
+)
 _RE_CARGO_ESPORTIVO = re.compile(
-    r"\b(?:goleir[oa]|zagueir[oa]|atacante|meia(?:-atacante)?|volante|lateral|"
-    r"artilheir[oa]|t[ée]cnic[oa]|treinador(?:a)?|executivo\s+de\s+futebol|"
-    r"coordenador(?:\s+ofensivo|\s+defensivo)?|jogador(?:a)?|atleta|piloto)\s+"
-    r"(?:\*\*|\*)?([A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,})?)"
+    rf"\b(?:goleir[oa]|zagueir[oa]|atacante|meia(?:-atacante)?|volante|lateral|"
+    rf"artilheir[oa]|t[ée]cnic[oa]|treinador(?:a)?|executivo\s+de\s+futebol|"
+    rf"coordenador(?:\s+ofensivo|\s+defensivo)?|jogador(?:a)?|atleta|piloto)\s+"
+    rf"(?:\*\*|\*)?([A-ZÀ-Ý][A-Za-zÀ-ÿ']{{1,}}(?:\s+{_PARTICULAS_NOME}\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{{1,}}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{{1,}})*)"
     r"(?![A-Za-zÀ-ÿ0-9_-])",
     re.U,
 )
 _RE_NOME_COMPOSTO = re.compile(
-    r"(?<![A-Za-zÀ-ÿ0-9_-])"
-    r"([A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,})+)"
-    r"(?![A-Za-zÀ-ÿ0-9_-])",
+    rf"(?<![A-Za-zÀ-ÿ0-9_-])({_NOME_PESSOA_COMPOSTO})(?![A-Za-zÀ-ÿ0-9_-])",
     re.U,
 )
 _RE_NOME_DESTAQUE = re.compile(
@@ -54,14 +57,10 @@ _RE_NOME_DESTAQUE = re.compile(
     re.U,
 )
 _RE_NOME_COM_VINCULO = re.compile(
-    r"(?<![A-Za-zÀ-ÿ0-9_-])"
-    r"([A-ZÀ-Ý][A-Za-zÀ-ÿ']{2,}(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,})?)"
+    rf"(?<![A-Za-zÀ-ÿ0-9_-])"
+    rf"([A-ZÀ-Ý][A-Za-zÀ-ÿ']{{2,}}(?:\s+{_PARTICULAS_NOME}\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{{1,}}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{{1,}})*)"
     r"(?=(?:\*\*|\*)?\s*\([^)\n]{2,55}\))",
     re.U,
-)
-_NOME_PESSOA_COMPOSTO = (
-    r"[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}"
-    r"(?:\s+(?:da|de|do|dos|das)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,}|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']{1,})+"
 )
 _RE_NOME_COMPOSTO_COM_VINCULO = re.compile(
     rf"(?<![A-Za-zÀ-ÿ0-9_-])({_NOME_PESSOA_COMPOSTO})(?=(?:\*\*|\*)?\s*\([^)\n]{{2,55}}\))",
@@ -101,6 +100,7 @@ _STOPWORDS_INICIO = {
     "já", "ainda", "agora", "hoje", "ontem", "amanhã", "aqui", "lá", "mais", "menos", "muito",
     "se", "ou", "e", "quando", "enquanto", "como", "segundo", "após", "antes", "depois",
     "curiosamente", "sinceramente", "infelizmente", "felizmente", "finalmente", "no entanto",
+    "sobre", "contra", "durante", "entre", "desde", "rumo", "sem", "segundo", "conforme",
     "the", "in", "on", "at", "by", "for", "with", "from", "after", "before", "while", "if",
 }
 
@@ -610,13 +610,16 @@ def extrair_entidades_ambiguas(markdown, max_entidades=None, auditar_vinculos_ex
                 achados_linha.append((ini_g, fim_g, m.group(grp).strip(), eh_gatilho_ou_livre))
 
         achados_linha.sort(key=lambda item: (item[0], -(item[1] - item[0]), 0 if item[3] else 1))
+        spans_aceitos_linha = []
         for _ini, fim, nome, eh_gatilho_ou_livre in achados_linha:
+            if _esta_em_spans(_ini, fim, spans_aceitos_linha):
+                continue
             if not _eh_candidato_pessoa_valido(nome):
                 continue
             chave = _norm(nome)
             if chave in vistas:
                 continue
-            if " " not in chave and any(v.endswith(" " + chave) for v in vistas):
+            if any(v.startswith(chave + " ") or v.endswith(" " + chave) for v in vistas):
                 continue
             vinculo_atual = _extrair_vinculo_parentetico_atual(varredura, fim)
             if vinculo_atual and not auditar_vinculos_existentes:
@@ -627,6 +630,7 @@ def extrair_entidades_ambiguas(markdown, max_entidades=None, auditar_vinculos_ex
                 if not eh_gatilho_ou_livre:
                     continue
                 vinculo_atual = ""
+            spans_aceitos_linha.append((_ini, fim))
             vistas.add(chave)
             item_entidade = {"nome": nome, "trecho": varredura[:160]}
             if vinculo_atual:
@@ -667,10 +671,14 @@ def parsear_resposta_grounding_json(texto):
             continue
         nome = re.sub(r"\s+", " ", str(item.get("nome") or "").strip())
         vinculo = re.sub(r"\s+", " ", str(item.get("vinculo") or "").strip())
-        confianca = str(item.get("confianca") or "").strip().lower()
-        if not nome or confianca not in ("alta", "media", "baixa"):
+        conf = str(item.get("confianca") or "").strip().lower()
+        papel = str(item.get("papel") or "").strip().lower()
+        if not nome or conf not in ("alta", "media", "baixa"):
             continue
-        saida.append({"nome": nome, "vinculo": vinculo, "confianca": confianca})
+        item_norm = {"nome": nome, "vinculo": vinculo, "confianca": conf}
+        if papel:
+            item_norm["papel"] = papel
+        saida.append(item_norm)
     return saida
 
 
@@ -752,9 +760,12 @@ def _prompt_sistema_rss_por_perfil(perfil="esportes", idioma="pt"):
         exemplos = '"CEO da Anthropic", "CEO da Google", "Fundador da xAI", "OpenAI"'
         regra_extra = "- NUNCA trate países, seleções ou agências governamentais como pessoa.\n"
     else:
-        alvo_desc = "o clube/seleção/equipe ATUAL"
+        alvo_desc = "o clube/seleção/equipe ATUAL (diferenciando claramente técnico/treinador de jogador homônimo)"
         exemplos = '"Palmeiras", "Grêmio", "Chelsea", "Real Madrid"'
-        regra_extra = "- NUNCA trate países, seleções nacionais ou estádios como pessoa.\n"
+        regra_extra = (
+            "- NUNCA trate países, seleções nacionais ou estádios como pessoa.\n"
+            "- Se houver homônimo (ex.: técnico Luiz Felipe Scolari vs zagueiro Luiz Felipe), considere o papel citado no contexto e devolva o nome COMPLETO recebido.\n"
+        )
     return (
         f"Você é um verificador factual do vínculo atual de entidades baseado nas manchetes recentes "
         f"do Google News RSS fornecidas pelo usuário. Para cada nome listado, analise as manchetes recentes e "
@@ -1341,6 +1352,86 @@ def salvar_cache_grounding(mapa, caminho=None, ttl_horas=None, agora_epoch=None)
         return False
 
 
+_RE_PROX_SOBRENOME_PARTICULA = re.compile(
+    rf"^\s+{_PARTICULAS_NOME}\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']+"
+)
+_RE_PROX_SOBRENOME_CAP = re.compile(r"^[ \t]+[A-ZÀ-Ý][A-Za-zÀ-ÿ']*[a-zà-ÿ][A-Za-zÀ-ÿ']*\b")
+_RE_ANT_NOME_CAP = re.compile(
+    r"([A-ZÀ-Ý][A-Za-zÀ-ÿ']*[a-zà-ÿ][A-Za-zÀ-ÿ']*)(?:\s+" + _PARTICULAS_NOME + r")?[ \t]+$"
+)
+_RE_CTX_PAPEL_TECNICO = re.compile(
+    r"\b(?:t[ée]cnic[oa]|treinador(?:a)?|comandante|ex-t[ée]cnic[oa])\s+(?:\*\*|\*)?$",
+    re.I,
+)
+_RE_CTX_PAPEL_ATLETA = re.compile(
+    r"\b(?:goleir[oa]|zagueir[oa]|atacante|meia(?:-atacante)?|volante|lateral|artilheir[oa]|"
+    r"jogador(?:a)?|atleta|piloto)\s+(?:\*\*|\*)?$",
+    re.I,
+)
+_RE_CTX_PAPEL_DIRIGENTE = re.compile(
+    r"\b(?:presidente|ceo|cfo|diretor(?:a)?|executiv[oa]|mandat[áa]ri[oa]|coordenador(?:a)?)\s+(?:\*\*|\*)?$",
+    re.I,
+)
+_PAPEL_ATLETA_TERMOS = {"atleta", "jogador", "jogadora", "zagueiro", "goleiro", "atacante", "meia", "volante", "lateral", "player"}
+_PAPEL_TECNICO_TERMOS = {"tecnico", "tecnica", "treinador", "treinadora", "coach", "manager"}
+_PAPEL_DIRIGENTE_TERMOS = {"presidente", "diretor", "diretora", "executivo", "executiva", "ceo", "cfo", "dirigente", "coordenador"}
+
+
+def _eh_subnome_de_nome_composto(linha, inicio, fim):
+    """Bloqueia substituição quando o trecho casado é apenas pedaço de um nome próprio maior na frase."""
+    # Verifica imediatamente após o match (ignorando **/*): se houver outro sobrenome próprio, rasgaria o nome.
+    pos_limpo = re.sub(r"^(?:\*\*|\*)+", "", linha[fim:] or "")
+    if _RE_PROX_SOBRENOME_PARTICULA.match(pos_limpo):
+        return True
+    m_cap_pos = _RE_PROX_SOBRENOME_CAP.match(pos_limpo)
+    if m_cap_pos:
+        prox_w = _norm(m_cap_pos.group(0).strip())
+        if (
+            prox_w not in _STOPWORDS_INICIO
+            and prox_w not in _ENTIDADES_NAO_PESSOA
+            and prox_w not in _PAISES_E_SELECOES
+        ):
+            return True
+
+    # Verifica antes do match: se houver outro nome próprio colado antes (não stopword e não início de frase).
+    pre_limpo = re.sub(r"(?:\*\*|\*)+$", "", linha[:inicio] or "")
+    m_ant = _RE_ANT_NOME_CAP.search(pre_limpo)
+    if m_ant:
+        w_ant = m_ant.group(1)
+        pos_w_ant = m_ant.start(1)
+        trecho_antes_ant = pre_limpo[:pos_w_ant].rstrip()
+        eh_inicio_frase = (not trecho_antes_ant) or trecho_antes_ant.endswith((".", "!", "?", ":", ";", "-", "•", "*"))
+        if not eh_inicio_frase and _norm(w_ant) not in _STOPWORDS_INICIO:
+            return True
+    return False
+
+
+def _papel_contexto_incompativel(linha, inicio, vinculo, papel_item=""):
+    """Rejeita vínculo quando o papel anunciado no texto (ex.: 'técnico') diverge do papel da entidade."""
+    pre_ctx = re.sub(r"(?:\*\*|\*)+$", "", linha[max(0, inicio - 55):inicio] or "")
+    ctx_tec = bool(_RE_CTX_PAPEL_TECNICO.search(pre_ctx))
+    ctx_atl = bool(_RE_CTX_PAPEL_ATLETA.search(pre_ctx))
+    ctx_dir = bool(_RE_CTX_PAPEL_DIRIGENTE.search(pre_ctx))
+    if not (ctx_tec or ctx_atl or ctx_dir):
+        return False
+
+    sinal_norm = f"{_norm(papel_item)} {_norm(vinculo)}".strip()
+    if not sinal_norm:
+        return False
+    toks = set(re.findall(r"[a-z]+", sinal_norm))
+    item_atl = bool(toks & _PAPEL_ATLETA_TERMOS)
+    item_tec = bool(toks & _PAPEL_TECNICO_TERMOS)
+    item_dir = bool(toks & _PAPEL_DIRIGENTE_TERMOS)
+
+    if ctx_tec and (item_atl or item_dir) and not item_tec:
+        return True
+    if ctx_atl and (item_tec or item_dir) and not item_atl:
+        return True
+    if ctx_dir and (item_atl or item_tec) and not item_dir:
+        return True
+    return False
+
+
 def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
     """Injeta ou corrige ` (<Clube>)` de forma determinística na 1ª menção por seção quando confiança == 'alta'."""
     detalhes = {
@@ -1351,6 +1442,8 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
         "ignorados_ja_explicitos": [],
         "ignorados_vinculo_invalido": [],
         "ignorados_parentese_protegido": [],
+        "ignorados_fronteira_nome_composto": [],
+        "ignorados_papel_incompativel": [],
         "alertas_causalidade": [],
     }
     if not markdown or not entidades_confirmadas:
@@ -1363,6 +1456,7 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
         nome = re.sub(r"\s+", " ", str(item.get("nome") or "").strip())
         vinculo = re.sub(r"\s+", " ", str(item.get("vinculo") or "").strip())
         conf = str(item.get("confianca") or "").strip().lower()
+        papel = str(item.get("papel") or "").strip().lower()
         if not nome or not vinculo or _eh_partido_ou_instituicao(nome):
             continue
         if len(vinculo) < 2 or len(vinculo) > 55 or any(c in vinculo for c in "[]()\n\r"):
@@ -1374,10 +1468,13 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
         if conf != "alta":
             detalhes["ignorados_confianca"].append(f"{nome} ({conf or 'indefinida'})")
             continue
-        aptos.append((nome, vinculo))
+        aptos.append((nome, vinculo, papel))
 
     if not aptos:
         return markdown, detalhes
+
+    # Prioriza nomes mais longos antes de eventuais subnomes.
+    aptos.sort(key=lambda x: -len(x[0]))
 
     linhas = markdown.splitlines()
     novas_linhas = []
@@ -1405,7 +1502,7 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
             continue
 
         atual = linha
-        for nome, vinculo in aptos:
+        for nome, vinculo, papel in aptos:
             chave = _norm(nome)
             if chave in injetados_na_secao:
                 continue
@@ -1418,6 +1515,7 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
                 for ml in re.finditer(r"\[[^\]]+\]\([^)]+\)|https?://\S+", atual)
             ] + _spans_parenteses(atual)
             m_valido = None
+            motivo_bloqueio = ""
             for m_cand in rx.finditer(atual):
                 s_i, e_i = m_cand.start(1), m_cand.end(1)
                 if _esta_em_spans(s_i, e_i, spans_protegidos):
@@ -1425,9 +1523,19 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
                 prefixo = atual[:s_i]
                 if prefixo.count("(") > prefixo.count(")"):
                     continue
+                if _eh_subnome_de_nome_composto(atual, s_i, e_i):
+                    motivo_bloqueio = "fronteira"
+                    continue
+                if _papel_contexto_incompativel(atual, s_i, vinculo, papel_item=papel):
+                    motivo_bloqueio = "papel"
+                    continue
                 m_valido = m_cand
                 break
             if not m_valido:
+                if motivo_bloqueio == "fronteira":
+                    detalhes["ignorados_fronteira_nome_composto"].append(f"{nome} ({vinculo})")
+                elif motivo_bloqueio == "papel":
+                    detalhes["ignorados_papel_incompativel"].append(f"{nome} ({vinculo})")
                 continue
 
             trecho_pos = atual[m_valido.end(1):]

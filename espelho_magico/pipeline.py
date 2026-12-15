@@ -111,8 +111,10 @@ from .ui import (
 from .ui_terminal import ETAPAS_UI, UITerminal
 from .validacao import (
     AVISO,
+    CODIGOS_AUDITOR_SEMANTICO,
     CODIGOS_QA_REPARAVEIS,
     aplicar_dupla_verificacao,
+    auditar_consistencia_semantica_detalhado,
     auditar_markdown_qa,
     auto_reparar_qa_cirurgico,
     compactar_mega_edicao_detalhado,
@@ -1729,52 +1731,81 @@ class Pipeline:
         except Exception as exc_val:
             logger.warning(f"[yellow]⚠ Erro em validar_roteiro_md (fail-open): {escape(str(exc_val))}[/yellow]")
 
-        if (
-            self.extrator
-            and not self.opcoes.dry_run
-            and bool(getattr(config, "QA_AUTO_REPARO_ATIVO", True))
-        ):
-            try:
-                qa_pre_rep = auditar_markdown_qa(
-                    final,
-                    nome=nome,
-                    idioma=idioma,
-                    alertas_grounding=info_grounding.get("alertas_causalidade"),
-                    programa=cfg.titulo_base,
-                )
-                al_rep = [
-                    a for a in (qa_pre_rep.get("alertas") or [])
-                    if a.get("codigo") in CODIGOS_QA_REPARAVEIS
-                ]
-                if al_rep:
-                    def reparar_qa_flash(conteudo, prompt):
-                        return self._extrair_auxiliar(
-                            conteudo, prompt, apenas_tier_principal=False, preferir_leve=False
-                        )
-
-                    final, info_rep_qa = auto_reparar_qa_cirurgico(
+        alertas_semanticos_residuais = []
+        if self.extrator and not self.opcoes.dry_run:
+            alertas_sem = []
+            if bool(getattr(config, "QA_AUDITOR_SEMANTICO_ATIVO", True)):
+                try:
+                    dt_ed_sem = extrair_data_de_texto(final)
+                    data_ed_sem = dt_ed_sem.strftime("%d/%m/%Y") if hasattr(dt_ed_sem, "strftime") else str(dt_ed_sem or "")
+                    alertas_sem, meta_aud_sem = auditar_consistencia_semantica_detalhado(
                         final,
-                        qa_pre_rep.get("alertas") or [],
+                        data_edicao=data_ed_sem,
                         idioma=idioma,
-                        nome=nome,
-                        programa=cfg.titulo_base,
-                        alertas_grounding=info_grounding.get("alertas_causalidade"),
-                        reparar_ia=reparar_qa_flash,
+                        gerenciador_gemini=getattr(self.extrator, "gemini", None),
+                        dry_run=bool(self.opcoes.dry_run),
                     )
-                    if info_rep_qa.get("aceito"):
-                        if info_rep_qa.get("zerou_erros") and info_rep_qa.get("depois_reparaveis", 0) == 0:
+                    if meta_aud_sem.get("acionado") and meta_aud_sem.get("sucesso"):
+                        if alertas_sem:
                             log_detalhe.info(
-                                f"[green]🩺 Auto-reparo QA ({escape(cfg.titulo_base)}): "
-                                f"{info_rep_qa.get('antes_reparaveis', 0)} problema(s) corrigido(s) — 0 erros restantes[/green]"
+                                f"[yellow]🕵 Auditor semântico ({escape(meta_aud_sem.get('modelo') or 'flash')}): "
+                                f"{len(alertas_sem)} erro(s) detectado(s) ({escape(', '.join(a['codigo'] for a in alertas_sem[:4]))})[/yellow]"
                             )
                         else:
                             log_detalhe.info(
-                                f"[cyan]🩺 Auto-reparo QA ({escape(cfg.titulo_base)}): "
-                                f"alertas reparáveis {info_rep_qa.get('antes_reparaveis', 0)} → "
-                                f"{info_rep_qa.get('depois_reparaveis', 0)}[/cyan]"
+                                f"[dim]  🕵 Auditor semântico ({escape(meta_aud_sem.get('modelo') or 'flash')}): consistência OK[/dim]"
                             )
-            except Exception as exc_rep_qa:
-                logger.warning(f"[yellow]⚠ Erro no auto-reparo QA (fail-open): {escape(str(exc_rep_qa))}[/yellow]")
+                except Exception as exc_aud_sem:
+                    logger.warning(f"[yellow]⚠ Auditor semântico QA falhou (fail-open): {escape(str(exc_aud_sem))}[/yellow]")
+
+            if bool(getattr(config, "QA_AUTO_REPARO_ATIVO", True)):
+                try:
+                    qa_pre_rep = auditar_markdown_qa(
+                        final,
+                        nome=nome,
+                        idioma=idioma,
+                        alertas_grounding=info_grounding.get("alertas_causalidade"),
+                        programa=cfg.titulo_base,
+                    )
+                    alertas_combinados = list(qa_pre_rep.get("alertas") or []) + list(alertas_sem)
+                    al_rep = [
+                        a for a in alertas_combinados
+                        if a.get("codigo") in CODIGOS_QA_REPARAVEIS
+                    ]
+                    if al_rep:
+                        def reparar_qa_flash(conteudo, prompt):
+                            return self._extrair_auxiliar(
+                                conteudo, prompt, apenas_tier_principal=False, preferir_leve=False
+                            )
+
+                        final, info_rep_qa = auto_reparar_qa_cirurgico(
+                            final,
+                            alertas_combinados,
+                            idioma=idioma,
+                            nome=nome,
+                            programa=cfg.titulo_base,
+                            alertas_grounding=info_grounding.get("alertas_causalidade"),
+                            reparar_ia=reparar_qa_flash,
+                        )
+                        if info_rep_qa.get("aceito"):
+                            if info_rep_qa.get("zerou_erros") and info_rep_qa.get("depois_reparaveis", 0) == 0:
+                                log_detalhe.info(
+                                    f"[green]🩺 Auto-reparo QA ({escape(cfg.titulo_base)}): "
+                                    f"{info_rep_qa.get('antes_reparaveis', 0)} problema(s) corrigido(s) — 0 erros restantes[/green]"
+                                )
+                            else:
+                                log_detalhe.info(
+                                    f"[cyan]🩺 Auto-reparo QA ({escape(cfg.titulo_base)}): "
+                                    f"alertas reparáveis {info_rep_qa.get('antes_reparaveis', 0)} → "
+                                    f"{info_rep_qa.get('depois_reparaveis', 0)}[/cyan]"
+                                )
+                        else:
+                            alertas_semanticos_residuais = list(alertas_sem)
+                except Exception as exc_rep_qa:
+                    alertas_semanticos_residuais = list(alertas_sem)
+                    logger.warning(f"[yellow]⚠ Erro no auto-reparo QA (fail-open): {escape(str(exc_rep_qa))}[/yellow]")
+            else:
+                alertas_semanticos_residuais = list(alertas_sem)
 
         final = escapar_cifroes_moeda_markdown(final)
 
@@ -1788,6 +1819,8 @@ class Pipeline:
                 alertas_grounding=info_grounding.get("alertas_causalidade"),
                 programa=cfg.titulo_base,
             )
+            if alertas_semanticos_residuais:
+                qa_res["alertas"].extend(alertas_semanticos_residuais)
             qa_erros = sum(1 for a in qa_res["alertas"] if a["nivel"] == "erro")
             qa_avisos = sum(1 for a in qa_res["alertas"] if a["nivel"] == "aviso")
         except Exception:
