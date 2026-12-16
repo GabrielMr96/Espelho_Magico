@@ -3932,6 +3932,8 @@ _FILLERS_PROMOCAO_H3 = {
     "2024", "2025", "2026", "2027", "2028", "campeonato", "brasileiro", "brasileirao",
     "temporada", "futebol", "edicao", "novo", "nova", "novos", "novas", "ano", "anos",
     "clube", "clubes", "time", "times", "equipe", "equipes", "brasil", "sub", "planejamento",
+    "inteligencia", "artificial", "tecnologia", "sistemas", "mercado", "industria",
+    "mundo", "empresas", "empresa", "usuarios", "desenvolvimento",
 }
 
 
@@ -4007,12 +4009,32 @@ def promover_subsecoes_desconexas(texto):
                     or _eh_subsecao_analitica(tit_sub)
                     or _RE_EM_ALTA_BAIXA.match(f"### {tit_sub}")
                     or _RE_SECAO_GIRO_MANCHETES.match(tit_sub)
+                    or re.search(
+                        r"\b(?:do\s+[a-z]+\s+ao\s+[a-z]+\s+lugar|ranking|top\s+\d+|lideres|primeiros?\s+colocados?|posicoes)\b",
+                        _sem_acento_consolidacao(tit_sub).lower(),
+                    )
                 ):
                     subs_mantidas.append(sub)
                     continue
 
                 sub_tit_toks = _tokens_distintivos_promocao_h3(tit_sub)
-                if len(sub_tit_toks) < 2 or len(tit_sub.split()) < 3:
+                # Identifica blocos temáticos de notas soltas (`### Tecnologia e Windows` com >=2 bullets `- **Entidade:** fato`).
+                sujeitos_bullets_sub = []
+                bullets_puros_sem_desc = 0
+                for ln_b in corpo_sub_linhas:
+                    m_sb = re.match(r"^\s*[-*•]\s+\*\*([^:*\n]{2,45}):\*\*\s+\S", ln_b)
+                    if m_sb:
+                        sujeitos_bullets_sub.append(_sem_acento_consolidacao(m_sb.group(1)).lower())
+                    elif re.match(r"^\s*[-*•]\s+\*\*[^*\n]{2,60}\*\*\s*$", ln_b):
+                        bullets_puros_sem_desc += 1
+                eh_bloco_notas_bullets = len(sujeitos_bullets_sub) >= 2
+
+                # Preserva sublistas puras de nomes/jogos/itens (ex.: Top 10 da Steam) que pertencem ao ranking pai.
+                if bullets_puros_sem_desc >= 2 and not eh_bloco_notas_bullets:
+                    subs_mantidas.append(sub)
+                    continue
+
+                if not eh_bloco_notas_bullets and (len(sub_tit_toks) < 2 or len(tit_sub.split()) < 3):
                     subs_mantidas.append(sub)
                     continue
 
@@ -4021,11 +4043,11 @@ def promover_subsecoes_desconexas(texto):
                     for e in _entidades_especificas_texto(tit_sub)
                     if _sem_acento_consolidacao(e).lower() not in _FILLERS_PROMOCAO_H3
                 }
-                if not sub_tit_ents and len(tit_sub.split()) < 4:
+                if not eh_bloco_notas_bullets and not sub_tit_ents and len(tit_sub.split()) < 4:
                     subs_mantidas.append(sub)
                     continue
                 sub_norm_total = _sem_acento_consolidacao(f"{tit_sub}\n{corpo_sub_txt}").lower()
-                if not sub_tit_ents and re.search(
+                if not eh_bloco_notas_bullets and not sub_tit_ents and re.search(
                     r"\b(?:o problema|a falha|a brecha|o caso|a medida|essa decisao|esse projeto|essa mudanca|o acordo)\b",
                     sub_norm_total,
                 ):
@@ -4034,6 +4056,10 @@ def promover_subsecoes_desconexas(texto):
 
                 inter_tit = sub_tit_toks & pai_toks
                 ratio_tit = len(inter_tit) / max(1, len(sub_tit_toks))
+                sujeitos_bullets_sem_overlap = eh_bloco_notas_bullets and not any(
+                    (sb in pai_ents) or any(w in pai_toks for w in re.findall(r"[a-z0-9]{3,}", sb))
+                    for sb in sujeitos_bullets_sub
+                )
                 tem_entidade_pai_no_filho = any(
                     re.search(rf"\b{re.escape(e)}\b", sub_norm_total)
                     for e in pai_ents
@@ -4045,8 +4071,12 @@ def promover_subsecoes_desconexas(texto):
                     if len(e) >= 4
                 )
 
-                # Só promove quando a subseção não compartilha entidades nem vocabulário relevante com o ## pai.
-                if ratio_tit < limiar and not tem_entidade_filho_no_pai and not tem_entidade_pai_no_filho:
+                # Promove tanto ### narrativo desconexo quanto ### de bloco de notas em bullets solto dentro de matéria ##.
+                deve_promover = (
+                    (ratio_tit < limiar and not tem_entidade_filho_no_pai and not tem_entidade_pai_no_filho)
+                    or (eh_bloco_notas_bullets and ratio_tit < limiar and sujeitos_bullets_sem_overlap and not tem_entidade_filho_no_pai)
+                )
+                if deve_promover:
                     alterou = True
                     logger.info(
                         f"Hierarquia: promovida '### {tit_sub}' sob '## {tit_pai}' para seção '##' independente "

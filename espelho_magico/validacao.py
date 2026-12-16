@@ -3118,6 +3118,54 @@ def detectar_secoes_enquete_vazadas(texto):
         return []
 
 
+def detectar_requentamento_edicao_recente(texto, programa="", nome="", caminho_db=None):
+    """Sinaliza seções ou bullets de Giro repetidos sem novidade contra edições recentes do mesmo programa."""
+    achados = []
+    if not texto or not str(texto).strip() or not (programa or "").strip():
+        return achados
+    if not getattr(config, "MEMORIA_ANTIREQUENTAMENTO_ATIVO", True):
+        return achados
+    try:
+        from .memoria_editorial import (
+            _extrair_metadados_md,
+            dividir_secoes,
+            eh_requentamento_memoria_recente,
+            obter_itens_recentes_programa,
+        )
+
+        _, ed_md, dt_iso_md = _extrair_metadados_md(texto, nome_arquivo=nome or "", programa=programa)
+        itens_rec = obter_itens_recentes_programa(
+            programa,
+            dias=getattr(config, "MEMORIA_ANTIREQUENTAMENTO_DIAS", 3),
+            edicao_excluir=ed_md,
+            caminho_db=caminho_db,
+            data_referencia=dt_iso_md,
+        )
+        if not itens_rec:
+            return achados
+        _, secoes = dividir_secoes(texto)
+        for sec in secoes:
+            tit = (sec.get("titulo") or "").strip()
+            corpo = "\n".join(sec.get("linhas") or [])
+            eh_giro = bool(re.match(r"^(?:giro|tour\s+de\s+manchetes|quick\s+picks?|tiros\s+r[áa]pidos|notas\s+(?:curtas|r[áa]pidas))\b", tit, re.I))
+            if eh_giro:
+                for ln in (sec.get("linhas") or [])[1:]:
+                    if not re.match(r"^\s*[-*•]\s+", ln):
+                        continue
+                    item_txt = re.sub(r"^\s*[-*•]\s+", "", ln).strip()
+                    eh_req, info_req = eh_requentamento_memoria_recente(item_txt, item_txt, itens_rec)
+                    if eh_req:
+                        achados.append(f"Giro '{item_txt[:45]}' (ed.{info_req.get('edicao') if info_req else '?'})")
+                continue
+            if tit and len(corpo) >= 40:
+                eh_req, info_req = eh_requentamento_memoria_recente(tit, corpo, itens_rec)
+                if eh_req:
+                    achados.append(f"'{tit[:45]}' (ed.{info_req.get('edicao') if info_req else '?'})")
+    except Exception:
+        return []
+    return achados
+
+
 def detectar_cargo_desatualizado_entidade(texto, entidades_confirmadas=None, caminho_cache=None, usar_cache=False):
     """Detecta cargo ativo (`governador X`) quando há vínculo confirmado `Ex-Cargo` para a mesma pessoa."""
     try:
@@ -3740,6 +3788,19 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             })
     except Exception as exc:
         logger.debug(f"[QA] Verificação secao_enquete_vazada ignorada: {exc}")
+
+    # 8c-23) Requentamento factual contra edições recentes do mesmo programa na memória (v6.3)
+    if prog_alvo and getattr(config, "MEMORIA_ANTIREQUENTAMENTO_ATIVO", True):
+        try:
+            req_rec = detectar_requentamento_edicao_recente(texto, programa=prog_alvo, nome=nome)
+            if req_rec:
+                alertas.append({
+                    "nivel": _severidade_qa("requentamento_edicao_recente", "aviso"),
+                    "codigo": "requentamento_edicao_recente",
+                    "msg": f"{len(req_rec)} pauta(s)/bullet(s) requentado(s) de edição recente ({req_rec[0]})",
+                })
+        except Exception as exc:
+            logger.debug(f"[QA] Verificação requentamento_edicao_recente ignorada: {exc}")
 
     # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
     if prog_alvo:

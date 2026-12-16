@@ -316,6 +316,20 @@ def inicializar_banco_memoria(conn: sqlite3.Connection) -> None:
             secoes_count INTEGER NOT NULL DEFAULT 0,
             sincronizado_em TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS itens_recentes_memoria (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            chave_unica TEXT NOT NULL UNIQUE,
+            programa TEXT NOT NULL,
+            edicao INTEGER,
+            data_iso TEXT NOT NULL,
+            tipo TEXT NOT NULL,
+            titulo_ou_sujeito TEXT NOT NULL,
+            entidades_chave TEXT NOT NULL,
+            texto_resumo TEXT NOT NULL,
+            indexado_em TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_itens_recentes_prog_data ON itens_recentes_memoria (programa, data_iso);
         """
     )
 
@@ -734,6 +748,72 @@ def extrair_secoes_para_memoria(
     return registros
 
 
+def extrair_itens_recentes_para_memoria(
+    md: str,
+    nome_arquivo: str = "",
+    programa: str = "",
+    edicao: int | None = None,
+    data_iso: str | None = None,
+    data_fallback: datetime.date | str | None = None,
+) -> list[dict[str, Any]]:
+    """Extrai bullets individuais de Giro/Notas para compor o índice anti-requentamento sem poluir callbacks FTS5."""
+    prog, ed, dt_iso = _extrair_metadados_md(
+        md,
+        nome_arquivo=nome_arquivo,
+        programa=programa,
+        edicao=edicao,
+        data_iso=data_iso,
+        data_fallback=data_fallback,
+    )
+    _, secoes = dividir_secoes(md or "")
+    itens: list[dict[str, Any]] = []
+    vistas: set[str] = set()
+    for sec in secoes:
+        tit = (sec.get("titulo") or "").strip()
+        if not tit:
+            continue
+        eh_bloco_notas = bool(
+            re.match(
+                r"^(?:giro|tour\s+de\s+manchetes|quick\s+picks?|quick\s+takes?|tiros\s+r[áa]pidos|"
+                r"notas\s+(?:curtas|r[áa]pidas)|global\s+briefs|news\s+briefs|tecnologia|neg[óo]cios|"
+                r"agro\s+e\s+geral|ia\s+por\s+a[íi])\b",
+                tit,
+                re.I,
+            )
+        )
+        for ln in (sec.get("linhas") or [])[1:]:
+            if not re.match(r"^\s*[-*•]\s+", ln):
+                continue
+            item_txt = re.sub(r"^\s*[-*•]\s+", "", ln).strip()
+            if len(item_txt) < 28:
+                continue
+            m_suj = re.match(r"^\*\*([^:*\n]{2,60}):\*\*\s*(.*)$", item_txt)
+            if not eh_bloco_notas and not m_suj:
+                continue
+            if m_suj:
+                suj = m_suj.group(1).strip()
+                corpo_b = m_suj.group(2).strip()
+            else:
+                suj = item_txt[:80].strip()
+                corpo_b = item_txt
+            chave_u = f"bullet::{_normalizar_ascii(prog)}|{dt_iso}|{ed or 0}|{_normalizar_ascii(suj)[:60]}|{_normalizar_ascii(corpo_b)[:60]}"
+            if chave_u in vistas:
+                continue
+            vistas.add(chave_u)
+            ents = extrair_entidades_chave(suj, corpo_b)
+            itens.append({
+                "chave_unica": chave_u,
+                "programa": prog,
+                "edicao": ed,
+                "data_iso": dt_iso,
+                "tipo": "bullet",
+                "titulo_ou_sujeito": suj,
+                "entidades_chave": "|".join(ents),
+                "texto_resumo": f"{suj}: {corpo_b}" if m_suj else item_txt,
+            })
+    return itens
+
+
 def indexar_markdown_memoria(
     md: str,
     nome_arquivo: str = "",
@@ -743,8 +823,16 @@ def indexar_markdown_memoria(
     data_fallback: datetime.date | str | None = None,
     caminho_db: Path | str | None = None,
 ) -> dict[str, int]:
-    """Indexa de forma idempotente as seções ``##`` de um Markdown em ``memoria_editorial.db``."""
+    """Indexa de forma idempotente seções ``##`` e bullets recentes de um Markdown em ``memoria_editorial.db``."""
     registros = extrair_secoes_para_memoria(
+        md,
+        nome_arquivo=nome_arquivo,
+        programa=programa,
+        edicao=edicao,
+        data_iso=data_iso,
+        data_fallback=data_fallback,
+    )
+    bullets_recentes = extrair_itens_recentes_para_memoria(
         md,
         nome_arquivo=nome_arquivo,
         programa=programa,
@@ -789,9 +877,38 @@ def indexar_markdown_memoria(
                 atualizadas += 1
             else:
                 novas += 1
+
+        # Persiste bullets do Giro separadamente para bloquear requentamentos D-1/D-2 sem contaminar callbacks.
+        if bullets_recentes:
+            for b in bullets_recentes:
+                conn.execute(
+                    """
+                    INSERT INTO itens_recentes_memoria (
+                        chave_unica, programa, edicao, data_iso, tipo,
+                        titulo_ou_sujeito, entidades_chave, texto_resumo, indexado_em
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(chave_unica) DO UPDATE SET
+                        entidades_chave = excluded.entidades_chave,
+                        texto_resumo = excluded.texto_resumo,
+                        indexado_em = excluded.indexado_em
+                    """,
+                    (
+                        b["chave_unica"],
+                        b["programa"],
+                        b["edicao"],
+                        b["data_iso"],
+                        b["tipo"],
+                        b["titulo_ou_sujeito"],
+                        b["entidades_chave"],
+                        b["texto_resumo"],
+                        agora_iso,
+                    ),
+                )
+
         total_banco = conn.execute("SELECT COUNT(*) FROM secoes_memoria").fetchone()[0]
     return {
         "secoes_processadas": len(registros),
+        "bullets_indexados": len(bullets_recentes),
         "novas": novas,
         "atualizadas": atualizadas,
         "total_banco": int(total_banco),
@@ -1610,14 +1727,239 @@ def _eh_pauta_repetida_episodio(titulo_atual: str, corpo_atual: str, sec_ant: di
     return True
 
 
+def obter_itens_recentes_programa(
+    programa: str,
+    dias: int | None = None,
+    edicao_excluir: int | None = None,
+    caminho_db: Path | str | None = None,
+    data_referencia: str | datetime.date | None = None,
+) -> list[dict[str, Any]]:
+    """Retorna seções e bullets dos últimos `dias` do mesmo programa para barrar requentamento sem novidades."""
+    alvo_db = _caminho_efetivo(caminho_db)
+    prog_norm = _normalizar_ascii(programa)
+    if not prog_norm or not alvo_db.exists():
+        return []
+    dias_ef = max(1, int(dias if dias is not None else getattr(config, "MEMORIA_ANTIREQUENTAMENTO_DIAS", 3)))
+    if isinstance(data_referencia, datetime.date):
+        ref_dt = data_referencia
+    elif isinstance(data_referencia, str) and re.match(r"^\d{4}-\d{2}-\d{2}", data_referencia.strip()):
+        ref_dt = datetime.date.fromisoformat(data_referencia.strip()[:10])
+    else:
+        ref_dt = datetime.date.today()
+    data_min = (ref_dt - datetime.timedelta(days=dias_ef)).isoformat()
+
+    saida: list[dict[str, Any]] = []
+    try:
+        with _abrir_conexao(alvo_db) as conn:
+            sec_rows = conn.execute(
+                """
+                SELECT programa, edicao, data_iso, titulo_secao, entidades_chave, resumo_1_linha
+                FROM secoes_memoria
+                WHERE data_iso >= ?
+                ORDER BY data_iso DESC, COALESCE(edicao, 0) DESC, id DESC
+                """,
+                (data_min,),
+            ).fetchall()
+            bul_rows = conn.execute(
+                """
+                SELECT programa, edicao, data_iso, titulo_ou_sujeito, entidades_chave, texto_resumo
+                FROM itens_recentes_memoria
+                WHERE data_iso >= ?
+                ORDER BY data_iso DESC, COALESCE(edicao, 0) DESC, id DESC
+                """,
+                (data_min,),
+            ).fetchall()
+    except sqlite3.Error as exc:
+        logger.debug(f"[Memória] Consulta itens recentes ignorada ({exc}).")
+        return []
+
+    for row in sec_rows:
+        if _normalizar_ascii(row["programa"]) != prog_norm:
+            continue
+        if edicao_excluir is not None and row["edicao"] == edicao_excluir:
+            continue
+        saida.append({
+            "origem": "secao",
+            "edicao": row["edicao"],
+            "data_iso": str(row["data_iso"] or ""),
+            "titulo_secao": str(row["titulo_secao"] or ""),
+            "entidades_chave": str(row["entidades_chave"] or ""),
+            "resumo_1_linha": str(row["resumo_1_linha"] or ""),
+        })
+
+    for row in bul_rows:
+        if _normalizar_ascii(row["programa"]) != prog_norm:
+            continue
+        if edicao_excluir is not None and row["edicao"] == edicao_excluir:
+            continue
+        saida.append({
+            "origem": "bullet",
+            "edicao": row["edicao"],
+            "data_iso": str(row["data_iso"] or ""),
+            "titulo_secao": str(row["titulo_ou_sujeito"] or ""),
+            "entidades_chave": str(row["entidades_chave"] or ""),
+            "resumo_1_linha": str(row["texto_resumo"] or ""),
+        })
+    return saida
+
+
+def eh_requentamento_memoria_recente(
+    titulo: str,
+    corpo: str,
+    itens_recentes: list[dict[str, Any]],
+    limiar_titulo: float | None = None,
+    limiar_resumo: float | None = None,
+    min_tokens_comuns: int | None = None,
+    termos_atualizacao: list[str] | tuple[str, ...] | None = None,
+) -> tuple[bool, dict[str, Any] | None]:
+    """Detecta se `titulo`/`corpo` repete item recente sem trazer atualização factual ou novo desdobramento."""
+    try:
+        if not (titulo or corpo) or not itens_recentes:
+            return False, None
+
+        lim_tit = float(
+            limiar_titulo
+            if limiar_titulo is not None
+            else getattr(config, "MEMORIA_ANTIREQUENTAMENTO_LIMIAR_TITULO", 0.72)
+        )
+        lim_res = float(
+            limiar_resumo
+            if limiar_resumo is not None
+            else getattr(config, "MEMORIA_ANTIREQUENTAMENTO_LIMIAR_RESUMO", 0.45)
+        )
+        min_tok = max(
+            1,
+            int(
+                min_tokens_comuns
+                if min_tokens_comuns is not None
+                else getattr(config, "MEMORIA_ANTIREQUENTAMENTO_MIN_TOKENS", 3)
+            ),
+        )
+        termos_upd_raw = (
+            termos_atualizacao
+            if termos_atualizacao is not None
+            else (getattr(config, "MEMORIA_ANTIREQUENTAMENTO_TERMOS_ATUALIZACAO", None) or ())
+        )
+        termos_upd = tuple(
+            dict.fromkeys(_normalizar_ascii(t) for t in termos_upd_raw if _normalizar_ascii(t))
+        )
+
+        tit_limpo = str(titulo or "").strip()
+        corpo_limpo = str(corpo or "").strip()
+        t_cur_n = _normalizar_ascii(tit_limpo)
+        res_cur_raw = extrair_resumo_1_linha(corpo_limpo) or corpo_limpo[:260]
+        texto_cur_total = f"{tit_limpo} {corpo_limpo[:420]}".strip()
+        texto_cur_n = _normalizar_ascii(texto_cur_total)
+
+        ents_cur = {
+            _normalizar_ascii(e)
+            for e in extrair_entidades_chave(tit_limpo, corpo_limpo)
+            if _termo_especifico_valido(e)
+        }
+        toks_cur = {
+            t for t in _tokens_especificos([texto_cur_total])
+            if len(t) >= 4
+        }
+        nums_cur = {
+            m.group(0).strip()
+            for m in _RE_NUMEROS_SIGNIFICATIVOS_DEDUP.finditer(texto_cur_total)
+            if not (m.group(0).isdigit() and 2020 <= int(m.group(0)) <= 2035)
+        }
+
+        for ant in itens_recentes:
+            tit_ant = str(ant.get("titulo_secao") or "").strip()
+            res_ant = str(ant.get("resumo_1_linha") or "").strip()
+            if not tit_ant and not res_ant:
+                continue
+
+            texto_ant_total = f"{tit_ant} {res_ant}".strip()
+            t_ant_n = _normalizar_ascii(tit_ant)
+            r_ant_n = _normalizar_ascii(res_ant)
+            sim_tit = SequenceMatcher(None, t_cur_n, t_ant_n).ratio() if (t_cur_n and t_ant_n) else 0.0
+            sim_res = (
+                SequenceMatcher(None, _normalizar_ascii(res_cur_raw), r_ant_n).ratio()
+                if (res_cur_raw and r_ant_n)
+                else 0.0
+            )
+
+            ents_ant = {
+                _normalizar_ascii(e)
+                for e in str(ant.get("entidades_chave") or "").split("|")
+                if _termo_especifico_valido(e)
+            }
+            if not ents_ant:
+                ents_ant = {
+                    _normalizar_ascii(e)
+                    for e in extrair_entidades_chave(tit_ant, res_ant)
+                    if _termo_especifico_valido(e)
+                }
+            toks_ant = {t for t in _tokens_especificos([texto_ant_total]) if len(t) >= 4}
+            nums_ant = {
+                m.group(0).strip()
+                for m in _RE_NUMEROS_SIGNIFICATIVOS_DEDUP.finditer(texto_ant_total)
+                if not (m.group(0).isdigit() and 2020 <= int(m.group(0)) <= 2035)
+            }
+
+            ents_comuns = ents_cur & ents_ant
+            # Exclui os próprios tokens das entidades em comum ao medir sobreposição factual do predicado:
+            # evita que duas notícias distintas sobre o mesmo jogo/filme ('GTA 6': Kerry King vs Epic COO) colidam só pelo título da obra.
+            toks_ents_comuns = {
+                w
+                for ec in ents_comuns
+                for w in re.findall(r"[a-z0-9]{3,}", ec)
+            }
+            toks_cur_limpos = set(re.findall(r"[a-z0-9]{4,}", _normalizar_ascii(texto_cur_total)))
+            toks_ant_limpos = set(re.findall(r"[a-z0-9]{4,}", _normalizar_ascii(texto_ant_total)))
+            toks_comuns = (toks_cur & toks_ant) - toks_ents_comuns
+            toks_pred_comuns = {
+                t for t in (toks_cur_limpos & toks_ant_limpos)
+                if t not in toks_ents_comuns and t not in _STOPWORDS_ENTIDADE
+            }
+            if not ents_comuns and sim_tit < lim_tit and len(toks_pred_comuns) < (min_tok + 1):
+                continue
+
+            sobreposicao_factual = (
+                sim_tit >= lim_tit
+                or (bool(ents_comuns) and (sim_res >= lim_res or len(toks_pred_comuns) >= min_tok))
+                or (len(toks_pred_comuns) >= (min_tok + 1) and (bool(ents_comuns) or sim_res >= 0.35))
+            )
+            if not sobreposicao_factual:
+                continue
+
+            # Libera continuações reais com novo ângulo editorial + entidade ou número inédito relevante.
+            tem_sinal_upd = bool(_RE_NOVO_DESDOBRAMENTO_EP.search(texto_cur_total)) or any(
+                re.search(rf"\b{re.escape(tu)}\b", texto_cur_n)
+                for tu in termos_upd
+            )
+            ents_novas = ents_cur - ents_ant
+            nums_novos = nums_cur - nums_ant
+            if tem_sinal_upd and (ents_novas or nums_novos):
+                continue
+
+            return True, {
+                "origem": ant.get("origem", "secao"),
+                "edicao": ant.get("edicao"),
+                "data_iso": ant.get("data_iso", ""),
+                "titulo_antigo": tit_ant,
+                "entidades_comuns": sorted(ents_comuns),
+                "tokens_comuns": sorted(toks_comuns)[:6],
+            }
+
+        return False, None
+    except Exception as exc:
+        logger.debug(f"[Memória] Checagem anti-requentamento ignorada (fail-open: {exc}).")
+        return False, None
+
+
 def deduplicar_contra_ultimos_episodios(
     md: str,
     programa: str = "",
     edicao_atual: int | None = None,
     limite_episodios: int = 2,
     caminho_db: Path | str | None = None,
+    dias_recentes: int | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """Remove seções/itens de Giro idênticos aos últimos 2 episódios do mesmo programa na memória (fail-open)."""
+    """Remove seções/itens de Giro idênticos a edições recentes do mesmo programa na memória (fail-open)."""
     info: dict[str, Any] = {"acionado": False, "removidos": []}
     if not (md or "").strip() or not (programa or "").strip():
         return md, info
@@ -1628,7 +1970,25 @@ def deduplicar_contra_ultimos_episodios(
             caminho_db=caminho_db,
             edicao_excluir=edicao_atual,
         )
-        if not secoes_antigas:
+        dias_ef = dias_recentes if dias_recentes is not None else getattr(config, "MEMORIA_ANTIREQUENTAMENTO_DIAS", 3)
+        _, _, dt_iso_md = _extrair_metadados_md(md, programa=programa, edicao=edicao_atual)
+        itens_janela = obter_itens_recentes_programa(
+            programa,
+            dias=dias_ef,
+            edicao_excluir=edicao_atual,
+            caminho_db=caminho_db,
+            data_referencia=dt_iso_md,
+        )
+        # Combina itens da janela de dias com as últimas seções retornadas por limite_episodios (sem duplicar).
+        candidatos_antigos: list[dict[str, Any]] = []
+        chaves_cand: set[tuple[Any, ...]] = set()
+        for reg_ant in [*itens_janela, *secoes_antigas]:
+            ch = (reg_ant.get("data_iso"), reg_ant.get("edicao"), reg_ant.get("titulo_secao"))
+            if ch not in chaves_cand:
+                chaves_cand.add(ch)
+                candidatos_antigos.append(reg_ant)
+
+        if not candidatos_antigos:
             return md, info
 
         info["acionado"] = True
@@ -1651,7 +2011,13 @@ def deduplicar_contra_ultimos_episodios(
                 for ln in linhas_sec[1:]:
                     if re.match(r"^\s*[-*•]\s+", ln):
                         item_txt = re.sub(r"^\s*[-*•]\s+", "", ln).strip()
-                        if any(_eh_pauta_repetida_episodio(item_txt, item_txt, s_ant) for s_ant in secoes_antigas):
+                        rep_ep = any(_eh_pauta_repetida_episodio(item_txt, item_txt, s_ant) for s_ant in candidatos_antigos)
+                        rep_mem, info_req = eh_requentamento_memoria_recente(item_txt, item_txt, candidatos_antigos)
+                        if rep_ep or rep_mem:
+                            logger.info(
+                                f"dup_memoria_recente: bullet removido em '{escape(programa)}' "
+                                f"(ref ed.{info_req.get('edicao') if info_req else '?'}): {escape(item_txt[:70])}"
+                            )
                             info["removidos"].append(item_txt[:70])
                             alterou = True
                             continue
@@ -1666,9 +2032,14 @@ def deduplicar_contra_ultimos_episodios(
                 novas_secoes.append(sec)
                 continue
 
-            eh_rep = any(_eh_pauta_repetida_episodio(tit, corpo, s_ant) for s_ant in secoes_antigas)
-            if eh_rep and principais_restantes > 1:
+            eh_rep = any(_eh_pauta_repetida_episodio(tit, corpo, s_ant) for s_ant in candidatos_antigos)
+            eh_req_sec, info_req_sec = eh_requentamento_memoria_recente(tit, corpo, candidatos_antigos)
+            if (eh_rep or eh_req_sec) and principais_restantes > 1:
                 principais_restantes -= 1
+                logger.info(
+                    f"dup_memoria_recente: seção removida em '{escape(programa)}' "
+                    f"(ref ed.{info_req_sec.get('edicao') if info_req_sec else '?'}): {escape(tit[:70])}"
+                )
                 info["removidos"].append(tit)
                 alterou = True
                 continue

@@ -485,6 +485,7 @@ BLACKLIST_GUIAS_GAMES = list(TRIAGEM_EDITORIAL.get("blacklist_guias_games") or [
 TERMOS_CINEMA_ANIME_BLOQUEADOS_GAMES = list(TRIAGEM_EDITORIAL.get("termos_cinema_anime_bloqueados_games") or [])
 URL_PADROES_CINEMA_ANIME_GAMES = list(TRIAGEM_EDITORIAL.get("url_padroes_cinema_anime_games") or [])
 TERMOS_FOCO_GAME_EXCECAO = list(TRIAGEM_EDITORIAL.get("termos_foco_game_excecao") or [])
+TERMOS_HARDWARE_EXCECAO_GAMES = list(TRIAGEM_EDITORIAL.get("termos_hardware_excecao_games") or [])
 TERMOS_ESPORTE_BLOQUEADOS_PIPOCA = list(TRIAGEM_EDITORIAL.get("termos_esporte_bloqueados_pipoca") or [])
 TERMOS_AUDIOVISUAL_EXCECAO_PIPOCA = list(TRIAGEM_EDITORIAL.get("termos_audiovisual_excecao_pipoca") or [])
 TRIAGEM_LIMIAR_CLUSTER_EVENTO = _env_float(
@@ -527,6 +528,31 @@ MEMORIA_PALAVRAS_FINAIS_INVALIDAS_EXTRAS = list(
 )
 MEMORIA_ENTIDADES_ESPORTIVAS_RECORRENTES = list(
     MEMORIA_EDITORIAL_CFG.get("entidades_esportivas_recorrentes") or []
+)
+MEMORIA_ANTIREQUENTAMENTO_ATIVO = _env_bool(
+    "MEMORIA_ANTIREQUENTAMENTO_ATIVO",
+    bool(MEMORIA_EDITORIAL_CFG.get("antirequentamento_ativo", True)),
+)
+MEMORIA_ANTIREQUENTAMENTO_DIAS = max(
+    1,
+    _env_int("MEMORIA_ANTIREQUENTAMENTO_DIAS", int(MEMORIA_EDITORIAL_CFG.get("antirequentamento_dias", 3))),
+)
+MEMORIA_ANTIREQUENTAMENTO_LIMIAR_TITULO = _env_float(
+    "MEMORIA_ANTIREQUENTAMENTO_LIMIAR_TITULO",
+    float(MEMORIA_EDITORIAL_CFG.get("antirequentamento_limiar_titulo", 0.72)),
+    minimo=0.3,
+)
+MEMORIA_ANTIREQUENTAMENTO_LIMIAR_RESUMO = _env_float(
+    "MEMORIA_ANTIREQUENTAMENTO_LIMIAR_RESUMO",
+    float(MEMORIA_EDITORIAL_CFG.get("antirequentamento_limiar_resumo", 0.45)),
+    minimo=0.1,
+)
+MEMORIA_ANTIREQUENTAMENTO_MIN_TOKENS = max(
+    1,
+    _env_int("MEMORIA_ANTIREQUENTAMENTO_MIN_TOKENS", int(MEMORIA_EDITORIAL_CFG.get("antirequentamento_min_tokens_comuns", 3))),
+)
+MEMORIA_ANTIREQUENTAMENTO_TERMOS_ATUALIZACAO = list(
+    MEMORIA_EDITORIAL_CFG.get("antirequentamento_termos_atualizacao") or []
 )
 _MEMORIA_ALT_CFG = _CONFIG.get("memoria", {}) if isinstance(_CONFIG.get("memoria"), dict) else {}
 MEMORIA_JUIZ_SEMANTICO_ATIVO = _env_bool(

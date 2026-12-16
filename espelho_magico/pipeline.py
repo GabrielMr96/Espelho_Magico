@@ -1702,8 +1702,9 @@ class Pipeline:
                     final,
                     programa=cfg.titulo_base,
                     edicao_atual=ed_cb,
-                    limite_episodios=2,
+                    limite_episodios=max(2, int(getattr(config, "MEMORIA_ANTIREQUENTAMENTO_DIAS", 3))),
                     caminho_db=self.caminho_memoria_editorial,
+                    dias_recentes=getattr(config, "MEMORIA_ANTIREQUENTAMENTO_DIAS", 3),
                 )
                 if info_dedup_ep.get("removidos"):
                     log_detalhe.info(

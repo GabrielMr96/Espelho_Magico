@@ -177,13 +177,15 @@
     "termos_cinema_anime_bloqueados_games": [
       "anime", "animes", "manga", "mangas", "studio ghibli", "hayao miyazaki",
       "slam dunk", "ethan hawke", "cinema", "cinemas", "bilheteria",
-      "box office", "roteiro", "cineasta", "longa-metragem", "longa", "movie",
-      "movies", "serie de tv", "tv series", "serie", "series", "temporada",
+      "box office", "roteiro", "cineasta", "longa-metragem", "movie",
+      "movies", "serie de tv", "tv series", "serie da netflix", "serie da hbo",
+      "serie do prime video", "serie do disney+", "temporada", "episodio", "episodios",
       "live-action", "live action", "crunchyroll", "oscar", "emmy", "globo de ouro",
-      "banheiros publicos", "kamakura", "angry birds movie",
-      "teaser trailer", "trailer do filme", "elenco do filme", "estreia nos cinemas",
-      "nos cinemas", "filme", "filmes", "ator", "atriz", "diretor",
+      "banheiros publicos", "kamakura", "angry birds movie", "rotten tomatoes",
+      "cena pos-creditos", "cenas pos-creditos", "trailer do filme", "teaser do filme",
+      "elenco do filme", "estreia nos cinemas", "nos cinemas", "filme", "filmes",
       "netflix", "hbo", "prime video", "disney+", "apple tv+", "paramount+",
+      "vingadores", "doutor destino", "duna", "star trek",
       "o senhor dos aneis", "lord of the rings", "a cacada por gollum", "hunt for gollum"
     ],
     "url_padroes_cinema_anime_games": [
@@ -191,15 +193,25 @@
       "-movie-", "/ethan-hawke/", "/hayao-miyazaki/", "/slam-dunk/"
     ],
     "termos_foco_game_excecao": [
-      "gameplay", "console", "consoles", "ps5", "ps4", "playstation",
+      "game", "games", "jogar", "jogando", "jogavel", "pc", "gameplay",
+      "console", "consoles", "ps5", "ps4", "playstation",
       "xbox", "nintendo switch", "switch 2", "steam", "epic games", "gog",
-      "pc gamer", "rpg de acao", "mmorpg", "dlc", "patch",
+      "pc gamer", "rpg", "rpg de acao", "mmorpg", "dlc", "patch",
       "atualizacao do jogo", "jogo de tiro", "jogo gratuito", "jogos gratuitos",
       "videogame", "video game", "desenvolvedora", "estudio de jogos",
       "esports", "e-sports", "counter-strike", "valorant", "riot games",
       "rockstar", "capcom", "ubisoft", "fromsoftware", "naughty dog",
       "grinding gear", "the game awards", "goty", "lista de desejos",
-      "wishlist", "jogabilidade", "nintendo", "zelda", "dungeons & dragons"
+      "wishlist", "jogabilidade", "nintendo", "zelda", "dungeons & dragons",
+      "the witcher 4", "cd projekt", "reveal trailer", "launch trailer",
+      "gameplay trailer", "multiplayer", "single-player", "fps", "indie"
+    ],
+    "termos_hardware_excecao_games": [
+      "ryzen", "rtx", "gtx", "radeon", "geforce", "apu", "cpu", "gpu",
+      "mini pc", "teclado", "mouse", "headset", "monitor gamer",
+      "placa de video", "processador", "hardware", "8bitdo", "geekom",
+      "cudimm", "zen 5", "zen 6", "steam deck", "rog ally",
+      "periferico", "perifericos"
     ],
     "termos_esporte_bloqueados_pipoca": [
       "nba", "nfl", "mlb", "nhl", "los angeles lakers", "lakers",
@@ -530,7 +542,8 @@
       "tag_entidade_vazada": "erro",
       "futuro_para_data_passada": "aviso",
       "cargo_desatualizado_entidade": "aviso",
-      "secao_enquete_vazada": "erro"
+      "secao_enquete_vazada": "erro",
+      "requentamento_edicao_recente": "aviso"
     },
     "giro_prefixos_categoria_genericos": [
       "saude", "politica", "economia", "mercado", "mercados",
@@ -862,6 +875,18 @@
     "juiz_semantico_max_candidatos_por_secao": 2,
     "juiz_semantico_timeout_segundos": 25,
     "juiz_semantico_fallback_score_minimo": 20.0,
+    "antirequentamento_ativo": true,
+    "antirequentamento_dias": 3,
+    "antirequentamento_limiar_titulo": 0.72,
+    "antirequentamento_limiar_resumo": 0.45,
+    "antirequentamento_min_tokens_comuns": 3,
+    "antirequentamento_termos_atualizacao": [
+      "rotten tomatoes", "wall street", "estreia", "bilheteria", "nota", "critica",
+      "criticas", "acoes", "bolsa", "atualizacao", "adiado", "adiada", "cancelado",
+      "cancelada", "patch", "novo recorde", "agora", "subiu para", "caiu para",
+      "lancamento", "processo", "condenado", "demitido", "comprou", "vendeu",
+      "fechou", "updated", "delayed", "cancelled", "new record"
+    ],
     "padroes_conflito_status_saida": [
       "renunciou",
       "deixou o cargo",

@@ -710,8 +710,18 @@ def _eh_guia_detonado_games(titulo, url="", corpo=""):
     return False
 
 
+def _limpar_serie_hardware_games(texto):
+    """Remove referências de linha/geração de hardware (`série 500`, `série AI Max`) antes de checar séries de TV."""
+    return re.sub(
+        r"\b(?:serie|series)\s+(?:\d+[a-z0-9]*|ai(?:\s+max)?|rtx|gtx|rx|ryzen|zen|core|pro|ultra|retro)\b",
+        " ",
+        str(texto or ""),
+        flags=re.I,
+    )
+
+
 def _eh_cinema_anime_sem_foco_game(titulo, url="", corpo=""):
-    """Bloqueia no `Controle Quebrado` pautas puras de cinema, TV e anime sem foco em videogame."""
+    """Bloqueia no `Controle Quebrado` pautas puras de cinema, TV e anime sem foco em videogame ou hardware gamer."""
     t_norm = _norm_sem_acento_rss(titulo)
     u_norm = _norm_sem_acento_rss(url)
     c_norm = _norm_sem_acento_rss(_limpar_html_breve_escopo(corpo)[:400])
@@ -735,8 +745,22 @@ def _eh_cinema_anime_sem_foco_game(titulo, url="", corpo=""):
             + [_norm_sem_acento_rss(x) for x in (getattr(config, "TERMOS_FOCO_GAME_EXCECAO", None) or ()) if _norm_sem_acento_rss(x)]
         )
     )
+    termos_hw = tuple(
+        dict.fromkeys(
+            _norm_sem_acento_rss(x)
+            for x in (getattr(config, "TERMOS_HARDWARE_EXCECAO_GAMES", None) or ())
+            if _norm_sem_acento_rss(x)
+        )
+    )
 
-    tit_url_corpo = f"{t_norm} {u_slug} {c_norm}".strip()
+    tit_url_raw = f"{t_norm} {u_slug}".strip()
+    tit_url_sem_hw = _limpar_serie_hardware_games(tit_url_raw)
+    tit_url_corpo = _limpar_serie_hardware_games(f"{tit_url_raw} {c_norm}".strip())
+
+    # Hardware/periféricos gamer ou título explicitamente focado em videogame sem gancho audiovisual inequívoco passam sempre.
+    sinal_hw = any(re.search(rf"(?<!\w){re.escape(th)}(?!\w)", tit_url_raw) for th in termos_hw if th)
+    sinal_game_tit = any(re.search(rf"(?<!\w){re.escape(tg)}(?!\w)", tit_url_raw) for tg in termos_game if tg)
+
     sinal_url = any(seg in u_norm for seg in url_padroes if seg)
     sinal_cine = sinal_url or any(
         re.search(rf"(?<!\w){re.escape(termo)}(?!\w)", tit_url_corpo)
@@ -746,13 +770,29 @@ def _eh_cinema_anime_sem_foco_game(titulo, url="", corpo=""):
     if not sinal_cine:
         return False
 
-    # Se o assunto central explícito for filme/anime/cineasta/ator (ex.: Angry Birds Movie 3, Ethan Hawke, Miyazaki, Slam Dunk),
+    # Se o assunto central explícito for filme/anime/cineasta (ex.: Angry Birds Movie 3, Ethan Hawke, Miyazaki, Slam Dunk),
     # bloqueia mesmo que mencione personagem originário de games.
-    if _RE_ASSUNTO_PRINCIPAL_AUDIOVISUAL.search(f"{t_norm} {u_slug} {c_norm}"):
+    if _RE_ASSUNTO_PRINCIPAL_AUDIOVISUAL.search(tit_url_corpo):
         return True
 
+    # Em hardware ou notícia cujo título já é claramente de jogo, só barra se houver sinal audiovisual inequívoco no título/URL.
+    sinais_av_fortes_tit = (
+        "filme", "filmes", "movie", "movies", "cinema", "cinemas", "nos cinemas",
+        "bilheteria", "temporada", "episodio", "episodios", "anime", "animes",
+        "manga", "rotten tomatoes", "cena pos-creditos", "trailer do filme",
+        "teaser do filme", "elenco do filme", "vingadores", "doutor destino",
+        "duna", "star trek", "o senhor dos aneis", "lord of the rings",
+        "live-action", "live action", "serie de tv", "tv series",
+    )
+    tem_av_inequivoco_tit = any(
+        re.search(rf"(?<!\w){re.escape(sa)}(?!\w)", tit_url_sem_hw)
+        for sa in sinais_av_fortes_tit
+    )
+    if (sinal_hw or sinal_game_tit) and not tem_av_inequivoco_tit:
+        return False
+
     # Mantém apenas se o foco principal no título/lead for videogame de fato.
-    tit_lead = f"{t_norm} {u_slug} {c_norm[:220]}".strip()
+    tit_lead = _limpar_serie_hardware_games(f"{tit_url_raw} {c_norm[:220]}".strip())
     tem_foco_game = any(
         re.search(rf"(?<!\w){re.escape(tg)}(?!\w)", tit_lead)
         for tg in termos_game
@@ -1220,10 +1260,13 @@ def triar_noticias_dois_niveis(
     max_giro_items=None,
     max_giro_chars=None,
     urls_vistas=None,
+    caminho_memoria=None,
+    verificar_memoria_recente=True,
+    data_referencia=None,
 ):
     """Executa triagem editorial em 2 níveis parametrizada pelo `config.json` (fail-open).
 
-    1) Limpeza inicial (duplicatas, ruído SEO/promo, fora de escopo);
+    1) Limpeza inicial (duplicatas, ruído SEO/promo, fora de escopo, requentamento recente na memória);
     2) Agrupamento pré-LLM e ranqueamento por relevância/impacto;
     3) Alocação em Nível 1 (`DESTAQUE`) e Nível 2 (`GIRO_RAPIDO`, sem repetir Destaques e até `max_giro_items`).
     """
@@ -1247,6 +1290,7 @@ def triar_noticias_dois_niveis(
         "descartados_ruido": 0,
         "descartados_escopo": 0,
         "descartados_duplicatas": 0,
+        "descartados_memoria_recente": 0,
         "descartados_redundantes_giro": 0,
         "agrupados": 0,
         "destaques": 0,
@@ -1259,6 +1303,27 @@ def triar_noticias_dois_niveis(
         return [], resumo
 
     try:
+        itens_memoria_recentes = []
+        eh_req_fn = None
+        if (
+            titulo_base
+            and verificar_memoria_recente
+            and getattr(config, "MEMORIA_ANTIREQUENTAMENTO_ATIVO", True)
+        ):
+            try:
+                from .memoria_editorial import eh_requentamento_memoria_recente, obter_itens_recentes_programa
+
+                itens_memoria_recentes = obter_itens_recentes_programa(
+                    titulo_base,
+                    dias=getattr(config, "MEMORIA_ANTIREQUENTAMENTO_DIAS", 3),
+                    caminho_db=caminho_memoria,
+                    data_referencia=data_referencia,
+                )
+                if itens_memoria_recentes:
+                    eh_req_fn = eh_requentamento_memoria_recente
+            except Exception as exc_mem:
+                logger.debug(f"[Triagem] Consulta anti-requentamento ignorada (fail-open: {exc_mem}).")
+
         urls_v = {normalizar_chave_url(u) or str(u).strip().lower() for u in (urls_vistas or ()) if u}
         titulos_v = set()
         validos = []
@@ -1282,6 +1347,18 @@ def triar_noticias_dois_niveis(
             if _eh_ruido_seo_comercial(url_it, tit_it):
                 resumo["descartados_ruido"] += 1
                 continue
+
+            if eh_req_fn is not None:
+                corpo_plain = _limpar_html_breve_escopo(corpo_it)[:450]
+                eh_req, info_req = eh_req_fn(tit_it, corpo_plain, itens_memoria_recentes)
+                if eh_req:
+                    resumo["descartados_memoria_recente"] += 1
+                    logger.info(
+                        f"dup_memoria_recente: descartado em '{escape(titulo_base)}' "
+                        f"(ed.{info_req.get('edicao') if info_req else '?'}, "
+                        f"{info_req.get('data_iso') if info_req else '?'}): {escape(str(tit_it)[:70])}"
+                    )
+                    continue
 
             if chave_u:
                 urls_v.add(chave_u)
@@ -1331,6 +1408,7 @@ def triar_noticias_dois_niveis(
             resumo["descartados_ruido"]
             + resumo["descartados_escopo"]
             + resumo["descartados_duplicatas"]
+            + resumo["descartados_memoria_recente"]
         )
 
         logger.info(
@@ -1338,7 +1416,8 @@ def triar_noticias_dois_niveis(
             f"extraídos={resumo['total_extraido']} | "
             f"descartados={resumo['descartados_total']} "
             f"(ruído={resumo['descartados_ruido']}, escopo={resumo['descartados_escopo']}, "
-            f"dup={resumo['descartados_duplicatas']}, cluster_antigos={resumo.get('descartados_cluster_antigos', 0)}) | "
+            f"dup={resumo['descartados_duplicatas']}, mem_recente={resumo['descartados_memoria_recente']}, "
+            f"cluster_antigos={resumo.get('descartados_cluster_antigos', 0)}) | "
             f"destaques={resumo['destaques']}/{teto_dest} | "
             f"giro={resumo['giro']}/{teto_giro}[/cyan]"
         )
