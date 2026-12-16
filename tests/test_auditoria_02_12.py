@@ -202,8 +202,8 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
         assert f"Apresentadores do {nome}" in txt
         assert f'"{nome}, edição' in txt
         assert '"mergulho profundo", "nossa missão"' in txt
-        assert "caiam direto na 1ª notícia sem introdução genérica nem resumo do episódio" in txt
-        assert "nunca citem nomes de portais ou sites" in txt
+        assert "direto na 1ª notícia sem resumo prévio" in txt
+        assert "zero portais como fonte" in txt
         assert "jamais xinguem, ironizem ou rotulem ouvintes" in txt
         assert "sem letras A/B/C/D, números 1/2/3/4 ou ordinais" in txt
         assert "Enquete do Dia" not in txt
@@ -213,12 +213,10 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
         assert "deep dive" not in txt.lower()
         assert "modo metralhadora" not in txt.lower()
 
-    assert "Troféu Vexame da Rodada" in renderizados["Gol Contra"]
-    assert "Hype ou Golpe?" in renderizados["Pipoca Vencida"]
-    assert "Hype ou Golpe?" in renderizados["Controle Quebrado"]
     assert "Game Pass" in renderizados["Controle Quebrado"]
     assert "sem aula de protocolos técnicos, criptografia ou infraestrutura" in renderizados["Hackeando o Problema"]
-    for prog_notas in (
+    for prog_pt in (
+        "Gol Contra",
         "Pipoca Vencida",
         "Controle Quebrado",
         "Hackeando o Problema",
@@ -228,16 +226,8 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
         "Fechamento de Caixa",
         "Boletim Fora de Ordem",
     ):
-        assert "notas 0–10 bem opostas" in renderizados[prog_notas]
-    for prog_bullshit in (
-        "Hackeando o Problema",
-        "Alucinação Sintética",
-        "Ata de Reunião",
-        "Diagnóstico Sincero",
-        "Fechamento de Caixa",
-        "Boletim Fora de Ordem",
-    ):
-        assert "Selo Detector de Bullshit" in renderizados[prog_bullshit]
+        assert "empate/unanimidade ok" in renderizados[prog_pt]
+        assert "Quadro curto (30–40s" in renderizados[prog_pt]
 
     from espelho_magico.prompt_renderer import renderizar_prompt_programa
 
@@ -247,8 +237,8 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
     assert "The Out of Order Dispatch" in txt_en
     assert "VOCAL-GENDER LOCK" in txt_en
     assert "lollipops" in txt_en and "digital hostages" in txt_en
-    assert "Bullshit Detector Seal" in txt_en
-    assert "sharply opposite 0–10 scores" in txt_en
+    assert "Quick bit (30–40s, ties/unanimity ok):" in txt_en
+    assert "on obvious BS, agree and roast together (unanimity ok)" in txt_en
     assert "Daily Poll" not in txt_en
     assert '[MALE HOST]:' in txt_en
     assert "Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos!" in txt_en

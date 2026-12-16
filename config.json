@@ -910,5 +910,78 @@
       "br.ign.com",
       "ge.globo.com"
     ]
+  },
+
+  "prompts_dinamicas": {
+    "mega_edicao_conducao_prioritaria": "metralhadora_de_fatos",
+    "mega_edicao_peso": 3,
+    "pt": {
+      "abertura": {
+        "gancho_choque": "Gancho-Choque: APRESENTADOR solta o fato mais bizarro em 1 frase seca e APRESENTADORA reage ácida pra vinheta",
+        "indignacao_em_dupla": "Indignação em Dupla: APRESENTADOR e APRESENTADORA entram putos concordando na manchete em 2 trocas pra vinheta",
+        "velorio_ironico": "Velório Irônico: APRESENTADOR e APRESENTADORA abrem em tom fúnebre sarcástico pro fiasco do dia antes da vinheta",
+        "pergunta_seca_na_lata": "Pergunta Seca na Lata: APRESENTADORA faz pergunta ácida da capa (máx. 12 palavras) e APRESENTADOR corta pra vinheta",
+        "fofoca_de_firma": "Fofoca de Firma: APRESENTADOR e APRESENTADORA tratam o nome da capa como colega sem noção da firma pra vinheta"
+      },
+      "atrito": {
+        "pacto_contra_absurdo": "Pacto contra o Absurdo: APRESENTADOR e APRESENTADORA macetam juntos o indefensável; divergem só no cinzento (1–2 trocas).",
+        "advogado_do_diabo_relampago": "Advogado do Diabo Relâmpago: APRESENTADOR defende o absurdo por 10s, desiste rindo e concorda com APRESENTADORA.",
+        "dupla_de_boteco_direta": "Dupla de Boteco Direta: APRESENTADOR dá o dado e APRESENTADORA crava a paulada curta, concordando ou não.",
+        "cetico_vs_pragmatico_leve": "Cético vs Pragmático Leve: APRESENTADOR e APRESENTADORA só divergem em dúvida real; no absurdo fecham juntos."
+      },
+      "conducao": {
+        "metralhadora_de_fatos": "Metralhadora de Fatos: APRESENTADOR e APRESENTADORA focam em todas as notícias/números; opinião só de tempero",
+        "efeito_domino": "Efeito Dominó: APRESENTADOR dá o fato e APRESENTADORA crava em 1 frase o impacto no bolso, cortando pra próxima",
+        "ritmo_redacao_de_caos": "Ritmo Redação de Caos: capa com fato + 15s ácidos entre APRESENTADOR e APRESENTADORA; notas em ping-pong"
+      },
+      "assinatura": {
+        "selo_detector_bullshit": "Selo Detector de Bullshit (0–10): APRESENTADOR e APRESENTADORA dão nota a 1 desculpa do dia.",
+        "tradutor_de_lorota": "Tradutor de Lorota: APRESENTADOR lê o eufemismo bonito e APRESENTADORA traduz pro português de boteco.",
+        "hype_ou_golpe": "Hype ou Golpe (0–10): APRESENTADOR e APRESENTADORA julgam 1 lançamento ou promessa do dia.",
+        "podio_da_vergonha": "Pódio da Vergonha: em 1 treta de 2–3 lados, APRESENTADOR e APRESENTADORA elegem quem saiu mais queimado.",
+        "aposta_de_boteco": "Aposta de Boteco: em 1 pauta quente, APRESENTADOR e APRESENTADORA cravam em 1 frase o cenário em 6–12 meses."
+      },
+      "saideira": {
+        "salva_ou_queima": "Salva ou Queima (30s): APRESENTADORA lê 3 itens e APRESENTADOR diz salva ou queima (podem concordar; PROIBIDO numerar ou usar ordinais).",
+        "trofeu_cara_de_pau": "Troféu Cara de Pau: APRESENTADOR e APRESENTADORA elegem 1 culpado do dia e já emendam no fecho.",
+        "resumo_frase_toxica": "Resumo em 1 Frase Tóxica: APRESENTADOR e APRESENTADORA resumem o caos do dia em 1 frase curta cada.",
+        "dilema_impossivel": "Dilema Impossível: APRESENTADORA joga 1 escolha absurda entre dois fatos reais e APRESENTADOR responde na lata.",
+        "pergunta_bomba_spotify": "Pergunta-Bomba Spotify: APRESENTADOR e APRESENTADORA jogam 1 pergunta binária rápida pros comentários."
+      }
+    },
+    "en": {
+      "abertura": {
+        "gancho_choque": "Shock Hook: FEMALE HOST drops today's wildest fact in 1 dry line and MALE HOST fires a cynical reaction into the intro",
+        "indignacao_em_dupla": "Tag-Team Outrage: MALE HOST and FEMALE HOST open pissed off agreeing on the lead story in 2 quick turns into the intro",
+        "velorio_ironico": "Ironic Funeral: MALE HOST and FEMALE HOST open in sarcastic mourning for today's biggest flop into the intro",
+        "pergunta_seca_na_lata": "Blunt Question: MALE HOST fires 1 blunt question on the lead (max 12 words); FEMALE HOST snaps back into the intro",
+        "fofoca_de_firma": "Office Gossip: MALE HOST and FEMALE HOST treat the cover CEO/politician like a clueless coworker into the intro"
+      },
+      "atrito": {
+        "pacto_contra_absurdo": "Pact Against Absurdity: MALE HOST and FEMALE HOST roast BS together and split only on gray areas (1–2 quick turns).",
+        "advogado_do_diabo_relampago": "Lightning Devil's Advocate: FEMALE HOST defends the indefensible for 10s, laughs, and agrees with MALE HOST.",
+        "dupla_de_boteco_direta": "Direct Pub Duo: FEMALE HOST drops hard data and MALE HOST lands a short jab, agreeing or splitting without stalling.",
+        "cetico_vs_pragmatico_leve": "Light Cynic vs Pragmatist: MALE HOST and FEMALE HOST split on genuine doubt; on obvious BS they unite and move on."
+      },
+      "conducao": {
+        "metralhadora_de_fatos": "Fact Machine-Gun: FEMALE HOST and MALE HOST prioritize every story and number; short seasoning opinions only",
+        "efeito_domino": "Domino Effect: FEMALE HOST gives the fact and MALE HOST nails the wallet fallout in 1 dry line before cutting ahead",
+        "ritmo_redacao_de_caos": "Chaos Newsroom Pace: leads get facts + 15s banter between FEMALE HOST and MALE HOST; Quick Picks in rapid ping-pong"
+      },
+      "assinatura": {
+        "selo_detector_bullshit": "Bullshit Detector Seal (0–10): MALE HOST and FEMALE HOST rate 1 corporate/political excuse today.",
+        "tradutor_de_lorota": "Spin Translator: FEMALE HOST reads today's slick PR spin and MALE HOST translates it into plain pub English.",
+        "hype_ou_golpe": "Hype or Scam (0–10): MALE HOST and FEMALE HOST judge 1 launch or big promise today.",
+        "podio_da_vergonha": "Podium of Shame: in 1 messy feud today, MALE HOST and FEMALE HOST quickly pick who looked worst.",
+        "aposta_de_boteco": "Pub Bet: on 1 hot story, FEMALE HOST and MALE HOST each call in 1 line what happens in 6–12 months."
+      },
+      "saideira": {
+        "salva_ou_queima": "Save or Burn (30s): MALE HOST fires 3 items and FEMALE HOST snaps save or burn (ties ok; NEVER number/ordinals).",
+        "trofeu_cara_de_pau": "Shameless Award: MALE HOST and FEMALE HOST pick 1 culprit/company and carry that target into 'go to hell!'.",
+        "resumo_frase_toxica": "1-Line Toxic Recap: FEMALE HOST and MALE HOST sum up today's chaos in 1 short sharp line each before sign-off.",
+        "dilema_impossivel": "Impossible Dilemma: MALE HOST drops 1 absurd choice between two real stories and FEMALE HOST answers on the spot.",
+        "pergunta_bomba_spotify": "Spotify Bomb Question: FEMALE HOST and MALE HOST throw 1 quick yes/no question for listeners in the comments."
+      }
+    }
   }
 }

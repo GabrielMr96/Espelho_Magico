@@ -15,13 +15,48 @@ _RE_CHAVE_TEMPLATE = re.compile(r"\{([A-Za-z0-9_]+)\}")
 _RE_RESIDUO_CHAVE = re.compile(r"\{[^{}]*\}")
 _RE_BLOCO_CODE_MD = re.compile(r"```(?:text|markdown|md)?\s*\r?\n(.*?)\r?\n```", re.S | re.I)
 
-CHAVES_DINAMICAS = ("DINAMICA_ABERTURA", "DINAMICA_CONDUCAO", "DINAMICA_SAIDEIRA")
+CHAVES_DINAMICAS = (
+    "DINAMICA_ABERTURA",
+    "ATRITO_DINAMICA",
+    "DINAMICA_CONDUCAO",
+    "ASSINATURA",
+    "DINAMICA_SAIDEIRA",
+)
 _SLOTS_DINAMICAS = (
     ("abertura", "DINAMICA_ABERTURA"),
+    ("atrito", "ATRITO_DINAMICA"),
     ("conducao", "DINAMICA_CONDUCAO"),
+    ("assinatura", "ASSINATURA"),
     ("saideira", "DINAMICA_SAIDEIRA"),
 )
 _LOCK_HISTORICO_DINAMICAS = threading.Lock()
+_CACHE_LEITURA_PROMPT = {}
+
+
+def _ler_texto_cacheado(caminho):
+    """Cacheia leitura por (caminho, mtime_ns) para evitar re-parsing de disco ao validar milhares de combos."""
+    arq = Path(caminho)
+    mtime_ns = arq.stat().st_mtime_ns
+    chave = str(arq.resolve())
+    entrada = _CACHE_LEITURA_PROMPT.get(chave)
+    if entrada and entrada[0] == mtime_ns:
+        return entrada[1]
+    conteudo = arq.read_text(encoding="utf-8")
+    _CACHE_LEITURA_PROMPT[chave] = (mtime_ns, conteudo)
+    return conteudo
+
+
+def _carregar_json_cacheado(caminho):
+    """Cacheia parse JSON por (caminho, mtime_ns) preservando recarga automática em edições ou testes."""
+    arq = Path(caminho)
+    mtime_ns = arq.stat().st_mtime_ns
+    chave = f"json::{arq.resolve()}"
+    entrada = _CACHE_LEITURA_PROMPT.get(chave)
+    if entrada and entrada[0] == mtime_ns:
+        return entrada[1]
+    dados = json.loads(arq.read_text(encoding="utf-8"))
+    _CACHE_LEITURA_PROMPT[chave] = (mtime_ns, dados)
+    return dados
 
 
 class ErroRenderizacaoPrompt(ValueError):
@@ -51,7 +86,7 @@ def carregar_template_base(caminho_template=None):
     """Lê e valida o arquivo externo de template base."""
     caminho = Path(caminho_template) if caminho_template else Path(config.PROMPT_TEMPLATE_BASE_PATH)
     try:
-        conteudo = caminho.read_text(encoding="utf-8")
+        conteudo = _ler_texto_cacheado(caminho)
     except FileNotFoundError as exc:
         msg = f"Arquivo de template base não encontrado: {caminho}"
         logger.error(f"[bold red]✖ {escape(msg)}[/bold red]")
@@ -73,8 +108,7 @@ def carregar_config_programas(caminho_programas=None):
     """Lê e valida o JSON externo com os módulos por programa e prompts externos."""
     caminho = Path(caminho_programas) if caminho_programas else Path(config.PROMPT_PROGRAMAS_PATH)
     try:
-        bruto = caminho.read_text(encoding="utf-8")
-        dados = json.loads(bruto)
+        dados = _carregar_json_cacheado(caminho)
     except FileNotFoundError as exc:
         msg = f"Arquivo de configuração de programas não encontrado: {caminho}"
         logger.error(f"[bold red]✖ {escape(msg)}[/bold red]")
@@ -124,7 +158,7 @@ def _carregar_prompt_externo(caminho_relativo, base_dir=None):
     caminho_cfg = Path(caminho_relativo)
     caminho = caminho_cfg if caminho_cfg.is_absolute() else (raiz / caminho_cfg)
     try:
-        bruto = caminho.read_text(encoding="utf-8")
+        bruto = _ler_texto_cacheado(caminho)
     except Exception as exc:
         msg = f"Falha ao ler prompt externo '{caminho}': {exc}"
         logger.error(f"[bold red]✖ {escape(msg)}[/bold red]")
@@ -152,10 +186,24 @@ def _localizar_modulo_programa(nome_programa, mapa_programas):
 
 
 def carregar_dinamicas(caminho_dinamicas=None):
-    """Lê `prompts/dinamicas.json` com os módulos rotativos em PT e EN."""
+    """Lê pools globais de dinâmicas do `config.json` (preferencial) ou de arquivo JSON alternativo."""
     caminho = Path(caminho_dinamicas) if caminho_dinamicas else Path(config.PROMPT_DINAMICAS_PATH)
     try:
-        dados = json.loads(caminho.read_text(encoding="utf-8"))
+        padrao_arquivo = (Path(config.BASE_DIR) / "prompts" / "dinamicas.json").resolve()
+        alvo_padrao = Path(config.PROMPT_DINAMICAS_PATH).resolve() == padrao_arquivo
+        caminho_eh_padrao = (caminho_dinamicas is None and alvo_padrao) or (
+            alvo_padrao and caminho.resolve() == padrao_arquivo
+        )
+    except Exception:
+        caminho_eh_padrao = caminho_dinamicas is None
+
+    # Centraliza pools no config.json em execução real, mas respeita caminhos customizados em testes.
+    dados_cfg = getattr(config, "PROMPTS_DINAMICAS_CONFIG", None)
+    if caminho_eh_padrao and isinstance(dados_cfg, dict) and any(isinstance(dados_cfg.get(k), dict) for k in ("pt", "en")):
+        return dados_cfg
+
+    try:
+        dados = _carregar_json_cacheado(caminho)
     except FileNotFoundError as exc:
         msg = f"Arquivo de dinâmicas rotativas não encontrado: {caminho}"
         logger.error(f"[bold red]✖ {escape(msg)}[/bold red]")
@@ -197,28 +245,29 @@ def salvar_historico_dinamicas(dados, caminho=None):
     tmp.replace(arq)
 
 
-def listar_combinacoes_dinamicas(idioma="pt", caminho_dinamicas=None):
-    """Retorna todas as combinações válidas `[(ids_dict, textos_dict)]` das 3 roletas para `idioma`."""
+def listar_combinacoes_dinamicas(idioma="pt", caminho_dinamicas=None, slots=None):
+    """Retorna todas as combinações válidas `[(ids_dict, textos_dict)]` das roletas ativas para `idioma`."""
     dados = carregar_dinamicas(caminho_dinamicas=caminho_dinamicas)
     bloco = dados.get(idioma)
     if not isinstance(bloco, dict):
-        msg = f"Idioma '{idioma}' ausente em dinamicas.json."
+        msg = f"Idioma '{idioma}' ausente na configuração de dinâmicas."
         raise ErroRenderizacaoPrompt(msg)
+    slots_ativos = tuple(slots) if slots is not None else _SLOTS_DINAMICAS
     opcoes_por_slot = []
-    for slot, _ in _SLOTS_DINAMICAS:
+    for slot, chave_tpl in slots_ativos:
         itens = bloco.get(slot)
         if not isinstance(itens, dict) or not itens:
-            msg = f"Slot '{slot}' vazio ou ausente para idioma '{idioma}' em dinamicas.json."
+            msg = f"Slot '{slot}' vazio ou ausente para idioma '{idioma}' nas dinâmicas globais."
             raise ErroRenderizacaoPrompt(msg)
         pares = [(str(k).strip(), str(v).strip()) for k, v in itens.items() if str(k).strip() and str(v).strip()]
         if not pares:
             raise ErroRenderizacaoPrompt(f"Slot '{slot}' sem módulos válidos para '{idioma}'.")
-        opcoes_por_slot.append((slot, pares))
+        opcoes_por_slot.append((slot, chave_tpl, pares))
 
     combinacoes = []
-    for prod_itens in product(*[pares for _, pares in opcoes_por_slot]):
-        ids = {opcoes_por_slot[i][0]: prod_itens[i][0] for i in range(len(_SLOTS_DINAMICAS))}
-        textos = {_SLOTS_DINAMICAS[i][1]: prod_itens[i][1] for i in range(len(_SLOTS_DINAMICAS))}
+    for prod_itens in product(*[pares for _, _, pares in opcoes_por_slot]):
+        ids = {opcoes_por_slot[i][0]: prod_itens[i][0] for i in range(len(opcoes_por_slot))}
+        textos = {opcoes_por_slot[i][1]: prod_itens[i][1] for i in range(len(opcoes_por_slot))}
         combinacoes.append((ids, textos))
     return combinacoes
 
@@ -232,17 +281,26 @@ def sortear_dinamicas_programa(
     mega_edicao=False,
     rng=None,
 ):
-    """Sorteia módulos das 3 roletas sem repetir o último trio de `nome_programa`."""
+    """Sorteia módulos dos 5 pools globais sem repetir o último item por slot de `nome_programa`."""
     dados = carregar_dinamicas(caminho_dinamicas=caminho_dinamicas)
     bloco = dados.get(idioma)
     if not isinstance(bloco, dict):
-        raise ErroRenderizacaoPrompt(f"Idioma '{idioma}' ausente em dinamicas.json.")
+        raise ErroRenderizacaoPrompt(f"Idioma '{idioma}' ausente na configuração de dinâmicas.")
 
     gerador = rng or random.Random()
     chave_prog = _normalizar_chave_programa(nome_programa) or (nome_programa or "").strip().lower()
+    conducao_prioritaria = str(dados.get("mega_edicao_conducao_prioritaria") or "metralhadora_de_fatos").strip()
+    try:
+        peso_mega = max(1, int(dados.get("mega_edicao_peso") or 3))
+    except Exception:
+        peso_mega = 3
 
     with _LOCK_HISTORICO_DINAMICAS:
-        historico = carregar_historico_dinamicas(caminho_historico)
+        try:
+            historico = carregar_historico_dinamicas(caminho_historico)
+        except Exception as exc_h:
+            logger.warning(f"[yellow]⚠ Falha ao ler histórico de dinâmicas: {escape(str(exc_h))}[/yellow]")
+            historico = {}
         anterior = historico.get(chave_prog) or {}
         if not isinstance(anterior, dict):
             anterior = {}
@@ -252,13 +310,16 @@ def sortear_dinamicas_programa(
         for slot, chave_tpl in _SLOTS_DINAMICAS:
             mapa = bloco.get(slot)
             if not isinstance(mapa, dict) or not mapa:
-                raise ErroRenderizacaoPrompt(f"Slot '{slot}' ausente para '{idioma}' em dinamicas.json.")
+                raise ErroRenderizacaoPrompt(f"Slot '{slot}' ausente para '{idioma}' nas dinâmicas globais.")
             candidatos = [str(k).strip() for k in mapa if str(k).strip() and str(mapa[k]).strip()]
+            if not candidatos:
+                raise ErroRenderizacaoPrompt(f"Slot '{slot}' sem itens válidos para '{idioma}'.")
             ultimo_id = str(anterior.get(slot) or "").strip()
             elegiveis = [c for c in candidatos if c != ultimo_id] if len(candidatos) > 1 else candidatos
 
-            if slot == "conducao" and mega_edicao and "saideira_do_bar" in elegiveis and len(elegiveis) > 1:
-                pesos = [3 if c == "saideira_do_bar" else 1 for c in elegiveis]
+            # Em edições volumosas priorizamos ritmo mais enxuto configurável sem hardcoding fixo.
+            if slot == "conducao" and mega_edicao and conducao_prioritaria in elegiveis and len(elegiveis) > 1:
+                pesos = [peso_mega if c == conducao_prioritaria else 1 for c in elegiveis]
                 escolhido = gerador.choices(elegiveis, weights=pesos, k=1)[0]
             else:
                 escolhido = gerador.choice(elegiveis)
@@ -273,7 +334,10 @@ def sortear_dinamicas_programa(
                 **ids_sorteados,
                 "atualizado_em": datetime.datetime.now().isoformat(timespec="seconds"),
             }
-            salvar_historico_dinamicas(historico, caminho_historico)
+            try:
+                salvar_historico_dinamicas(historico, caminho_historico)
+            except Exception as exc_s:
+                logger.warning(f"[yellow]⚠ Falha ao gravar histórico de dinâmicas: {escape(str(exc_s))}[/yellow]")
 
     return ids_sorteados, textos_sorteados
 
@@ -287,17 +351,20 @@ def _resolver_textos_dinamicas(
     persistir=False,
     mega_edicao=False,
     rng=None,
+    chaves_necessarias=None,
 ):
-    """Resolve `{DINAMICA_ABERTURA, DINAMICA_CONDUCAO, DINAMICA_SAIDEIRA}` por override ou sorteio anti-repetição."""
-    if isinstance(dinamicas_forcadas, dict) and all(k in dinamicas_forcadas for k in CHAVES_DINAMICAS):
+    """Resolve dinamicamente as chaves de roleta presentes no template por override ou sorteio anti-repetição."""
+    alvo_chaves = tuple(chaves_necessarias) if chaves_necessarias is not None else CHAVES_DINAMICAS
+    if isinstance(dinamicas_forcadas, dict) and all(k in dinamicas_forcadas for k in alvo_chaves):
         ids_info = {
             slot: str(dinamicas_forcadas.get(f"id_{slot}") or "custom").strip()
-            for slot, _ in _SLOTS_DINAMICAS
+            for slot, chave_tpl in _SLOTS_DINAMICAS
+            if chave_tpl in alvo_chaves
         }
-        textos = {k: str(dinamicas_forcadas[k]).strip() for k in CHAVES_DINAMICAS}
+        textos = {k: str(dinamicas_forcadas[k]).strip() for k in alvo_chaves}
         return ids_info, textos
 
-    return sortear_dinamicas_programa(
+    ids_sort, textos_sort = sortear_dinamicas_programa(
         nome_programa,
         idioma=idioma,
         caminho_dinamicas=caminho_dinamicas,
@@ -306,6 +373,29 @@ def _resolver_textos_dinamicas(
         mega_edicao=mega_edicao,
         rng=rng,
     )
+    if isinstance(dinamicas_forcadas, dict):
+        for slot, chave_tpl in _SLOTS_DINAMICAS:
+            if chave_tpl in dinamicas_forcadas:
+                textos_sort[chave_tpl] = str(dinamicas_forcadas[chave_tpl]).strip()
+                ids_sort[slot] = str(dinamicas_forcadas.get(f"id_{slot}") or "custom").strip()
+    return ids_sort, textos_sort
+
+
+def _formatar_resumo_slots(ids_din):
+    """Formata resumo compacto dos slots sorteados para registro em log estruturado."""
+    nomes_bonitos = (
+        ("abertura", "abertura"),
+        ("atrito", "atrito"),
+        ("conducao", "condução"),
+        ("assinatura", "assinatura"),
+        ("saideira", "saideira"),
+    )
+    partes = [
+        f"{rotulo}={escape(ids_din[chave])}"
+        for chave, rotulo in nomes_bonitos
+        if chave in (ids_din or {})
+    ]
+    return " | ".join(partes)
 
 
 def renderizar_prompt_programa(
@@ -321,8 +411,9 @@ def renderizar_prompt_programa(
     dinamicas_forcadas=None,
     rng=None,
     retornar_metadados=False,
+    emitir_log=True,
 ):
-    """Renderiza e valida o prompt completo de um programa a partir de template, configuração e roleta externa."""
+    """Renderiza e valida o prompt completo de um programa a partir de template, configuração e roletas globais."""
     cfg = carregar_config_programas(caminho_programas=caminho_programas)
     limite_chars = cfg.get("limite_caracteres_aviso")
 
@@ -336,7 +427,11 @@ def renderizar_prompt_programa(
         template = carregar_template_base(caminho_template=caminho_template)
         chaves_cfg = cfg.get("chaves_obrigatorias") or []
         chaves_tmpl = extrair_chaves_template(template)
-        chaves_prog = [c for c in dict.fromkeys([*chaves_cfg, *chaves_tmpl]) if c not in CHAVES_DINAMICAS]
+        # Chaves de programas.json são obrigatórias; chaves dinâmicas não cadastradas ali vêm dos pools globais.
+        chaves_prog = [
+            c for c in dict.fromkeys([*chaves_cfg, *chaves_tmpl])
+            if c not in CHAVES_DINAMICAS or c in chaves_cfg or c in dados_prog
+        ]
 
         faltando = []
         vazias = []
@@ -361,11 +456,13 @@ def renderizar_prompt_programa(
         # Substituição explícita de cada token evita colisões de str.format caso o texto contenha chaves literais.
         prompt_renderizado = template
         for chave in chaves_tmpl:
-            if chave not in CHAVES_DINAMICAS:
-                prompt_renderizado = prompt_renderizado.replace("{" + chave + "}", dados_prog[chave].strip())
+            val_prog = dados_prog.get(chave)
+            if isinstance(val_prog, str) and val_prog.strip():
+                prompt_renderizado = prompt_renderizado.replace("{" + chave + "}", val_prog.strip())
 
+        chaves_din_pendentes = [k for k in CHAVES_DINAMICAS if ("{" + k + "}") in prompt_renderizado]
         ids_din, textos_din = {}, {}
-        if any(("{" + k + "}") in prompt_renderizado for k in CHAVES_DINAMICAS):
+        if chaves_din_pendentes:
             ids_din, textos_din = _resolver_textos_dinamicas(
                 nome_canonico,
                 idioma="pt",
@@ -375,6 +472,7 @@ def renderizar_prompt_programa(
                 persistir=persistir_dinamicas,
                 mega_edicao=mega_edicao,
                 rng=rng,
+                chaves_necessarias=chaves_din_pendentes,
             )
             for chave, texto_val in textos_din.items():
                 prompt_renderizado = prompt_renderizado.replace("{" + chave + "}", texto_val)
@@ -384,15 +482,15 @@ def renderizar_prompt_programa(
             nome_canonico,
             limite_caracteres=limite_chars,
         )
-        if ids_din:
+        if emitir_log:
+            if ids_din:
+                log_detalhe.info(
+                    f"[cyan]🎲 Dinâmicas [{escape(nome_canonico)}]: {_formatar_resumo_slots(ids_din)}[/cyan]"
+                )
             log_detalhe.info(
-                f"[cyan]🎲 Dinâmicas [{escape(nome_canonico)}]: abertura={escape(ids_din['abertura'])} "
-                f"| condução={escape(ids_din['conducao'])} | saideira={escape(ids_din['saideira'])}[/cyan]"
+                f"[cyan]🎙 Prompt modular renderizado para '{escape(nome_canonico)}' "
+                f"({len(prompt_validado):,} caracteres)[/cyan]"
             )
-        log_detalhe.info(
-            f"[cyan]🎙 Prompt modular renderizado para '{escape(nome_canonico)}' "
-            f"({len(prompt_validado):,} caracteres)[/cyan]"
-        )
         return (prompt_validado, ids_din) if retornar_metadados else prompt_validado
 
     nome_ext, path_ext = _localizar_modulo_programa(nome_programa, cfg.get("prompts_externos") or {})
@@ -402,8 +500,9 @@ def renderizar_prompt_programa(
             logger.error(f"[bold red]✖ {escape(msg)}[/bold red]")
             raise ErroRenderizacaoPrompt(msg)
         prompt_ext = _carregar_prompt_externo(path_ext.strip(), base_dir=base_dir)
+        chaves_din_ext = [k for k in CHAVES_DINAMICAS if ("{" + k + "}") in prompt_ext]
         ids_din = {}
-        if any(("{" + k + "}") in prompt_ext for k in CHAVES_DINAMICAS):
+        if chaves_din_ext:
             ids_din, textos_din = _resolver_textos_dinamicas(
                 nome_ext,
                 idioma="en",
@@ -413,6 +512,7 @@ def renderizar_prompt_programa(
                 persistir=persistir_dinamicas,
                 mega_edicao=mega_edicao,
                 rng=rng,
+                chaves_necessarias=chaves_din_ext,
             )
             for chave, texto_val in textos_din.items():
                 prompt_ext = prompt_ext.replace("{" + chave + "}", texto_val)
@@ -422,15 +522,15 @@ def renderizar_prompt_programa(
             nome_ext,
             limite_caracteres=limite_chars,
         )
-        if ids_din:
+        if emitir_log:
+            if ids_din:
+                log_detalhe.info(
+                    f"[cyan]🎲 Dinâmicas [{escape(nome_ext)}]: {_formatar_resumo_slots(ids_din)}[/cyan]"
+                )
             log_detalhe.info(
-                f"[cyan]🎲 Dinâmicas [{escape(nome_ext)}]: abertura={escape(ids_din['abertura'])} "
-                f"| condução={escape(ids_din['conducao'])} | saideira={escape(ids_din['saideira'])}[/cyan]"
+                f"[cyan]🎙 Prompt externo carregado para '{escape(nome_ext)}' "
+                f"({len(prompt_validado):,} caracteres)[/cyan]"
             )
-        log_detalhe.info(
-            f"[cyan]🎙 Prompt externo carregado para '{escape(nome_ext)}' "
-            f"({len(prompt_validado):,} caracteres)[/cyan]"
-        )
         return (prompt_validado, ids_din) if retornar_metadados else prompt_validado
 
     if obrigar_cadastro:
@@ -502,12 +602,11 @@ def validar_todas_combinacoes_prompts(
     caminho_dinamicas=None,
     base_dir=None,
 ):
-    """Valida todas as combinações das 3 roletas sem mutar o histórico, devolvendo `{prog: {min, max, combos}}`."""
+    """Valida todas as combinações das 5 roletas sem mutar o histórico, devolvendo `{prog: {min, max, combos}}`."""
     cfg = carregar_config_programas(caminho_programas=caminho_programas)
     combos_pt = listar_combinacoes_dinamicas("pt", caminho_dinamicas=caminho_dinamicas)
     combos_en = listar_combinacoes_dinamicas("en", caminho_dinamicas=caminho_dinamicas)
 
-    programas_pt = set(cfg.get("programas", {}).keys())
     programas_ext = set((cfg.get("prompts_externos") or {}).keys())
     lista_alvos = list(alvos) if alvos else [*cfg.get("programas", {}).keys(), *programas_ext]
 
@@ -535,6 +634,7 @@ def validar_todas_combinacoes_prompts(
                 caminho_dinamicas=caminho_dinamicas,
                 persistir_dinamicas=False,
                 dinamicas_forcadas=forcado,
+                emitir_log=False,
             )
             tamanhos.append(len(txt))
             if len(txt) > len(pior_prompt):

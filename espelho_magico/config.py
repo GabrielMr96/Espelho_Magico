@@ -136,6 +136,7 @@ with open(CONFIG_JSON_PATH, "r", encoding="utf-8") as _f:
 
 MAPEAMENTO_PREFIXOS = _CONFIG["mapeamento_prefixos"]
 GRADE_PROGRAMAS = _CONFIG.get("grade_programas", {})
+PROMPTS_DINAMICAS_CONFIG = _CONFIG.get("prompts_dinamicas") or {}
 DIAS_SEMANA_SIGLAS = ("seg", "ter", "qua", "qui", "sex", "sab", "dom")
 TURNOS_VALIDOS_GRADE = ("manha", "tarde", "ambos")
 TURNO_HORA_CORTE = 13

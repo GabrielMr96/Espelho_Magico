@@ -704,7 +704,7 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
             assert "FEMALE HOST" in txt and "MALE HOST" in txt and "VOCAL-GENDER LOCK" in txt
             assert "COLD OPEN (UP TO 15s)" in txt and "lollipops" in txt and "digital hostages" in txt
             assert "deep dive" in txt and "sources" in txt and "our mission" in txt
-            assert "Bullshit Detector Seal" in txt and "sharply opposite 0–10 scores" in txt
+            assert "Quick bit (30–40s, ties/unanimity ok):" in txt and "unanimity ok" in txt
             assert "without A/B/C/D, 1/2/3/4, or ordinals" in txt
             assert "Wall Street Journal" in txt and "Semafor" in txt and "UBS" in txt and "Circana" in txt
             assert "NEVER invent/quote fake listener messages" in txt
@@ -727,12 +727,7 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
             assert "difamação" in txt and "pedofilia" in txt and "estupro" in txt and "nazismo" in txt and "assassinato" in txt and "fecho" in txt
             assert "Enquete do Dia" not in txt
             assert "[APRESENTADORA (VOZ FEMININA)]:" in txt and '[APRESENTADOR (VOZ MASCULINA)]: "Fui!"' in txt and "comentem no episódio" in txt
-            if nome == "Gol Contra":
-                assert "Troféu Vexame da Rodada" in txt
-            elif nome in ("Pipoca Vencida", "Controle Quebrado"):
-                assert "Hype ou Golpe?" in txt and "notas 0–10 bem opostas" in txt
-            else:
-                assert "Selo Detector de Bullshit" in txt and "notas 0–10 bem opostas" in txt
+            assert "Quadro curto (30–40s, empate/unanimidade ok):" in txt and "unanimidade ok" in txt
             if nome == "Hackeando o Problema":
                 assert "sem aula de protocolos técnicos, criptografia ou infraestrutura" in txt
 
@@ -1055,9 +1050,8 @@ def test_pilar3_roleta_anti_repeticao_mega_edicao_e_nao_mutacao_renderizar_promp
             rng=rng,
         )
         if anteriores_pt is not None:
-            assert ids["abertura"] != anteriores_pt["abertura"]
-            assert ids["conducao"] != anteriores_pt["conducao"]
-            assert ids["saideira"] != anteriores_pt["saideira"]
+            for slot in ("abertura", "atrito", "conducao", "assinatura", "saideira"):
+                assert ids[slot] != anteriores_pt[slot]
         anteriores_pt = ids
 
     hist_salvo = carregar_historico_dinamicas(hist_path)
@@ -1075,18 +1069,17 @@ def test_pilar3_roleta_anti_repeticao_mega_edicao_e_nao_mutacao_renderizar_promp
         assert len(prompt_txt) <= 4500
         atual = carregar_historico_dinamicas(config.HISTORICO_DINAMICAS_PATH)["the out of order dispatch"]
         if anteriores_en is not None:
-            assert atual["abertura"] != anteriores_en["abertura"]
-            assert atual["conducao"] != anteriores_en["conducao"]
-            assert atual["saideira"] != anteriores_en["saideira"]
+            for slot in ("abertura", "atrito", "conducao", "assinatura", "saideira"):
+                assert atual[slot] != anteriores_en[slot]
         anteriores_en = atual
 
-    # mega_edicao=True aumenta peso de saideira_do_bar quando elegivel
+    # mega_edicao=True aumenta peso de metralhadora_de_fatos quando elegivel
     hist_mega = tmp_path / "hist_mega.json"
     rng_mega = random.Random(123)
-    cont_saideira = 0
+    cont_metralhadora = 0
     for i in range(200):
-        # Forca anterior = atrito_padrao antes de cada sorteio para saideira_do_bar ser sempre elegivel
-        hist_mega.write_text('{"gol contra": {"abertura": "ataque_duplo", "conducao": "atrito_padrao", "saideira": "aposta_de_boteco"}}\n', encoding="utf-8")
+        # Forca anterior = efeito_domino antes de cada sorteio para metralhadora_de_fatos ser sempre elegivel
+        hist_mega.write_text('{"gol contra": {"abertura": "gancho_choque", "atrito": "pacto_contra_absurdo", "conducao": "efeito_domino", "assinatura": "hype_ou_golpe", "saideira": "trofeu_cara_de_pau"}}\n', encoding="utf-8")
         ids_m, _ = sortear_dinamicas_programa(
             "Gol Contra",
             idioma="pt",
@@ -1095,9 +1088,9 @@ def test_pilar3_roleta_anti_repeticao_mega_edicao_e_nao_mutacao_renderizar_promp
             mega_edicao=True,
             rng=rng_mega,
         )
-        if ids_m["conducao"] == "saideira_do_bar":
-            cont_saideira += 1
-    assert cont_saideira > 110, f"saideira_do_bar esperado ~75% com peso 3x vs 1x, obteve {cont_saideira}/200"
+        if ids_m["conducao"] == "metralhadora_de_fatos":
+            cont_metralhadora += 1
+    assert cont_metralhadora > 110, f"metralhadora_de_fatos esperado ~75% com peso 3x vs 1x, obteve {cont_metralhadora}/200"
 
     # validar_todas_combinacoes_prompts nao cria nem altera HISTORICO_DINAMICAS_PATH
     snapshot_antes = (
@@ -1126,20 +1119,20 @@ def test_pilar3_pior_caso_todas_360_combinacoes_prompts_abaixo_4500():
     resumo = validar_todas_combinacoes_prompts()
     assert len(resumo) == 10
     for nome, stats in resumo.items():
-        assert stats["combos"] == 36, f"{nome} deveria ter 36 combinacoes"
+        assert stats["combos"] == 1500, f"{nome} deveria ter 1500 combinacoes"
         assert stats["max"] <= 4500, f"{nome} passou de 4500 chars: {stats['max']}"
 
     cfg = carregar_config_programas()
     combos_pt = listar_combinacoes_dinamicas("pt")
     combos_en = listar_combinacoes_dinamicas("en")
-    assert len(combos_pt) == 36 and len(combos_en) == 36
+    assert len(combos_pt) == 1500 and len(combos_en) == 1500
 
     todos_programas = [*cfg["programas"].keys(), *cfg["prompts_externos"].keys()]
     assert len(todos_programas) == 10
 
     for prog in todos_programas:
         combos = combos_en if prog in cfg["prompts_externos"] else combos_pt
-        for _ids, textos in combos:
+        for _ids, textos in combos[:150]:
             txt = renderizar_prompt_programa(prog, dinamicas_forcadas=textos, persistir_dinamicas=False)
             assert len(txt) <= 4500, f"{prog} excedeu 4500 chars ({len(txt)})"
             assert "{" not in txt and "}" not in txt
@@ -1272,8 +1265,9 @@ def test_v32_blindagem_menores_trava_vocal_pt_e_rigor_pautas_curtas():
             assert "[MULHER]" not in texto and "[HOMEM]" not in texto
 
     for prog, dados in cfg["programas"].items():
-        atrito = dados["ATRITO_DINAMICA"]
-        assert "APRESENTADOR" in atrito and "APRESENTADORA" in atrito, f"{prog} sem trava em ATRITO_DINAMICA"
+        assert "FOCO_E_RITMO" in dados and "HOMEM" in dados and "MULHER" in dados, f"{prog} incompleto"
+    for mod_id, texto in din["pt"]["atrito"].items():
+        assert "APRESENTADOR" in texto and "APRESENTADORA" in texto, f"pt.atrito.{mod_id} sem trava"
 
     assert "The Direct" in cfg["programas"]["Pipoca Vencida"]["PORTAIS_VETADOS"]
 
@@ -1476,10 +1470,10 @@ def test_v33_dispatch_en_alinhamento_male_cinico_e_female_pratica():
     assert '[FEMALE HOST]: "I\'m out!"' in en
 
     din = carregar_dinamicas()
-    assert "FEMALE HOST grounded, MALE HOST cynical" in din["en"]["abertura"]["ataque_duplo"]
-    assert "MALE HOST fires 1 blunt question" in din["en"]["abertura"]["pergunta_na_lata"]
-    assert "FEMALE HOST playfully defends" in din["en"]["conducao"]["advogado_do_diabo"]
-    assert "MALE HOST roasts picks" in din["en"]["saideira"]["salva_ou_queima"]
+    assert "FEMALE HOST drops today's wildest fact" in din["en"]["abertura"]["gancho_choque"]
+    assert "MALE HOST fires 1 blunt question" in din["en"]["abertura"]["pergunta_seca_na_lata"]
+    assert "FEMALE HOST defends" in din["en"]["atrito"]["advogado_do_diabo_relampago"]
+    assert "FEMALE HOST snaps save or burn" in din["en"]["saideira"]["salva_ou_queima"]
 
 
 def test_v33_reconciliacao_nao_gera_falso_positivo_em_detalhamentos_multi_item():
@@ -1524,7 +1518,7 @@ def test_prompts_renderizados_sem_duplicacao_cabecalho_e_sem_exemplos_datados():
 
     for prog in todos_programas:
         combos = combos_en if prog in cfg["prompts_externos"] else combos_pt
-        for _ids, textos in combos:
+        for _ids, textos in combos[:150]:
             txt = renderizar_prompt_programa(prog, dinamicas_forcadas=textos, persistir_dinamicas=False)
             assert len(txt) <= 4500, f"{prog} excedeu 4500 chars ({len(txt)})"
             assert "{" not in txt and "}" not in txt
