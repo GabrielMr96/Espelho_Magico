@@ -1899,6 +1899,107 @@ def _deduplicar_subsecoes_internas(secao):
     return {"titulo": tit_pai, "linhas": novas_linhas}, dups_resolvidos, nums_titulos_removidos
 
 
+def _secoes_compartilham_mesmo_evento(
+    tit_ant,
+    tit_nov,
+    ents_ant,
+    ents_nov,
+    c_ant,
+    c_nov,
+    pares_ant=None,
+    pares_nov=None,
+    cruz_bidirecional=False,
+):
+    """Detecta se duas seções `##` distintas cobrem o mesmo evento central apesar de títulos diferentes."""
+    if not ents_ant or not ents_nov or not c_ant or not c_nov:
+        return False, 0, 0
+    # Se ambos os títulos trazem pares nominais próprios distintos sem cruzamento, evita fundir pessoas diferentes.
+    if pares_ant and pares_nov and not (pares_ant & pares_nov) and not cruz_bidirecional:
+        return False, 0, 0
+
+    min_ents = int(getattr(config, "CONSOLIDACAO_FUSAO_EVENTO_MIN_ENTIDADES", 3))
+    min_corpo = int(getattr(config, "CONSOLIDACAO_FUSAO_EVENTO_MIN_CORPO_TOKENS", 6))
+    ratio_min = float(getattr(config, "CONSOLIDACAO_FUSAO_EVENTO_RATIO_CORPO", 0.22))
+
+    ents_comuns_esp = {
+        e for e in (ents_ant & ents_nov)
+        if len(e) >= 3
+        and not e.isdigit()
+        and e not in _STOPWORDS_TOPICO
+        and not _eh_entidade_ombrela(e)
+    }
+    if len(ents_comuns_esp) < min_ents:
+        return False, len(ents_comuns_esp), 0
+
+    comum_corpo = c_ant & c_nov
+    ratio_corpo = len(comum_corpo) / max(1, min(len(c_ant), len(c_nov)))
+    if len(comum_corpo) < min_corpo or ratio_corpo < ratio_min:
+        return False, len(ents_comuns_esp), len(comum_corpo)
+
+    return True, len(ents_comuns_esp), len(comum_corpo)
+
+
+def encontrar_secoes_evento_duplicado(texto):
+    """Identifica pares de seções `##` distintas que tratam do mesmo evento central para alerta no `--auditar`."""
+    if not texto or not str(texto).strip():
+        return []
+    try:
+        secoes = _dividir_h2(str(texto))
+        perfis = []
+        achados = []
+        for s in secoes:
+            tit = s.get("titulo") or ""
+            if not tit or _eh_secao_especial_nao_fundir(tit, linhas=s.get("linhas")):
+                continue
+            miolo, _ = _separar_rabo((s.get("linhas") or [])[1:])
+            corpo_txt = "\n".join(miolo).strip()
+            if not corpo_txt:
+                continue
+            pares = _pares_proprios_adjacentes(tit)
+            obras, prefixo = _extrair_obras_e_franquias(tit)
+            ents_tit = _entidades_especificas_texto(tit)
+            ents = ents_tit | _entidades_especificas_texto(corpo_txt)
+            c_toks = _palavras_topico(corpo_txt)
+            t_norm = _limpar_nome_obra(f"{tit} {corpo_txt}")
+            tit_norm = _limpar_nome_obra(tit)
+            for p_ant in perfis:
+                if _tem_conflito_obra_principal(
+                    prefixo,
+                    p_ant["obras"],
+                    obras,
+                    p_ant["t_norm"],
+                    t_norm,
+                    tit_ant_norm=p_ant["tit_norm"],
+                    ents_tit_ant=p_ant["ents_tit"],
+                ):
+                    continue
+                mesmo, n_ents, n_corpo = _secoes_compartilham_mesmo_evento(
+                    p_ant["tit"],
+                    tit,
+                    p_ant["ents"],
+                    ents,
+                    p_ant["c_toks"],
+                    c_toks,
+                    pares_ant=p_ant["pares"],
+                    pares_nov=pares,
+                )
+                if mesmo:
+                    achados.append(f"'{p_ant['tit'][:40]}' ↔ '{tit[:40]}' ({n_ents} ents, {n_corpo} toks)")
+            perfis.append({
+                "tit": tit,
+                "pares": pares,
+                "obras": obras,
+                "ents_tit": ents_tit,
+                "ents": ents,
+                "c_toks": c_toks,
+                "t_norm": t_norm,
+                "tit_norm": tit_norm,
+            })
+        return achados
+    except Exception:
+        return []
+
+
 def consolidar_secoes_mesmo_assunto_detalhado(texto, titulos_protegidos=None):
     """Agrupa desdobramentos do mesmo tema/obra/clube/pessoa/empresa sob `##` único com `###` sem perder números.
 
@@ -2000,8 +2101,19 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto, titulos_protegidos=None):
                         any(re.search(rf"\b{re.escape(e)}\b", texto_nov_norm) for e in ents_tit_ant_dist)
                         and any(re.search(rf"\b{re.escape(e)}\b", texto_ant_norm) for e in ents_tit_nov_dist)
                     )
+                    mesmo_evento_corpo, _, _ = _secoes_compartilham_mesmo_evento(
+                        tit_ant,
+                        tit,
+                        ents_ant,
+                        ents_nov,
+                        c_ant,
+                        c_nov,
+                        pares_ant=pares_ant,
+                        pares_nov=pares_nov,
+                        cruz_bidirecional=cruz_bidirecional,
+                    )
 
-                    if not comum_tit_filtrado and not comum_obras and not pares_comuns and not cruz_bidirecional:
+                    if not comum_tit_filtrado and not comum_obras and not pares_comuns and not cruz_bidirecional and not mesmo_evento_corpo:
                         continue
 
                     comum_total = (t_ant | c_ant) & (t_nov | c_nov)
@@ -2029,6 +2141,7 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto, titulos_protegidos=None):
                     if (
                         match_obra
                         or cruz_bidirecional
+                        or mesmo_evento_corpo
                         or match_traducao_entidades
                         or (not so_nome_pessoa and len(comum_tit_filtrado) >= 2 and len(comum_total) >= 5)
                         or ((excecao_evento or mesma_pessoa_mesmo_caso) and len(comum_tit) >= 2 and len(comum_total) >= 2)
@@ -3979,6 +4092,151 @@ def filtrar_bullets_ocos_sem_fato(texto):
         return texto
 
 
+def corrigir_titulos_gaguejados(texto):
+    """Elimina gagueira léxica imediata em títulos `##`/`###` (ex.: 'Desdobramentos e desdobramentos')."""
+    if not texto or not str(texto).strip():
+        return texto
+    try:
+        linhas_out = []
+        alterou = False
+        for ln in str(texto).splitlines():
+            m_h = re.match(r"^(\s*#{2,3}\s+)(.+)$", ln)
+            if not m_h:
+                linhas_out.append(ln)
+                continue
+            pref, tit = m_h.group(1), m_h.group(2)
+            tit_cor = re.sub(
+                r"\b([A-Za-zÀ-ÿ]{3,})\s+e\s+\1\b",
+                lambda m: m.group(1),
+                tit,
+                flags=re.I,
+            )
+            tit_cor = re.sub(
+                r"\b([A-Za-zÀ-ÿ]{4,})\s+\1\b",
+                lambda m: m.group(1),
+                tit_cor,
+                flags=re.I,
+            )
+            if tit_cor != tit:
+                alterou = True
+                logger.info(f"Higiene de título: corrigido '{tit.strip()}' -> '{tit_cor.strip()}'.")
+            linhas_out.append(f"{pref}{tit_cor}")
+        return "\n".join(linhas_out) if alterou else texto
+    except Exception:
+        return texto
+
+
+def encontrar_titulos_newsletter_vazados(texto):
+    """Detecta títulos `##`/`###` que são apenas cabeçalhos crus de newsletter/edição (ex.: 'NIGHT #372')."""
+    if not texto or not str(texto).strip():
+        return []
+    try:
+        padroes = _compilar_padroes_config(
+            getattr(config, "CONSOLIDACAO_PADROES_TITULO_NEWSLETTER_VAZADO", None)
+        )
+        if not padroes:
+            return []
+        achados = []
+        for ln in str(texto).splitlines():
+            m_h = re.match(r"^\s*#{2,3}\s+(.+)$", ln)
+            if not m_h:
+                continue
+            tit = m_h.group(1).strip()
+            if any(rx.match(tit) for rx in padroes):
+                achados.append(tit)
+        return achados
+    except Exception:
+        return []
+
+
+def _compilar_regex_tag_entidade_vazada():
+    tags = [
+        str(t).strip()
+        for t in (getattr(config, "CONSOLIDACAO_PADROES_TAGS_ENTIDADE_VAZADAS", None) or ())
+        if str(t).strip()
+    ]
+    if not tags:
+        return None
+    alt = "|".join(re.escape(t) for t in sorted(set(tags), key=len, reverse=True))
+    return re.compile(rf"[ \t]*\((?:{alt})\)", re.I)
+
+
+def encontrar_tags_entidade_vazadas(texto):
+    """Detecta tags genéricas de tipo de entidade vazadas na prosa, como '(Product)' ou '(Company)'."""
+    if not texto or "(" not in str(texto):
+        return []
+    try:
+        rx = _compilar_regex_tag_entidade_vazada()
+        if rx is None:
+            return []
+        achados = []
+        em_codigo = False
+        for ln in str(texto).splitlines():
+            st = ln.strip()
+            if st.startswith("```"):
+                em_codigo = not em_codigo
+                continue
+            if em_codigo or st.startswith("#") or "(" not in ln:
+                continue
+            spans_links = [
+                (m.start(), m.end())
+                for m in re.finditer(r"\[[^\]]+\]\([^)]+\)|https?://\S+|`[^`\n]+`", ln)
+            ]
+            for m in rx.finditer(ln):
+                if any(s <= m.start() < e or s < m.end() <= e for s, e in spans_links):
+                    continue
+                if not re.search(r"[A-Za-zÀ-ÿ0-9*'\"]\s*$", ln[:m.start()]):
+                    continue
+                achados.append(m.group(0).strip())
+        return achados
+    except Exception:
+        return []
+
+
+def remover_tags_entidade_vazadas(texto):
+    """Remove tags genéricas de categoria vazadas após nomes na prosa (ex.: 'Apple's Mac mini (Product)')."""
+    if not texto or "(" not in str(texto):
+        return texto
+    try:
+        rx = _compilar_regex_tag_entidade_vazada()
+        if rx is None:
+            return texto
+        novas = []
+        removidos = 0
+        em_codigo = False
+        for ln in str(texto).splitlines():
+            st = ln.strip()
+            if st.startswith("```"):
+                em_codigo = not em_codigo
+                novas.append(ln)
+                continue
+            if em_codigo or st.startswith("#") or "(" not in ln:
+                novas.append(ln)
+                continue
+            spans_links = [
+                (m.start(), m.end())
+                for m in re.finditer(r"\[[^\]]+\]\([^)]+\)|https?://\S+|`[^`\n]+`", ln)
+            ]
+
+            def _limpar(m):
+                nonlocal removidos
+                if any(s <= m.start() < e or s < m.end() <= e for s, e in spans_links):
+                    return m.group(0)
+                if not re.search(r"[A-Za-zÀ-ÿ0-9*'\"]\s*$", ln[:m.start()]):
+                    return m.group(0)
+                removidos += 1
+                return ""
+
+            nova_l = rx.sub(_limpar, ln)
+            nova_l = re.sub(r"([ \t]{2,})(?=[A-Za-zÀ-ÿ0-9])", " ", nova_l)
+            novas.append(nova_l)
+        if removidos:
+            logger.info(f"Saneamento: removida(s) {removidos} tag(s) genérica(s) de entidade vazada(s).")
+        return "\n".join(novas) if removidos else texto
+    except Exception:
+        return texto
+
+
 def _secao_eh_bloco_notas_dedup(titulo):
     """Identifica seções de giro ou notas temáticas que não devem repetir manchetes `##` acima."""
     tit = (titulo or "").strip()
@@ -5355,6 +5613,8 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     if idioma != "en":
         limpo = traduzir_titulos_secao_pt(limpo)
     limpo = normalizar_tts(limpo, idioma=idioma)
+    limpo = corrigir_titulos_gaguejados(limpo)
+    limpo = remover_tags_entidade_vazadas(limpo)
     limpo = converter_dialogos_roteiro_em_prosa(limpo, idioma=idioma)
     limpo = remover_stubs_orfaos(limpo)
     limpo = normalizar_rankings_h3_em_bullets(limpo)

@@ -3078,6 +3078,155 @@ def detectar_secoes_clickbait_e_listas_vazias(texto):
         return []
 
 
+def detectar_secoes_evento_duplicado(texto):
+    """Detecta pares de seções `##` sobre o mesmo evento apesar de títulos distintos."""
+    try:
+        from .consolidacao import encontrar_secoes_evento_duplicado
+
+        return encontrar_secoes_evento_duplicado(texto)
+    except Exception:
+        return []
+
+
+def detectar_titulos_newsletter_vazados(texto):
+    """Detecta títulos crus de newsletter/edição (`NIGHT #372`, `NEWS #123`) usados como manchete `##`."""
+    try:
+        from .consolidacao import encontrar_titulos_newsletter_vazados
+
+        return encontrar_titulos_newsletter_vazados(texto)
+    except Exception:
+        return []
+
+
+def detectar_tags_entidade_vazadas(texto):
+    """Detecta tags genéricas de tipo de entidade (`(Product)`, `(Company)`) vazadas na prosa."""
+    try:
+        from .consolidacao import encontrar_tags_entidade_vazadas
+
+        return encontrar_tags_entidade_vazadas(texto)
+    except Exception:
+        return []
+
+
+def detectar_cargo_desatualizado_entidade(texto, entidades_confirmadas=None, caminho_cache=None, usar_cache=False):
+    """Detecta cargo ativo (`governador X`) quando há vínculo confirmado `Ex-Cargo` para a mesma pessoa."""
+    try:
+        from .grounding import encontrar_cargos_desatualizados_entidades
+
+        return encontrar_cargos_desatualizados_entidades(
+            texto,
+            entidades_confirmadas=entidades_confirmadas,
+            caminho_cache=caminho_cache,
+            usar_cache=usar_cache,
+        )
+    except Exception:
+        return []
+
+
+_MAPA_MESES_TEMPORAL = {
+    "janeiro": 1, "january": 1, "jan": 1,
+    "fevereiro": 2, "february": 2, "fev": 2, "feb": 2,
+    "marco": 3, "março": 3, "march": 3, "mar": 3,
+    "abril": 4, "april": 4, "abr": 4, "apr": 4,
+    "maio": 5, "may": 5, "mai": 5,
+    "junho": 6, "june": 6, "jun": 6,
+    "julho": 7, "july": 7, "jul": 7,
+    "agosto": 8, "august": 8, "ago": 8, "aug": 8,
+    "setembro": 9, "september": 9, "set": 9, "sep": 9,
+    "outubro": 10, "october": 10, "out": 10, "oct": 10,
+    "novembro": 11, "november": 11, "nov": 11, "nov": 11,
+    "dezembro": 12, "december": 12, "dez": 12, "dec": 12,
+}
+
+
+def detectar_futuro_data_passada(texto):
+    """Detecta verbo/expressão no futuro ('prevista para', 'quando tiver') apontando para data anterior à edição."""
+    if not texto or not str(texto).strip():
+        return []
+    try:
+        from .consolidacao import _compilar_padroes_config, extrair_data_de_texto
+
+        prim_h1 = next(
+            (ln.strip() for ln in str(texto).splitlines() if ln.strip().startswith("# ")),
+            "",
+        )
+        data_ed = extrair_data_de_texto(prim_h1) if prim_h1 else None
+        if not data_ed:
+            return []
+        ano_ed, mes_ed = data_ed.year, data_ed.month
+
+        padroes_fut = _compilar_padroes_config(
+            getattr(config, "CONSOLIDACAO_PADROES_FUTURO_TEMPORAL", None)
+        )
+        if not padroes_fut:
+            return []
+
+        corpo = "\n".join(
+            ln for ln in str(texto).splitlines()
+            if ln.strip() and not ln.lstrip().startswith("#")
+        )
+        corpo = _RE_BLOCO_MEMORIA_CENTRAL.sub(" ", corpo)
+        corpo = re.sub(r"```[\s\S]*?```|`[^`\n]+`", " ", corpo)
+        corpo = re.sub(r'"[^"\n]{1,180}"|“[^”\n]{1,180}”', " ", corpo)
+
+        rx_mes_ano = re.compile(
+            r"\b(janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|"
+            r"january|february|march|april|may|june|july|august|september|october|november|december)"
+            r"(?:\s+\d{1,2}\s*,?|\s+de)?\s+(20\d{2})\b",
+            re.I,
+        )
+        rx_ano_simples = re.compile(r"\b(?:em|para)\s+(20\d{2})\b(?![-/–—]\d)", re.I)
+
+        achados = []
+        vistos = set()
+        spans_data = set()
+        for rx_f in padroes_fut:
+            for m in rx_f.finditer(corpo):
+                cauda_bruta = corpo[m.end():m.end() + 105]
+                fim_frase = re.search(r"[.!?\n]", cauda_bruta)
+                janela = cauda_bruta[:fim_frase.start()] if fim_frase else cauda_bruta
+
+                # Se já houver data futura explícita na janela antes de eventual menção passada, não acusa.
+                m_ma = rx_mes_ano.search(janela)
+                if m_ma:
+                    span_abs = (m.end() + m_ma.start(), m.end() + m_ma.end())
+                    mes_nome = m_ma.group(1).lower()
+                    mes_cit = _MAPA_MESES_TEMPORAL.get(mes_nome)
+                    ano_cit = int(m_ma.group(2))
+                    if mes_cit and (ano_cit, mes_cit) < (ano_ed, mes_ed):
+                        if span_abs in spans_data:
+                            continue
+                        spans_data.add(span_abs)
+                        trecho = f"{m.group(0)}{janela[:m_ma.end()]}".strip()
+                        chave = trecho.lower()
+                        if chave not in vistos:
+                            vistos.add(chave)
+                            achados.append(trecho)
+                        continue
+                    elif (ano_cit, mes_cit or 12) >= (ano_ed, mes_ed):
+                        continue
+
+                m_ano = rx_ano_simples.search(janela)
+                if m_ano:
+                    span_abs = (m.end() + m_ano.start(), m.end() + m_ano.end())
+                    pref_ano = janela[max(0, m_ano.start() - 18):m_ano.start()].lower()
+                    if re.search(r"(?:desde|ap[óo]s|depois\s+d[eo]|comparad[ao]\s+a)\s*$", pref_ano):
+                        continue
+                    ano_cit = int(m_ano.group(1))
+                    if ano_cit < ano_ed:
+                        if span_abs in spans_data:
+                            continue
+                        spans_data.add(span_abs)
+                        trecho = f"{m.group(0)}{janela[:m_ano.end()]}".strip()
+                        chave = trecho.lower()
+                        if chave not in vistos:
+                            vistos.add(chave)
+                            achados.append(trecho)
+        return achados
+    except Exception:
+        return []
+
+
 def detectar_giro_requentando_pauta_principal(texto):
     """Detecta bullets de Giro cujo sujeito e substância já tenham sido cobertos em `##` do mesmo episódio."""
     if not texto or not str(texto).strip():
@@ -3510,6 +3659,66 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
     except Exception as exc:
         logger.debug(f"[QA] Verificação secao_clickbait_ou_lista_vazia ignorada: {exc}")
 
+    # 8c-17) Seções ## distintas cobrindo o mesmo evento central
+    try:
+        ev_dups = detectar_secoes_evento_duplicado(texto)
+        if ev_dups:
+            alertas.append({
+                "nivel": _severidade_qa("secao_evento_duplicado", "aviso"),
+                "codigo": "secao_evento_duplicado",
+                "msg": f"{len(ev_dups)} par(es) de seções sobre o mesmo evento ({ev_dups[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação secao_evento_duplicado ignorada: {exc}")
+
+    # 8c-18) Títulos crus de newsletter/edição usados como cabeçalho ## ('NIGHT #372')
+    try:
+        tits_news = detectar_titulos_newsletter_vazados(texto)
+        if tits_news:
+            alertas.append({
+                "nivel": _severidade_qa("titulo_newsletter_vazado", "erro"),
+                "codigo": "titulo_newsletter_vazado",
+                "msg": f"{len(tits_news)} título(s) cru(s) de newsletter vazado(s) ({tits_news[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação titulo_newsletter_vazado ignorada: {exc}")
+
+    # 8c-19) Tags genéricas de entidade vazadas na prosa ('(Product)', '(Company)')
+    try:
+        tags_vaz = detectar_tags_entidade_vazadas(texto)
+        if tags_vaz:
+            alertas.append({
+                "nivel": _severidade_qa("tag_entidade_vazada", "erro"),
+                "codigo": "tag_entidade_vazada",
+                "msg": f"{len(tags_vaz)} tag(s) de tipo de entidade vazada(s) ({tags_vaz[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação tag_entidade_vazada ignorada: {exc}")
+
+    # 8c-20) Sanidade temporal: verbo no futuro para data anterior à edição atual
+    try:
+        fut_pass = detectar_futuro_data_passada(texto)
+        if fut_pass:
+            alertas.append({
+                "nivel": _severidade_qa("futuro_para_data_passada", "aviso"),
+                "codigo": "futuro_para_data_passada",
+                "msg": f"{len(fut_pass)} expressão(ões) no futuro para data passada ({fut_pass[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação futuro_para_data_passada ignorada: {exc}")
+
+    # 8c-21) Inconsistência entre vínculo Ex-Cargo confirmado e menção ativa no mesmo documento
+    try:
+        cargos_des = detectar_cargo_desatualizado_entidade(texto, usar_cache=False)
+        if cargos_des:
+            alertas.append({
+                "nivel": _severidade_qa("cargo_desatualizado_entidade", "aviso"),
+                "codigo": "cargo_desatualizado_entidade",
+                "msg": f"{len(cargos_des)} menção(ões) com cargo ativo conflitando com Ex-Cargo ({cargos_des[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação cargo_desatualizado_entidade ignorada: {exc}")
+
     # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
     if prog_alvo:
         try:
@@ -3923,7 +4132,13 @@ def aplicar_limpeza_estrutural_pos_auditoria(md, idioma="pt"):
             if removidos_mem:
                 atual = re.sub(r"\n{3,}", "\n\n", "\n\n".join(b for b in blocos_limpos if b.strip())).strip()
 
-        # Reaplica a bateria determinística unificada (meta-texto, ativos duplicados, bullets ocos, enquetes, giros e cabeçalhos vazios).
+        # Quando houver evento duplicado residual pós-auditoria, consolida via mesma regra sem gastar LLM.
+        from .consolidacao import consolidar_secoes_mesmo_assunto_detalhado, encontrar_secoes_evento_duplicado
+
+        if encontrar_secoes_evento_duplicado(atual):
+            atual, _ = consolidar_secoes_mesmo_assunto_detalhado(atual)
+
+        # Reaplica a bateria determinística unificada (meta-texto, tags vazadas, ativos duplicados, bullets ocos, enquetes, giros e cabeçalhos vazios).
         atual = sanitizar_markdown_final(atual, idioma=idioma, consolidar=True)
         atual = sanitizar_markdown_estrutural(atual)
         return atual
@@ -4465,6 +4680,11 @@ CODIGOS_QA_REPARAVEIS = frozenset({
     "bullet_duplicado_giro",
     "paragrafo_redundante_secao",
     "secao_clickbait_ou_lista_vazia",
+    "secao_evento_duplicado",
+    "titulo_newsletter_vazado",
+    "tag_entidade_vazada",
+    "futuro_para_data_passada",
+    "cargo_desatualizado_entidade",
     "memoria_callback_truncado",
     "contradicao_temporal",
     "contradicao_numerica",
@@ -4632,6 +4852,11 @@ PROMPT_AUTO_REPARO_QA = {
         "- Se houver `bullet_duplicado_giro`: unifique bullets repetidos no mesmo bloco do Giro preservando todos os números inéditos sem duplicar.\n"
         "- Se houver `paragrafo_redundante_secao`: funda detalhes inéditos curtos do parágrafo repetido na abertura e apague a repetição.\n"
         "- Se houver `secao_clickbait_ou_lista_vazia`: descarte seções de produto não nomeado ou de lista sem itens concretos.\n"
+        "- Se houver `secao_evento_duplicado`: funda as duas seções sobre o mesmo evento em uma única manchete `##` coesa.\n"
+        "- Se houver `titulo_newsletter_vazado`: substitua o cabeçalho de edição (ex.: `NIGHT #372`) por uma manchete factual baseada no conteúdo da própria seção.\n"
+        "- Se houver `tag_entidade_vazada`: remova rótulos genéricos como `(Product)` ou `(Company)` deixados após nomes próprios.\n"
+        "- Se houver `futuro_para_data_passada`: converta o verbo no futuro para passado factual preservando ano e fatos exatos.\n"
+        "- Se houver `cargo_desatualizado_entidade`: ajuste o cargo para `ex-<cargo>` conforme os vínculos confirmados.\n"
         "- Se houver `ativo_mercado_duplicado`: mescle bullets duplicados do mesmo ativo/empresa em um único bullet com preço, variação e motivo.\n"
         "- Se houver `memoria_contraditoria`: remova o blockquote `> **Memória Central do Caos:**` conflitante.\n"
         "- Se houver `vazamento_ingles_pt`: traduza termos soltos em inglês no meio de frases PT-BR para português natural.\n"
@@ -4650,6 +4875,9 @@ PROMPT_AUTO_REPARO_QA = {
         "- For `giro_duplicado_secoes` or `giro_requenta_pauta_principal`: merge duplicate briefs sections into one and drop items already covered in main `##` stories above.\n"
         "- For `vazamento_portugues_en`: translate any leaked Portuguese lines into crisp 3rd-person English journalism matching the rest.\n"
         "- For `subsecao_desconexa`: promote unrelated `###` subsections into independent top-level `##` headings.\n"
+        "- For `tag_entidade_vazada`: remove leaked generic tags like `(Product)` or `(Company)` after entity names.\n"
+        "- For `secao_evento_duplicado` or `titulo_newsletter_vazado`: merge duplicate event sections into one or rename raw edition headings descriptively.\n"
+        "- For `futuro_para_data_passada`: convert future tense pointing to past dates into factual past tense.\n"
         "- For `memoria_callback_truncado`: ensure any `> **Central do Caos Memory:**` line is a complete closed sentence without trailing truncation.\n"
         "- For `contradicao_temporal`, `contradicao_numerica`, `entidade_corrompida`, or `redundancia_interna`: fix strictly the pointed inconsistency without inventing data.\n"
         "- PRESERVE all other `##` sections, the single `#` header, dates, scores, proper names, and real numbers 100%; NEVER invent facts.\n"
@@ -4749,6 +4977,7 @@ def auto_reparar_qa_cirurgico(
                 "bullet_duplicado_giro",
                 "paragrafo_redundante_secao",
                 "secao_clickbait_ou_lista_vazia",
+                "secao_evento_duplicado",
             }
         )
         if not permite_ajuste_numerico:

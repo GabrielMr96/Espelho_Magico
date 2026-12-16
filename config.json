@@ -455,6 +455,28 @@
       "reportedly", "allegedly", "currently", "meanwhile",
       "unfortunately", "previously", "recently"
     ],
+    "fusao_evento_min_entidades": 3,
+    "fusao_evento_min_corpo_tokens": 6,
+    "fusao_evento_ratio_corpo": 0.22,
+    "padroes_titulo_newsletter_vazado": [
+      "^[A-Z0-9][A-Z0-9\\s\\-]{1,25}#\\d+$",
+      "^(?:night|news|edition|edi[çc][ãa]o|drops|boletim)\\s*#?\\d+$"
+    ],
+    "padroes_tags_entidade_vazadas": [
+      "Product", "Company", "Person", "Organization", "Organisation", "Brand",
+      "Device", "Service", "Software", "Platform", "Location",
+      "Produto", "Empresa", "Pessoa", "Organização", "Organizacao",
+      "Marca", "Serviço", "Servico", "Plataforma"
+    ],
+    "padroes_futuro_temporal": [
+      "\\bprevist[ao]s?\\s+para\\b",
+      "\\bmarcad[ao]s?\\s+para\\b",
+      "\\bagendad[ao]s?\\s+para\\b",
+      "\\bocorrer[áa]\\s+em\\b",
+      "\\bestrear[áa]\\s+em\\b",
+      "\\bser[áa]\\s+lan[çc]ad[ao]\\s+em\\b",
+      "\\bquando\\s+tiver\\b"
+    ],
     "secoes_notas_dedup_extras": [
       "tecnologia e ia",
       "negocios e mercado",
@@ -477,7 +499,12 @@
       "enquete_fonte_vazada": "erro",
       "bullet_duplicado_giro": "erro",
       "paragrafo_redundante_secao": "aviso",
-      "secao_clickbait_ou_lista_vazia": "erro"
+      "secao_clickbait_ou_lista_vazia": "erro",
+      "secao_evento_duplicado": "aviso",
+      "titulo_newsletter_vazado": "erro",
+      "tag_entidade_vazada": "erro",
+      "futuro_para_data_passada": "aviso",
+      "cargo_desatualizado_entidade": "aviso"
     },
     "giro_prefixos_categoria_genericos": [
       "saude", "politica", "economia", "mercado", "mercados",
@@ -754,7 +781,12 @@
     "nao_pessoas_extras": [],
     "paises_bloqueados_extras": [],
     "estadios_locais_extras": [],
-    "vinculos_genericos_bloqueados_extras": []
+    "vinculos_genericos_bloqueados_extras": ["product", "device", "produto", "pessoa", "organizacao"],
+    "cargos_ex_normalizacao": [
+      "governador", "governadora", "ministro", "ministra",
+      "presidente", "prefeito", "prefeita", "senador", "senadora",
+      "deputado", "deputada", "ceo", "tecnico", "treinador"
+    ]
   },
 
   "memoria_editorial": {

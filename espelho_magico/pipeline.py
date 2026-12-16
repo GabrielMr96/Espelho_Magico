@@ -54,7 +54,11 @@ from .deduplicacao import (
 )
 from .drive_client import upload_para_drive
 from .gmail_client import ErroEscopoDrive, autenticar_drive_leitura, autenticar_google, buscar_emails, marcar_como_lido
-from .grounding import enriquecer_vinculos_entidades_detalhado
+from .grounding import (
+    enriquecer_vinculos_entidades_detalhado,
+    extrair_vinculos_ancora_markdown,
+    normalizar_cargos_ex_entidades_detalhado,
+)
 from .html_cleaner import limpar_linhas, preparar_conteudo
 from .llm import (
     Extrator,
@@ -362,6 +366,8 @@ class Pipeline:
         self.pasta_saida = config.DRY_RUN_DIR if opcoes.dry_run else config.RESULTADOS_DIR
         self.pasta_historico = config.RESULTADOS_DIR
         self.pasta_prompts_temp = (config.TEMP_PROMPTS_DIR / "_dry_run") if opcoes.dry_run else config.TEMP_PROMPTS_DIR
+        self._lock_cargos_rodada = threading.Lock()
+        self._cargos_ex_rodada = []
         self.pasta_cache_partes = config.CACHE_PARTES_DIR
         self.caminho_metricas = config.METRICAS_PATH
         self.caminho_controle_noticias = config.CONTROLE_NOTICIAS_PATH
@@ -1638,6 +1644,28 @@ class Pipeline:
         except Exception as exc_gr:
             logger.warning(f"[yellow]⚠ Erro no grounding de entidades (fail-open): {escape(str(exc_gr))}[/yellow]")
 
+        # Garante consistência de cargos `ex-*` entre programas da mesma rodada (ex.: Boletim -> Fechamento/Giro).
+        try:
+            with self._lock_cargos_rodada:
+                for it_v in (info_grounding.get("vinculos_confirmados_rodada") or []):
+                    if isinstance(it_v, dict) and it_v not in self._cargos_ex_rodada:
+                        self._cargos_ex_rodada.append(it_v)
+                for it_a in extrair_vinculos_ancora_markdown(final):
+                    if it_a not in self._cargos_ex_rodada:
+                        self._cargos_ex_rodada.append(it_a)
+                vincs_rodada = list(self._cargos_ex_rodada)
+            final, corrs_ex_rod = normalizar_cargos_ex_entidades_detalhado(
+                final,
+                entidades_confirmadas=vincs_rodada,
+                usar_cache=True,
+            )
+            if corrs_ex_rod:
+                log_detalhe.info(
+                    f"[cyan]🧭 Consistência de cargo ({escape(cfg.titulo_base)}): {escape(', '.join(corrs_ex_rod))}[/cyan]"
+                )
+        except Exception as exc_ex:
+            logger.debug(f"[Consistência cargos] Falha ignorada (fail-open): {exc_ex}")
+
         gr_inj = len(info_grounding.get("injetados") or [])
         gr_corr = len(info_grounding.get("corrigidos") or [])
         gr_conf = len(info_grounding.get("confirmados_iguais") or [])
@@ -1811,6 +1839,8 @@ class Pipeline:
                 "bullet_duplicado_giro",
                 "paragrafo_redundante_secao",
                 "secao_clickbait_ou_lista_vazia",
+                "tag_entidade_vazada",
+                "secao_evento_duplicado",
             }
             try:
                 qa_pre_limpeza = auditar_markdown_qa(

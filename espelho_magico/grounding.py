@@ -230,6 +230,7 @@ _VINCULOS_GENERICOS_BLOQUEADOS = {
     "empresa", "sindicato", "time", "equipe", "clube", "canal", "canal do youtube",
     "corporacao", "organizacao", "marca", "midia", "governo", "agencia",
     "plataforma", "veiculo", "portal", "montadora",
+    "product", "device", "produto", "pessoa",
 }
 
 _PROMPT_SISTEMA_GROUNDING = (
@@ -1432,6 +1433,189 @@ def _papel_contexto_incompativel(linha, inicio, vinculo, papel_item=""):
     return False
 
 
+_RE_ANCORA_VINCULOS = re.compile(
+    r"^>[ \t]*\*\*(?:V[íi]nculos confirmados|Confirmed affiliations)\b[^:*\n]*:\*\*\s*(.+)$",
+    re.I,
+)
+
+
+def extrair_vinculos_ancora_markdown(markdown):
+    """Extrai pares `{nome, vinculo, confianca}` da linha de âncora do topo para reaproveitamento entre programas."""
+    if not markdown or not str(markdown).strip():
+        return []
+    achados = []
+    for ln in str(markdown).splitlines()[:25]:
+        m = _RE_ANCORA_VINCULOS.match(ln.strip())
+        if not m:
+            continue
+        itens = [p.strip().rstrip(".") for p in m.group(1).split("·") if p.strip()]
+        for it in itens:
+            mp = re.match(r"^([^(]{2,80}?)\s*\(([^()]{2,80})\)$", it)
+            if mp:
+                achados.append({
+                    "nome": re.sub(r"\s+", " ", mp.group(1)).strip(),
+                    "vinculo": re.sub(r"\s+", " ", mp.group(2)).strip(),
+                    "confianca": "alta",
+                })
+    return achados
+
+
+def _cargo_ex_canonico(vinculo):
+    """Extrai o cargo-base sem acento quando o vínculo começa com `Ex-` (ex.: `Ex-Governador ...` -> `governador`)."""
+    v = re.sub(r"\s+", " ", str(vinculo or "").strip())
+    m = re.match(r"^ex[-\s]+([A-Za-zÀ-ÿ]{3,25})\b", v, re.I)
+    if not m:
+        return ""
+    cargo = _norm(m.group(1))
+    cargos_cfg = {
+        _norm(c) for c in (getattr(config, "GROUNDING_CARGOS_EX_NORMALIZACAO", None) or ())
+        if str(c).strip()
+    }
+    if not cargos_cfg:
+        cargos_cfg = {"governador", "governadora", "ministro", "ministra", "presidente", "prefeito", "prefeita", "ceo"}
+    return cargo if cargo in cargos_cfg else ""
+
+
+def coletar_cargos_ex_confirmados(
+    entidades_confirmadas=None,
+    caminho_cache=None,
+    markdown=None,
+    usar_cache=True,
+):
+    """Consolida mapa `{nome_exato: (cargo_base, vinculo_completo)}` a partir de âncora, rodada e cache."""
+    mapa = {}
+
+    def _registrar(nome_raw, vinculo_raw, conf_raw="alta"):
+        if str(conf_raw or "").strip().lower() != "alta":
+            return
+        nome_l = re.sub(r"\s+", " ", str(nome_raw or "").strip())
+        vinc_l = re.sub(r"\s+", " ", str(vinculo_raw or "").strip())
+        if not nome_l or not vinc_l:
+            return
+        cargo = _cargo_ex_canonico(vinc_l)
+        if cargo:
+            mapa[nome_l] = (cargo, vinc_l)
+
+    if usar_cache or caminho_cache is not None:
+        try:
+            with _LOCK_CACHE_GROUNDING:
+                cache = carregar_cache_grounding(caminho=caminho_cache)
+            for item in (cache or {}).values():
+                if isinstance(item, dict):
+                    _registrar(item.get("nome"), item.get("vinculo"), item.get("confianca", "alta"))
+        except Exception:
+            pass
+
+    for item in (entidades_confirmadas or []):
+        if isinstance(item, dict):
+            _registrar(item.get("nome"), item.get("vinculo"), item.get("confianca", "alta"))
+
+    if markdown:
+        for item in extrair_vinculos_ancora_markdown(markdown):
+            _registrar(item.get("nome"), item.get("vinculo"), item.get("confianca", "alta"))
+
+    return mapa
+
+
+def encontrar_cargos_desatualizados_entidades(
+    markdown,
+    entidades_confirmadas=None,
+    caminho_cache=None,
+    usar_cache=False,
+):
+    """Detecta menções a `cargo + Nome` sem `ex-` quando há confirmação de `Ex-Cargo` para a mesma pessoa."""
+    if not markdown or not str(markdown).strip():
+        return []
+    try:
+        mapa_ex = coletar_cargos_ex_confirmados(
+            entidades_confirmadas=entidades_confirmadas,
+            caminho_cache=caminho_cache,
+            markdown=markdown,
+            usar_cache=usar_cache,
+        )
+        if not mapa_ex:
+            return []
+        achados = []
+        em_codigo = False
+        for ln in str(markdown).splitlines():
+            st = ln.strip()
+            if st.startswith("```"):
+                em_codigo = not em_codigo
+                continue
+            if em_codigo or st.startswith(">") or _RE_SECOES_IGNORADAS.match(st.lstrip("# ")):
+                continue
+            for nome, (cargo, _) in sorted(mapa_ex.items(), key=lambda x: -len(x[0])):
+                rx = re.compile(
+                    rf"(?<![A-Za-zÀ-ÿ0-9_-])({re.escape(cargo)})\s+(?:\*\*|\*)?{re.escape(nome)}(?![A-Za-zÀ-ÿ0-9_-])",
+                    re.I | re.U,
+                )
+                for m in rx.finditer(ln):
+                    pref = ln[max(0, m.start(1) - 18):m.start(1)].lower()
+                    if re.search(r"(?:ex[-\s]+|ent[ãa]o\s+|antigo\s+|futuro\s+)$", pref):
+                        continue
+                    achados.append(f"{m.group(1)} {nome} -> ex-{cargo} {nome}")
+        return achados
+    except Exception:
+        return []
+
+
+def normalizar_cargos_ex_entidades_detalhado(
+    markdown,
+    entidades_confirmadas=None,
+    caminho_cache=None,
+    usar_cache=True,
+):
+    """Reescreve `cargo + Nome` para `ex-cargo + Nome` em todo o texto (inclusive Giro Rápido) preservando caixa."""
+    if not markdown or not str(markdown).strip():
+        return markdown, []
+    try:
+        mapa_ex = coletar_cargos_ex_confirmados(
+            entidades_confirmadas=entidades_confirmadas,
+            caminho_cache=caminho_cache,
+            markdown=markdown,
+            usar_cache=usar_cache,
+        )
+        if not mapa_ex:
+            return markdown, []
+        correcoes = []
+        novas = []
+        em_codigo = False
+        for ln in str(markdown).splitlines():
+            st = ln.strip()
+            if st.startswith("```"):
+                em_codigo = not em_codigo
+                novas.append(ln)
+                continue
+            if em_codigo or st.startswith(">"):
+                novas.append(ln)
+                continue
+            atual = ln
+            for nome, (cargo, _) in sorted(mapa_ex.items(), key=lambda x: -len(x[0])):
+                rx = re.compile(
+                    rf"(?<![A-Za-zÀ-ÿ0-9_-])({re.escape(cargo)})(\s+(?:\*\*|\*)?{re.escape(nome)}(?![A-Za-zÀ-ÿ0-9_-]))",
+                    re.I | re.U,
+                )
+
+                def _trocar(m):
+                    pref = atual[max(0, m.start(1) - 18):m.start(1)].lower()
+                    if re.search(r"(?:ex[-\s]+|ent[ãa]o\s+|antigo\s+|futuro\s+)$", pref):
+                        return m.group(0)
+                    orig_c = m.group(1)
+                    pref_ex = "Ex-" if orig_c[:1].isupper() else "ex-"
+                    cargo_ex = f"{pref_ex}{orig_c}"
+                    correcoes.append(f"{orig_c} {nome} -> {cargo_ex} {nome}")
+                    return f"{cargo_ex}{m.group(2)}"
+
+                atual = rx.sub(_trocar, atual)
+            novas.append(atual)
+        if correcoes:
+            logger.info(f"Consistência de cargo ex-*: {', '.join(correcoes[:5])}")
+        return ("\n".join(novas) if correcoes else markdown), correcoes
+    except Exception as exc:
+        logger.warning(f"Erro ao normalizar cargos ex-* (fail-open): {exc}")
+        return markdown, []
+
+
 def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
     """Injeta ou corrige ` (<Clube>)` de forma determinística na 1ª menção por seção quando confiança == 'alta'."""
     detalhes = {
@@ -1756,8 +1940,15 @@ def enriquecer_vinculos_entidades_detalhado(
             info["provedor_usado"] = provedor_usado or "nenhum"
 
         novo_md, detalhes = aplicar_vinculos_entidades(markdown, confirmadas or [])
+        novo_md, corrs_ex = normalizar_cargos_ex_entidades_detalhado(
+            novo_md,
+            entidades_confirmadas=confirmadas or [],
+            caminho_cache=caminho_cache,
+            usar_cache=True,
+        )
         info["injetados"] = detalhes["injetados"]
-        info["corrigidos"] = detalhes["corrigidos"]
+        info["corrigidos"] = list(detalhes["corrigidos"]) + list(corrs_ex)
+        info["vinculos_confirmados_rodada"] = list(confirmadas or []) + extrair_vinculos_ancora_markdown(novo_md)
         info["confirmados_iguais"] = detalhes["confirmados_iguais"]
         info["ignorados_confianca"] = detalhes["ignorados_confianca"]
         info["ignorados_ja_explicitos"] = detalhes["ignorados_ja_explicitos"]
