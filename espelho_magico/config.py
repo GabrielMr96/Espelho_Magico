@@ -461,6 +461,21 @@ CONSOLIDACAO_PADROES_TAGS_ENTIDADE_VAZADAS = list(
 CONSOLIDACAO_PADROES_FUTURO_TEMPORAL = list(
     CONSOLIDACAO.get("padroes_futuro_temporal") or []
 )
+CONSOLIDACAO_PADROES_TITULO_ENQUETE = list(
+    CONSOLIDACAO.get("padroes_titulo_enquete") or []
+)
+CONSOLIDACAO_SECOES_ESTRUTURAIS_PRESERVAR_H3 = list(
+    CONSOLIDACAO.get("secoes_estruturais_preservar_h3") or []
+)
+CONSOLIDACAO_PROMOCAO_H3_LIMIAR_INTERSECAO = float(
+    CONSOLIDACAO.get("promocao_h3_limiar_intersecao", 0.15)
+)
+CONSOLIDACAO_GIRO_PODA_LIMIAR_PREDICADO = float(
+    CONSOLIDACAO.get("giro_poda_limiar_predicado", 0.25)
+)
+CONSOLIDACAO_GIRO_PODA_MIN_TOKENS_PREDICADO = max(
+    1, int(CONSOLIDACAO.get("giro_poda_min_tokens_predicado", 2))
+)
 CONSOLIDACAO_SECOES_NOTAS_DEDUP_EXTRAS = list(CONSOLIDACAO.get("secoes_notas_dedup_extras") or [])
 QA_SEVERIDADES = dict(CONSOLIDACAO.get("qa_severidades") or {})
 CONSOLIDACAO_GIRO_PREFIXOS_GENERICOS = list(CONSOLIDACAO.get("giro_prefixos_categoria_genericos") or [])
@@ -794,6 +809,9 @@ GROUNDING_PAISES_BLOQUEADOS_EXTRAS = list(GROUNDING_ENTIDADES_CFG.get("paises_bl
 GROUNDING_ESTADIOS_LOCAIS_EXTRAS = list(GROUNDING_ENTIDADES_CFG.get("estadios_locais_extras") or [])
 GROUNDING_VINCULOS_GENERICOS_EXTRAS = list(GROUNDING_ENTIDADES_CFG.get("vinculos_genericos_bloqueados_extras") or [])
 GROUNDING_CARGOS_EX_NORMALIZACAO = list(GROUNDING_ENTIDADES_CFG.get("cargos_ex_normalizacao") or [])
+GROUNDING_CONFLITO_CONTEXTO_FUNCAO = dict(
+    GROUNDING_ENTIDADES_CFG.get("conflito_contexto_termos_funcao") or {}
+)
 
 AGENDA_RETENCAO_DIAS = _env_int("AGENDA_RETENCAO_DIAS", int(FUTEBOL.get("agenda_retencao_dias", 7)))
 AGENDA_JANELA_BUSCA_DIAS = _env_int("AGENDA_JANELA_BUSCA_DIAS", int(FUTEBOL.get("agenda_janela_busca_dias", 3)))

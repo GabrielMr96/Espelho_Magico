@@ -1916,6 +1916,14 @@ def _secoes_compartilham_mesmo_evento(
     # Se ambos os títulos trazem pares nominais próprios distintos sem cruzamento, evita fundir pessoas diferentes.
     if pares_ant and pares_nov and not (pares_ant & pares_nov) and not cruz_bidirecional:
         return False, 0, 0
+    # Se ambos os títulos possuem sujeitos principais próprios disjuntos (ex.: 'Flamengo prioriza...' vs 'Fabrício Bruno projeta Cruzeiro'),
+    # evita fundir reportagens distintas só porque citam os mesmos clubes grandes ou a mesma competição no corpo.
+    ents_t_ant = _entidades_especificas_texto(tit_ant) - _ENTIDADES_AMPLAS_GIRO
+    ents_t_nov = _entidades_especificas_texto(tit_nov) - _ENTIDADES_AMPLAS_GIRO
+    if ents_t_ant and ents_t_nov and not (ents_t_ant & ents_t_nov) and not cruz_bidirecional:
+        # Só prossegue se os dois corpos não citarem sujeitos exclusivos incompatíveis; exige maioria dos tokens das entidades.
+        if not (ents_t_ant <= ents_nov and ents_t_nov <= ents_ant):
+            return False, 0, 0
 
     min_ents = int(getattr(config, "CONSOLIDACAO_FUSAO_EVENTO_MIN_ENTIDADES", 3))
     min_corpo = int(getattr(config, "CONSOLIDACAO_FUSAO_EVENTO_MIN_CORPO_TOKENS", 6))
@@ -2760,38 +2768,88 @@ def remover_quadros_visuais_newsletter(texto):
     return re.sub(r"\n{3,}", "\n\n", "\n\n".join(blocos_saida)).strip()
 
 
+def _titulo_eh_enquete_configurada(titulo_raw):
+    """Verifica padrões configuráveis de cabeçalho de enquete/votação em `config.json`."""
+    tit = re.sub(r"[*_`]+", "", (titulo_raw or "").strip()).strip()
+    if not tit:
+        return False
+    padroes = _compilar_padroes_config(getattr(config, "CONSOLIDACAO_PADROES_TITULO_ENQUETE", None))
+    return any(rx.match(tit) for rx in padroes)
+
+
 def _bloco_eh_audiencia_newsletter(titulo, corpo):
     """Detecta enquetes internas e feedback de leitores/produtos da newsletter sem atingir pesquisas reais."""
     tit_raw = (titulo or "").strip()
     tit_limpo = re.sub(r"[*_`?!.:]+", " ", tit_raw).strip()
     tit_limpo = re.sub(r"\s+", " ", tit_limpo)
-    if _RE_AUDIENCIA_NEWSLETTER_TITULO.match(tit_limpo):
-        return True
     corpo_str = (corpo or "").strip()
-    if not corpo_str:
-        return False
-    texto_bloco = f"{tit_limpo}\n{corpo_str}"
+    corpo_sem_md = re.sub(r"[*_`]+", "", corpo_str)
+    texto_bloco = f"{tit_limpo}\n{corpo_sem_md}"
     if _RE_PESQUISA_JORNALISTICA_REAL.search(texto_bloco):
+        return False
+    if _RE_AUDIENCIA_NEWSLETTER_TITULO.match(tit_limpo) or _titulo_eh_enquete_configurada(tit_raw):
+        return True
+    if not corpo_str:
         return False
     rx_enq = _regex_enquete_audiencia_combinada()
     if _RE_TITULO_PERGUNTA_INTERATIVA_AUDIENCIA.match(tit_raw) and (
-        rx_enq.search(corpo_str) or _RE_AUDIENCIA_NEWSLETTER_CORPO.search(corpo_str)
+        rx_enq.search(corpo_sem_md) or _RE_AUDIENCIA_NEWSLETTER_CORPO.search(corpo_sem_md)
     ):
         return True
     if tit_raw.endswith("?") and (
-        rx_enq.search(corpo_str)
+        rx_enq.search(corpo_sem_md)
         or (
-            re.search(r"\b(?:ouvintes|leitores|audi[eê]ncia)\b", corpo_str, re.I)
-            and re.search(r"\b\d{1,3}\s*%", corpo_str)
+            re.search(r"\b(?:ouvintes|leitores|audi[eê]ncia|torcedores|votantes)\b", corpo_sem_md, re.I)
+            and re.search(r"\b\d{1,3}\s*%", corpo_sem_md)
         )
     ):
         return True
-    if not rx_enq.search(corpo_str) and not _RE_AUDIENCIA_NEWSLETTER_CORPO.search(corpo_str):
+    if not rx_enq.search(corpo_sem_md) and not _RE_AUDIENCIA_NEWSLETTER_CORPO.search(corpo_sem_md):
         return False
     # Só descarta a seção inteira quando não sobra nenhum conteúdo jornalístico após filtrar enquetes,
     # evitando apagar notícias reais que carregam 1 frase de enquete no parágrafo final.
     restante = filtrar_paragrafos_enquete_audiencia(corpo_str)
     return not bool(restante)
+
+
+def encontrar_secoes_enquete_vazadas(texto):
+    """Lista títulos de seções `##`/`###` cuja substância é enquete/votação de audiência."""
+    if not texto or not str(texto).strip():
+        return []
+    try:
+        achados = []
+        for s in _dividir_h2(str(texto)):
+            tit = s.get("titulo") or ""
+            if not tit:
+                continue
+            corpo_linhas = [ln for ln in (s.get("linhas") or [])[1:] if not ln.lstrip().startswith(">")]
+            corpo = "\n".join(corpo_linhas).strip()
+            if _bloco_eh_audiencia_newsletter(tit, corpo):
+                achados.append(tit)
+                continue
+            _, subs = _dividir_blocos_com_h3(corpo)
+            for sub in subs:
+                tit_s = sub.get("titulo") or ""
+                corpo_s = "\n".join(sub.get("linhas") or []).strip()
+                if tit_s and _bloco_eh_audiencia_newsletter(tit_s, corpo_s):
+                    achados.append(f"{tit} > {tit_s}")
+        return achados
+    except Exception:
+        return []
+
+
+def remover_secoes_enquete_audiencia(texto):
+    """Remove integralmente seções `##` e `###` de enquetes de audiência registrando em log."""
+    if not texto or not str(texto).strip():
+        return texto
+    try:
+        limpo = remover_enquetes_e_feedback_newsletter(texto)
+        if limpo != texto:
+            logger.info("Saneamento: removida(s) seção(ões)/trecho(s) de enquete de audiência.")
+        return limpo
+    except Exception as exc:
+        logger.warning(f"Erro ao remover seções de enquete (fail-open): {exc}")
+        return texto
 
 
 def filtrar_paragrafos_enquete_audiencia(texto):
@@ -3160,31 +3218,91 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
             if t in tokens_cand or re.search(rf"\b{re.escape(t)}\b", norm_cand)
         }
         comuns_ent = m_info["ents_tit"] & ents_cand
-        if len(comuns_tok) >= 2 or len(comuns_ent) >= 2:
+        # Evita falso positivo em Giros esportivos/corporativos quando o único vínculo em comum é apenas o nome de um clube/empresa
+        # (ex.: 'Barcelona' em Gabriel Jesus vs Hansi Flick; 'Corinthians' em NBB vs Seedorf), exigindo sinal real no predicado.
+        limiar_pred = float(getattr(config, "CONSOLIDACAO_GIRO_PODA_LIMIAR_PREDICADO", 0.25))
+        min_tok_pred = int(getattr(config, "CONSOLIDACAO_GIRO_PODA_MIN_TOKENS_PREDICADO", 2))
+        toks_suj_ent = {
+            _sem_acento_consolidacao(p).lower()
+            for e in comuns_ent
+            for p in re.findall(r"[a-zA-ZÀ-ÿ0-9]{2,}", str(e or ""))
+        } | set(toks_sujeito_explicit or ())
+        toks_pred_cand = {
+            _sem_acento_consolidacao(t).lower()
+            for t in (tokens_cand | toks_cand_corpo)
+            if _sem_acento_consolidacao(t).lower() not in toks_suj_ent
+            and _sem_acento_consolidacao(t).lower() not in _ENTIDADES_AMPLAS_GIRO
+            and _sem_acento_consolidacao(t).lower() not in _STOPWORDS_TOPICO
+            and _sem_acento_consolidacao(t).lower() not in _STOPWORDS_GIRO_MANCHETE
+        }
+        toks_pred_m = {
+            _sem_acento_consolidacao(t).lower()
+            for t in (m_info["tokens"] | m_info.get("toks_corpo", set()))
+            if _sem_acento_consolidacao(t).lower() not in toks_suj_ent
+            and _sem_acento_consolidacao(t).lower() not in _ENTIDADES_AMPLAS_GIRO
+            and _sem_acento_consolidacao(t).lower() not in _STOPWORDS_TOPICO
+            and _sem_acento_consolidacao(t).lower() not in _STOPWORDS_GIRO_MANCHETE
+        }
+        toks_pred_comuns = toks_pred_cand & toks_pred_m
+        ratio_pred = len(toks_pred_comuns) / max(1, min(len(toks_pred_cand), len(toks_pred_m)))
+        toks_sub = m_info.get("toks_corpo", set()) & toks_cand_corpo
+        nums_sub = m_info.get("nums_corpo", set()) & nums_cand
+        nums_distintivos_sub = {
+            n for n in nums_sub
+            if n not in {"2024", "2025", "2026", "2027", "2028"}
+        }
+        tem_sinal_predicado = (
+            (len(toks_pred_comuns) >= min_tok_pred and ratio_pred >= limiar_pred)
+            or bool(nums_distintivos_sub)
+        )
+
+        # Quando há apenas 1 entidade em comum que bate exatamente com o sujeito do bullet, exige sinal adicional no predicado.
+        so_uma_entidade_clube = (
+            len(comuns_ent) <= 1
+            and bool(comuns_ent)
+            and bool(toks_suj_ent)
+        )
+        if comuns_ent and tem_sinal_predicado:
             return True
-        if m_info.get("ids_unicos") and (m_info["ids_unicos"] & ids_cand):
+
+        comuns_tok_validos = comuns_tok - toks_suj_ent
+        if len(comuns_tok_validos) >= 2 or len(comuns_ent) >= 2:
+            if len(comuns_ent) >= 2 or (len(comuns_tok_validos) >= 2 and (not so_uma_entidade_clube or tem_sinal_predicado)):
+                return True
+        if m_info.get("ids_unicos") and (m_info["ids_unicos"] & ids_cand) and not so_uma_entidade_clube:
             return True
-        if len(m_info.get("cap_palavras", set()) & cap_cand) >= 2:
+        cap_comuns_validas = {
+            c for c in (m_info.get("cap_palavras", set()) & cap_cand)
+            if c not in toks_suj_ent
+        }
+        # 2 palavras capitalizadas distintas OU 1 entidade de título + >=1 outra capitalizada distinta (ex.: Copa + Netflix)
+        if len(cap_comuns_validas) >= 2 or (comuns_ent and len(cap_comuns_validas) >= 1):
             return True
         # Frase-evento composta do título (ex.: 'copa feminina', 'copa feminina 2027')
         for frase_ev in m_info.get("frases_evento") or ():
-            toks_f = set(frase_ev.split())
-            if frase_ev in norm_cand or (toks_f and toks_f.issubset(pals_cand)):
+            toks_f = set(frase_ev.split()) - toks_suj_ent
+            if toks_f and (frase_ev in norm_cand or toks_f.issubset(pals_cand)):
                 return True
-        toks_sub = m_info.get("toks_corpo", set()) & toks_cand_corpo
-        nums_sub = m_info.get("nums_corpo", set()) & nums_cand
         # 1 âncora do título + >= 1 entidade distinta presente no corpo da mesma pauta principal (anti-eco)
         ancoras_titulo = {
-            a for a in (comuns_tok | comuns_ent)
+            a for a in (comuns_tok_validos | comuns_ent)
             if len(a) >= 3 and _sem_acento_consolidacao(a) not in _ENTIDADES_AMPLAS_GIRO
         }
         ents_corpo_distintas = _sujeitos_independentes_giro(
-            ((m_info.get("ents_corpo_todas", set()) | m_info.get("ents_corpo", set())) - ancoras_titulo)
+            ((m_info.get("ents_corpo_todas", set()) | m_info.get("ents_corpo", set())) - ancoras_titulo - comuns_ent)
             & (ents_cand | cap_cand | tokens_cand)
         )
         ents_corpo_rec_distintas = _sujeitos_independentes_giro(
-            (m_info.get("ents_corpo", set()) - ancoras_titulo) & (ents_cand | tokens_cand)
+            (m_info.get("ents_corpo", set()) - ancoras_titulo - comuns_ent) & (ents_cand | tokens_cand)
         )
+        ents_corpo_distintas = [
+            e for e in ents_corpo_distintas
+            if _sem_acento_consolidacao(e).lower() not in toks_suj_ent
+        ]
+        ents_corpo_rec_distintas = [
+            e for e in ents_corpo_rec_distintas
+            if _sem_acento_consolidacao(e).lower() not in toks_suj_ent
+        ]
         pals_excl_anc = {
             p
             for item in (ancoras_titulo | set(ents_corpo_distintas))
@@ -3195,35 +3313,62 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
             t for t in toks_sub
             if _sem_acento_consolidacao(t) not in pals_excl_anc
             and _sem_acento_consolidacao(t) not in _ENTIDADES_AMPLAS_GIRO
+            and _sem_acento_consolidacao(t) not in toks_suj_ent
         }
         if ancoras_titulo and (
             ents_corpo_rec_distintas
-            or (ents_corpo_distintas and (len(toks_sub_sem_anc) >= 1 or bool(nums_sub)))
+            or (ents_corpo_distintas and (len(toks_sub_sem_anc) >= 1 or bool(nums_distintivos_sub)))
         ):
             return True
-        # Caso combinado: 1 entidade específica do título + 1 palavra de tópico (ex.: Netflix + Copa)
-        if comuns_ent and any(re.search(rf"\b{re.escape(w)}\b", norm_cand) for w in m_info.get("palavras_tema", set())):
-            return True
+        # Caso combinado: 1 entidade específica do título + palavra de tópico FORA do próprio nome do clube/sujeito
+        palavras_tema_validas = {
+            w for w in m_info.get("palavras_tema", set())
+            if _sem_acento_consolidacao(w).lower() not in toks_suj_ent
+            and _sem_acento_consolidacao(w).lower() not in _STOPWORDS_GIRO_MANCHETE
+        }
+        if comuns_ent and any(re.search(rf"\b{re.escape(w)}\b", norm_cand) for w in palavras_tema_validas):
+            if not so_uma_entidade_clube or tem_sinal_predicado or len(
+                [w for w in palavras_tema_validas if re.search(rf"\b{re.escape(w)}\b", norm_cand)]
+            ) >= 1 and len(toks_pred_comuns) >= 1:
+                return True
         # Cruzamento direto sujeito+substância contra o corpo da seção ## (quando o título ## omite o nome específico)
         ents_corpo_todas = m_info.get("ents_corpo_todas", set())
         if ents_corpo_todas:
             sujeitos_indep = _sujeitos_independentes_giro(ents_corpo_todas & (ents_cand | cap_cand | ids_cand))
+            sujeitos_indep_fora_clube = [
+                s for s in sujeitos_indep
+                if _sem_acento_consolidacao(s).lower() not in toks_suj_ent
+            ]
             if sujeitos_indep:
                 palavras_suj = {
                     p for s in sujeitos_indep for p in _sem_acento_consolidacao(s).split() if p
-                }
+                } | toks_suj_ent
                 toks_sub_sem_suj = {
                     t for t in toks_sub
                     if _sem_acento_consolidacao(t) not in palavras_suj
                     and _sem_acento_consolidacao(t) not in _ENTIDADES_AMPLAS_GIRO
                 }
-                suj_fortes = [s for s in sujeitos_indep if s in m_info.get("ents_corpo", set()) or " " in s]
+                suj_fortes_todos = [s for s in sujeitos_indep if s in m_info.get("ents_corpo", set()) or " " in s]
+                tem_cap_manchete_comum = bool(m_info.get("cap_palavras", set()) & cap_cand)
+                sujs_norm_set = {_sem_acento_consolidacao(s).lower() for s in sujeitos_indep}
+                tem_cap_manchete_distinta = bool((m_info.get("cap_palavras", set()) & cap_cand) - sujs_norm_set)
                 if (
-                    len(sujeitos_indep) >= 2 and (len(toks_sub_sem_suj) >= 1 or bool(nums_sub))
+                    len(sujeitos_indep) >= 2
+                    and bool(sujeitos_indep_fora_clube)
+                    and (len(toks_sub_sem_suj) >= 1 or bool(nums_sub))
                 ) or (
-                    suj_fortes and (len(toks_sub_sem_suj) >= 2 or bool(nums_sub))
+                    suj_fortes_todos
+                    and (
+                        len(toks_sub_sem_suj) >= min_tok_pred
+                        or bool(nums_distintivos_sub)
+                        or (bool(toks_sub_sem_suj) and tem_cap_manchete_comum)
+                    )
                 ) or (
-                    len(toks_sub_sem_suj) >= 3
+                    tem_cap_manchete_distinta
+                    and (len(toks_sub_sem_suj) >= 1 or bool(nums_distintivos_sub))
+                ) or (
+                    (sujeitos_indep_fora_clube or (sujeitos_indep and tem_sinal_predicado))
+                    and len(toks_sub_sem_suj) >= 3
                 ):
                     return True
     return False
@@ -3781,6 +3926,156 @@ def remover_subsecoes_h3_vazias_ou_duplicadas(texto):
         if any(l.strip() for l in s["linhas"])
     )
     return re.sub(r"\n{3,}", "\n\n", reconstruido).strip(), stats
+
+
+_FILLERS_PROMOCAO_H3 = {
+    "2024", "2025", "2026", "2027", "2028", "campeonato", "brasileiro", "brasileirao",
+    "temporada", "futebol", "edicao", "novo", "nova", "novos", "novas", "ano", "anos",
+    "clube", "clubes", "time", "times", "equipe", "equipes", "brasil", "sub", "planejamento",
+}
+
+
+def _eh_secao_estrutural_preservar_h3(titulo):
+    """Preserva subseções `###` internas em blocos estruturais (`Resultados`, `Giro Rápido`, `Mercado`, `Agenda`)."""
+    tit_norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(titulo or "").lower()).strip()
+    if not tit_norm:
+        return True
+    if _RE_SECAO_CONTAINER_NAO_REALINHAR.match(titulo or ""):
+        return True
+    extras = getattr(config, "CONSOLIDACAO_SECOES_ESTRUTURAIS_PRESERVAR_H3", None) or ()
+    for pat in extras:
+        p_norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(str(pat)).lower()).strip()
+        if p_norm and (tit_norm == p_norm or tit_norm.startswith(p_norm + " ")):
+            return True
+    return False
+
+
+def _tokens_distintivos_promocao_h3(texto):
+    toks = {
+        _sem_acento_consolidacao(w).lower()
+        for w in re.findall(r"[A-Za-zÀ-ÿ0-9]{3,}", str(texto or ""))
+    }
+    return {
+        t for t in toks
+        if t not in _STOPWORDS_TOPICO
+        and t not in _STOPWORDS_GIRO_MANCHETE
+        and t not in _FILLERS_PROMOCAO_H3
+        and not t.isdigit()
+    }
+
+
+def promover_subsecoes_desconexas(texto):
+    """Promove subseções `###` de pautas independentes penduradas em `##` sem relação temática (0 tokens LLM)."""
+    if not texto or not str(texto).strip() or "### " not in texto:
+        return texto
+    try:
+        limiar = float(getattr(config, "CONSOLIDACAO_PROMOCAO_H3_LIMIAR_INTERSECAO", 0.15))
+        secoes = _dividir_h2(str(texto))
+        blocos_saida = []
+        alterou = False
+
+        for s in secoes:
+            tit_pai = s.get("titulo")
+            linhas_s = list(s.get("linhas") or [])
+            if not tit_pai or _eh_secao_estrutural_preservar_h3(tit_pai):
+                blocos_saida.append("\n".join(linhas_s).strip())
+                continue
+
+            intro_linhas, subs = _dividir_intro_e_subsecoes(linhas_s)
+            if not subs:
+                blocos_saida.append("\n".join(linhas_s).strip())
+                continue
+
+            intro_corpo = "\n".join(intro_linhas[1:]).strip()
+            pai_texto_base = f"{tit_pai}\n{intro_corpo}".strip()
+            pai_toks = _tokens_distintivos_promocao_h3(pai_texto_base)
+            pai_ents = {
+                _sem_acento_consolidacao(e).lower()
+                for e in (_entidades_especificas_texto(pai_texto_base) | _ancoras_titulo_realinhar(tit_pai))
+                if _sem_acento_consolidacao(e).lower() not in _FILLERS_PROMOCAO_H3
+            }
+
+            subs_mantidas = []
+            blocos_promovidos = []
+            for sub in subs:
+                tit_sub = sub.get("titulo") or ""
+                corpo_sub_linhas = (sub.get("linhas") or [])[1:]
+                corpo_sub_txt = "\n".join(corpo_sub_linhas).strip()
+
+                if (
+                    not tit_sub
+                    or _eh_subsecao_analitica(tit_sub)
+                    or _RE_EM_ALTA_BAIXA.match(f"### {tit_sub}")
+                    or _RE_SECAO_GIRO_MANCHETES.match(tit_sub)
+                ):
+                    subs_mantidas.append(sub)
+                    continue
+
+                sub_tit_toks = _tokens_distintivos_promocao_h3(tit_sub)
+                if len(sub_tit_toks) < 2 or len(tit_sub.split()) < 3:
+                    subs_mantidas.append(sub)
+                    continue
+
+                sub_tit_ents = {
+                    _sem_acento_consolidacao(e).lower()
+                    for e in _entidades_especificas_texto(tit_sub)
+                    if _sem_acento_consolidacao(e).lower() not in _FILLERS_PROMOCAO_H3
+                }
+                if not sub_tit_ents and len(tit_sub.split()) < 4:
+                    subs_mantidas.append(sub)
+                    continue
+                sub_norm_total = _sem_acento_consolidacao(f"{tit_sub}\n{corpo_sub_txt}").lower()
+                if not sub_tit_ents and re.search(
+                    r"\b(?:o problema|a falha|a brecha|o caso|a medida|essa decisao|esse projeto|essa mudanca|o acordo)\b",
+                    sub_norm_total,
+                ):
+                    subs_mantidas.append(sub)
+                    continue
+
+                inter_tit = sub_tit_toks & pai_toks
+                ratio_tit = len(inter_tit) / max(1, len(sub_tit_toks))
+                tem_entidade_pai_no_filho = any(
+                    re.search(rf"\b{re.escape(e)}\b", sub_norm_total)
+                    for e in pai_ents
+                    if len(e) >= 4
+                )
+                tem_entidade_filho_no_pai = bool(sub_tit_ents & pai_ents) or any(
+                    re.search(rf"\b{re.escape(e)}\b", _sem_acento_consolidacao(pai_texto_base).lower())
+                    for e in sub_tit_ents
+                    if len(e) >= 4
+                )
+
+                # Só promove quando a subseção não compartilha entidades nem vocabulário relevante com o ## pai.
+                if ratio_tit < limiar and not tem_entidade_filho_no_pai and not tem_entidade_pai_no_filho:
+                    alterou = True
+                    logger.info(
+                        f"Hierarquia: promovida '### {tit_sub}' sob '## {tit_pai}' para seção '##' independente "
+                        f"(interseção={ratio_tit:.2f})."
+                    )
+                    blocos_promovidos.append(
+                        f"## {tit_sub}\n\n{corpo_sub_txt}".strip() if corpo_sub_txt else f"## {tit_sub}"
+                    )
+                else:
+                    subs_mantidas.append(sub)
+
+            if not blocos_promovidos:
+                blocos_saida.append("\n".join(linhas_s).strip())
+                continue
+
+            sec_pai_lns = list(intro_linhas)
+            for sub_ok in subs_mantidas:
+                sec_pai_lns.extend(["", f"### {sub_ok['titulo']}", ""] + (sub_ok["linhas"][1:] if len(sub_ok["linhas"]) > 1 else []))
+            pai_str = "\n".join(sec_pai_lns).strip()
+            if pai_str:
+                blocos_saida.append(pai_str)
+            blocos_saida.extend(blocos_promovidos)
+
+        if not alterou:
+            return texto
+        return re.sub(r"\n{3,}", "\n\n", "\n\n".join(b for b in blocos_saida if b.strip())).strip()
+    except Exception as exc:
+        logger.warning(f"Erro ao promover subseções desconexas (fail-open): {exc}")
+        return texto
 
 
 def unificar_secoes_giro_duplicadas(texto):
@@ -5625,7 +5920,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = limpar_sinopses_repetidas_subsecoes(limpo)
     limpo = condensar_premiacoes_extensas(limpo)
     limpo = remover_quadros_visuais_newsletter(limpo)
-    limpo = remover_enquetes_e_feedback_newsletter(limpo)
+    limpo = remover_secoes_enquete_audiencia(limpo)
     limpo = filtrar_bullets_ocos_sem_fato(limpo)
     limpo = deduplicar_secoes(limpo, consolidar=consolidar)
     limpo, _ = unificar_secoes_giro_duplicadas(limpo)
@@ -5634,6 +5929,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     if consolidar:
         limpo = deduplicar_giros_contra_manchetes(limpo)
     limpo, _ = remover_subsecoes_h3_vazias_ou_duplicadas(limpo)
+    limpo = promover_subsecoes_desconexas(limpo)
     limpo = realocar_em_alta_em_baixa(limpo)
     limpo = deduplicar_fechamento_mercado(limpo)
     limpo = remover_secoes_clickbait_e_listas_vazias(limpo)

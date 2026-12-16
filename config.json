@@ -418,9 +418,34 @@
       "enquete\\s+com\\s+o\\s+p[úu]blico",
       "ouvintes\\s+responderam\\s+que",
       "votaram\\s+na\\s+enquete",
-      "\\d+%\\s+(?:dos\\s+)?(?:ouvintes|leitores|torcedores)\\s+(?:responderam|votaram|disseram)",
-      "qual\\s+(?:a\\s+)?sua\\s+rela[çc][ãa]o\\s+com\\b"
+      "\\d+%\\s+(?:dos\\s+)?(?:ouvintes|leitores|torcedores|votantes)\\s+(?:responderam|votaram|disseram|elegeram|escolheram)",
+      "qual\\s+(?:a\\s+)?sua\\s+rela[çc][ãa]o\\s+com\\b",
+      "em\\s+vota[çc][ãa]o\\s+popular",
+      "\\bdos\\s+votantes\\b"
     ],
+    "padroes_titulo_enquete": [
+      "^enquete\\s*[:\\-–—]",
+      "^vota[çc][ãa]o\\s*[:\\-–—]",
+      "^poll\\s*[:\\-–—]",
+      "^qual\\s+(?:o|a)\\s+maior\\b",
+      "^qual\\s+(?:a\\s+)?sua\\s+rela[çc][ãa]o\\s+com\\b"
+    ],
+    "secoes_estruturais_preservar_h3": [
+      "resultados recentes",
+      "resultados",
+      "fechamento de mercado",
+      "markets",
+      "giro rapido",
+      "giro de noticias",
+      "tiros rapidos",
+      "quick picks",
+      "agenda do dia",
+      "agenda",
+      "agenda economica"
+    ],
+    "promocao_h3_limiar_intersecao": 0.15,
+    "giro_poda_limiar_predicado": 0.25,
+    "giro_poda_min_tokens_predicado": 2,
     "padroes_secao_metatexto": [
       "^\\(?se[çc][ãa]o\\s+iniciada\\s+na\\s+fonte\\b",
       "^\\(?conte[úu]do\\s+(?:em\\s+desenvolvimento|n[ãa]o\\s+detalhado|restrito\\s+ao\\s+t[íi]tulo)\\b",
@@ -504,7 +529,8 @@
       "titulo_newsletter_vazado": "erro",
       "tag_entidade_vazada": "erro",
       "futuro_para_data_passada": "aviso",
-      "cargo_desatualizado_entidade": "aviso"
+      "cargo_desatualizado_entidade": "aviso",
+      "secao_enquete_vazada": "erro"
     },
     "giro_prefixos_categoria_genericos": [
       "saude", "politica", "economia", "mercado", "mercados",
@@ -786,7 +812,11 @@
       "governador", "governadora", "ministro", "ministra",
       "presidente", "prefeito", "prefeita", "senador", "senadora",
       "deputado", "deputada", "ceo", "tecnico", "treinador"
-    ]
+    ],
+    "conflito_contexto_termos_funcao": {
+      "tecnico": ["tecnico", "treinador", "comandante", "coach", "manager"],
+      "jogador": ["jogador", "atleta", "atacante", "meia", "volante", "zagueiro", "goleiro", "lateral", "ponta", "centroavante", "player", "striker", "forward", "midfielder", "defender", "goalkeeper"]
+    }
   },
 
   "memoria_editorial": {

@@ -3108,6 +3108,16 @@ def detectar_tags_entidade_vazadas(texto):
         return []
 
 
+def detectar_secoes_enquete_vazadas(texto):
+    """Detecta seções `##` inteiras de enquete/votação popular de fonte (ex.: '## Enquete: ...')."""
+    try:
+        from .consolidacao import encontrar_secoes_enquete_vazadas
+
+        return encontrar_secoes_enquete_vazadas(texto)
+    except Exception:
+        return []
+
+
 def detectar_cargo_desatualizado_entidade(texto, entidades_confirmadas=None, caminho_cache=None, usar_cache=False):
     """Detecta cargo ativo (`governador X`) quando há vínculo confirmado `Ex-Cargo` para a mesma pessoa."""
     try:
@@ -3718,6 +3728,18 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             })
     except Exception as exc:
         logger.debug(f"[QA] Verificação cargo_desatualizado_entidade ignorada: {exc}")
+
+    # 8c-22) Seções inteiras de enquete/votação de leitores/torcedores vazadas (v6.1)
+    try:
+        sec_enq = detectar_secoes_enquete_vazadas(texto)
+        if sec_enq:
+            alertas.append({
+                "nivel": _severidade_qa("secao_enquete_vazada", "erro"),
+                "codigo": "secao_enquete_vazada",
+                "msg": f"{len(sec_enq)} seção(ões) de enquete/votação da fonte vazada(s) ({sec_enq[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação secao_enquete_vazada ignorada: {exc}")
 
     # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
     if prog_alvo:
@@ -4670,6 +4692,7 @@ CODIGOS_QA_REPARAVEIS = frozenset({
     "paragrafo_orfao_resultados",
     "giro_requenta_pauta_principal",
     "enquete_fonte_vazada",
+    "secao_enquete_vazada",
     "subsecao_desconexa",
     "vazamento_portugues_en",
     "vazamento_ingles_pt",
@@ -4846,7 +4869,7 @@ PROMPT_AUTO_REPARO_QA = {
         "- Se houver `giro_duplicado_secoes`: consolide múltiplas seções de Giro em uma única seção preservando todas as notas sem duplicar.\n"
         "- Se houver `paragrafo_orfao_resultados`: remova ou realoque qualquer parágrafo solto que tenha caído dentro de `## RESULTADOS RECENTES`.\n"
         "- Se houver `giro_requenta_pauta_principal`: remova do Giro itens já cobertos em `##` principais acima (ou mova detalhes inéditos para a matéria correspondente) e remova o `## Giro Rápido` se ficar vazio.\n"
-        "- Se houver `enquete_fonte_vazada`: remova seções/frases de enquete com ouvintes ou leitores mantendo 100% dos fatos reais.\n"
+        "- Se houver `enquete_fonte_vazada` ou `secao_enquete_vazada`: remova seções/frases de enquete ou votação popular com ouvintes/leitores mantendo 100% dos fatos reais.\n"
         "- Se houver `subsecao_desconexa`: promova subseções `###` desconexas para seu próprio `##` independente (ou realoque sob o `##` correto).\n"
         "- Se houver `secao_metatexto` ou `bullet_oco_sem_fato`: remova trechos placeholder sem notícia real e bullets ocos de chamada.\n"
         "- Se houver `bullet_duplicado_giro`: unifique bullets repetidos no mesmo bloco do Giro preservando todos os números inéditos sem duplicar.\n"
@@ -4874,6 +4897,7 @@ PROMPT_AUTO_REPARO_QA = {
         "block into atomic `- **Subject:** ...` bullets (1 self-contained fact per bullet naming its subject/work/company explicitly, zero prose paragraphs).\n"
         "- For `giro_duplicado_secoes` or `giro_requenta_pauta_principal`: merge duplicate briefs sections into one and drop items already covered in main `##` stories above.\n"
         "- For `vazamento_portugues_en`: translate any leaked Portuguese lines into crisp 3rd-person English journalism matching the rest.\n"
+        "- For `secao_enquete_vazada` or `enquete_fonte_vazada`: remove entire reader-poll sections or poll sentences while keeping 100% of real journalistic facts.\n"
         "- For `subsecao_desconexa`: promote unrelated `###` subsections into independent top-level `##` headings.\n"
         "- For `tag_entidade_vazada`: remove leaked generic tags like `(Product)` or `(Company)` after entity names.\n"
         "- For `secao_evento_duplicado` or `titulo_newsletter_vazado`: merge duplicate event sections into one or rename raw edition headings descriptively.\n"
@@ -4967,6 +4991,7 @@ def auto_reparar_qa_cirurgico(
             codigos_cur
             & {
                 "enquete_fonte_vazada",
+                "secao_enquete_vazada",
                 "contradicao_numerica",
                 "redundancia_interna",
                 "giro_requenta_pauta_principal",

@@ -1832,6 +1832,7 @@ class Pipeline:
                 "memoria_contraditoria",
                 "bullet_oco_sem_fato",
                 "enquete_fonte_vazada",
+                "secao_enquete_vazada",
                 "h2_vazio",
                 "h3_vazio",
                 "giro_requenta_pauta_principal",

@@ -932,7 +932,10 @@ def buscar_manchetes_google_news_rss(
 
 
 def _montar_prompt_grounding(entidades, data_edicao="", contexto="", manchetes_rss=None, idioma="pt"):
-    lista_nomes = [e["nome"] if isinstance(e, dict) else str(e) for e in entidades]
+    lista_nomes = [
+        (e.get("query_desambiguacao") or e["nome"]) if isinstance(e, dict) else str(e)
+        for e in entidades
+    ]
     trechos = [f"- {e['nome']}: {e.get('trecho', '')}" for e in entidades if isinstance(e, dict) and e.get("trecho")]
     eh_en = str(idioma or "pt").strip().lower().startswith("en")
     data_txt = data_edicao or ("current date" if eh_en else "data atual")
@@ -1019,7 +1022,10 @@ def consultar_vinculos_rss_e_gemini(
     if gerenciador_gemini is None and not chaves:
         return [], ""
 
-    lista_nomes = [e["nome"] if isinstance(e, dict) else str(e) for e in entidades]
+    lista_nomes = [
+        (e.get("query_desambiguacao") or e["nome"]) if isinstance(e, dict) else str(e)
+        for e in entidades
+    ]
     timeout_seg = int(timeout or config.GROUNDING_ENTIDADES_TIMEOUT or 25)
     manchetes_rss = buscar_manchetes_google_news_rss(
         lista_nomes,
@@ -1616,6 +1622,153 @@ def normalizar_cargos_ex_entidades_detalhado(
         return markdown, []
 
 
+_ALIASES_CLUBES_EXTRAS_CONTEXTO = {
+    "psg": "paris saint germain",
+    "paris saint-germain": "paris saint germain",
+    "paris saint germain": "paris saint germain",
+    "mamelodi": "mamelodi sundowns",
+    "mamelodi sundowns": "mamelodi sundowns",
+    "galo": "atletico mg",
+    "timao": "corinthians",
+    "verdao": "palmeiras",
+    "tricolor": "sao paulo",
+    "raposa": "cruzeiro",
+}
+
+
+def _clubes_conhecidos_contexto():
+    """Retorna mapa `{nome_normalizado: clube_canonico}` para detectar conflito entre clube do texto e vínculo."""
+    mapa = dict(_ALIASES_CLUBES_EXTRAS_CONTEXTO)
+    fut = getattr(config, "FUTEBOL", None) or {}
+    aliases = fut.get("aliases_placares") or {}
+    for k, v in aliases.items():
+        kn = re.sub(r"[^a-z0-9]+", " ", _norm(k)).strip()
+        vn = re.sub(r"[^a-z0-9]+", " ", _norm(v)).strip()
+        if kn and vn:
+            mapa[kn] = vn
+            mapa[vn] = vn
+    for cl in (fut.get("clubes_destaque") or []):
+        cn = re.sub(r"[^a-z0-9]+", " ", _norm(cl)).strip()
+        if cn and cn not in mapa:
+            mapa[cn] = cn
+    return mapa
+
+
+def _extrair_clube_canonico_vinculo(vinculo, mapa_clubes):
+    """Identifica o clube canônico citado no vínculo retornado (ex.: 'Flamengo', 'Atacante — Flamengo' -> 'flamengo')."""
+    v_norm = re.sub(r"[^a-z0-9]+", " ", _norm(vinculo)).strip()
+    if not v_norm:
+        return ""
+    for cl_nome in sorted(mapa_clubes.keys(), key=len, reverse=True):
+        if re.search(rf"\b{re.escape(cl_nome)}\b", v_norm):
+            return mapa_clubes[cl_nome]
+    return ""
+
+
+def _termos_funcao_contexto():
+    """Obtém grupos configuráveis de função (`tecnico` vs `jogador`) a partir de `config.json`."""
+    cfg_fn = getattr(config, "GROUNDING_CONFLITO_CONTEXTO_FUNCAO", None) or {}
+    tec = {
+        _norm(x) for x in (cfg_fn.get("tecnico") or ["tecnico", "treinador", "comandante", "coach", "manager"])
+        if str(x).strip()
+    }
+    jog = {
+        _norm(x) for x in (
+            cfg_fn.get("jogador")
+            or ["jogador", "atleta", "atacante", "meia", "volante", "zagueiro", "goleiro", "lateral", "player", "striker"]
+        )
+        if str(x).strip()
+    }
+    return tec, jog
+
+
+def validar_coerencia_contextual_vinculo(markdown, nome, vinculo, papel_item=""):
+    """Valida se o vínculo retornado não colide com clube/função explícitos na seção onde o nome aparece.
+
+    Retorna `(coerente: bool, motivo: str, hint_ctx: dict)`.
+    """
+    try:
+        if not markdown or not nome or not vinculo:
+            return True, "", {}
+        rx_nome = re.compile(rf"(?<![A-Za-zÀ-ÿ0-9_-]){re.escape(nome)}(?![A-Za-zÀ-ÿ0-9_-])", re.I | re.U)
+        secoes = re.split(r"(?m)^(?=##\s+)", str(markdown))
+        secoes_com_nome = [s for s in secoes if rx_nome.search(s)]
+        if not secoes_com_nome:
+            return True, "", {}
+
+        tec_terms, jog_terms = _termos_funcao_contexto()
+        mapa_clubes = _clubes_conhecidos_contexto()
+        clube_v = _extrair_clube_canonico_vinculo(vinculo, mapa_clubes)
+
+        # Verifica primeiro conflito explícito de função (`técnico` vs `jogador`) na vizinhança de todas as menções.
+        sinal_item = re.sub(r"[^a-z0-9]+", " ", _norm(f"{papel_item} {vinculo}")).strip()
+        toks_item = set(sinal_item.split())
+        item_eh_tec = bool(toks_item & tec_terms)
+        item_eh_jog = bool(toks_item & jog_terms) and not item_eh_tec
+
+        clubes_chaves_ord = sorted(mapa_clubes.keys(), key=len, reverse=True)
+        for sec in secoes_com_nome:
+            sec_limpa = "\n".join(
+                ln for ln in sec.splitlines()
+                if not _RE_ANCORA_VINCULOS.match(ln.strip()) and not ln.strip().startswith("> **Mem")
+            )
+            sec_norm = re.sub(r"[^a-z0-9]+", " ", _norm(sec_limpa)).strip()
+            linhas_sec = [ln.strip() for ln in sec_limpa.splitlines() if ln.strip()]
+            tit_sec_norm = re.sub(r"[^a-z0-9]+", " ", _norm(linhas_sec[0] if linhas_sec and linhas_sec[0].startswith("##") else "")).strip()
+            paragrafos = [p.strip() for p in re.split(r"\n{2,}", sec_limpa) if p.strip()]
+            clubes_sec = {
+                mapa_clubes[c] for c in clubes_chaves_ord
+                if re.search(rf"\b{re.escape(c)}\b", sec_norm)
+            }
+            clubes_tit = [
+                mapa_clubes[c] for c in clubes_chaves_ord
+                if tit_sec_norm and re.search(rf"\b{re.escape(c)}\b", tit_sec_norm)
+            ]
+            for par in paragrafos:
+                if not rx_nome.search(par):
+                    continue
+                for frase in re.split(r"(?<=[.!?])\s+", par):
+                    m_fr = rx_nome.search(frase)
+                    if not m_fr:
+                        continue
+                    janela = frase[max(0, m_fr.start() - 60):min(len(frase), m_fr.end() + 55)]
+                    jan_toks = set(re.sub(r"[^a-z0-9]+", " ", _norm(janela)).split())
+                    ctx_tec = bool(jan_toks & tec_terms)
+                    ctx_jog = bool(jan_toks & jog_terms) and not ctx_tec
+
+                    fr_norm = re.sub(r"[^a-z0-9]+", " ", _norm(frase)).strip()
+                    clubes_frase = [
+                        mapa_clubes[c] for c in clubes_chaves_ord
+                        if re.search(rf"\b{re.escape(c)}\b", fr_norm)
+                    ]
+                    if len(clubes_sec) == 1 and clubes_tit:
+                        for c_t in clubes_tit:
+                            if c_t not in clubes_frase:
+                                clubes_frase.append(c_t)
+                    func_hint = "tecnico" if ctx_tec else ("jogador" if ctx_jog else "")
+                    hint = {"funcao": func_hint, "clubes": list(dict.fromkeys(clubes_frase))}
+
+                    if (ctx_tec and item_eh_jog) or (ctx_jog and item_eh_tec):
+                        return False, f"papel conflitante ({func_hint or 'contexto'} vs '{vinculo}')", hint
+
+                    # Só invalida por clube distinto quando a própria frase (ou seção de clube único) liga a pessoa ao clube explícito.
+                    if (
+                        clube_v
+                        and clube_v not in clubes_sec
+                        and clubes_frase
+                        and (ctx_tec or ctx_jog or bool(re.search(r"\b(?:equipe|time|clube|selecao|elenco|comando)\b", fr_norm)))
+                    ):
+                        clube_fr_txt = clubes_frase[0]
+                        return (
+                            False,
+                            f"clube '{vinculo}' ausente na seção que vincula a '{clube_fr_txt}'",
+                            hint,
+                        )
+        return True, "", {}
+    except Exception:
+        return True, "", {}
+
+
 def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
     """Injeta ou corrige ` (<Clube>)` de forma determinística na 1ª menção por seção quando confiança == 'alta'."""
     detalhes = {
@@ -1628,6 +1781,7 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
         "ignorados_parentese_protegido": [],
         "ignorados_fronteira_nome_composto": [],
         "ignorados_papel_incompativel": [],
+        "ignorados_conflito_contextual": [],
         "alertas_causalidade": [],
     }
     if not markdown or not entidades_confirmadas:
@@ -1651,6 +1805,15 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
             continue
         if conf != "alta":
             detalhes["ignorados_confianca"].append(f"{nome} ({conf or 'indefinida'})")
+            continue
+        coerente, motivo_ctx, _ = validar_coerencia_contextual_vinculo(markdown, nome, vinculo, papel_item=papel)
+        if not coerente:
+            detalhes["ignorados_conflito_contextual"].append(f"{nome} ({vinculo}): {motivo_ctx}")
+            if motivo_ctx.startswith("papel conflitante"):
+                detalhes["ignorados_papel_incompativel"].append(f"{nome} ({vinculo})")
+            logger.warning(
+                f"WARNING: vínculo descartado por conflito contextual: {nome} ({vinculo}) — {motivo_ctx}"
+            )
             continue
         aptos.append((nome, vinculo, papel))
 
@@ -1911,6 +2074,7 @@ def enriquecer_vinculos_entidades_detalhado(
                         n_it = re.sub(r"\s+", " ", str(item.get("nome") or "").strip())
                         v_it = re.sub(r"\s+", " ", str(item.get("vinculo") or "").strip())
                         c_it = str(item.get("confianca") or "").strip().lower()
+                        p_it = str(item.get("papel") or "").strip().lower()
                         if (
                             c_it == "alta"
                             and n_it
@@ -1919,6 +2083,7 @@ def enriquecer_vinculos_entidades_detalhado(
                             and not _vinculo_redundante_ou_autoreferencial(n_it, v_it)
                             and not _eh_vinculo_generico_bloqueado(v_it)
                             and not _eh_parentese_protegido_nao_vinculo(v_it, n_it)
+                            and validar_coerencia_contextual_vinculo(markdown, n_it, v_it, papel_item=p_it)[0]
                         ):
                             ch_cache = _chave_cache_entidade(n_it, perfil=perfil_efetivo, idioma=idioma)
                             mapa_cache[ch_cache] = {
@@ -1939,6 +2104,71 @@ def enriquecer_vinculos_entidades_detalhado(
 
             info["provedor_usado"] = provedor_usado or "nenhum"
 
+        # Filtra vínculos contextualmente conflitantes (homônimos como 'Luis Henrique' vs 'técnico PSG') antes de injetar ou ancorar.
+        confirmadas_coerentes = []
+        conflitos_desambig = []
+        for item in (confirmadas or []):
+            if not isinstance(item, dict):
+                continue
+            n_it = re.sub(r"\s+", " ", str(item.get("nome") or "").strip())
+            v_it = re.sub(r"\s+", " ", str(item.get("vinculo") or "").strip())
+            p_it = str(item.get("papel") or "").strip().lower()
+            c_it = str(item.get("confianca") or "").strip().lower()
+            if c_it == "alta" and n_it and v_it:
+                coer, mot_ctx, hint_ctx = validar_coerencia_contextual_vinculo(markdown, n_it, v_it, papel_item=p_it)
+                if not coer:
+                    logger.warning(
+                        f"WARNING: vínculo descartado por conflito contextual: {n_it} ({v_it}) — {mot_ctx}"
+                    )
+                    conflitos_desambig.append((n_it, hint_ctx))
+                    continue
+            confirmadas_coerentes.append(item)
+
+        # Tenta desambiguar homônimos passando o contexto explícito da seção (`funcao` + `clubes`) quando houver conflito.
+        if conflitos_desambig and (consultor is not None or gerenciador_gemini is not None or (config.GEMINI_API_KEYS or [])):
+            cands_des = []
+            mapa_cands_orig = {c.get("nome", ""): c for c in candidatos}
+            for n_confl, hint_ctx in conflitos_desambig:
+                partes_ctx = [p for p in [hint_ctx.get("funcao", ""), " ".join(hint_ctx.get("clubes") or [])] if p]
+                ctx_str = " ".join(partes_ctx).strip()
+                base_c = dict(mapa_cands_orig.get(n_confl) or {"nome": n_confl})
+                if ctx_str:
+                    base_c["contexto"] = f"{base_c.get('contexto', '')} [{ctx_str}]".strip()
+                    base_c["query_desambiguacao"] = f"{n_confl} {ctx_str}".strip()
+                cands_des.append(base_c)
+            try:
+                if consultor is not None:
+                    res_des = consultor(cands_des, data_edicao=data_referencia, idioma=idioma, timeout=timeout) or []
+                else:
+                    res_des, _ = consultar_vinculos_gemini_search(
+                        cands_des,
+                        data_edicao=data_referencia,
+                        timeout=timeout,
+                        retornar_meta=True,
+                        perfil=perfil_efetivo,
+                        idioma=idioma,
+                        rss_fetcher=rss_fetcher,
+                        gerenciador_gemini=gerenciador_gemini,
+                    )
+                for item_d in (res_des or []):
+                    if not isinstance(item_d, dict):
+                        continue
+                    n_d = re.sub(r"\s+", " ", str(item_d.get("nome") or "").strip())
+                    v_d = re.sub(r"\s+", " ", str(item_d.get("vinculo") or "").strip())
+                    c_d = str(item_d.get("confianca") or "").strip().lower()
+                    p_d = str(item_d.get("papel") or "").strip().lower()
+                    if c_d == "alta" and n_d and v_d:
+                        coer_d, mot_d, _ = validar_coerencia_contextual_vinculo(markdown, n_d, v_d, papel_item=p_d)
+                        if coer_d:
+                            confirmadas_coerentes.append(item_d)
+                        else:
+                            logger.warning(
+                                f"WARNING: vínculo descartado por conflito contextual pós-desambiguação: {n_d} ({v_d}) — {mot_d}"
+                            )
+            except Exception as exc_des:
+                logger.debug(f"[Grounding] Desambiguação contextual ignorada (fail-open): {exc_des}")
+
+        confirmadas = confirmadas_coerentes
         novo_md, detalhes = aplicar_vinculos_entidades(markdown, confirmadas or [])
         novo_md, corrs_ex = normalizar_cargos_ex_entidades_detalhado(
             novo_md,
@@ -1948,6 +2178,7 @@ def enriquecer_vinculos_entidades_detalhado(
         )
         info["injetados"] = detalhes["injetados"]
         info["corrigidos"] = list(detalhes["corrigidos"]) + list(corrs_ex)
+        info["ignorados_conflito_contextual"] = detalhes.get("ignorados_conflito_contextual") or []
         info["vinculos_confirmados_rodada"] = list(confirmadas or []) + extrair_vinculos_ancora_markdown(novo_md)
         info["confirmados_iguais"] = detalhes["confirmados_iguais"]
         info["ignorados_confianca"] = detalhes["ignorados_confianca"]
