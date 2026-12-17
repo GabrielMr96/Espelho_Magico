@@ -3313,6 +3313,36 @@ def detectar_conflito_placar_clube(texto):
         return []
 
 
+def detectar_quizzes_visuais_ou_incompletos(texto):
+    """Detecta quizzes baseados em imagem ou opções sem gabarito textual."""
+    try:
+        from .consolidacao import encontrar_quizzes_visuais_ou_incompletos
+
+        return encontrar_quizzes_visuais_ou_incompletos(texto)
+    except Exception:
+        return []
+
+
+def detectar_bullets_colados_mesma_linha(texto):
+    """Detecta linhas iniciadas por `- **` com múltiplos bullets concatenados na mesma linha."""
+    try:
+        from .consolidacao import encontrar_bullets_colados_mesma_linha
+
+        return encontrar_bullets_colados_mesma_linha(texto)
+    except Exception:
+        return []
+
+
+def detectar_primeira_pessoa_newsletter(texto):
+    """Detecta aberturas em 1ª pessoa copiadas de newsletter (`Hoje eu aprendi que...`)."""
+    try:
+        from .consolidacao import encontrar_primeira_pessoa_newsletter
+
+        return encontrar_primeira_pessoa_newsletter(texto)
+    except Exception:
+        return []
+
+
 def detectar_cargo_desatualizado_entidade(texto, entidades_confirmadas=None, caminho_cache=None, usar_cache=False):
     """Detecta cargo ativo (`governador X`) quando há vínculo confirmado `Ex-Cargo` para a mesma pessoa."""
     try:
@@ -3996,6 +4026,42 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             })
     except Exception as exc:
         logger.debug(f"[QA] Verificação conflito_placar_clube ignorada: {exc}")
+
+    # 8c-28) Quizzes visuais (dependem de imagem) ou sem gabarito textual (v6.7)
+    try:
+        quizzes_inv = detectar_quizzes_visuais_ou_incompletos(texto)
+        if quizzes_inv:
+            alertas.append({
+                "nivel": _severidade_qa("quiz_visual_ou_incompleto", "erro"),
+                "codigo": "quiz_visual_ou_incompleto",
+                "msg": f"{len(quizzes_inv)} quiz(zes) visual(is) ou sem gabarito ({quizzes_inv[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação quiz_visual_ou_incompleto ignorada: {exc}")
+
+    # 8c-29) Bullets `- **` colados na mesma linha (v6.7)
+    try:
+        colados = detectar_bullets_colados_mesma_linha(texto)
+        if colados:
+            alertas.append({
+                "nivel": _severidade_qa("bullets_colados_mesma_linha", "erro"),
+                "codigo": "bullets_colados_mesma_linha",
+                "msg": f"{len(colados)} linha(s) com bullets colados ({colados[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação bullets_colados_mesma_linha ignorada: {exc}")
+
+    # 8c-30) Abertura em 1ª pessoa copiada de newsletter ('Hoje eu aprendi que...') (v6.7)
+    try:
+        prim_p = detectar_primeira_pessoa_newsletter(texto)
+        if prim_p:
+            alertas.append({
+                "nivel": _severidade_qa("primeira_pessoa_newsletter", "aviso"),
+                "codigo": "primeira_pessoa_newsletter",
+                "msg": f"{len(prim_p)} abertura(s) em 1ª pessoa de newsletter ({prim_p[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação primeira_pessoa_newsletter ignorada: {exc}")
 
     # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
     if prog_alvo:
@@ -4974,6 +5040,9 @@ CODIGOS_QA_REPARAVEIS = frozenset({
     "secao_evento_duplicado",
     "titulo_newsletter_vazado",
     "titulo_coluna_newsletter",
+    "quiz_visual_ou_incompleto",
+    "bullets_colados_mesma_linha",
+    "primeira_pessoa_newsletter",
     "tag_entidade_vazada",
     "futuro_para_data_passada",
     "cargo_desatualizado_entidade",

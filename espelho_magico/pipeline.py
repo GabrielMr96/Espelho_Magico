@@ -1890,6 +1890,9 @@ class Pipeline:
                 "secao_evento_duplicado",
                 "vinculo_fantasma_ancora",
                 "cargo_eleito_fora_transicao",
+                "quiz_visual_ou_incompleto",
+                "bullets_colados_mesma_linha",
+                "primeira_pessoa_newsletter",
             }
             executou_pos_qa = False
             qa_pos_limpeza = None

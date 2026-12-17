@@ -4192,7 +4192,21 @@ _FILLERS_PROMOCAO_H3 = {
     "clube", "clubes", "time", "times", "equipe", "equipes", "brasil", "sub", "planejamento",
     "inteligencia", "artificial", "tecnologia", "sistemas", "mercado", "industria",
     "mundo", "empresas", "empresa", "usuarios", "desenvolvimento",
+    # Preposições/artigos curtos de 3 letras não devem inflar interseção entre títulos independentes.
+    "com", "sem", "por", "sob", "ate", "mas", "que", "dos", "das", "nos", "nas", "aos",
+    "pelo", "pela", "seu", "sua", "seus", "suas", "uma", "uns", "umas", "para", "sobre",
 }
+
+
+def _obter_fillers_promocao_h3():
+    """Combina fillers base e stopwords de domínio configuráveis para não travar promoção de `###` desconexo."""
+    fillers = set(_FILLERS_PROMOCAO_H3)
+    extras = getattr(config, "CONSOLIDACAO_STOPWORDS_DOMINIO_PROMOCAO_H3", None) or ()
+    for item in extras:
+        norm = _sem_acento_consolidacao(str(item or "")).lower().strip()
+        if norm:
+            fillers.add(norm)
+    return fillers
 
 
 def _eh_secao_estrutural_preservar_h3(titulo):
@@ -4211,15 +4225,17 @@ def _eh_secao_estrutural_preservar_h3(titulo):
 
 
 def _tokens_distintivos_promocao_h3(texto):
+    fillers = _obter_fillers_promocao_h3()
     toks = {
         _sem_acento_consolidacao(w).lower()
-        for w in re.findall(r"[A-Za-zÀ-ÿ0-9]{3,}", str(texto or ""))
+        for w in re.findall(r"[A-Za-zÀ-ÿ0-9]{2,}", str(texto or ""))
     }
     return {
         t for t in toks
         if t not in _STOPWORDS_TOPICO
         and t not in _STOPWORDS_GIRO_MANCHETE
-        and t not in _FILLERS_PROMOCAO_H3
+        and t not in fillers
+        and len(t) >= 3
         and not t.isdigit()
     }
 
@@ -4230,6 +4246,7 @@ def promover_subsecoes_desconexas(texto):
         return texto
     try:
         limiar = float(getattr(config, "CONSOLIDACAO_PROMOCAO_H3_LIMIAR_INTERSECAO", 0.15))
+        fillers = _obter_fillers_promocao_h3()
         secoes = _dividir_h2(str(texto))
         blocos_saida = []
         alterou = False
@@ -4252,7 +4269,7 @@ def promover_subsecoes_desconexas(texto):
             pai_ents = {
                 _sem_acento_consolidacao(e).lower()
                 for e in (_entidades_especificas_texto(pai_texto_base) | _ancoras_titulo_realinhar(tit_pai))
-                if _sem_acento_consolidacao(e).lower() not in _FILLERS_PROMOCAO_H3
+                if _sem_acento_consolidacao(e).lower() not in fillers
             }
 
             subs_mantidas = []
@@ -4299,7 +4316,7 @@ def promover_subsecoes_desconexas(texto):
                 sub_tit_ents = {
                     _sem_acento_consolidacao(e).lower()
                     for e in _entidades_especificas_texto(tit_sub)
-                    if _sem_acento_consolidacao(e).lower() not in _FILLERS_PROMOCAO_H3
+                    if _sem_acento_consolidacao(e).lower() not in fillers
                 }
                 if not eh_bloco_notas_bullets and not sub_tit_ents and len(tit_sub.split()) < 4:
                     subs_mantidas.append(sub)
@@ -4872,7 +4889,28 @@ _TITULOS_COLUNA_NEWSLETTER_PADRAO = (
     "Rapidinhos",
     "Leitura rápida",
     "Leitura rapida",
+    "Tour de Headlines",
+    "Headlines",
+    "Resumo do Dia",
 )
+
+
+def _obter_colunas_newsletter_proibidas_norm():
+    lista_cfg = getattr(config, "CONSOLIDACAO_TITULOS_COLUNA_NEWSLETTER_PROIBIDOS", None) or _TITULOS_COLUNA_NEWSLETTER_PADRAO
+    return {
+        re.sub(r"\s+", " ", _sem_acento_consolidacao(str(c)).lower()).strip(" .:-—?!")
+        for c in lista_cfg
+        if str(c).strip()
+    }
+
+
+def _titulo_eh_coluna_newsletter_proibida(titulo_raw):
+    colunas_norm = _obter_colunas_newsletter_proibidas_norm()
+    if not colunas_norm:
+        return False
+    tit_norm = re.sub(r"\s*#\d+\s*$", "", _sem_acento_consolidacao(str(titulo_raw or "")).lower())
+    tit_norm = re.sub(r"\s+", " ", tit_norm).strip(" .:-—?!")
+    return tit_norm in colunas_norm
 
 
 def encontrar_titulos_coluna_newsletter(texto):
@@ -4880,13 +4918,7 @@ def encontrar_titulos_coluna_newsletter(texto):
     if not texto or not str(texto).strip():
         return []
     try:
-        lista_cfg = getattr(config, "CONSOLIDACAO_TITULOS_COLUNA_NEWSLETTER_PROIBIDOS", None) or _TITULOS_COLUNA_NEWSLETTER_PADRAO
-        colunas_norm = {
-            re.sub(r"\s+", " ", _sem_acento_consolidacao(str(c)).lower()).strip(" .:-—?!")
-            for c in lista_cfg
-            if str(c).strip()
-        }
-        if not colunas_norm:
+        if not _obter_colunas_newsletter_proibidas_norm():
             return []
         achados = []
         for ln in str(texto).splitlines():
@@ -4894,14 +4926,320 @@ def encontrar_titulos_coluna_newsletter(texto):
             if not m_h:
                 continue
             tit_raw = m_h.group(1).strip()
-            tit_norm = re.sub(r"\s*#\d+\s*$", "", _sem_acento_consolidacao(tit_raw).lower())
-            tit_norm = re.sub(r"\s+", " ", tit_norm).strip(" .:-—?!")
-            if tit_norm in colunas_norm:
+            if _titulo_eh_coluna_newsletter_proibida(tit_raw):
                 achados.append(tit_raw)
         return achados
     except Exception as exc:
         logger.debug(f"[Consolidação] Verificação titulo_coluna_newsletter ignorada: {exc}")
         return []
+
+
+def remover_wrappers_coluna_newsletter(texto):
+    """Remove `##` genéricos de coluna/wrapper (ex.: `## Tour de Headlines`) promovendo seus `###` para `##`."""
+    if not texto or not str(texto).strip() or "### " not in texto:
+        return texto
+    try:
+        secoes = _dividir_h2(str(texto))
+        blocos_saida = []
+        alterou = False
+        for s in secoes:
+            tit = (s.get("titulo") or "").strip()
+            linhas_s = list(s.get("linhas") or [])
+            if not tit or not _titulo_eh_coluna_newsletter_proibida(tit):
+                blocos_saida.append("\n".join(linhas_s).strip())
+                continue
+
+            intro_linhas, subs = _dividir_intro_e_subsecoes(linhas_s)
+            intro_real = [ln for ln in intro_linhas[1:] if ln.strip() and not ln.lstrip().startswith(">")]
+            if not subs or intro_real:
+                blocos_saida.append("\n".join(linhas_s).strip())
+                continue
+
+            # Por quê: quando o `##` proibido atua só como contêiner de `###` completos, eliminamos o wrapper promovendo cada subtópico para `##`.
+            alterou = True
+            for sub in subs:
+                tit_sub = (sub.get("titulo") or "").strip()
+                corpo_sub = "\n".join((sub.get("linhas") or [])[1:]).strip()
+                if tit_sub:
+                    blocos_saida.append(f"## {tit_sub}\n\n{corpo_sub}".strip() if corpo_sub else f"## {tit_sub}")
+            logger.info(
+                f"Hierarquia: removido wrapper de coluna '{tit}' e promovida(s) {len(subs)} subseção(ões) ### para ##."
+            )
+
+        if not alterou:
+            return texto
+        return re.sub(r"\n{3,}", "\n\n", "\n\n".join(b for b in blocos_saida if b.strip())).strip()
+    except Exception as exc:
+        logger.warning(f"Erro ao remover wrappers de coluna de newsletter (fail-open): {exc}")
+        return texto
+
+
+_RE_SECAO_QUIZ_TITULO = re.compile(
+    r"^(?:quiz|curiosidade(?:\s+do\s+dia)?|game\s+do|trivia|desafio|adivinhe|verdadeiro\s+ou\s+falso)\b|\bquiz\b",
+    re.I,
+)
+_PADROES_QUIZ_VISUAL_PADRAO = (
+    r"imagem\s+gerada",
+    r"qual\s+[ée]\s+a\s+imagem",
+    r"qual\s+imagem\s+[ée]",
+    r"imagem\s+[1234a-d]\b",
+    r"foto\s+[1234a-d]\b",
+    r"veja\s+a\s+(?:imagem|foto)",
+    r"olhe\s+a\s+(?:imagem|foto)",
+    r"desafio\s+visual",
+    r"quiz\s+(?:visual|de\s+imagens?)",
+    r"jogo\s+das?\s+(?:imagens?|fotos?)",
+)
+_RE_GABARITO_QUIZ = re.compile(
+    r"(?:\*{0,2}(?:resposta|gabarito|solu[çc][ãa]o|alternativa\s+correta|op[çc][ãa]o\s+correta|answer)\s*[:\-]|\ba\s+correta\s+[ée]\b)",
+    re.I,
+)
+
+
+def _bloco_quiz_visual_ou_incompleto(titulo, corpo):
+    """Identifica seção de quiz dependente de imagem ou com opções sem resposta/gabarito textual."""
+    tit_norm = _sem_acento_consolidacao(str(titulo or "")).lower().strip()
+    if not _RE_SECAO_QUIZ_TITULO.search(tit_norm):
+        return False, ""
+    corpo_sem_mem = "\n".join(
+        ln for ln in str(corpo or "").splitlines()
+        if not ln.lstrip().startswith(">")
+    ).strip()
+    rxs_visual = _compilar_padroes_config(
+        getattr(config, "CONSOLIDACAO_PADROES_QUIZ_VISUAL", None) or _PADROES_QUIZ_VISUAL_PADRAO
+    )
+    bloco_busca = f"{titulo}\n{corpo_sem_mem}"
+    if any(rx.search(bloco_busca) for rx in rxs_visual):
+        return True, "quiz_visual"
+    opcoes = sum(1 for ln in corpo_sem_mem.splitlines() if re.match(r"^\s*[-*•]\s+\S", ln))
+    if opcoes >= 2 and not _RE_GABARITO_QUIZ.search(corpo_sem_mem):
+        return True, "quiz_sem_gabarito"
+    return False, ""
+
+
+def encontrar_quizzes_visuais_ou_incompletos(texto):
+    """Lista títulos de quizzes baseados em imagem ou sem gabarito que não funcionam em podcast."""
+    if not texto or not str(texto).strip():
+        return []
+    try:
+        achados = []
+        for s in _dividir_h2(str(texto)):
+            tit = (s.get("titulo") or "").strip()
+            if not tit:
+                continue
+            intro_linhas, subs = _dividir_intro_e_subsecoes(s.get("linhas") or [])
+            corpo_h2 = "\n".join((s.get("linhas") or [])[1:]).strip()
+            inv_h2, _ = _bloco_quiz_visual_ou_incompleto(tit, corpo_h2)
+            if inv_h2:
+                achados.append(tit)
+                continue
+            for sub in subs:
+                tit_s = (sub.get("titulo") or "").strip()
+                corpo_s = "\n".join((sub.get("linhas") or [])[1:]).strip()
+                inv_s, _ = _bloco_quiz_visual_ou_incompleto(tit_s, corpo_s)
+                if inv_s:
+                    achados.append(f"{tit} > {tit_s}")
+        return achados
+    except Exception:
+        return []
+
+
+def remover_quizzes_visuais_ou_incompletos(texto):
+    """Remove integralmente seções/subseções de quiz visual ou sem gabarito preservando o restante."""
+    if not texto or not str(texto).strip():
+        return texto
+    try:
+        secoes = _dividir_h2(str(texto))
+        blocos_saida = []
+        alterou = False
+        for s in secoes:
+            tit = (s.get("titulo") or "").strip()
+            linhas_s = list(s.get("linhas") or [])
+            if not tit:
+                blocos_saida.append("\n".join(linhas_s).strip())
+                continue
+            corpo_h2 = "\n".join(linhas_s[1:]).strip()
+            inv_h2, motivo = _bloco_quiz_visual_ou_incompleto(tit, corpo_h2)
+            if inv_h2:
+                alterou = True
+                logger.info(f"Saneamento: removida seção de quiz '{tit}' ({motivo}).")
+                continue
+
+            intro_linhas, subs = _dividir_intro_e_subsecoes(linhas_s)
+            if not subs:
+                blocos_saida.append("\n".join(linhas_s).strip())
+                continue
+            subs_ok = []
+            mudou_sub = False
+            for sub in subs:
+                tit_s = (sub.get("titulo") or "").strip()
+                corpo_s = "\n".join((sub.get("linhas") or [])[1:]).strip()
+                inv_s, motivo_s = _bloco_quiz_visual_ou_incompleto(tit_s, corpo_s)
+                if inv_s:
+                    alterou = True
+                    mudou_sub = True
+                    logger.info(f"Saneamento: removida subseção de quiz '{tit_s}' ({motivo_s}).")
+                    continue
+                subs_ok.append(sub)
+            if not mudou_sub:
+                blocos_saida.append("\n".join(linhas_s).strip())
+            else:
+                partes = ["\n".join(intro_linhas).strip()]
+                for sub_ok in subs_ok:
+                    partes.append("\n".join(sub_ok.get("linhas") or []).strip())
+                if len(partes) > 1 or any(ln.strip() for ln in intro_linhas[1:]):
+                    blocos_saida.append("\n\n".join(p for p in partes if p))
+
+        if not alterou:
+            return texto
+        return re.sub(r"\n{3,}", "\n\n", "\n\n".join(b for b in blocos_saida if b.strip())).strip()
+    except Exception as exc:
+        logger.warning(f"Erro ao remover quizzes visuais/incompletos (fail-open): {exc}")
+        return texto
+
+
+_RE_BULLET_COLADO_INTERNO = re.compile(
+    r"(?<=\S)[ \t]+(-\s+\*\*[^*\n]{2,60}(?::\*\*|\*\*:))"
+)
+
+
+def encontrar_bullets_colados_mesma_linha(texto):
+    """Detecta linhas iniciadas por bullet `- **` com outros bullets concatenados na mesma linha."""
+    if not texto or "- **" not in str(texto):
+        return []
+    try:
+        achados = []
+        em_codigo = False
+        for ln in str(texto).splitlines():
+            st = ln.strip()
+            if st.startswith("```"):
+                em_codigo = not em_codigo
+                continue
+            if em_codigo or not re.match(r"^\s*[-*•]\s+\*\*", ln):
+                continue
+            if _RE_BULLET_COLADO_INTERNO.search(ln):
+                achados.append(st[:80])
+        return achados
+    except Exception:
+        return []
+
+
+def separar_bullets_colados_mesma_linha(texto):
+    """Quebra automaticamente bullets `- **` colados na mesma linha em linhas separadas."""
+    if not texto or "- **" not in str(texto):
+        return texto
+    try:
+        linhas_out = []
+        em_codigo = False
+        descolados = 0
+        for ln in str(texto).splitlines():
+            st = ln.strip()
+            if st.startswith("```"):
+                em_codigo = not em_codigo
+                linhas_out.append(ln)
+                continue
+            if not em_codigo and re.match(r"^\s*[-*•]\s+\*\*", ln):
+                matches = _RE_BULLET_COLADO_INTERNO.findall(ln)
+                if matches:
+                    descolados += len(matches)
+                    nova_ln = _RE_BULLET_COLADO_INTERNO.sub(r"\n\1", ln)
+                    linhas_out.append(nova_ln)
+                    continue
+            linhas_out.append(ln)
+
+        if not descolados:
+            return texto
+        logger.info(f"Saneamento: descolado(s) {descolados} bullet(s) concatenado(s) na mesma linha.")
+        return "\n".join(linhas_out)
+    except Exception as exc:
+        logger.warning(f"Erro ao separar bullets colados na mesma linha (fail-open): {exc}")
+        return texto
+
+
+_PADROES_PRIMEIRA_PESSOA_PADRAO = (
+    r"^hoje\s+eu\s+aprendi\s+que(?:,\s*|\s+)",
+    r"^eu\s+aprendi\s+hoje\s+que(?:,\s*|\s+)",
+    r"^pensei\s+no\s+chuveiro\s+que(?:,\s*|\s+)",
+    r"^ontem\s+eu\s+(?:descobri|aprendi|vi)\s+que(?:,\s*|\s+)",
+)
+
+
+def encontrar_primeira_pessoa_newsletter(texto):
+    """Detecta aberturas em 1ª pessoa copiadas de newsletter (`Hoje eu aprendi que...`)."""
+    if not texto or not str(texto).strip():
+        return []
+    try:
+        rxs = _compilar_padroes_config(
+            getattr(config, "CONSOLIDACAO_PADROES_PRIMEIRA_PESSOA_NEWSLETTER", None) or _PADROES_PRIMEIRA_PESSOA_PADRAO
+        )
+        achados = []
+        em_codigo = False
+        for ln in str(texto).splitlines():
+            st = ln.strip()
+            if st.startswith("```"):
+                em_codigo = not em_codigo
+                continue
+            if em_codigo or not st or st.startswith(("#", ">")):
+                continue
+            corpo = re.sub(r"^\s*[-*•]\s+(?:\*{2}[^*\n]{1,50}:\*{2}\s+)?", "", ln).strip()
+            for rx in rxs:
+                m = rx.match(corpo)
+                if m:
+                    achados.append(m.group(0).strip())
+                    break
+        return achados
+    except Exception:
+        return []
+
+
+def limpar_primeira_pessoa_newsletter(texto):
+    """Remove prefixos em 1ª pessoa de newsletter mantendo o fato direto em 3ª pessoa."""
+    if not texto or not str(texto).strip():
+        return texto
+    try:
+        rxs = _compilar_padroes_config(
+            getattr(config, "CONSOLIDACAO_PADROES_PRIMEIRA_PESSOA_NEWSLETTER", None) or _PADROES_PRIMEIRA_PESSOA_PADRAO
+        )
+        linhas_out = []
+        em_codigo = False
+        removidos = 0
+        for ln in str(texto).splitlines():
+            st = ln.strip()
+            if st.startswith("```"):
+                em_codigo = not em_codigo
+                linhas_out.append(ln)
+                continue
+            if em_codigo or not st or st.startswith(("#", ">")):
+                linhas_out.append(ln)
+                continue
+
+            pref_bul = ""
+            resto = ln
+            m_bul = re.match(r"^(\s*[-*•]\s+(?:\*{2}[^*\n]{1,50}:\*{2}\s+)?)(.+)$", ln)
+            if m_bul:
+                pref_bul, resto = m_bul.group(1), m_bul.group(2)
+
+            novo = resto
+            for rx in rxs:
+                if rx.match(novo.strip()):
+                    novo = rx.sub("", novo.strip(), count=1).lstrip(" ,:-")
+                    if novo and novo[0].islower():
+                        novo = novo[0].upper() + novo[1:]
+                    break
+
+            if novo != resto and novo.strip():
+                removidos += 1
+                linhas_out.append(f"{pref_bul}{novo}")
+            else:
+                linhas_out.append(ln)
+
+        if not removidos:
+            return texto
+        logger.info(f"Saneamento: removido(s) {removidos} prefixo(s) de 1ª pessoa de newsletter.")
+        return "\n".join(linhas_out)
+    except Exception as exc:
+        logger.warning(f"Erro ao limpar 1ª pessoa de newsletter (fail-open): {exc}")
+        return texto
 
 
 def _compilar_regex_tag_entidade_vazada():
@@ -6501,6 +6839,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = corrigir_titulos_gaguejados(limpo)
     limpo = remover_tags_entidade_vazadas(limpo)
     limpo = limpar_atribuicao_podcasts_terceiros(limpo)
+    limpo = limpar_primeira_pessoa_newsletter(limpo)
     limpo = converter_dialogos_roteiro_em_prosa(limpo, idioma=idioma)
     limpo = remover_stubs_orfaos(limpo)
     limpo = normalizar_rankings_h3_em_bullets(limpo)
@@ -6513,14 +6852,17 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = condensar_premiacoes_extensas(limpo)
     limpo = remover_quadros_visuais_newsletter(limpo)
     limpo = remover_secoes_enquete_audiencia(limpo)
+    limpo = remover_quizzes_visuais_ou_incompletos(limpo)
     limpo = filtrar_bullets_ocos_sem_fato(limpo)
     limpo = deduplicar_secoes(limpo, consolidar=consolidar)
+    limpo = separar_bullets_colados_mesma_linha(limpo)
     limpo, _ = unificar_secoes_giro_duplicadas(limpo)
     limpo, _ = normalizar_e_deduplicar_giro(limpo)
     limpo = deduplicar_bullets_internos_giro(limpo)
     if consolidar:
         limpo = deduplicar_giros_contra_manchetes(limpo)
     limpo, _ = remover_subsecoes_h3_vazias_ou_duplicadas(limpo)
+    limpo = remover_wrappers_coluna_newsletter(limpo)
     limpo = promover_subsecoes_desconexas(limpo)
     limpo = realocar_em_alta_em_baixa(limpo)
     limpo = deduplicar_fechamento_mercado(limpo)

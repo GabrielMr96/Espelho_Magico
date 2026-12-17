@@ -555,7 +555,10 @@
       "Reflexao do dia",
       "Frase do dia",
       "Nota do dia",
-      "Pensamento do dia"
+      "Pensamento do dia",
+      "Tour de Headlines",
+      "Headlines",
+      "Resumo do Dia"
     ],
     "rotulo_destaques_internacionais_mercado": "**Destaques internacionais**",
     "prefixos_titulo_pesquisa_suspeita": [
@@ -581,6 +584,29 @@
       "^(?:O|No|Em|Segundo\\s+o|De\\s+acordo\\s+com\\s+o)\\s+(?:podcast|programa|quadro|canal|v[íi]deo)\\s+[^,.:;\\n]{2,55}?\\s+(?:destacou|analisou|comentou|abordou|citou|apontou|avaliou|debateu)\\s+(?:que\\s+|como\\s+)?",
       "^(?:No|Em)\\s+(?:podcast|programa|quadro|epis[óo]dio)\\s+[^,.:;\\n]{2,55}?,\\s*"
     ],
+    "padroes_quiz_visual": [
+      "imagem\\s+gerada",
+      "qual\\s+[ée]\\s+a\\s+imagem",
+      "qual\\s+imagem\\s+[ée]",
+      "imagem\\s+[1234a-d]\\b",
+      "foto\\s+[1234a-d]\\b",
+      "veja\\s+a\\s+(?:imagem|foto)",
+      "olhe\\s+a\\s+(?:imagem|foto)",
+      "desafio\\s+visual",
+      "quiz\\s+(?:visual|de\\s+imagens?)",
+      "jogo\\s+das?\\s+(?:imagens?|fotos?)"
+    ],
+    "padroes_primeira_pessoa_newsletter": [
+      "^hoje\\s+eu\\s+aprendi\\s+que(?:,\\s*|\\s+)",
+      "^eu\\s+aprendi\\s+hoje\\s+que(?:,\\s*|\\s+)",
+      "^pensei\\s+no\\s+chuveiro\\s+que(?:,\\s*|\\s+)",
+      "^ontem\\s+eu\\s+(?:descobri|aprendi|vi)\\s+que(?:,\\s*|\\s+)"
+    ],
+    "stopwords_dominio_promocao_h3": [
+      "ia", "inteligencia", "artificial", "agentes", "agente",
+      "modelos", "modelo", "tecnologia", "mercado", "futebol",
+      "brasil", "eua", "empresa", "empresas"
+    ],
     "qa_severidades": {
       "secao_metatexto": "erro",
       "ativo_mercado_duplicado": "erro",
@@ -604,7 +630,10 @@
       "vinculo_fantasma_ancora": "erro",
       "cargo_eleito_fora_transicao": "aviso",
       "titulo_coluna_newsletter": "aviso",
-      "conflito_placar_clube": "aviso"
+      "conflito_placar_clube": "aviso",
+      "quiz_visual_ou_incompleto": "erro",
+      "bullets_colados_mesma_linha": "erro",
+      "primeira_pessoa_newsletter": "aviso"
     },
     "giro_prefixos_categoria_genericos": [
       "saude", "politica", "economia", "mercado", "mercados",

@@ -500,6 +500,15 @@ CONSOLIDACAO_SUJEITOS_GENERICOS_GIRO = list(
 CONSOLIDACAO_PADROES_ATRIBUICAO_PODCAST_TERCEIROS = list(
     CONSOLIDACAO.get("padroes_atribuicao_podcast_terceiros") or []
 )
+CONSOLIDACAO_PADROES_QUIZ_VISUAL = list(
+    CONSOLIDACAO.get("padroes_quiz_visual") or []
+)
+CONSOLIDACAO_PADROES_PRIMEIRA_PESSOA_NEWSLETTER = list(
+    CONSOLIDACAO.get("padroes_primeira_pessoa_newsletter") or []
+)
+CONSOLIDACAO_STOPWORDS_DOMINIO_PROMOCAO_H3 = list(
+    CONSOLIDACAO.get("stopwords_dominio_promocao_h3") or []
+)
 QA_SEVERIDADES = dict(CONSOLIDACAO.get("qa_severidades") or {})
 CONSOLIDACAO_GIRO_PREFIXOS_GENERICOS = list(CONSOLIDACAO.get("giro_prefixos_categoria_genericos") or [])
 TRIAGEM_EDITORIAL = _CONFIG.get("triagem_editorial", {})
