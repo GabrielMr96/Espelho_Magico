@@ -183,10 +183,16 @@
       "live-action", "live action", "crunchyroll", "oscar", "emmy", "globo de ouro",
       "banheiros publicos", "kamakura", "angry birds movie", "rotten tomatoes",
       "cena pos-creditos", "cenas pos-creditos", "trailer do filme", "teaser do filme",
+      "segundo trailer", "teaser oficial", "cartaz oficial", "poster oficial", "adaptacao cinematografica",
       "elenco do filme", "estreia nos cinemas", "nos cinemas", "filme", "filmes",
       "netflix", "hbo", "prime video", "disney+", "apple tv+", "paramount+",
       "vingadores", "doutor destino", "duna", "star trek",
       "o senhor dos aneis", "lord of the rings", "a cacada por gollum", "hunt for gollum"
+    ],
+    "franquias_audiovisual_bloqueadas_games": [
+      "narnia", "as cronicas de narnia", "sobrinho do mago", "o sobrinho do mago",
+      "magician's nephew", "jogos vorazes", "crepusculo", "bridgerton",
+      "house of the dragon", "a casa do dragao", "wandinha"
     ],
     "url_padroes_cinema_anime_games": [
       "/movies/", "/tv/", "/anime/", "/cinema/", "/series/", "/filmes/",
@@ -204,7 +210,9 @@
       "grinding gear", "the game awards", "goty", "lista de desejos",
       "wishlist", "jogabilidade", "nintendo", "zelda", "dungeons & dragons",
       "the witcher 4", "cd projekt", "reveal trailer", "launch trailer",
-      "gameplay trailer", "multiplayer", "single-player", "fps", "indie"
+      "gameplay trailer", "trailer de lancamento", "trailer de gameplay",
+      "trailer de anuncio", "trailer de revelacao", "gta", "path of exile",
+      "emulador", "psp", "multiplayer", "single-player", "fps", "indie"
     ],
     "termos_hardware_excecao_games": [
       "ryzen", "rtx", "gtx", "radeon", "geforce", "apu", "cpu", "gpu",
@@ -606,6 +614,11 @@
       "ia", "inteligencia", "artificial", "agentes", "agente",
       "modelos", "modelo", "tecnologia", "mercado", "futebol",
       "brasil", "eua", "empresa", "empresas"
+    ],
+    "marcas_amplas_promocao_h3": [
+      "google", "meta", "microsoft", "apple", "openai", "amazon",
+      "nvidia", "sony", "nintendo", "disney", "netflix", "samsung",
+      "tesla", "flamengo", "palmeiras", "corinthians", "sao paulo"
     ],
     "qa_severidades": {
       "secao_metatexto": "erro",

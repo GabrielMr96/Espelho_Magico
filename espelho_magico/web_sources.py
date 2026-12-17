@@ -722,83 +722,89 @@ def _limpar_serie_hardware_games(texto):
 
 def _eh_cinema_anime_sem_foco_game(titulo, url="", corpo=""):
     """Bloqueia no `Controle Quebrado` pautas puras de cinema, TV e anime sem foco em videogame ou hardware gamer."""
-    t_norm = _norm_sem_acento_rss(titulo)
-    u_norm = _norm_sem_acento_rss(url)
-    c_norm = _norm_sem_acento_rss(_limpar_html_breve_escopo(corpo)[:400])
-    u_slug = u_norm.replace("-", " ").replace("_", " ")
+    try:
+        t_norm = _norm_sem_acento_rss(titulo)
+        u_norm = _norm_sem_acento_rss(url)
+        c_norm = _norm_sem_acento_rss(_limpar_html_breve_escopo(corpo)[:400])
+        u_slug = u_norm.replace("-", " ").replace("_", " ")
 
-    url_padroes = tuple(
-        dict.fromkeys(
-            list(_URL_PADROES_CINEMA_ANIME_GAMES_PADRAO)
-            + [_norm_sem_acento_rss(x) for x in (getattr(config, "URL_PADROES_CINEMA_ANIME_GAMES", None) or ()) if _norm_sem_acento_rss(x)]
+        url_padroes = tuple(
+            dict.fromkeys(
+                list(_URL_PADROES_CINEMA_ANIME_GAMES_PADRAO)
+                + [_norm_sem_acento_rss(x) for x in (getattr(config, "URL_PADROES_CINEMA_ANIME_GAMES", None) or ()) if _norm_sem_acento_rss(x)]
+            )
         )
-    )
-    termos_cine = tuple(
-        dict.fromkeys(
-            list(_TERMOS_CINEMA_ANIME_GAMES_PADRAO)
-            + [_norm_sem_acento_rss(x) for x in (getattr(config, "TERMOS_CINEMA_ANIME_BLOQUEADOS_GAMES", None) or ()) if _norm_sem_acento_rss(x)]
+        # Inclui franquias literárias/audiovisuais e sinais de trailer cinematográfico sem exigir a palavra literal "filme".
+        termos_cine = tuple(
+            dict.fromkeys(
+                list(_TERMOS_CINEMA_ANIME_GAMES_PADRAO)
+                + [_norm_sem_acento_rss(x) for x in (getattr(config, "TERMOS_CINEMA_ANIME_BLOQUEADOS_GAMES", None) or ()) if _norm_sem_acento_rss(x)]
+                + [_norm_sem_acento_rss(x) for x in (getattr(config, "FRANQUIAS_AUDIOVISUAL_BLOQUEADAS_GAMES", None) or ()) if _norm_sem_acento_rss(x)]
+            )
         )
-    )
-    termos_game = tuple(
-        dict.fromkeys(
-            list(_TERMOS_FOCO_GAME_EXCECAO_PADRAO)
-            + [_norm_sem_acento_rss(x) for x in (getattr(config, "TERMOS_FOCO_GAME_EXCECAO", None) or ()) if _norm_sem_acento_rss(x)]
+        termos_game = tuple(
+            dict.fromkeys(
+                list(_TERMOS_FOCO_GAME_EXCECAO_PADRAO)
+                + [_norm_sem_acento_rss(x) for x in (getattr(config, "TERMOS_FOCO_GAME_EXCECAO", None) or ()) if _norm_sem_acento_rss(x)]
+            )
         )
-    )
-    termos_hw = tuple(
-        dict.fromkeys(
-            _norm_sem_acento_rss(x)
-            for x in (getattr(config, "TERMOS_HARDWARE_EXCECAO_GAMES", None) or ())
-            if _norm_sem_acento_rss(x)
+        termos_hw = tuple(
+            dict.fromkeys(
+                _norm_sem_acento_rss(x)
+                for x in (getattr(config, "TERMOS_HARDWARE_EXCECAO_GAMES", None) or ())
+                if _norm_sem_acento_rss(x)
+            )
         )
-    )
 
-    tit_url_raw = f"{t_norm} {u_slug}".strip()
-    tit_url_sem_hw = _limpar_serie_hardware_games(tit_url_raw)
-    tit_url_corpo = _limpar_serie_hardware_games(f"{tit_url_raw} {c_norm}".strip())
+        tit_url_raw = f"{t_norm} {u_slug}".strip()
+        tit_url_sem_hw = _limpar_serie_hardware_games(tit_url_raw)
+        tit_url_corpo = _limpar_serie_hardware_games(f"{tit_url_raw} {c_norm}".strip())
 
-    # Hardware/periféricos gamer ou título explicitamente focado em videogame sem gancho audiovisual inequívoco passam sempre.
-    sinal_hw = any(re.search(rf"(?<!\w){re.escape(th)}(?!\w)", tit_url_raw) for th in termos_hw if th)
-    sinal_game_tit = any(re.search(rf"(?<!\w){re.escape(tg)}(?!\w)", tit_url_raw) for tg in termos_game if tg)
+        # Hardware/periféricos gamer ou título explicitamente focado em videogame sem gancho audiovisual inequívoco passam sempre.
+        sinal_hw = any(re.search(rf"(?<!\w){re.escape(th)}(?!\w)", tit_url_raw) for th in termos_hw if th)
+        sinal_game_tit = any(re.search(rf"(?<!\w){re.escape(tg)}(?!\w)", tit_url_raw) for tg in termos_game if tg)
 
-    sinal_url = any(seg in u_norm for seg in url_padroes if seg)
-    sinal_cine = sinal_url or any(
-        re.search(rf"(?<!\w){re.escape(termo)}(?!\w)", tit_url_corpo)
-        for termo in termos_cine
-        if termo
-    )
-    if not sinal_cine:
+        sinal_url = any(seg in u_norm for seg in url_padroes if seg)
+        sinal_cine = sinal_url or any(
+            re.search(rf"(?<!\w){re.escape(termo)}(?!\w)", tit_url_corpo)
+            for termo in termos_cine
+            if termo
+        )
+        if not sinal_cine:
+            return False
+
+        # Se o assunto central explícito for filme/anime/cineasta (ex.: Angry Birds Movie 3, Ethan Hawke, Miyazaki, Slam Dunk),
+        # bloqueia mesmo que mencione personagem originário de games.
+        if _RE_ASSUNTO_PRINCIPAL_AUDIOVISUAL.search(tit_url_corpo):
+            return True
+
+        # Em hardware ou notícia cujo título já é claramente de jogo, só barra se houver sinal audiovisual inequívoco no título/URL.
+        sinais_av_fortes_tit = (
+            "filme", "filmes", "movie", "movies", "cinema", "cinemas", "nos cinemas",
+            "bilheteria", "temporada", "episodio", "episodios", "anime", "animes",
+            "manga", "rotten tomatoes", "cena pos-creditos", "trailer do filme",
+            "teaser do filme", "elenco do filme", "vingadores", "doutor destino",
+            "duna", "star trek", "o senhor dos aneis", "lord of the rings",
+            "live-action", "live action", "serie de tv", "tv series",
+        )
+        tem_av_inequivoco_tit = any(
+            re.search(rf"(?<!\w){re.escape(sa)}(?!\w)", tit_url_sem_hw)
+            for sa in sinais_av_fortes_tit
+        )
+        if (sinal_hw or sinal_game_tit) and not tem_av_inequivoco_tit:
+            return False
+
+        # Mantém apenas se o foco principal no título/lead for videogame de fato.
+        tit_lead = _limpar_serie_hardware_games(f"{tit_url_raw} {c_norm[:220]}".strip())
+        tem_foco_game = any(
+            re.search(rf"(?<!\w){re.escape(tg)}(?!\w)", tit_lead)
+            for tg in termos_game
+            if tg
+        )
+        return not tem_foco_game
+    except Exception as exc:
+        logger.debug(f"[Escopo] Falha ignorada em _eh_cinema_anime_sem_foco_game ({exc}).")
         return False
-
-    # Se o assunto central explícito for filme/anime/cineasta (ex.: Angry Birds Movie 3, Ethan Hawke, Miyazaki, Slam Dunk),
-    # bloqueia mesmo que mencione personagem originário de games.
-    if _RE_ASSUNTO_PRINCIPAL_AUDIOVISUAL.search(tit_url_corpo):
-        return True
-
-    # Em hardware ou notícia cujo título já é claramente de jogo, só barra se houver sinal audiovisual inequívoco no título/URL.
-    sinais_av_fortes_tit = (
-        "filme", "filmes", "movie", "movies", "cinema", "cinemas", "nos cinemas",
-        "bilheteria", "temporada", "episodio", "episodios", "anime", "animes",
-        "manga", "rotten tomatoes", "cena pos-creditos", "trailer do filme",
-        "teaser do filme", "elenco do filme", "vingadores", "doutor destino",
-        "duna", "star trek", "o senhor dos aneis", "lord of the rings",
-        "live-action", "live action", "serie de tv", "tv series",
-    )
-    tem_av_inequivoco_tit = any(
-        re.search(rf"(?<!\w){re.escape(sa)}(?!\w)", tit_url_sem_hw)
-        for sa in sinais_av_fortes_tit
-    )
-    if (sinal_hw or sinal_game_tit) and not tem_av_inequivoco_tit:
-        return False
-
-    # Mantém apenas se o foco principal no título/lead for videogame de fato.
-    tit_lead = _limpar_serie_hardware_games(f"{tit_url_raw} {c_norm[:220]}".strip())
-    tem_foco_game = any(
-        re.search(rf"(?<!\w){re.escape(tg)}(?!\w)", tit_lead)
-        for tg in termos_game
-        if tg
-    )
-    return not tem_foco_game
 
 
 def _eh_esporte_sem_gancho_audiovisual(titulo, url="", corpo=""):

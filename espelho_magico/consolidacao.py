@@ -4240,6 +4240,49 @@ def _tokens_distintivos_promocao_h3(texto):
     }
 
 
+_MARCAS_AMPLAS_PROMOCAO_H3_PADRAO = frozenset({
+    "google", "meta", "microsoft", "apple", "openai", "amazon",
+    "nvidia", "sony", "nintendo", "disney", "netflix", "samsung",
+    "tesla", "flamengo", "palmeiras", "corinthians", "sao paulo",
+})
+_RE_ANAF_TIT_SUB = re.compile(
+    r"\b(?:o|a|do|da|no|na|pelo|pela|ao|esse|essa|deste|desta|desse|dessa)\s+"
+    r"(?:acordo|decisao|processo|multa|medida|caso|acao|projeto|contrato|sentenca)\b",
+    re.I,
+)
+
+
+def _obter_marcas_amplas_promocao_h3():
+    """Carrega marcas/clubes guarda-chuva configuráveis que não bastam sozinhos para prender uma `###` no `##`."""
+    marcas = set(_MARCAS_AMPLAS_PROMOCAO_H3_PADRAO)
+    try:
+        extras = getattr(config, "CONSOLIDACAO_MARCAS_AMPLAS_PROMOCAO_H3", None) or ()
+        if extras:
+            # Quando configurado no config.json, usa exatamente a lista configurada + fallback vazio caso válida.
+            configuradas = {
+                _sem_acento_consolidacao(str(m or "")).lower().strip()
+                for m in extras
+                if str(m or "").strip()
+            }
+            if configuradas:
+                return configuradas
+    except Exception:
+        pass
+    return marcas
+
+
+def _tokens_titulo_sem_marcas_amplas(titulo, marcas_amplas):
+    """Remove marcas amplas (inclusive compostas como 'sao paulo') antes de extrair tokens de assunto real."""
+    try:
+        tit_norm = _sem_acento_consolidacao(str(titulo or "")).lower()
+        for marca in sorted(marcas_amplas or (), key=len, reverse=True):
+            if marca:
+                tit_norm = re.sub(rf"\b{re.escape(marca)}\b", " ", tit_norm)
+        return _tokens_distintivos_promocao_h3(tit_norm)
+    except Exception:
+        return _tokens_distintivos_promocao_h3(titulo)
+
+
 def promover_subsecoes_desconexas(texto):
     """Promove subseções `###` de pautas independentes penduradas em `##` sem relação temática (0 tokens LLM)."""
     if not texto or not str(texto).strip() or "### " not in texto:
@@ -4247,6 +4290,7 @@ def promover_subsecoes_desconexas(texto):
     try:
         limiar = float(getattr(config, "CONSOLIDACAO_PROMOCAO_H3_LIMIAR_INTERSECAO", 0.15))
         fillers = _obter_fillers_promocao_h3()
+        marcas_amplas = _obter_marcas_amplas_promocao_h3()
         secoes = _dividir_h2(str(texto))
         blocos_saida = []
         alterou = False
@@ -4266,6 +4310,8 @@ def promover_subsecoes_desconexas(texto):
             intro_corpo = "\n".join(intro_linhas[1:]).strip()
             pai_texto_base = f"{tit_pai}\n{intro_corpo}".strip()
             pai_toks = _tokens_distintivos_promocao_h3(pai_texto_base)
+            tit_pai_toks = _tokens_distintivos_promocao_h3(tit_pai)
+            tit_pai_sem_marca = _tokens_titulo_sem_marcas_amplas(tit_pai, marcas_amplas)
             pai_ents = {
                 _sem_acento_consolidacao(e).lower()
                 for e in (_entidades_especificas_texto(pai_texto_base) | _ancoras_titulo_realinhar(tit_pai))
@@ -4346,17 +4392,50 @@ def promover_subsecoes_desconexas(texto):
                     if len(e) >= 4
                 )
 
-                # Promove tanto ### narrativo desconexo quanto ### de bloco de notas em bullets solto dentro de matéria ##.
+                # Empresas guarda-chuva (Big Techs/clubes) geram matérias independentes no mesmo dia que o LLM aninha por coincidência de marca.
+                # Se a subseção tem corpo de matéria própria e os dois títulos só compartilham marcas amplas (+ stopwords de domínio), promove para ##.
+                paragrafos_sub = [
+                    p.strip()
+                    for p in re.split(r"\n\s*\n", corpo_sub_txt)
+                    if p.strip()
+                    and not p.lstrip().startswith(">")
+                    and not re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", p)
+                ]
+                linhas_nv = [ln.strip() for ln in corpo_sub_linhas if ln.strip() and not ln.lstrip().startswith(">")]
+                linhas_bl = [ln for ln in linhas_nv if re.match(r"^(?:[-*•]|\d+[.)])\s+", ln)]
+                eh_lista_predominante = bool(linhas_nv) and (len(linhas_bl) / len(linhas_nv) >= 0.6)
+                eh_corpo_materia_propria = (not eh_lista_predominante) and (
+                    len(paragrafos_sub) >= 2 or len(corpo_sub_txt) >= 350
+                )
+                inter_titulos_bruta = sub_tit_toks & tit_pai_toks
+                sub_tit_sem_marca = _tokens_titulo_sem_marcas_amplas(tit_sub, marcas_amplas)
+                inter_assunto_real = sub_tit_sem_marca & tit_pai_sem_marca
+                tit_sub_norm = _sem_acento_consolidacao(tit_sub).lower()
+                promover_por_marca_ampla = (
+                    eh_corpo_materia_propria
+                    and bool(inter_titulos_bruta)
+                    and not inter_assunto_real
+                    and not _RE_ANAF_TIT_SUB.search(tit_sub_norm)
+                )
+
+                # Promove tanto ### narrativo desconexo quanto ### de bloco de notas em bullets solto dentro de matéria ##, ou ### de pauta própria ligada só por marca ampla.
                 deve_promover = (
                     (ratio_tit < limiar and not tem_entidade_filho_no_pai and not tem_entidade_pai_no_filho)
                     or (eh_bloco_notas_bullets and ratio_tit < limiar and sujeitos_bullets_sem_overlap and not tem_entidade_filho_no_pai)
+                    or promover_por_marca_ampla
                 )
                 if deve_promover:
                     alterou = True
-                    logger.info(
-                        f"Hierarquia: promovida '### {tit_sub}' sob '## {tit_pai}' para seção '##' independente "
-                        f"(interseção={ratio_tit:.2f})."
-                    )
+                    if promover_por_marca_ampla:
+                        logger.info(
+                            f"Hierarquia: promovida '### {tit_sub}' sob '## {tit_pai}' para seção '##' independente "
+                            f"(marca_ampla={sorted(inter_titulos_bruta)}, interseção_assunto=0)."
+                        )
+                    else:
+                        logger.info(
+                            f"Hierarquia: promovida '### {tit_sub}' sob '## {tit_pai}' para seção '##' independente "
+                            f"(interseção={ratio_tit:.2f})."
+                        )
                     blocos_promovidos.append(
                         f"## {tit_sub}\n\n{corpo_sub_txt}".strip() if corpo_sub_txt else f"## {tit_sub}"
                     )

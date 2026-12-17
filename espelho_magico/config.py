@@ -509,11 +509,17 @@ CONSOLIDACAO_PADROES_PRIMEIRA_PESSOA_NEWSLETTER = list(
 CONSOLIDACAO_STOPWORDS_DOMINIO_PROMOCAO_H3 = list(
     CONSOLIDACAO.get("stopwords_dominio_promocao_h3") or []
 )
+CONSOLIDACAO_MARCAS_AMPLAS_PROMOCAO_H3 = list(
+    CONSOLIDACAO.get("marcas_amplas_promocao_h3") or []
+)
 QA_SEVERIDADES = dict(CONSOLIDACAO.get("qa_severidades") or {})
 CONSOLIDACAO_GIRO_PREFIXOS_GENERICOS = list(CONSOLIDACAO.get("giro_prefixos_categoria_genericos") or [])
 TRIAGEM_EDITORIAL = _CONFIG.get("triagem_editorial", {})
 BLACKLIST_GUIAS_GAMES = list(TRIAGEM_EDITORIAL.get("blacklist_guias_games") or [])
 TERMOS_CINEMA_ANIME_BLOQUEADOS_GAMES = list(TRIAGEM_EDITORIAL.get("termos_cinema_anime_bloqueados_games") or [])
+FRANQUIAS_AUDIOVISUAL_BLOQUEADAS_GAMES = list(
+    TRIAGEM_EDITORIAL.get("franquias_audiovisual_bloqueadas_games") or []
+)
 URL_PADROES_CINEMA_ANIME_GAMES = list(TRIAGEM_EDITORIAL.get("url_padroes_cinema_anime_games") or [])
 TERMOS_FOCO_GAME_EXCECAO = list(TRIAGEM_EDITORIAL.get("termos_foco_game_excecao") or [])
 TERMOS_HARDWARE_EXCECAO_GAMES = list(TRIAGEM_EDITORIAL.get("termos_hardware_excecao_games") or [])
