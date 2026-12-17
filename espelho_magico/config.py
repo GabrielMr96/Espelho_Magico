@@ -479,6 +479,12 @@ CONSOLIDACAO_GIRO_PODA_MIN_TOKENS_PREDICADO = max(
 )
 CONSOLIDACAO_SECOES_NOTAS_DEDUP_EXTRAS = list(CONSOLIDACAO.get("secoes_notas_dedup_extras") or [])
 CONSOLIDACAO_CARGOS_MANDATO_VIGENTE = list(CONSOLIDACAO.get("cargos_mandato_vigente") or [])
+CONSOLIDACAO_TITULOS_COLUNA_NEWSLETTER_PROIBIDOS = list(
+    CONSOLIDACAO.get("titulos_coluna_newsletter_proibidos") or []
+)
+CONSOLIDACAO_ROTULO_DESTAQUES_INTERNACIONAIS_MERCADO = str(
+    CONSOLIDACAO.get("rotulo_destaques_internacionais_mercado") or "**Destaques internacionais**"
+).strip()
 QA_SEVERIDADES = dict(CONSOLIDACAO.get("qa_severidades") or {})
 CONSOLIDACAO_GIRO_PREFIXOS_GENERICOS = list(CONSOLIDACAO.get("giro_prefixos_categoria_genericos") or [])
 TRIAGEM_EDITORIAL = _CONFIG.get("triagem_editorial", {})

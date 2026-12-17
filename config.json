@@ -542,6 +542,22 @@
         ]
       }
     ],
+    "titulos_coluna_newsletter_proibidos": [
+      "Pensei no chuveiro",
+      "Hoje eu aprendi",
+      "Pra pensar",
+      "Para pensar",
+      "Drops",
+      "Rapidinhos",
+      "Leitura rápida",
+      "Leitura rapida",
+      "Reflexão do dia",
+      "Reflexao do dia",
+      "Frase do dia",
+      "Nota do dia",
+      "Pensamento do dia"
+    ],
+    "rotulo_destaques_internacionais_mercado": "**Destaques internacionais**",
     "qa_severidades": {
       "secao_metatexto": "erro",
       "ativo_mercado_duplicado": "erro",
@@ -563,7 +579,8 @@
       "secao_enquete_vazada": "erro",
       "requentamento_edicao_recente": "aviso",
       "vinculo_fantasma_ancora": "erro",
-      "cargo_eleito_fora_transicao": "aviso"
+      "cargo_eleito_fora_transicao": "aviso",
+      "titulo_coluna_newsletter": "aviso"
     },
     "giro_prefixos_categoria_genericos": [
       "saude", "politica", "economia", "mercado", "mercados",

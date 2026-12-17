@@ -125,6 +125,7 @@ from .validacao import (
     auto_reparar_qa_cirurgico,
     compactar_mega_edicao_detalhado,
     contar_noticias,
+    detectar_giro_sem_bullets,
     encontrar_blocos_lista_extensa,
     reestruturar_listas_extensas_detalhado,
     renderizar_relatorio,
@@ -281,6 +282,49 @@ class ResultadoGrupo:
 
 def carregar_prompt(nome):
     return (config.PROMPTS_DIR / f"{nome}.md").read_text(encoding="utf-8").strip()
+
+
+def _formatar_codigos_qa_log(alertas):
+    """Formata lista de códigos QA para log garantindo que o motivo nunca fique vazio."""
+    try:
+        cods = sorted(
+            {
+                str(a.get("codigo") or "").strip()
+                for a in (alertas or [])
+                if isinstance(a, dict) and str(a.get("codigo") or "").strip()
+            }
+        )
+        return ", ".join(cods) if cods else "limpeza_estrutural"
+    except Exception:
+        return "limpeza_estrutural"
+
+
+def _auditar_e_contar_qa(
+    texto,
+    *,
+    nome="",
+    idioma="pt",
+    alertas_grounding=None,
+    programa="",
+    alertas_extra=None,
+):
+    """Executa auditoria QA única e retorna `(qa_res, qtd_erros, qtd_avisos)` como fonte única da contagem."""
+    qa_res = auditar_markdown_qa(
+        texto,
+        nome=nome,
+        idioma=idioma,
+        alertas_grounding=alertas_grounding,
+        programa=programa,
+    )
+    if not isinstance(qa_res, dict):
+        qa_res = {"alertas": []}
+    lista_alertas = list(qa_res.get("alertas") or [])
+    if alertas_extra:
+        lista_alertas.extend(alertas_extra)
+    qa_res["alertas"] = lista_alertas
+    qtd_erros = sum(1 for a in lista_alertas if a.get("nivel") == "erro")
+    qtd_avisos = sum(1 for a in lista_alertas if a.get("nivel") == "aviso")
+    return qa_res, qtd_erros, qtd_avisos
 
 
 # --- Cache de partes (checkpointing) -----------------------------------------
@@ -1847,8 +1891,10 @@ class Pipeline:
                 "vinculo_fantasma_ancora",
                 "cargo_eleito_fora_transicao",
             }
+            executou_pos_qa = False
+            qa_pos_limpeza = None
             try:
-                qa_pre_limpeza = auditar_markdown_qa(
+                qa_pre_limpeza, _, _ = _auditar_e_contar_qa(
                     final,
                     nome=nome,
                     idioma=idioma,
@@ -1860,25 +1906,24 @@ class Pipeline:
                     if a.get("codigo") in _CODIGOS_LIMPEZA_POS_AUDITORIA
                 ]
                 if al_limp:
-                    cods_log = ", ".join(sorted({str(a.get("codigo")) for a in al_limp}))
+                    # Por quê: usamos parênteses + escape() porque colchetes `[cod]` são interpretados como tag Rich e removidos do log.
+                    cods_log = _formatar_codigos_qa_log(al_limp)
                     logger.info(
-                        f"Limpeza pós-auditoria ({escape(cfg.titulo_base)}): acionada para corrigir [{cods_log}]."
+                        f"Limpeza pós-auditoria ({escape(cfg.titulo_base)}): acionada para corrigir ({escape(cods_log)})."
                     )
                     final_limpo = aplicar_limpeza_estrutural_pos_auditoria(final, idioma=idioma)
                     if final_limpo and final_limpo.strip() and final_limpo != final:
                         final = final_limpo
-                        qa_pos_limpeza = auditar_markdown_qa(
+                        executou_pos_qa = True
+                        qa_pos_limpeza, qtd_erros_pos, qtd_avisos_pos = _auditar_e_contar_qa(
                             final,
                             nome=nome,
                             idioma=idioma,
                             alertas_grounding=info_grounding.get("alertas_causalidade"),
                             programa=cfg.titulo_base,
                         )
-                        alertas_pos = qa_pos_limpeza.get("alertas") or []
-                        qtd_erros_pos = sum(1 for a in alertas_pos if a.get("nivel") == "erro")
-                        qtd_avisos_pos = sum(1 for a in alertas_pos if a.get("nivel") == "aviso")
                         logger.info(
-                            f"Re-auditoria pós-limpeza ({escape(cfg.titulo_base)}): "
+                            f"Re-auditoria pós-limpeza determinística ({escape(cfg.titulo_base)}): "
                             f"{qtd_erros_pos} erro(s), {qtd_avisos_pos} aviso(s)."
                         )
             except Exception as exc_limp_qa:
@@ -1886,13 +1931,16 @@ class Pipeline:
 
             if bool(getattr(config, "QA_AUTO_REPARO_ATIVO", True)):
                 try:
-                    qa_pre_rep = auditar_markdown_qa(
-                        final,
-                        nome=nome,
-                        idioma=idioma,
-                        alertas_grounding=info_grounding.get("alertas_causalidade"),
-                        programa=cfg.titulo_base,
-                    )
+                    if qa_pos_limpeza is None:
+                        qa_pre_rep, _, _ = _auditar_e_contar_qa(
+                            final,
+                            nome=nome,
+                            idioma=idioma,
+                            alertas_grounding=info_grounding.get("alertas_causalidade"),
+                            programa=cfg.titulo_base,
+                        )
+                    else:
+                        qa_pre_rep = qa_pos_limpeza
                     alertas_combinados = list(qa_pre_rep.get("alertas") or []) + list(alertas_sem)
                     al_rep = [
                         a for a in alertas_combinados
@@ -1914,6 +1962,7 @@ class Pipeline:
                             reparar_ia=reparar_qa_flash,
                         )
                         if info_rep_qa.get("aceito"):
+                            executou_pos_qa = True
                             if info_rep_qa.get("zerou_erros") and info_rep_qa.get("depois_reparaveis", 0) == 0:
                                 log_detalhe.info(
                                     f"[green]🩺 Auto-reparo QA ({escape(cfg.titulo_base)}): "
@@ -1933,6 +1982,18 @@ class Pipeline:
             else:
                 alertas_semanticos_residuais = list(alertas_sem)
 
+            # Fallback determinístico pós-reparo: se ainda restar subseção do Giro em prosa, converte em bullets preservando as pautas.
+            try:
+                if detectar_giro_sem_bullets(final):
+                    from .consolidacao import converter_paragrafos_giro_em_bullets
+
+                    final_conv, qtd_conv_giro = converter_paragrafos_giro_em_bullets(final)
+                    if qtd_conv_giro > 0 and final_conv.strip():
+                        final = final_conv
+                        executou_pos_qa = True
+            except Exception as exc_giro_conv:
+                logger.warning(f"[yellow]⚠ Conversão fallback do Giro falhou (fail-open): {escape(str(exc_giro_conv))}[/yellow]")
+
         # Poda final de âncora após todas as limpezas/auto-reparos para evitar entidade fantasma no topo.
         final, _ = podar_vinculos_fantasmas_ancora(final)
         final = escapar_cifroes_moeda_markdown(final)
@@ -1940,19 +2001,21 @@ class Pipeline:
         qa_erros, qa_avisos = 0, 0
         qa_res = None
         try:
-            qa_res = auditar_markdown_qa(
+            qa_res, qa_erros, qa_avisos = _auditar_e_contar_qa(
                 final,
                 nome=nome,
                 idioma=idioma,
                 alertas_grounding=info_grounding.get("alertas_causalidade"),
                 programa=cfg.titulo_base,
+                alertas_extra=alertas_semanticos_residuais,
             )
-            if alertas_semanticos_residuais:
-                qa_res["alertas"].extend(alertas_semanticos_residuais)
-            qa_erros = sum(1 for a in qa_res["alertas"] if a["nivel"] == "erro")
-            qa_avisos = sum(1 for a in qa_res["alertas"] if a["nivel"] == "aviso")
-        except Exception:
-            pass
+            if executou_pos_qa:
+                logger.info(
+                    f"Auditoria QA final ({escape(cfg.titulo_base)}): "
+                    f"{qa_erros} erro(s), {qa_avisos} aviso(s)."
+                )
+        except Exception as exc_qa_fin:
+            logger.debug(f"[QA] Auditoria final ignorada (fail-open): {exc_qa_fin}")
         if not self.opcoes.dry_run and qa_res is not None:
             m_ed = re.search(r"#(\d+)", cfg.nome_final)
             ed_num = int(m_ed.group(1)) if m_ed else None

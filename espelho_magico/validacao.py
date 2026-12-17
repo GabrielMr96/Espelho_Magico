@@ -3098,6 +3098,16 @@ def detectar_titulos_newsletter_vazados(texto):
         return []
 
 
+def detectar_titulos_coluna_newsletter(texto):
+    """Detecta títulos genéricos de coluna/quadro de newsletter (`Pensei no chuveiro`, `Drops`) usados como `##`."""
+    try:
+        from .consolidacao import encontrar_titulos_coluna_newsletter
+
+        return encontrar_titulos_coluna_newsletter(texto)
+    except Exception:
+        return []
+
+
 def detectar_tags_entidade_vazadas(texto):
     """Detecta tags genéricas de tipo de entidade (`(Product)`, `(Company)`) vazadas na prosa."""
     try:
@@ -3846,6 +3856,18 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
     except Exception as exc:
         logger.debug(f"[QA] Verificação cargo_eleito_fora_transicao ignorada: {exc}")
 
+    # 8c-26) Títulos genéricos de coluna/quadro de newsletter usados como `##` ('Pensei no chuveiro', 'Drops', etc.)
+    try:
+        tits_col = detectar_titulos_coluna_newsletter(texto)
+        if tits_col:
+            alertas.append({
+                "nivel": _severidade_qa("titulo_coluna_newsletter", "aviso"),
+                "codigo": "titulo_coluna_newsletter",
+                "msg": f"{len(tits_col)} título(s) genérico(s) de coluna de newsletter ({tits_col[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação titulo_coluna_newsletter ignorada: {exc}")
+
     # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
     if prog_alvo:
         try:
@@ -4268,6 +4290,12 @@ def aplicar_limpeza_estrutural_pos_auditoria(md, idioma="pt"):
         # Reaplica a bateria determinística unificada (meta-texto, tags vazadas, ativos duplicados, bullets ocos, enquetes, giros e cabeçalhos vazios).
         atual = sanitizar_markdown_final(atual, idioma=idioma, consolidar=True)
         atual = sanitizar_markdown_estrutural(atual)
+        try:
+            from .consolidacao import converter_paragrafos_giro_em_bullets
+
+            atual, _ = converter_paragrafos_giro_em_bullets(atual)
+        except Exception:
+            pass
         try:
             from .grounding import podar_vinculos_fantasmas_ancora
 
@@ -4816,6 +4844,7 @@ CODIGOS_QA_REPARAVEIS = frozenset({
     "secao_clickbait_ou_lista_vazia",
     "secao_evento_duplicado",
     "titulo_newsletter_vazado",
+    "titulo_coluna_newsletter",
     "tag_entidade_vazada",
     "futuro_para_data_passada",
     "cargo_desatualizado_entidade",
@@ -4988,6 +5017,7 @@ PROMPT_AUTO_REPARO_QA = {
         "- Se houver `secao_clickbait_ou_lista_vazia`: descarte seções de produto não nomeado ou de lista sem itens concretos.\n"
         "- Se houver `secao_evento_duplicado`: funda as duas seções sobre o mesmo evento em uma única manchete `##` coesa.\n"
         "- Se houver `titulo_newsletter_vazado`: substitua o cabeçalho de edição (ex.: `NIGHT #372`) por uma manchete factual baseada no conteúdo da própria seção.\n"
+        "- Se houver `titulo_coluna_newsletter`: substitua nomes genéricos de coluna/quadro da newsletter (ex.: `Pensei no chuveiro`, `Pra pensar`, `Drops`) por uma manchete factual descritiva.\n"
         "- Se houver `tag_entidade_vazada`: remova rótulos genéricos como `(Product)` ou `(Company)` deixados após nomes próprios.\n"
         "- Se houver `futuro_para_data_passada`: converta o verbo no futuro para passado factual preservando ano e fatos exatos.\n"
         "- Se houver `cargo_desatualizado_entidade`: ajuste o cargo para `ex-<cargo>` conforme os vínculos confirmados.\n"

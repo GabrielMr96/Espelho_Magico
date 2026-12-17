@@ -3801,6 +3801,154 @@ def deduplicar_bullets_internos_giro(texto):
         return texto
 
 
+_RE_ANAF_CONVERSAO_GIRO = re.compile(
+    r"^(?:el[ea]s?|com\s+isso|al[ée]m\s+disso|no\s+entanto|por[ée]m|contudo|todavia|entretanto|"
+    r"segundo\s+(?:a|o|ele|ela|eles|elas)|j[áa]\s+(?:o|a|os|as)\b|"
+    r"a\s+(?:empresa|companhia|plataforma|medida|decis[ãa]o|ag[êe]ncia)|"
+    r"o\s+(?:valor|acordo|executivo|governo|banco|tribunal)|em\s+nota|para\s+el[ea]s?|"
+    r"however|meanwhile|according\s+to|the\s+company|it\s+|they\s+)",
+    re.I,
+)
+_RE_ABREV_FINAL_GIRO = re.compile(
+    r"(?:Dr|Dra|Sr|Sra|Prof|St|Mr|Ms|Mrs|S\.A|U\.S|E\.U\.A|Inc|Ltd|Cia|Ed|Fig|Vol)\.$",
+    re.I,
+)
+
+
+def converter_paragrafos_giro_em_bullets(texto):
+    """Converte parágrafos corridos em segmentos de `Giro Rápido` sem bullets (`0` bullets) preservando o conteúdo útil."""
+    if not texto or not str(texto).strip():
+        return texto, 0
+    try:
+        linhas = str(texto).splitlines()
+        padroes_ocos = _compilar_padroes_config(getattr(config, "CONSOLIDACAO_PADROES_BULLETS_OCOS", None))
+        saida = []
+        em_giro = False
+        em_codigo = False
+        tit_h2_giro = ""
+        rotulo_atual = "Giro"
+        buf_seg = []
+        total_convertidos = 0
+        alterou = False
+
+        def _descarregar_segmento():
+            nonlocal buf_seg, total_convertidos, alterou
+            if not buf_seg:
+                return
+            if not em_giro:
+                saida.extend(buf_seg)
+                buf_seg = []
+                return
+            # Por quê: atuamos apenas em segmentos com 0 bullets (mesmo critério de detectar_giro_sem_bullets),
+            # preservando blocos mistos cujo parágrafo redundante é tratado por normalizar_e_deduplicar_giro.
+            tem_bullet = any(
+                re.match(r"^\s*[-*•–—]\s+\S", l) or _RE_ITEM_SOLTO_NEGRITO_GIRO.match(l)
+                for l in buf_seg
+            )
+            if tem_bullet:
+                saida.extend(buf_seg)
+                buf_seg = []
+                return
+
+            rot_log = rotulo_atual or "Giro"
+            for ln_s in buf_seg:
+                st_s = ln_s.strip()
+                if (
+                    not st_s
+                    or st_s in ("---", "***", "___")
+                    or st_s.startswith((">", "```"))
+                    or re.fullmatch(r"\*{2}[^*\n]{1,50}\*{2}", st_s)
+                ):
+                    saida.append(ln_s)
+                    continue
+
+                if _RE_AUDIENCIA_NEWSLETTER_CORPO.search(st_s) or not filtrar_paragrafos_enquete_audiencia(st_s).strip():
+                    alterou = True
+                    logger.info(
+                        f"Saneamento Giro ({rot_log}): parágrafo removido por motivo 'enquete_ou_audiencia'."
+                    )
+                    continue
+                if padroes_ocos and any(rx.search(st_s) for rx in padroes_ocos):
+                    alterou = True
+                    logger.info(
+                        f"Saneamento Giro ({rot_log}): parágrafo removido por motivo 'ruido_ou_cta_oco'."
+                    )
+                    continue
+
+                frases_brutas = _dividir_frases_paragrafo(st_s) or [st_s]
+                frases_unidas = []
+                for fr in frases_brutas:
+                    fr_limpa = re.sub(r"^\s*[-*•–—]\s+", "", fr).strip()
+                    if not fr_limpa:
+                        continue
+                    if frases_unidas and (
+                        _RE_ABREV_FINAL_GIRO.search(frases_unidas[-1])
+                        or len(fr_limpa) < 35
+                        or _RE_ANAF_CONVERSAO_GIRO.match(fr_limpa)
+                    ):
+                        frases_unidas[-1] = f"{frases_unidas[-1].rstrip()} {fr_limpa}"
+                    else:
+                        frases_unidas.append(fr_limpa)
+
+                if not frases_unidas:
+                    continue
+                for fr_out in frases_unidas:
+                    saida.append(f"- {fr_out}")
+                total_convertidos += len(frases_unidas)
+                alterou = True
+                logger.info(
+                    f"Saneamento Giro ({rot_log}): parágrafo corrido convertido em "
+                    f"{len(frases_unidas)} bullet(s) '- ' (conteúdo preservado)."
+                )
+            buf_seg = []
+
+        for ln in linhas:
+            st = ln.strip()
+            if st.startswith("```"):
+                em_codigo = not em_codigo
+                if em_giro:
+                    buf_seg.append(ln)
+                else:
+                    saida.append(ln)
+                continue
+            if not em_codigo:
+                mc = re.match(r"^(#{1,3})\s+(.+)$", ln)
+                if mc:
+                    _descarregar_segmento()
+                    nivel = len(mc.group(1))
+                    tit = mc.group(2).strip()
+                    if nivel == 1:
+                        em_giro = False
+                        tit_h2_giro = ""
+                        rotulo_atual = ""
+                    elif nivel == 2:
+                        em_giro = bool(_RE_SECAO_GIRO_MANCHETES.match(tit))
+                        tit_h2_giro = tit if em_giro else ""
+                        rotulo_atual = tit if em_giro else ""
+                    elif nivel == 3:
+                        if em_giro:
+                            rotulo_atual = f"{tit_h2_giro} > {tit}" if tit_h2_giro else tit
+                        elif _RE_SECAO_GIRO_MANCHETES.match(tit):
+                            em_giro = True
+                            tit_h2_giro = ""
+                            rotulo_atual = tit
+                    saida.append(ln)
+                    continue
+
+            if em_giro and not em_codigo:
+                buf_seg.append(ln)
+            else:
+                saida.append(ln)
+
+        _descarregar_segmento()
+        if not alterou:
+            return texto, 0
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(saida)).strip(), total_convertidos
+    except Exception as exc:
+        logger.warning(f"Erro ao converter parágrafos do Giro em bullets (fail-open): {exc}")
+        return texto, 0
+
+
 def normalizar_e_deduplicar_giro(texto):
     """Padroniza todos os bullets de seções Giro/Tour para `- ` e remove repetições internas."""
     if not texto or not texto.strip():
@@ -4524,6 +4672,47 @@ def encontrar_titulos_newsletter_vazados(texto):
                 achados.append(tit)
         return achados
     except Exception:
+        return []
+
+
+_TITULOS_COLUNA_NEWSLETTER_PADRAO = (
+    "Pensei no chuveiro",
+    "Hoje eu aprendi",
+    "Pra pensar",
+    "Para pensar",
+    "Drops",
+    "Rapidinhos",
+    "Leitura rápida",
+    "Leitura rapida",
+)
+
+
+def encontrar_titulos_coluna_newsletter(texto):
+    """Detecta títulos `##` que repetem nome genérico de coluna/quadro da newsletter em vez de manchete factual."""
+    if not texto or not str(texto).strip():
+        return []
+    try:
+        lista_cfg = getattr(config, "CONSOLIDACAO_TITULOS_COLUNA_NEWSLETTER_PROIBIDOS", None) or _TITULOS_COLUNA_NEWSLETTER_PADRAO
+        colunas_norm = {
+            re.sub(r"\s+", " ", _sem_acento_consolidacao(str(c)).lower()).strip(" .:-—?!")
+            for c in lista_cfg
+            if str(c).strip()
+        }
+        if not colunas_norm:
+            return []
+        achados = []
+        for ln in str(texto).splitlines():
+            m_h = re.match(r"^\s*##\s+(.+)$", ln)
+            if not m_h:
+                continue
+            tit_raw = m_h.group(1).strip()
+            tit_norm = re.sub(r"\s*#\d+\s*$", "", _sem_acento_consolidacao(tit_raw).lower())
+            tit_norm = re.sub(r"\s+", " ", tit_norm).strip(" .:-—?!")
+            if tit_norm in colunas_norm:
+                achados.append(tit_raw)
+        return achados
+    except Exception as exc:
+        logger.debug(f"[Consolidação] Verificação titulo_coluna_newsletter ignorada: {exc}")
         return []
 
 
@@ -5509,6 +5698,135 @@ def _colapsar_subsecoes_mercado_repetidas(bloco):
     return resultado
 
 
+_RE_SINAL_POSITIVO_MERCADO = re.compile(
+    r"(?:\b(?:alta\s+de|subi(?:u|ram)|avan[çc](?:ou|aram)|dispar(?:ou|aram)|valoriz(?:ou|a[çc][ãa]o)|fech(?:ou|aram)\s+em\s+alta)\b|"
+    r"(?<!\d)\+\d+(?:[.,]\d+)?%)",
+    re.I,
+)
+_RE_SINAL_EXTERIOR_MERCADO = re.compile(
+    r"(?:US\\?\$|€|\b(?:Wall\s+Street|Nasdaq|NYSE|EUA|S&P\s*500)\b)",
+    re.I,
+)
+
+
+def separar_destaques_internacionais_fechamento_mercado(texto):
+    """Insere `**Destaques internacionais**` antes de bloco de ações estrangeiras solto após `**Em baixa**`."""
+    if not texto or not str(texto).strip() or not _RE_FECHAMENTO_MERCADO.search(texto):
+        return texto
+    try:
+        linhas = str(texto).splitlines()
+        idx_fech = next((i for i, l in enumerate(linhas) if _RE_FECHAMENTO_MERCADO.match(l)), None)
+        if idx_fech is None:
+            return texto
+        nivel_fech = len(_HEADING.match(linhas[idx_fech]).group(1))
+        idx_fim = idx_fech + 1
+        while idx_fim < len(linhas):
+            m_nx = _HEADING.match(linhas[idx_fim])
+            if m_nx and len(m_nx.group(1)) <= nivel_fech:
+                break
+            idx_fim += 1
+
+        rotulo = (
+            getattr(config, "CONSOLIDACAO_ROTULO_DESTAQUES_INTERNACIONAIS_MERCADO", "**Destaques internacionais**")
+            or "**Destaques internacionais**"
+        ).strip()
+        bloco = linhas[idx_fech:idx_fim]
+        novo_bloco = []
+        estado = "outro"
+        bullets_em_baixa = []
+        viu_linha_vazia_apos_baixa = False
+        i = 0
+        alterou = False
+
+        while i < len(bloco):
+            ln = bloco[i]
+            st = ln.strip()
+            st_norm = _sem_acento_consolidacao(st).lower().strip("*: ")
+            m_h = _HEADING.match(ln)
+
+            if m_h and len(m_h.group(1)) == 3:
+                if "em alta" in st_norm:
+                    estado = "em_alta"
+                elif "em baixa" in st_norm:
+                    estado = "em_baixa"
+                    bullets_em_baixa = []
+                    viu_linha_vazia_apos_baixa = False
+                elif "internaciona" in st_norm or "exterior" in st_norm or "wall street" in st_norm:
+                    estado = "internacional"
+                else:
+                    estado = "outro"
+                novo_bloco.append(ln)
+                i += 1
+                continue
+
+            if re.fullmatch(r"\*{2}[^*\n]{2,60}\*{2}:?", st):
+                if st_norm == "em alta":
+                    estado = "em_alta"
+                elif st_norm == "em baixa":
+                    estado = "em_baixa"
+                    bullets_em_baixa = []
+                    viu_linha_vazia_apos_baixa = False
+                elif "internaciona" in st_norm or "exterior" in st_norm or "wall street" in st_norm:
+                    estado = "internacional"
+                else:
+                    estado = "outro"
+                novo_bloco.append(ln)
+                i += 1
+                continue
+
+            if not st:
+                if estado == "em_baixa" and bullets_em_baixa:
+                    viu_linha_vazia_apos_baixa = True
+                novo_bloco.append(ln)
+                i += 1
+                continue
+
+            if estado == "em_baixa" and re.match(r"^\s*[-*•]\s+", ln):
+                if not viu_linha_vazia_apos_baixa:
+                    bullets_em_baixa.append(ln)
+                    novo_bloco.append(ln)
+                    i += 1
+                    continue
+                # Por quê: após linha em branco em `**Em baixa**`, um novo bloco de bullets com altas ou moeda estrangeira sem rótulo pertence a destaques internacionais.
+                j = i
+                grupo = []
+                while j < len(bloco) and re.match(r"^\s*[-*•]\s+", bloco[j]):
+                    grupo.append(bloco[j])
+                    j += 1
+                texto_grupo = "\n".join(grupo)
+                tem_sinal_positivo = any(_RE_SINAL_POSITIVO_MERCADO.search(g) for g in grupo)
+                baixa_tem_reais = any(re.search(r"R\\?\$", b) for b in bullets_em_baixa)
+                grupo_tem_reais = bool(re.search(r"R\\?\$", texto_grupo))
+                grupo_eh_exterior = bool(_RE_SINAL_EXTERIOR_MERCADO.search(texto_grupo))
+                if tem_sinal_positivo or (baixa_tem_reais and not grupo_tem_reais and grupo_eh_exterior):
+                    nomes = []
+                    for g in grupo[:3]:
+                        m_n = re.match(r"^\s*[-*•]\s+\*{0,2}([^:*\n]{2,40})", g)
+                        if m_n:
+                            nomes.append(m_n.group(1).strip())
+                    novo_bloco.append(rotulo)
+                    novo_bloco.extend(grupo)
+                    estado = "internacional"
+                    alterou = True
+                    logger.info(
+                        f"Fechamento de Mercado: inserido '{rotulo}' antes de bloco solto pós-Em baixa "
+                        f"({len(grupo)} ativo(s): {', '.join(nomes) or 'internacionais'})."
+                    )
+                    i = j
+                    continue
+
+            novo_bloco.append(ln)
+            i += 1
+
+        if not alterou:
+            return texto
+        saida = linhas[:idx_fech] + novo_bloco + linhas[idx_fim:]
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(saida)).strip()
+    except Exception as exc:
+        logger.warning(f"Erro ao separar destaques internacionais no Fechamento de Mercado (fail-open): {exc}")
+        return texto
+
+
 def deduplicar_fechamento_mercado(texto):
     """Mescla bullets repetidos dentro de `Fechamento de Mercado`, preservando contexto analítico sem duplicar/conflitar fechamentos."""
     if not texto or not texto.strip() or not _RE_FECHAMENTO_MERCADO.search(texto):
@@ -5603,7 +5921,8 @@ def deduplicar_fechamento_mercado(texto):
             novo_bloco.append(l)
 
         saida = linhas[:idx_fech] + novo_bloco + linhas[idx_fim:]
-        return re.sub(r"\n{3,}", "\n\n", "\n".join(saida)).strip()
+        resultado_dedup = re.sub(r"\n{3,}", "\n\n", "\n".join(saida)).strip()
+        return separar_destaques_internacionais_fechamento_mercado(resultado_dedup)
     except Exception as exc:
         logger.warning(f"Erro ao deduplicar Fechamento de Mercado (fail-open): {exc}")
         return texto
