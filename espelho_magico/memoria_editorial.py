@@ -615,6 +615,33 @@ def _titulo_eh_bloqueado_memoria(titulo: str) -> bool:
     return tit_norm in bloqueados
 
 
+_RE_BULLET_COTACAO_MERCADO = re.compile(
+    r"^\s*[-*]\s+\*\*[^*]{1,50}:\*\*.*?(?:US\$|R\$|\$|[+-]?\d+(?:[.,]\d+)?%|\bpts\b|\bpontos\b)",
+    re.I,
+)
+
+
+def _secao_bloqueada_para_callback(titulo: str, corpo: str = "") -> bool:
+    """Bloqueia callbacks em seções rotineiras de fechamento de mercados e cotações."""
+    try:
+        tit_norm = _normalizar_ascii(titulo)
+        if not tit_norm:
+            return False
+        bloqueados_cfg = getattr(config, "MEMORIA_SECOES_BLOQUEADAS_CALLBACK", ()) or ()
+        for padrao in bloqueados_cfg:
+            padrao_norm = _normalizar_ascii(str(padrao or ""))
+            if padrao_norm and padrao_norm in tit_norm:
+                return True
+        if any(tok in tit_norm for tok in ("market", "mercado", "fechamento", "bolsa", "stocks", "oil prices", "commodities")):
+            cotacoes = sum(1 for ln in (corpo or "").splitlines() if _RE_BULLET_COTACAO_MERCADO.match(ln))
+            if cotacoes >= 2:
+                return True
+        return False
+    except Exception as exc:
+        logger.debug(f"[Memória] Falha ao checar bloqueio de seção ({exc}).")
+        return False
+
+
 def _termo_especifico_valido(termo: str) -> bool:
     norm = _normalizar_ascii(termo)
     stoplist_cfg = _obter_stoplist_entidades_genericas()
@@ -1410,7 +1437,11 @@ def buscar_candidatos_callback_secao(
     """Busca no FTS5 até `max_candidatos` registros históricos relevantes (>= 1 dia atrás)."""
     alvo_db = _caminho_efetivo(caminho_db)
     limite = max(1, int(max_candidatos or 1))
-    if not alvo_db.exists() or not _eh_secao_indexavel(titulo_secao, corpo_secao):
+    if (
+        not alvo_db.exists()
+        or _secao_bloqueada_para_callback(titulo_secao, corpo_secao)
+        or not _eh_secao_indexavel(titulo_secao, corpo_secao)
+    ):
         return []
 
     idioma_ef = _inferir_idioma_programa(programa_atual, idioma=idioma)
@@ -1421,6 +1452,7 @@ def buscar_candidatos_callback_secao(
         return []
 
     data_ref = data_atual_iso or datetime.date.today().isoformat()
+    max_idade_dias = max(1, int(getattr(config, "MEMORIA_MAX_IDADE_DIAS_CALLBACK", 180) or 180))
     prog_norm = _normalizar_ascii(programa_atual)
     usadas = chaves_ja_usadas or set()
 
@@ -1435,20 +1467,34 @@ def buscar_candidatos_callback_secao(
                 JOIN secoes_memoria m ON m.id = secoes_memoria_fts.rowid
                 WHERE secoes_memoria_fts MATCH ?
                   AND julianday(?) - julianday(m.data_iso) >= 1.0
+                  AND julianday(?) - julianday(m.data_iso) <= ?
                 ORDER BY rank ASC, m.data_iso DESC
                 LIMIT 15
                 """,
-                (query_fts, data_ref),
+                (query_fts, data_ref, data_ref, float(max_idade_dias)),
             ).fetchall()
         except sqlite3.Error as exc:
             logger.debug(f"[Memória] Consulta FTS5 ignorada ({exc}).")
             return []
+
+    try:
+        dt_ref = datetime.date.fromisoformat(str(data_ref)[:10])
+    except ValueError:
+        dt_ref = datetime.date.today()
 
     ranqueados: list[tuple[tuple[float, int, str], dict[str, Any]]] = []
     chaves_vistas: set[str] = set()
     for row in linhas:
         chave_u = str(row["chave_unica"] or "")
         if chave_u in usadas or chave_u in chaves_vistas:
+            continue
+        # Por quê: além da cláusula SQL, validamos a idade em Python para blindar datas malformadas e impedir callbacks de anos anteriores.
+        try:
+            dt_mem = datetime.date.fromisoformat(str(row["data_iso"] or "")[:10])
+            idade_dias = (dt_ref - dt_mem).days
+        except ValueError:
+            continue
+        if idade_dias < 1 or idade_dias > max_idade_dias:
             continue
         if _titulo_eh_bloqueado_memoria(row["titulo_secao"]):
             continue
@@ -2276,6 +2322,8 @@ def injetar_callbacks_memoria_detalhado(
             continue
         corpo_linhas = sec.get("linhas", [])[1:]
         corpo = "\n".join(corpo_linhas)
+        if _secao_bloqueada_para_callback(titulo, corpo):
+            continue
         if _RE_BLOCKQUOTE_META.search(corpo) and (
             "memória central do caos" in corpo.lower() or "central do caos memory" in corpo.lower()
         ):

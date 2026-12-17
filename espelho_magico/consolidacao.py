@@ -4088,6 +4088,59 @@ def promover_subsecoes_desconexas(texto):
                 else:
                     subs_mantidas.append(sub)
 
+            # Se sobrou apenas 1 subseção ### órfã sem texto introdutório antes dela e no mesmo assunto do ## pai, colapsa a hierarquia redundante.
+            intro_sem_meta = [
+                ln for ln in intro_linhas[1:]
+                if ln.strip() and not ln.lstrip().startswith(">")
+            ]
+            colapsou_h3_unico = False
+            if len(subs_mantidas) == 1 and not intro_sem_meta:
+                sub_unico = subs_mantidas[0]
+                tit_sub_u = (sub_unico.get("titulo") or "").strip()
+                eh_estrutural_u = (
+                    not tit_sub_u
+                    or _eh_subsecao_analitica(tit_sub_u)
+                    or _RE_EM_ALTA_BAIXA.match(f"### {tit_sub_u}")
+                    or _RE_SECAO_GIRO_MANCHETES.match(tit_sub_u)
+                    or bool(
+                        re.search(
+                            r"\b(?:do\s+[a-z]+\s+ao\s+[a-z]+\s+lugar|ranking|top\s+\d+|lideres|primeiros?\s+colocados?|posicoes)\b",
+                            _sem_acento_consolidacao(tit_sub_u).lower(),
+                        )
+                    )
+                )
+                if not eh_estrutural_u:
+                    sub_u_toks = _tokens_distintivos_promocao_h3(tit_sub_u)
+                    sub_u_ents = {
+                        _sem_acento_consolidacao(e).lower()
+                        for e in _entidades_especificas_texto(tit_sub_u)
+                        if _sem_acento_consolidacao(e).lower() not in _FILLERS_PROMOCAO_H3
+                    }
+                    if (sub_u_toks & pai_toks) or (sub_u_ents & pai_ents):
+                        tit_final = (
+                            tit_sub_u
+                            if (blocos_promovidos or len(tit_sub_u) >= len(tit_pai))
+                            else tit_pai
+                        )
+                        meta_intro = [ln for ln in intro_linhas[1:] if ln.lstrip().startswith(">")]
+                        sec_colapsada_lns = [f"## {tit_final}"]
+                        if meta_intro:
+                            sec_colapsada_lns.extend(["", *meta_intro])
+                        corpo_unico_lns = sub_unico["linhas"][1:] if len(sub_unico["linhas"]) > 1 else []
+                        if corpo_unico_lns:
+                            sec_colapsada_lns.extend(["", *corpo_unico_lns])
+                        blocos_saida.append("\n".join(sec_colapsada_lns).strip())
+                        blocos_saida.extend(blocos_promovidos)
+                        alterou = True
+                        colapsou_h3_unico = True
+                        logger.info(
+                            f"Hierarquia: colapsada subseção única redundante '### {tit_sub_u}' "
+                            f"sob '## {tit_pai}' (título final: '## {tit_final}')."
+                        )
+
+            if colapsou_h3_unico:
+                continue
+
             if not blocos_promovidos:
                 blocos_saida.append("\n".join(linhas_s).strip())
                 continue
@@ -5943,6 +5996,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = converter_dialogos_roteiro_em_prosa(limpo, idioma=idioma)
     limpo = remover_stubs_orfaos(limpo)
     limpo = normalizar_rankings_h3_em_bullets(limpo)
+    limpo = corrigir_cargos_mandato_vigente(limpo, idioma=idioma)
     limpo = colapsar_dupla_introducao(limpo)
     limpo = deduplicar_paragrafos_intra_secao(limpo)
     limpo = remover_bullets_resumo_redundantes(limpo)
@@ -6770,6 +6824,136 @@ def remover_itens_fora_de_escopo(texto, programa=""):
         if any(l.strip() for l in s["linhas"])
     )
     return re.sub(r"\n{3,}", "\n\n", reconstruido).strip(), removidos
+
+
+def _extrair_data_iso_edicao_md(texto, data_edicao=None):
+    """Infere data ISO (`YYYY-MM-DD`) da edição a partir do H1 ou usa data explícita/atual."""
+    if data_edicao and re.match(r"^\d{4}-\d{2}-\d{2}", str(data_edicao).strip()):
+        return str(data_edicao).strip()[:10]
+    m_h1 = re.search(r"^#\s+(.+)$", str(texto or ""), re.M)
+    cab = m_h1.group(1) if m_h1 else ""
+    dt = extrair_data_de_texto(cab) or extrair_data_de_texto(texto)
+    if dt:
+        return dt.isoformat()
+    return datetime.date.today().isoformat()
+
+
+def _iter_regras_mandato_ativas(data_iso):
+    """Retorna regras de `cargos_mandato_vigente` cujo mandato está em vigor em `data_iso`."""
+    regras = getattr(config, "CONSOLIDACAO_CARGOS_MANDATO_VIGENTE", None) or ()
+    ativas = []
+    for reg in regras:
+        if not isinstance(reg, dict):
+            continue
+        inicio = str(reg.get("inicio_mandato") or "").strip()
+        fim = str(reg.get("fim_mandato") or "").strip()
+        if not inicio or not data_iso:
+            continue
+        if data_iso < inicio or (fim and data_iso >= fim):
+            continue
+        ativas.append(reg)
+    return ativas
+
+
+def _aplicar_substituicao_cargo_vigente_linha(linha, reg, apenas_detectar=False):
+    """Corrige `presidente eleito` fora de transição para o cargo em vigor preservando capitalização."""
+    ent = str(reg.get("entidade") or "").strip()
+    aliases = [str(a).strip() for a in (reg.get("aliases") or []) if str(a).strip()]
+    nomes_alvo = [n for n in [ent, *aliases] if n]
+    menciona_ent = bool(nomes_alvo) and any(
+        re.search(rf"(?<![A-Za-zÀ-ÿ0-9]){re.escape(n)}(?![A-Za-zÀ-ÿ0-9])", linha, re.I)
+        for n in nomes_alvo
+    )
+    cargo_pt = str(reg.get("cargo_vigente_pt") or "presidente dos EUA").strip()
+    cargo_en = str(reg.get("cargo_vigente_en") or "U.S. president").strip()
+
+    # Sempre bloqueia variante inequívoca ligada ao país ('presidente eleito dos EUA'), e variantes genéricas só quando citam o titular.
+    substituições = [
+        (re.compile(r"\b(presidentes?)[ -]eleit[oa]s?\s+(dos\s+(?:eua|estados\s+unidos))\b", re.I), lambda m: f"{m.group(1)} {m.group(2)}"),
+        (re.compile(r"\b(presidentes?)[ -]eleit([oa]s?)\s+(american[oa]s?)\b", re.I), lambda m: f"{m.group(1)} {m.group(3)}"),
+        (re.compile(r"\b(u\.?s\.?\s+president)[ -]elect\b", re.I), lambda m: m.group(1)),
+        (re.compile(r"\b(president)[ -]elect(\s+of\s+the\s+(?:u\.?s\.?|united\s+states))\b", re.I), lambda m: f"{m.group(1)}{m.group(2)}"),
+    ]
+    if menciona_ent:
+        substituições.extend([
+            (re.compile(r"\b(presidentes?)[ -]eleit[oa]s?\b", re.I), lambda m: m.group(1)),
+            (re.compile(r"\b(president)[ -]elect\b", re.I), lambda m: m.group(1)),
+        ])
+
+    achados = []
+    nova = linha
+    texto_scan = linha
+    for rx, rep in substituições:
+        if apenas_detectar:
+            for m in rx.finditer(texto_scan):
+                achados.append(f"{ent or cargo_pt}: '{m.group(0)}'")
+            texto_scan = rx.sub(" ", texto_scan)
+        else:
+            nova = rx.sub(rep, nova)
+    if apenas_detectar:
+        return achados
+    return nova
+
+
+def encontrar_cargos_eleito_fora_transicao(texto, data_edicao=None):
+    """Detecta menções de `presidente eleito` fora da janela de transição quando há mandato vigente."""
+    if not texto or not str(texto).strip():
+        return []
+    try:
+        data_iso = _extrair_data_iso_edicao_md(texto, data_edicao=data_edicao)
+        regras = _iter_regras_mandato_ativas(data_iso)
+        if not regras:
+            return []
+        achados = []
+        vistos = set()
+        for ln in str(texto).splitlines():
+            s_ln = ln.strip()
+            if not s_ln or s_ln.startswith("> **Mem"):
+                continue
+            for reg in regras:
+                for item in _aplicar_substituicao_cargo_vigente_linha(ln, reg, apenas_detectar=True):
+                    ch = item.lower()
+                    if ch not in vistos:
+                        vistos.add(ch)
+                        achados.append(item)
+        return achados
+    except Exception:
+        return []
+
+
+def corrigir_cargos_mandato_vigente(texto, data_edicao=None, idioma="pt"):
+    """Corrige automaticamente `presidente eleito` fora da janela de posse conforme regras do `config.json`."""
+    if not texto or not str(texto).strip():
+        return texto
+    try:
+        data_iso = _extrair_data_iso_edicao_md(texto, data_edicao=data_edicao)
+        regras = _iter_regras_mandato_ativas(data_iso)
+        if not regras:
+            return texto
+        linhas_out = []
+        corrigidos = 0
+        for ln in str(texto).splitlines():
+            s_ln = ln.strip()
+            if not s_ln or s_ln.startswith("> **Mem"):
+                linhas_out.append(ln)
+                continue
+            atual = ln
+            for reg in regras:
+                novo_ln = _aplicar_substituicao_cargo_vigente_linha(atual, reg, apenas_detectar=False)
+                if novo_ln != atual:
+                    corrigidos += 1
+                    atual = novo_ln
+            linhas_out.append(atual)
+        if not corrigidos:
+            return texto
+        logger.info(
+            f"Sanitização: corrigido(s) {corrigidos} trecho(s) de cargo 'presidente eleito' fora de transição "
+            f"(data={data_iso})."
+        )
+        return "\n".join(linhas_out)
+    except Exception as exc:
+        logger.debug(f"[Consolidação] Correção de cargo vigente ignorada (fail-open: {exc}).")
+        return texto
 
 
 def limitar_itens_giro_markdown(texto, programa="", max_giro_items=None):

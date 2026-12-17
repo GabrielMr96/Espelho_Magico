@@ -3166,6 +3166,26 @@ def detectar_requentamento_edicao_recente(texto, programa="", nome="", caminho_d
     return achados
 
 
+def detectar_vinculos_fantasmas_ancora(texto):
+    """Detecta vínculos listados em `Vínculos confirmados` cuja entidade não consta no corpo."""
+    try:
+        from .grounding import encontrar_vinculos_fantasmas_ancora
+
+        return encontrar_vinculos_fantasmas_ancora(texto)
+    except Exception:
+        return []
+
+
+def detectar_cargos_eleito_fora_transicao(texto):
+    """Detecta uso de `presidente eleito` fora de transição eleitoral quando o mandato já está ativo."""
+    try:
+        from .consolidacao import encontrar_cargos_eleito_fora_transicao
+
+        return encontrar_cargos_eleito_fora_transicao(texto)
+    except Exception:
+        return []
+
+
 def detectar_cargo_desatualizado_entidade(texto, entidades_confirmadas=None, caminho_cache=None, usar_cache=False):
     """Detecta cargo ativo (`governador X`) quando há vínculo confirmado `Ex-Cargo` para a mesma pessoa."""
     try:
@@ -3802,6 +3822,30 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
         except Exception as exc:
             logger.debug(f"[QA] Verificação requentamento_edicao_recente ignorada: {exc}")
 
+    # 8c-24) Vínculos fantasmas na âncora `Vínculos confirmados` sem ocorrência no corpo (v6.4)
+    try:
+        fantasmas = detectar_vinculos_fantasmas_ancora(texto)
+        if fantasmas:
+            alertas.append({
+                "nivel": _severidade_qa("vinculo_fantasma_ancora", "erro"),
+                "codigo": "vinculo_fantasma_ancora",
+                "msg": f"{len(fantasmas)} vínculo(s) fantasma(s) na âncora ({fantasmas[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação vinculo_fantasma_ancora ignorada: {exc}")
+
+    # 8c-25) `presidente eleito` usado para titular já em mandato vigente (v6.4)
+    try:
+        cargos_eleito = detectar_cargos_eleito_fora_transicao(texto)
+        if cargos_eleito:
+            alertas.append({
+                "nivel": _severidade_qa("cargo_eleito_fora_transicao", "aviso"),
+                "codigo": "cargo_eleito_fora_transicao",
+                "msg": f"{len(cargos_eleito)} menção(ões) de cargo 'eleito' fora de transição ({cargos_eleito[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação cargo_eleito_fora_transicao ignorada: {exc}")
+
     # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
     if prog_alvo:
         try:
@@ -4224,6 +4268,12 @@ def aplicar_limpeza_estrutural_pos_auditoria(md, idioma="pt"):
         # Reaplica a bateria determinística unificada (meta-texto, tags vazadas, ativos duplicados, bullets ocos, enquetes, giros e cabeçalhos vazios).
         atual = sanitizar_markdown_final(atual, idioma=idioma, consolidar=True)
         atual = sanitizar_markdown_estrutural(atual)
+        try:
+            from .grounding import podar_vinculos_fantasmas_ancora
+
+            atual, _ = podar_vinculos_fantasmas_ancora(atual)
+        except Exception:
+            pass
         return atual
     except Exception as exc:
         logger.warning(f"Erro na limpeza estrutural pós-auditoria (fail-open): {exc}")

@@ -478,6 +478,7 @@ CONSOLIDACAO_GIRO_PODA_MIN_TOKENS_PREDICADO = max(
     1, int(CONSOLIDACAO.get("giro_poda_min_tokens_predicado", 2))
 )
 CONSOLIDACAO_SECOES_NOTAS_DEDUP_EXTRAS = list(CONSOLIDACAO.get("secoes_notas_dedup_extras") or [])
+CONSOLIDACAO_CARGOS_MANDATO_VIGENTE = list(CONSOLIDACAO.get("cargos_mandato_vigente") or [])
 QA_SEVERIDADES = dict(CONSOLIDACAO.get("qa_severidades") or {})
 CONSOLIDACAO_GIRO_PREFIXOS_GENERICOS = list(CONSOLIDACAO.get("giro_prefixos_categoria_genericos") or [])
 TRIAGEM_EDITORIAL = _CONFIG.get("triagem_editorial", {})
@@ -553,6 +554,13 @@ MEMORIA_ANTIREQUENTAMENTO_MIN_TOKENS = max(
 )
 MEMORIA_ANTIREQUENTAMENTO_TERMOS_ATUALIZACAO = list(
     MEMORIA_EDITORIAL_CFG.get("antirequentamento_termos_atualizacao") or []
+)
+MEMORIA_MAX_IDADE_DIAS_CALLBACK = max(
+    1,
+    _env_int("MEMORIA_MAX_IDADE_DIAS_CALLBACK", int(MEMORIA_EDITORIAL_CFG.get("max_idade_dias_callback", 180))),
+)
+MEMORIA_SECOES_BLOQUEADAS_CALLBACK = list(
+    MEMORIA_EDITORIAL_CFG.get("secoes_bloqueadas_callback") or []
 )
 _MEMORIA_ALT_CFG = _CONFIG.get("memoria", {}) if isinstance(_CONFIG.get("memoria"), dict) else {}
 MEMORIA_JUIZ_SEMANTICO_ATIVO = _env_bool(

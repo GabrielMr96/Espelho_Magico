@@ -524,6 +524,24 @@
       "games e tecnologia",
       "curtas"
     ],
+    "cargos_mandato_vigente": [
+      {
+        "entidade": "Donald Trump",
+        "aliases": ["Trump"],
+        "cargo_vigente_pt": "presidente dos EUA",
+        "cargo_vigente_en": "U.S. president",
+        "inicio_mandato": "2025-01-20",
+        "fim_mandato": "2029-01-20",
+        "padroes_eleito_invalidos": [
+          "presidente[ -]eleito\\s+dos\\s+(?:eua|estados\\s+unidos)",
+          "presidente[ -]eleito\\s+americano",
+          "presidente[ -]eleito",
+          "president[ -]elect\\s+of\\s+the\\s+(?:u\\.?s\\.?|united\\s+states)",
+          "u\\.?s\\.?\\s+president[ -]elect",
+          "president[ -]elect"
+        ]
+      }
+    ],
     "qa_severidades": {
       "secao_metatexto": "erro",
       "ativo_mercado_duplicado": "erro",
@@ -543,7 +561,9 @@
       "futuro_para_data_passada": "aviso",
       "cargo_desatualizado_entidade": "aviso",
       "secao_enquete_vazada": "erro",
-      "requentamento_edicao_recente": "aviso"
+      "requentamento_edicao_recente": "aviso",
+      "vinculo_fantasma_ancora": "erro",
+      "cargo_eleito_fora_transicao": "aviso"
     },
     "giro_prefixos_categoria_genericos": [
       "saude", "politica", "economia", "mercado", "mercados",
@@ -875,6 +895,12 @@
     "juiz_semantico_max_candidatos_por_secao": 2,
     "juiz_semantico_timeout_segundos": 25,
     "juiz_semantico_fallback_score_minimo": 20.0,
+    "max_idade_dias_callback": 180,
+    "secoes_bloqueadas_callback": [
+      "fechamento de mercado", "markets", "market", "lift markets",
+      "stock market", "resultados recentes", "agenda", "agenda do dia",
+      "giro", "giro rapido", "giro de noticias", "quick picks", "cotacoes"
+    ],
     "antirequentamento_ativo": true,
     "antirequentamento_dias": 3,
     "antirequentamento_limiar_titulo": 0.72,

@@ -58,6 +58,7 @@ from .grounding import (
     enriquecer_vinculos_entidades_detalhado,
     extrair_vinculos_ancora_markdown,
     normalizar_cargos_ex_entidades_detalhado,
+    podar_vinculos_fantasmas_ancora,
 )
 from .html_cleaner import limpar_linhas, preparar_conteudo
 from .llm import (
@@ -1843,6 +1844,8 @@ class Pipeline:
                 "secao_clickbait_ou_lista_vazia",
                 "tag_entidade_vazada",
                 "secao_evento_duplicado",
+                "vinculo_fantasma_ancora",
+                "cargo_eleito_fora_transicao",
             }
             try:
                 qa_pre_limpeza = auditar_markdown_qa(
@@ -1930,6 +1933,8 @@ class Pipeline:
             else:
                 alertas_semanticos_residuais = list(alertas_sem)
 
+        # Poda final de âncora após todas as limpezas/auto-reparos para evitar entidade fantasma no topo.
+        final, _ = podar_vinculos_fantasmas_ancora(final)
         final = escapar_cifroes_moeda_markdown(final)
 
         qa_erros, qa_avisos = 0, 0

@@ -1838,8 +1838,18 @@ def montar_contexto_edicao_anterior(pasta, titulo_base, data_referencia, janela_
     return ""
 
 
-def _verificar_fonte_thenews(chave, titulo_base, arquivo_url, ultima_data, get=requests.get, datas_necessarias=None):
+def _verificar_fonte_thenews(
+    chave,
+    titulo_base,
+    arquivo_url,
+    ultima_data,
+    get=requests.get,
+    datas_necessarias=None,
+    hoje_ref=None,
+):
     """Verifica na página de arquivo do the news (`thenews.com.br/newsletter/<marca>`) se há edição mais recente."""
+    # Por quê: respeitar a data de referência evita drift temporal em testes e execuções retroativas.
+    hoje = hoje_ref or datetime.date.today()
     datas_necessarias = set(datas_necessarias or ())
     slug_marca = arquivo_url.rstrip("/").split("/")[-1]
     prefixo_href = f"/newsletter/{slug_marca}/"
@@ -1862,14 +1872,13 @@ def _verificar_fonte_thenews(chave, titulo_base, arquivo_url, ultima_data, get=r
         if not eh_necessaria:
             if ultima_data and dt <= ultima_data:
                 continue
-            if not ultima_data and (datetime.date.today() - dt).days > 2:
+            if not ultima_data and (hoje - dt).days > 2:
                 continue
         url_edicao = urllib.parse.urljoin(arquivo_url, href)
         candidatos.append((dt, url_edicao, None))
         if len(candidatos) >= 3:
             break
 
-    hoje = datetime.date.today()
     datas_encontradas = {dt for dt, _, _ in candidatos}
     probes = sorted(set((hoje - datetime.timedelta(days=1), hoje)) | datas_necessarias)
     for dt_probe in probes:
@@ -2486,7 +2495,13 @@ def buscar_edicoes_faltantes_na_web(
         try:
             if tipo == "thenews":
                 return _verificar_fonte_thenews(
-                    chave, titulo_base, arquivo_url, ultima_data, get=get, datas_necessarias=datas_nec
+                    chave,
+                    titulo_base,
+                    arquivo_url,
+                    ultima_data,
+                    get=get,
+                    datas_necessarias=datas_nec,
+                    hoje_ref=agora_brt.date(),
                 )
             if tipo == "beehiiv":
                 return _verificar_fonte_beehiiv(

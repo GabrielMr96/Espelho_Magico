@@ -1274,6 +1274,96 @@ def inserir_ancora_vinculos_topo(markdown, vinculos_ordenados, data_referencia="
     return re.sub(r"\n{3,}", "\n\n", novo).strip()
 
 
+def _extrair_partes_ancora_vinculos(markdown):
+    """Localiza linha da âncora no topo e separa rótulo/itens `(nome, item_bruto)`."""
+    linhas = str(markdown or "").splitlines()
+    for idx, ln in enumerate(linhas):
+        if idx > 8:
+            break
+        m = _RE_BLOCO_VINCULOS_TOPO.match(ln.strip())
+        if not m:
+            continue
+        m_rot = re.match(r"^(>\s*\*\*[^:*\n]+:\*\*)\s*(.*)$", ln.strip())
+        if not m_rot:
+            continue
+        rotulo = m_rot.group(1)
+        itens = [p.strip().rstrip(".") for p in m_rot.group(2).split("·") if p.strip()]
+        corpo_sem_ancora = "\n".join(
+            l for k, l in enumerate(linhas)
+            if k != idx and not l.lstrip().startswith("# ")
+        )
+        return idx, rotulo, itens, corpo_sem_ancora, linhas
+    return None, "", [], "", linhas
+
+
+def _entidade_presente_no_corpo(nome_ent, corpo_texto):
+    """Verifica por fronteira de palavra se a entidade consta realmente no corpo do Markdown."""
+    n_limpo = re.sub(r"\s+", " ", str(nome_ent or "").strip())
+    if not n_limpo or not corpo_texto:
+        return False
+    rx_exato = re.compile(rf"(?<![A-Za-zÀ-ÿ0-9_-]){re.escape(n_limpo)}(?![A-Za-zÀ-ÿ0-9_-])", re.I | re.U)
+    if rx_exato.search(corpo_texto):
+        return True
+    n_norm = _norm(n_limpo)
+    c_norm = _norm(corpo_texto)
+    if n_norm and re.search(rf"(?<![a-z0-9_-]){re.escape(n_norm)}(?![a-z0-9_-])", c_norm):
+        return True
+    return False
+
+
+def encontrar_vinculos_fantasmas_ancora(markdown):
+    """Lista vínculos presentes na âncora do topo cuja entidade não aparece no corpo do Markdown."""
+    try:
+        idx, _rot, itens, corpo_sem_ancora, _lns = _extrair_partes_ancora_vinculos(markdown)
+        if idx is None or not itens:
+            return []
+        fantasmas = []
+        for it in itens:
+            nome = it.split("(", 1)[0].strip() if "(" in it else it.strip()
+            if nome and not _entidade_presente_no_corpo(nome, corpo_sem_ancora):
+                fantasmas.append(it)
+        return fantasmas
+    except Exception:
+        return []
+
+
+def podar_vinculos_fantasmas_ancora(markdown):
+    """Remove da linha `Vínculos confirmados` entidades ausentes no corpo final (ou apaga a linha vazia)."""
+    if not markdown or not str(markdown).strip():
+        return markdown, []
+    try:
+        idx, rotulo, itens, corpo_sem_ancora, linhas = _extrair_partes_ancora_vinculos(markdown)
+        if idx is None or not itens:
+            return markdown, []
+
+        mantidos = []
+        removidos = []
+        for it in itens:
+            nome = it.split("(", 1)[0].strip() if "(" in it else it.strip()
+            if nome and _entidade_presente_no_corpo(nome, corpo_sem_ancora):
+                mantidos.append(it)
+            else:
+                removidos.append(it)
+
+        if not removidos:
+            return markdown, []
+
+        novas_linhas = list(linhas)
+        if mantidos:
+            novas_linhas[idx] = f"{rotulo} {' · '.join(mantidos)}."
+        else:
+            del novas_linhas[idx]
+        limpo = re.sub(r"\n{3,}", "\n\n", "\n".join(novas_linhas)).strip()
+        logger.info(
+            f"Grounding: podado(s) {len(removidos)} vínculo(s) fantasma(s) da âncora "
+            f"({', '.join(removidos[:4])})."
+        )
+        return limpo, removidos
+    except Exception as exc:
+        logger.debug(f"[Grounding] Poda de âncora ignorada (fail-open: {exc}).")
+        return markdown, []
+
+
 def _vinculos_equivalentes(v1, v2):
     """Compara dois vínculos usando normalização canônica de clubes e fallback ASCII."""
     if not v1 or not v2:
