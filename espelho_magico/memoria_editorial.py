@@ -1871,7 +1871,10 @@ def eh_requentamento_memoria_recente(
         lim_res = float(
             limiar_resumo
             if limiar_resumo is not None
-            else getattr(config, "MEMORIA_ANTIREQUENTAMENTO_LIMIAR_RESUMO", 0.45)
+            else getattr(config, "MEMORIA_ANTIREQUENTAMENTO_LIMIAR_RESUMO", 0.58)
+        )
+        lim_ratio_pred = float(
+            getattr(config, "MEMORIA_ANTIREQUENTAMENTO_RATIO_PREDICADO", 0.35)
         )
         min_tok = max(
             1,
@@ -1889,6 +1892,18 @@ def eh_requentamento_memoria_recente(
         termos_upd = tuple(
             dict.fromkeys(_normalizar_ascii(t) for t in termos_upd_raw if _normalizar_ascii(t))
         )
+        termos_desfecho_raw = getattr(config, "MEMORIA_ANTIREQUENTAMENTO_TERMOS_DESFECHO", None) or ()
+        termos_desfecho = tuple(
+            dict.fromkeys(_normalizar_ascii(t) for t in termos_desfecho_raw if _normalizar_ascii(t))
+        )
+        fillers_esporte = {
+            "clube", "clubes", "time", "times", "equipe", "equipes", "jogo", "jogos",
+            "partida", "partidas", "jogador", "jogadores", "atleta", "atletas", "tecnico",
+            "treinador", "torcida", "temporada", "futebol", "campeonato", "rodada",
+            "fala", "comenta", "sobre", "contra", "apos", "antes", "desta", "nesta",
+            "neste", "quarta", "quinta", "sexta", "sabado", "domingo", "segunda", "terca",
+            "feira", "disputa", "confronto", "edicao", "mundial", "brasileiro", "brasileira",
+        }
 
         tit_limpo = str(titulo or "").strip()
         corpo_limpo = str(corpo or "").strip()
@@ -1919,6 +1934,7 @@ def eh_requentamento_memoria_recente(
                 continue
 
             texto_ant_total = f"{tit_ant} {res_ant}".strip()
+            texto_ant_n = _normalizar_ascii(texto_ant_total)
             t_ant_n = _normalizar_ascii(tit_ant)
             r_ant_n = _normalizar_ascii(res_ant)
             sim_tit = SequenceMatcher(None, t_cur_n, t_ant_n).ratio() if (t_cur_n and t_ant_n) else 0.0
@@ -1947,32 +1963,38 @@ def eh_requentamento_memoria_recente(
             }
 
             ents_comuns = ents_cur & ents_ant
-            # Exclui os próprios tokens das entidades em comum ao medir sobreposição factual do predicado:
-            # evita que duas notícias distintas sobre o mesmo jogo/filme ('GTA 6': Kerry King vs Epic COO) colidam só pelo título da obra.
+            # Exclui os próprios tokens das entidades em comum e fillers genéricos ao medir sobreposição do predicado:
+            # evita descartar desdobramentos distintos que só compartilham clube/atleta ou vocabulário esportivo comum.
             toks_ents_comuns = {
                 w
                 for ec in ents_comuns
                 for w in re.findall(r"[a-z0-9]{3,}", ec)
             }
-            toks_cur_limpos = set(re.findall(r"[a-z0-9]{4,}", _normalizar_ascii(texto_cur_total)))
-            toks_ant_limpos = set(re.findall(r"[a-z0-9]{4,}", _normalizar_ascii(texto_ant_total)))
-            toks_comuns = (toks_cur & toks_ant) - toks_ents_comuns
-            toks_pred_comuns = {
-                t for t in (toks_cur_limpos & toks_ant_limpos)
-                if t not in toks_ents_comuns and t not in _STOPWORDS_ENTIDADE
+            toks_cur_limpos = {
+                t for t in re.findall(r"[a-z0-9]{4,}", texto_cur_n)
+                if t not in toks_ents_comuns and t not in _STOPWORDS_ENTIDADE and t not in fillers_esporte
             }
-            if not ents_comuns and sim_tit < lim_tit and len(toks_pred_comuns) < (min_tok + 1):
+            toks_ant_limpos = {
+                t for t in re.findall(r"[a-z0-9]{4,}", texto_ant_n)
+                if t not in toks_ents_comuns and t not in _STOPWORDS_ENTIDADE and t not in fillers_esporte
+            }
+            toks_comuns = (toks_cur & toks_ant) - toks_ents_comuns
+            toks_pred_comuns = toks_cur_limpos & toks_ant_limpos
+            ratio_pred = len(toks_pred_comuns) / max(1, min(len(toks_cur_limpos), len(toks_ant_limpos)))
+            if not ents_comuns and sim_tit < lim_tit and len(toks_pred_comuns) < (min_tok + 2):
                 continue
 
             sobreposicao_factual = (
                 sim_tit >= lim_tit
-                or (bool(ents_comuns) and (sim_res >= lim_res or len(toks_pred_comuns) >= min_tok))
-                or (len(toks_pred_comuns) >= (min_tok + 1) and (bool(ents_comuns) or sim_res >= 0.35))
+                or (bool(ents_comuns) and sim_res >= lim_res)
+                or (bool(ents_comuns) and len(toks_pred_comuns) >= min_tok and ratio_pred >= lim_ratio_pred)
+                or (len(toks_pred_comuns) >= (min_tok + 2) and ratio_pred >= max(lim_ratio_pred, 0.45))
             )
             if not sobreposicao_factual:
                 continue
 
-            # Libera continuações reais com novo ângulo editorial + entidade ou número inédito relevante.
+            # Libera continuações reais com novo ângulo editorial + entidade ou número inédito relevante,
+            # ou quando há transição inédita de desfecho/status ausente no registro anterior ('título', 'punido', 'suspenso', etc.).
             tem_sinal_upd = bool(_RE_NOVO_DESDOBRAMENTO_EP.search(texto_cur_total)) or any(
                 re.search(rf"\b{re.escape(tu)}\b", texto_cur_n)
                 for tu in termos_upd
@@ -1980,6 +2002,13 @@ def eh_requentamento_memoria_recente(
             ents_novas = ents_cur - ents_ant
             nums_novos = nums_cur - nums_ant
             if tem_sinal_upd and (ents_novas or nums_novos):
+                continue
+            tem_desfecho_inedito = any(
+                re.search(rf"\b{re.escape(td)}\b", texto_cur_n)
+                and not re.search(rf"\b{re.escape(td)}\b", texto_ant_n)
+                for td in termos_desfecho
+            )
+            if tem_desfecho_inedito:
                 continue
 
             return True, {

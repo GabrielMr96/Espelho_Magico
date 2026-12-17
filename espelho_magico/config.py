@@ -485,6 +485,21 @@ CONSOLIDACAO_TITULOS_COLUNA_NEWSLETTER_PROIBIDOS = list(
 CONSOLIDACAO_ROTULO_DESTAQUES_INTERNACIONAIS_MERCADO = str(
     CONSOLIDACAO.get("rotulo_destaques_internacionais_mercado") or "**Destaques internacionais**"
 ).strip()
+CONSOLIDACAO_PREFIXOS_TITULO_PESQUISA_SUSPEITA = list(
+    CONSOLIDACAO.get("prefixos_titulo_pesquisa_suspeita") or []
+)
+CONSOLIDACAO_INSTITUTOS_PESQUISA_REAIS = list(
+    CONSOLIDACAO.get("institutos_pesquisa_reais") or []
+)
+CONSOLIDACAO_TERMOS_ENQUETE_CORPO_SUSPEITA = list(
+    CONSOLIDACAO.get("termos_enquete_corpo_suspeita") or []
+)
+CONSOLIDACAO_SUJEITOS_GENERICOS_GIRO = list(
+    CONSOLIDACAO.get("sujeitos_genericos_giro") or []
+)
+CONSOLIDACAO_PADROES_ATRIBUICAO_PODCAST_TERCEIROS = list(
+    CONSOLIDACAO.get("padroes_atribuicao_podcast_terceiros") or []
+)
 QA_SEVERIDADES = dict(CONSOLIDACAO.get("qa_severidades") or {})
 CONSOLIDACAO_GIRO_PREFIXOS_GENERICOS = list(CONSOLIDACAO.get("giro_prefixos_categoria_genericos") or [])
 TRIAGEM_EDITORIAL = _CONFIG.get("triagem_editorial", {})
@@ -558,8 +573,16 @@ MEMORIA_ANTIREQUENTAMENTO_MIN_TOKENS = max(
     1,
     _env_int("MEMORIA_ANTIREQUENTAMENTO_MIN_TOKENS", int(MEMORIA_EDITORIAL_CFG.get("antirequentamento_min_tokens_comuns", 3))),
 )
+MEMORIA_ANTIREQUENTAMENTO_RATIO_PREDICADO = _env_float(
+    "MEMORIA_ANTIREQUENTAMENTO_RATIO_PREDICADO",
+    float(MEMORIA_EDITORIAL_CFG.get("antirequentamento_ratio_predicado", 0.35)),
+    minimo=0.1,
+)
 MEMORIA_ANTIREQUENTAMENTO_TERMOS_ATUALIZACAO = list(
     MEMORIA_EDITORIAL_CFG.get("antirequentamento_termos_atualizacao") or []
+)
+MEMORIA_ANTIREQUENTAMENTO_TERMOS_DESFECHO = list(
+    MEMORIA_EDITORIAL_CFG.get("antirequentamento_termos_desfecho") or []
 )
 MEMORIA_MAX_IDADE_DIAS_CALLBACK = max(
     1,

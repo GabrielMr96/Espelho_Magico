@@ -558,6 +558,29 @@
       "Pensamento do dia"
     ],
     "rotulo_destaques_internacionais_mercado": "**Destaques internacionais**",
+    "prefixos_titulo_pesquisa_suspeita": [
+      "pesquisa:", "levantamento:", "sondagem:", "estudo:"
+    ],
+    "institutos_pesquisa_reais": [
+      "Datafolha", "Quaest", "Ipec", "IBGE", "AtlasIntel", "Pew",
+      "Pew Research", "Reuters", "Counterpoint", "Gallup", "YouGov",
+      "Ipsos", "FGV", "Morning Consult", "Paraná Pesquisas",
+      "CNT/MDA", "Real Time Big Data"
+    ],
+    "termos_enquete_corpo_suspeita": [
+      "enquete", "votação", "votacao", "poll", "leitores",
+      "torcedores", "ouvintes", "votantes", "público", "publico"
+    ],
+    "sujeitos_genericos_giro": [
+      "NBA", "NFL", "UFC", "WSL", "Fifa", "CBF", "Conmebol", "UEFA",
+      "Premier League", "La Liga", "Copa do Mundo", "Champions League",
+      "Clubes Ingleses", "Brasileirão", "Brasileirao", "Mercado",
+      "Governo", "STF", "Congresso"
+    ],
+    "padroes_atribuicao_podcast_terceiros": [
+      "^(?:O|No|Em|Segundo\\s+o|De\\s+acordo\\s+com\\s+o)\\s+(?:podcast|programa|quadro|canal|v[íi]deo)\\s+[^,.:;\\n]{2,55}?\\s+(?:destacou|analisou|comentou|abordou|citou|apontou|avaliou|debateu)\\s+(?:que\\s+|como\\s+)?",
+      "^(?:No|Em)\\s+(?:podcast|programa|quadro|epis[óo]dio)\\s+[^,.:;\\n]{2,55}?,\\s*"
+    ],
     "qa_severidades": {
       "secao_metatexto": "erro",
       "ativo_mercado_duplicado": "erro",
@@ -580,7 +603,8 @@
       "requentamento_edicao_recente": "aviso",
       "vinculo_fantasma_ancora": "erro",
       "cargo_eleito_fora_transicao": "aviso",
-      "titulo_coluna_newsletter": "aviso"
+      "titulo_coluna_newsletter": "aviso",
+      "conflito_placar_clube": "aviso"
     },
     "giro_prefixos_categoria_genericos": [
       "saude", "politica", "economia", "mercado", "mercados",
@@ -921,14 +945,25 @@
     "antirequentamento_ativo": true,
     "antirequentamento_dias": 3,
     "antirequentamento_limiar_titulo": 0.72,
-    "antirequentamento_limiar_resumo": 0.45,
+    "antirequentamento_limiar_resumo": 0.58,
     "antirequentamento_min_tokens_comuns": 3,
+    "antirequentamento_ratio_predicado": 0.35,
     "antirequentamento_termos_atualizacao": [
       "rotten tomatoes", "wall street", "estreia", "bilheteria", "nota", "critica",
       "criticas", "acoes", "bolsa", "atualizacao", "adiado", "adiada", "cancelado",
       "cancelada", "patch", "novo recorde", "agora", "subiu para", "caiu para",
       "lancamento", "processo", "condenado", "demitido", "comprou", "vendeu",
-      "fechou", "updated", "delayed", "cancelled", "new record"
+      "fechou", "campeao", "bicampeao", "titulo", "vice", "punido", "suspenso",
+      "dispensa", "rescisao", "acerta", "contrata", "elimina", "lesao", "desfalque",
+      "gol", "recorde", "vitoria", "derrota", "vence", "venceu", "perdeu",
+      "updated", "delayed", "cancelled", "new record"
+    ],
+    "antirequentamento_termos_desfecho": [
+      "campeao", "bicampeao", "tricampeao", "titulo", "vice",
+      "punido", "punicao", "suspenso", "suspensao", "dispensa",
+      "rescisao", "acerta", "contrata", "contratacao", "elimina",
+      "eliminado", "demitido", "lesao", "desfalque", "gol",
+      "recorde", "vitoria", "derrota", "vence", "venceu", "perdeu"
     ],
     "padroes_conflito_status_saida": [
       "renunciou",

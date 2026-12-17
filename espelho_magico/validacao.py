@@ -3196,6 +3196,123 @@ def detectar_cargos_eleito_fora_transicao(texto):
         return []
 
 
+_TOKENS_STOP_TIME_PLACAR = {
+    "fc", "sc", "ec", "ac", "de", "do", "da", "dos", "das", "la", "el",
+    "los", "las", "san", "sao", "new", "real", "club", "clube", "united",
+    "city", "sporting", "atletico", "atletica", "associacao", "esporte",
+}
+_TOKENS_GENERICOS_CLUBE_PLACAR = {
+    "nba", "nfl", "nbb", "ufc", "wsl", "fifa", "cbf", "copa", "final",
+    "brasil", "semana", "quarto", "primeiro", "segundo", "terceiro", "jogo",
+    "partida", "equipe", "franquia", "time", "clube", "liga", "mundial",
+    "conferencia", "recorde", "historia", "superliga", "campeonato", "torneio",
+}
+
+
+def _tokens_distintivos_clube_placar(nome):
+    from .consolidacao import _sem_acento_consolidacao
+
+    norm = _sem_acento_consolidacao(str(nome or "")).lower()
+    pals = re.findall(r"[a-z0-9]{2,}", norm)
+    dist = [p for p in pals if p not in _TOKENS_STOP_TIME_PLACAR]
+    if not dist:
+        dist = pals
+    return set(dist)
+
+
+def detectar_conflito_placar_clube(texto):
+    """Detecta conflito quando o corpo cita placar e 1 time da ESPN atribuindo o resultado a clube ausente do placar oficial."""
+    if not texto or not str(texto).strip():
+        return []
+    try:
+        from .consolidacao import _dividir_frases_paragrafo, _dividir_h2, _sem_acento_consolidacao
+
+        secoes = _dividir_h2(str(texto))
+        jogos_espn = []
+        for s in secoes:
+            tit_norm = _sem_acento_consolidacao(s.get("titulo") or "").lower()
+            if not tit_norm.startswith("resultados recentes"):
+                continue
+            for ln in (s.get("linhas") or [])[1:]:
+                m_j = re.match(
+                    r"^\s*[-*•]\s+(.+?)\s+(\d{1,3})\s*[xX]\s*(\d{1,3})\s+(.+?)\s*$",
+                    ln.strip(),
+                )
+                if not m_j:
+                    continue
+                t_a, p1, p2, t_b = m_j.group(1).strip(), m_j.group(2), m_j.group(3), m_j.group(4).strip()
+                toks_a = _tokens_distintivos_clube_placar(t_a)
+                toks_b = _tokens_distintivos_clube_placar(t_b)
+                if toks_a and toks_b:
+                    jogos_espn.append((t_a, int(p1), int(p2), t_b, toks_a, toks_b))
+        if not jogos_espn:
+            return []
+
+        rx_clubes_ctx = (
+            re.compile(
+                r"\b(?:vit[óo]ria|triunfo|derrota|rev[ée]s|empate)\s+d[eo]s?\s+"
+                r"([A-ZÀ-Ý][A-Za-zÀ-ÿ0-9\-]+(?:\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9\-]+){0,2})",
+                re.U,
+            ),
+            re.compile(
+                r"\b(?:contra|sobre|diante\s+d[eo]s?)\s+(?:o|a|os|as)?\s*"
+                r"([A-ZÀ-Ý][A-Za-zÀ-ÿ0-9\-]+(?:\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9\-]+){0,2})",
+                re.U,
+            ),
+            re.compile(
+                r"\b([A-ZÀ-Ý][A-Za-zÀ-ÿ0-9\-]+(?:\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9\-]+){0,2})\s+"
+                r"(?:venceu|derrotou|superou|bateu|perdeu)\b",
+                re.U,
+            ),
+        )
+
+        conflitos = []
+        vistos = set()
+        for s in secoes:
+            tit_s = s.get("titulo") or ""
+            tit_norm = _sem_acento_consolidacao(tit_s).lower()
+            if not tit_norm or tit_norm.startswith(("resultados recentes", "agenda")):
+                continue
+            for ln in (s.get("linhas") or [])[1:]:
+                st = ln.strip()
+                if not st or st.startswith((">", "#")):
+                    continue
+                for frase in (_dividir_frases_paragrafo(st) or [st]):
+                    fr_norm = _sem_acento_consolidacao(frase).lower()
+                    toks_fr = set(re.findall(r"[a-z0-9]{2,}", fr_norm))
+                    for t_a, p1, p2, t_b, toks_a, toks_b in jogos_espn:
+                        if not re.search(
+                            rf"\b(?:{p1}\s*(?:a|x|[-–])\s*{p2}|{p2}\s*(?:a|x|[-–])\s*{p1})\b",
+                            fr_norm,
+                        ):
+                            continue
+                        tem_a = bool(toks_a & toks_fr)
+                        tem_b = bool(toks_b & toks_fr)
+                        if not (tem_a ^ tem_b):
+                            continue
+                        time_presente = t_a if tem_a else t_b
+                        # Por quê: só acusa quando outro clube nomeado substitui o segundo time registrado pela ESPN no mesmo placar.
+                        for rx_c in rx_clubes_ctx:
+                            for m_c in rx_c.finditer(frase):
+                                cand = m_c.group(1).strip()
+                                toks_cand = _tokens_distintivos_clube_placar(cand)
+                                if not toks_cand or (toks_cand <= _TOKENS_GENERICOS_CLUBE_PLACAR):
+                                    continue
+                                if (toks_cand & toks_a) or (toks_cand & toks_b):
+                                    continue
+                                msg = (
+                                    f"Placar {p1}x{p2}: corpo cita '{cand}' com '{time_presente}', "
+                                    f"mas ESPN registra '{t_a} {p1} x {p2} {t_b}'"
+                                )
+                                if msg not in vistos:
+                                    vistos.add(msg)
+                                    conflitos.append(msg)
+        return conflitos
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação conflito_placar_clube ignorada: {exc}")
+        return []
+
+
 def detectar_cargo_desatualizado_entidade(texto, entidades_confirmadas=None, caminho_cache=None, usar_cache=False):
     """Detecta cargo ativo (`governador X`) quando há vínculo confirmado `Ex-Cargo` para a mesma pessoa."""
     try:
@@ -3867,6 +3984,18 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             })
     except Exception as exc:
         logger.debug(f"[QA] Verificação titulo_coluna_newsletter ignorada: {exc}")
+
+    # 8c-27) Conflito de clube/placar entre corpo das matérias e RESULTADOS RECENTES (ESPN) (v6.6)
+    try:
+        conflitos_pl = detectar_conflito_placar_clube(texto)
+        if conflitos_pl:
+            alertas.append({
+                "nivel": _severidade_qa("conflito_placar_clube", "aviso"),
+                "codigo": "conflito_placar_clube",
+                "msg": f"{len(conflitos_pl)} conflito(s) de clube/placar frente a RESULTADOS RECENTES ({conflitos_pl[0]})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação conflito_placar_clube ignorada: {exc}")
 
     # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
     if prog_alvo:

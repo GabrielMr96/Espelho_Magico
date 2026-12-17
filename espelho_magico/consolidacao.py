@@ -2777,20 +2777,59 @@ def _titulo_eh_enquete_configurada(titulo_raw):
     return any(rx.match(tit) for rx in padroes)
 
 
+_INSTITUTOS_PESQUISA_PADRAO = (
+    "Datafolha", "Quaest", "Ipec", "IBGE", "AtlasIntel", "Pew",
+    "Pew Research", "Reuters", "Counterpoint", "Gallup", "YouGov", "Ipsos", "FGV",
+)
+
+
+def _texto_cita_instituto_pesquisa_real(texto):
+    """Verifica se o bloco menciona instituto jornalístico real configurável."""
+    if _RE_PESQUISA_JORNALISTICA_REAL.search(texto or ""):
+        return True
+    insts = getattr(config, "CONSOLIDACAO_INSTITUTOS_PESQUISA_REAIS", None) or _INSTITUTOS_PESQUISA_PADRAO
+    norm_txt = _sem_acento_consolidacao(texto or "").lower()
+    for inst in insts:
+        inst_norm = re.sub(r"\s+", " ", _sem_acento_consolidacao(str(inst)).lower()).strip()
+        if inst_norm and re.search(rf"\b{re.escape(inst_norm)}\b", norm_txt):
+            return True
+    return False
+
+
 def _bloco_eh_audiencia_newsletter(titulo, corpo):
-    """Detecta enquetes internas e feedback de leitores/produtos da newsletter sem atingir pesquisas reais."""
+    """Detecta enquetes internas (inclusive disfarçadas de `Pesquisa:`) sem atingir pesquisas de institutos reais."""
     tit_raw = (titulo or "").strip()
     tit_limpo = re.sub(r"[*_`?!.:]+", " ", tit_raw).strip()
     tit_limpo = re.sub(r"\s+", " ", tit_limpo)
     corpo_str = (corpo or "").strip()
     corpo_sem_md = re.sub(r"[*_`]+", "", corpo_str)
     texto_bloco = f"{tit_limpo}\n{corpo_sem_md}"
-    if _RE_PESQUISA_JORNALISTICA_REAL.search(texto_bloco):
+    if _texto_cita_instituto_pesquisa_real(texto_bloco):
         return False
     if _RE_AUDIENCIA_NEWSLETTER_TITULO.match(tit_limpo) or _titulo_eh_enquete_configurada(tit_raw):
         return True
     if not corpo_str:
         return False
+    # Por quê: enquetes da newsletter às vezes vêm com prefixo 'Pesquisa: ...' sem instituto real no texto.
+    tit_sem_md = re.sub(r"[*_`]+", "", tit_raw).strip()
+    tit_norm_pref = _sem_acento_consolidacao(tit_sem_md).lower()
+    prefs_suspeitos = tuple(
+        _sem_acento_consolidacao(str(p)).lower().strip()
+        for p in (getattr(config, "CONSOLIDACAO_PREFIXOS_TITULO_PESQUISA_SUSPEITA", None) or ("pesquisa:", "levantamento:", "sondagem:", "estudo:"))
+        if str(p).strip()
+    )
+    if prefs_suspeitos and tit_norm_pref.startswith(prefs_suspeitos):
+        corpo_norm = _sem_acento_consolidacao(corpo_sem_md).lower()
+        termos_suspeitos = tuple(
+            _sem_acento_consolidacao(str(t)).lower().strip()
+            for t in (getattr(config, "CONSOLIDACAO_TERMOS_ENQUETE_CORPO_SUSPEITA", None) or ("enquete", "votacao", "poll", "leitores", "torcedores"))
+            if str(t).strip()
+        )
+        tem_enquete_explicita = bool(re.search(r"\b(?:enquete|votacao|poll)\b", corpo_norm))
+        tem_pct = bool(re.search(r"\b\d{1,3}(?:[.,]\d+)?\s*%", corpo_norm))
+        tem_termo_aud = any(re.search(rf"\b{re.escape(tm)}\b", corpo_norm) for tm in termos_suspeitos)
+        if tem_enquete_explicita or (tem_termo_aud and tem_pct):
+            return True
     rx_enq = _regex_enquete_audiencia_combinada()
     if _RE_TITULO_PERGUNTA_INTERATIVA_AUDIENCIA.match(tit_raw) and (
         rx_enq.search(corpo_sem_md) or _RE_AUDIENCIA_NEWSLETTER_CORPO.search(corpo_sem_md)
@@ -3147,17 +3186,67 @@ def _metadados_corpo_secao_giro(linhas_secao):
     return ents_todas, toks_corpo, nums_corpo
 
 
+_SUJEITOS_GENERICOS_GIRO_PADRAO = (
+    "NBA", "NFL", "UFC", "WSL", "Fifa", "CBF", "Conmebol", "UEFA",
+    "Premier League", "La Liga", "Copa do Mundo", "Champions League",
+    "Clubes Ingleses", "Brasileirão", "Mercado", "Governo", "STF", "Congresso",
+)
+
+
+def _obter_sujeitos_genericos_giro():
+    """Retorna frases e tokens normalizados de ligas/órgãos genéricos que não devem causar poda isolada no Giro."""
+    itens = getattr(config, "CONSOLIDACAO_SUJEITOS_GENERICOS_GIRO", None) or _SUJEITOS_GENERICOS_GIRO_PADRAO
+    frases = set()
+    tokens = set()
+    for it in itens:
+        norm = re.sub(r"\s+", " ", _sem_acento_consolidacao(str(it)).lower()).strip()
+        if not norm:
+            continue
+        frases.add(norm)
+        pals = [p for p in re.findall(r"[a-z0-9]{2,}", norm) if p not in _STOPWORDS_TOPICO and not p.isdigit()]
+        # Por quê: só entradas de 1 palavra (ex.: NBA, Fifa, NFL) viram tokens isolados; termos compostos como 'Copa do Mundo' ficam apenas em frases.
+        if len(pals) == 1:
+            p = pals[0]
+            tokens.add(p)
+            if len(p) >= 4:
+                tokens.add(p.rstrip("s"))
+    return frases, tokens
+
+
+def _eh_sujeito_generico_giro(termo, frases_gen, toks_gen):
+    norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(str(termo or "")).lower()).strip()
+    if not norm:
+        return False
+    if norm in frases_gen or norm in toks_gen:
+        return True
+    return any(
+        norm == fr or bool(re.fullmatch(rf"{re.escape(fr)}(?:\s+\d{{2,4}})?", norm))
+        for fr in frases_gen
+    )
+
+
 def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
-    tokens_cand = _tokens_manchete_distintivos(texto_cand)
-    ents_cand = _entidades_especificas_texto(texto_cand)
-    ids_cand = _identificadores_distintivos_manchete(texto_cand)
-    cap_cand = _palavras_cap_manchete(texto_cand)
+    suj_gen_frases, suj_gen_toks = _obter_sujeitos_genericos_giro()
+    tokens_cand = _tokens_manchete_distintivos(texto_cand) - suj_gen_toks
+    ents_cand = {
+        e for e in _entidades_especificas_texto(texto_cand)
+        if not _eh_sujeito_generico_giro(e, suj_gen_frases, suj_gen_toks)
+    }
+    ids_cand = _identificadores_distintivos_manchete(texto_cand) - suj_gen_toks
+    cap_cand = {
+        c for c in _palavras_cap_manchete(texto_cand)
+        if not _eh_sujeito_generico_giro(c, suj_gen_frases, suj_gen_toks)
+    }
     norm_cand = _limpar_nome_obra(texto_cand)
     pals_cand = set(_palavras_topico(texto_cand))
     nums_cand = {n for n in _numeros(texto_cand) if len(n) >= 2}
     toks_cand_corpo = {
         t for t in pals_cand
-        if len(t) >= 3 and not t.isdigit() and t not in _STOPWORDS_TOPICO and t not in _STOPWORDS_GIRO_MANCHETE
+        if len(t) >= 3
+        and not t.isdigit()
+        and t not in _STOPWORDS_TOPICO
+        and t not in _STOPWORDS_GIRO_MANCHETE
+        and _sem_acento_consolidacao(t).lower() not in suj_gen_toks
     }
     _categorias_rotulo_giro = {
         "podcast", "podcasts", "year", "film", "films", "movie", "movies",
@@ -3179,8 +3268,8 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
             re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(str(x)).lower()).strip()
             for x in (getattr(config, "CONSOLIDACAO_GIRO_PREFIXOS_GENERICOS", None) or [])
             if str(x).strip()
-        } | _categorias_rotulo_giro
-        if suj_norm and suj_norm not in prefixos_gen:
+        } | _categorias_rotulo_giro | suj_gen_frases
+        if suj_norm and suj_norm not in prefixos_gen and not _eh_sujeito_generico_giro(suj_limpo, suj_gen_frases, suj_gen_toks):
             toks_sujeito_explicit = {
                 (w.rstrip("s") if len(w) >= 4 else w)
                 for w in suj_norm.split()
@@ -3189,6 +3278,7 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
                 and w not in _STOPWORDS_TOPICO
                 and w not in _STOPWORDS_GIRO_MANCHETE
                 and w not in _categorias_rotulo_giro
+                and w not in suj_gen_toks
             }
 
     for m_info in manchetes_dedicadas:
@@ -3215,9 +3305,13 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
                     continue
         comuns_tok = {
             t for t in m_info["tokens"]
-            if t in tokens_cand or re.search(rf"\b{re.escape(t)}\b", norm_cand)
+            if _sem_acento_consolidacao(t).lower() not in suj_gen_toks
+            and (t in tokens_cand or re.search(rf"\b{re.escape(t)}\b", norm_cand))
         }
-        comuns_ent = m_info["ents_tit"] & ents_cand
+        comuns_ent = {
+            e for e in (m_info["ents_tit"] & ents_cand)
+            if not _eh_sujeito_generico_giro(e, suj_gen_frases, suj_gen_toks)
+        }
         # Evita falso positivo em Giros esportivos/corporativos quando o único vínculo em comum é apenas o nome de um clube/empresa
         # (ex.: 'Barcelona' em Gabriel Jesus vs Hansi Flick; 'Corinthians' em NBB vs Seedorf), exigindo sinal real no predicado.
         limiar_pred = float(getattr(config, "CONSOLIDACAO_GIRO_PODA_LIMIAR_PREDICADO", 0.25))
@@ -3232,6 +3326,7 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
             for t in (tokens_cand | toks_cand_corpo)
             if _sem_acento_consolidacao(t).lower() not in toks_suj_ent
             and _sem_acento_consolidacao(t).lower() not in _ENTIDADES_AMPLAS_GIRO
+            and _sem_acento_consolidacao(t).lower() not in suj_gen_toks
             and _sem_acento_consolidacao(t).lower() not in _STOPWORDS_TOPICO
             and _sem_acento_consolidacao(t).lower() not in _STOPWORDS_GIRO_MANCHETE
         }
@@ -3240,12 +3335,16 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
             for t in (m_info["tokens"] | m_info.get("toks_corpo", set()))
             if _sem_acento_consolidacao(t).lower() not in toks_suj_ent
             and _sem_acento_consolidacao(t).lower() not in _ENTIDADES_AMPLAS_GIRO
+            and _sem_acento_consolidacao(t).lower() not in suj_gen_toks
             and _sem_acento_consolidacao(t).lower() not in _STOPWORDS_TOPICO
             and _sem_acento_consolidacao(t).lower() not in _STOPWORDS_GIRO_MANCHETE
         }
         toks_pred_comuns = toks_pred_cand & toks_pred_m
         ratio_pred = len(toks_pred_comuns) / max(1, min(len(toks_pred_cand), len(toks_pred_m)))
-        toks_sub = m_info.get("toks_corpo", set()) & toks_cand_corpo
+        toks_sub = {
+            t for t in (m_info.get("toks_corpo", set()) & toks_cand_corpo)
+            if _sem_acento_consolidacao(t).lower() not in suj_gen_toks
+        }
         nums_sub = m_info.get("nums_corpo", set()) & nums_cand
         nums_distintivos_sub = {
             n for n in nums_sub
@@ -3253,7 +3352,7 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
         }
         tem_sinal_predicado = (
             (len(toks_pred_comuns) >= min_tok_pred and ratio_pred >= limiar_pred)
-            or bool(nums_distintivos_sub)
+            or (bool(nums_distintivos_sub) and (bool(comuns_ent) or len(toks_pred_comuns) >= 1))
         )
 
         # Quando há apenas 1 entidade em comum que bate exatamente com o sujeito do bullet, exige sinal adicional no predicado.
@@ -3269,24 +3368,27 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
         if len(comuns_tok_validos) >= 2 or len(comuns_ent) >= 2:
             if len(comuns_ent) >= 2 or (len(comuns_tok_validos) >= 2 and (not so_uma_entidade_clube or tem_sinal_predicado)):
                 return True
-        if m_info.get("ids_unicos") and (m_info["ids_unicos"] & ids_cand) and not so_uma_entidade_clube:
+        ids_comuns = (m_info.get("ids_unicos", set()) & ids_cand) - suj_gen_toks
+        if ids_comuns and not so_uma_entidade_clube:
             return True
         cap_comuns_validas = {
             c for c in (m_info.get("cap_palavras", set()) & cap_cand)
-            if c not in toks_suj_ent
+            if c not in toks_suj_ent and not _eh_sujeito_generico_giro(c, suj_gen_frases, suj_gen_toks)
         }
         # 2 palavras capitalizadas distintas OU 1 entidade de título + >=1 outra capitalizada distinta (ex.: Copa + Netflix)
         if len(cap_comuns_validas) >= 2 or (comuns_ent and len(cap_comuns_validas) >= 1):
             return True
         # Frase-evento composta do título (ex.: 'copa feminina', 'copa feminina 2027')
         for frase_ev in m_info.get("frases_evento") or ():
-            toks_f = set(frase_ev.split()) - toks_suj_ent
-            if toks_f and (frase_ev in norm_cand or toks_f.issubset(pals_cand)):
+            toks_f = set(frase_ev.split()) - toks_suj_ent - suj_gen_toks
+            if len(toks_f) >= 2 and (frase_ev in norm_cand or toks_f.issubset(pals_cand)):
                 return True
         # 1 âncora do título + >= 1 entidade distinta presente no corpo da mesma pauta principal (anti-eco)
         ancoras_titulo = {
             a for a in (comuns_tok_validos | comuns_ent)
-            if len(a) >= 3 and _sem_acento_consolidacao(a) not in _ENTIDADES_AMPLAS_GIRO
+            if len(a) >= 3
+            and _sem_acento_consolidacao(a) not in _ENTIDADES_AMPLAS_GIRO
+            and not _eh_sujeito_generico_giro(a, suj_gen_frases, suj_gen_toks)
         }
         ents_corpo_distintas = _sujeitos_independentes_giro(
             ((m_info.get("ents_corpo_todas", set()) | m_info.get("ents_corpo", set())) - ancoras_titulo - comuns_ent)
@@ -3298,10 +3400,12 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
         ents_corpo_distintas = [
             e for e in ents_corpo_distintas
             if _sem_acento_consolidacao(e).lower() not in toks_suj_ent
+            and not _eh_sujeito_generico_giro(e, suj_gen_frases, suj_gen_toks)
         ]
         ents_corpo_rec_distintas = [
             e for e in ents_corpo_rec_distintas
             if _sem_acento_consolidacao(e).lower() not in toks_suj_ent
+            and not _eh_sujeito_generico_giro(e, suj_gen_frases, suj_gen_toks)
         ]
         pals_excl_anc = {
             p
@@ -3313,6 +3417,7 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
             t for t in toks_sub
             if _sem_acento_consolidacao(t) not in pals_excl_anc
             and _sem_acento_consolidacao(t) not in _ENTIDADES_AMPLAS_GIRO
+            and _sem_acento_consolidacao(t) not in suj_gen_toks
             and _sem_acento_consolidacao(t) not in toks_suj_ent
         }
         if ancoras_titulo and (
@@ -3325,6 +3430,7 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
             w for w in m_info.get("palavras_tema", set())
             if _sem_acento_consolidacao(w).lower() not in toks_suj_ent
             and _sem_acento_consolidacao(w).lower() not in _STOPWORDS_GIRO_MANCHETE
+            and _sem_acento_consolidacao(w).lower() not in suj_gen_toks
         }
         if comuns_ent and any(re.search(rf"\b{re.escape(w)}\b", norm_cand) for w in palavras_tema_validas):
             if not so_uma_entidade_clube or tem_sinal_predicado or len(
@@ -3334,7 +3440,10 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
         # Cruzamento direto sujeito+substância contra o corpo da seção ## (quando o título ## omite o nome específico)
         ents_corpo_todas = m_info.get("ents_corpo_todas", set())
         if ents_corpo_todas:
-            sujeitos_indep = _sujeitos_independentes_giro(ents_corpo_todas & (ents_cand | cap_cand | ids_cand))
+            sujeitos_indep = [
+                s for s in _sujeitos_independentes_giro(ents_corpo_todas & (ents_cand | cap_cand | ids_cand))
+                if not _eh_sujeito_generico_giro(s, suj_gen_frases, suj_gen_toks)
+            ]
             sujeitos_indep_fora_clube = [
                 s for s in sujeitos_indep
                 if _sem_acento_consolidacao(s).lower() not in toks_suj_ent
@@ -3347,6 +3456,7 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
                     t for t in toks_sub
                     if _sem_acento_consolidacao(t) not in palavras_suj
                     and _sem_acento_consolidacao(t) not in _ENTIDADES_AMPLAS_GIRO
+                    and _sem_acento_consolidacao(t) not in suj_gen_toks
                 }
                 suj_fortes_todos = [s for s in sujeitos_indep if s in m_info.get("ents_corpo", set()) or " " in s]
                 tem_cap_manchete_comum = bool(m_info.get("cap_palavras", set()) & cap_cand)
@@ -3360,7 +3470,7 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
                     suj_fortes_todos
                     and (
                         len(toks_sub_sem_suj) >= min_tok_pred
-                        or bool(nums_distintivos_sub)
+                        or (bool(nums_distintivos_sub) and len(toks_sub_sem_suj) >= 1)
                         or (bool(toks_sub_sem_suj) and tem_cap_manchete_comum)
                     )
                 ) or (
@@ -4615,6 +4725,84 @@ def filtrar_bullets_ocos_sem_fato(texto):
         return re.sub(r"\n{3,}", "\n\n", "\n".join(linhas_out)).strip()
     except Exception as exc:
         logger.warning(f"Erro ao filtrar bullets ocos (fail-open): {exc}")
+        return texto
+
+
+_RE_PODCAST_ATUACAO_TERCEIRO = re.compile(
+    r"^(?:O|No|Em)\s+(?:podcast|programa|quadro|canal|v[íi]deo)\s+[^,.:;\n]{2,55}?\s+"
+    r"(?:destacou|analisou|comentou|abordou|citou)\s+a\s+atua[çc][ãa]o\s+de\s+"
+    r"([A-ZÀ-Ý][^,.;:\n]{2,45}?)\s+"
+    r"(na\s+vit[óo]ria\b|no\s+empate\b|na\s+derrota\b|em\s+campo\b|contra\b)(.*)$",
+    re.I,
+)
+_PADROES_PODCAST_TERCEIRO_PADRAO = (
+    r"^(?:O|No|Em|Segundo\s+o|De\s+acordo\s+com\s+o)\s+(?:podcast|programa|quadro|canal|v[íi]deo)\s+"
+    r"[^,.:;\n]{2,55}?\s+(?:destacou|analisou|comentou|abordou|citou|apontou|avaliou|debateu)\s+(?:que\s+|como\s+)?",
+    r"^(?:No|Em)\s+(?:podcast|programa|quadro|epis[óo]dio)\s+[^,.:;\n]{2,55}?,\s*",
+)
+
+
+def limpar_atribuicao_podcasts_terceiros(texto):
+    """Remove atribuições promocionais a podcasts/programas terceiros preservando o fato direto."""
+    if not texto or not str(texto).strip():
+        return texto
+    try:
+        rxs = _compilar_padroes_config(
+            getattr(config, "CONSOLIDACAO_PADROES_ATRIBUICAO_PODCAST_TERCEIROS", None)
+            or _PADROES_PODCAST_TERCEIRO_PADRAO
+        )
+        linhas_out = []
+        em_codigo = False
+        removidos = 0
+        for ln in str(texto).splitlines():
+            st = ln.strip()
+            if st.startswith("```"):
+                em_codigo = not em_codigo
+                linhas_out.append(ln)
+                continue
+            if em_codigo or not st or st.startswith(("#", ">")):
+                linhas_out.append(ln)
+                continue
+
+            prefixo_bul = ""
+            resto = ln
+            m_bul = re.match(r"^(\s*[-*•]\s+)(.+)$", ln)
+            if m_bul:
+                prefixo_bul, resto = m_bul.group(1), m_bul.group(2)
+
+            prefixo_neg = ""
+            m_neg = re.match(r"^(\*{2}[^*\n]{1,50}:\*{2}\s+)(.+)$", resto)
+            if m_neg:
+                prefixo_neg, resto = m_neg.group(1), m_neg.group(2)
+
+            novo_corpo = resto
+            m_at = _RE_PODCAST_ATUACAO_TERCEIRO.match(novo_corpo.strip())
+            if m_at:
+                # Por quê: reescreve 'O podcast X destacou a atuação de Jogador na vitória...' em sujeito + ação diretos.
+                jogador = m_at.group(1).strip()
+                loc = m_at.group(2)
+                cauda = m_at.group(3)
+                novo_corpo = f"{jogador} comandou a vitória{cauda}" if loc.lower().startswith("na vit") else f"{jogador} se destacou {loc}{cauda}"
+            else:
+                for rx in rxs:
+                    if rx.match(novo_corpo):
+                        novo_corpo = rx.sub("", novo_corpo, count=1).lstrip(" ,:-")
+                        if novo_corpo and novo_corpo[0].islower():
+                            novo_corpo = novo_corpo[0].upper() + novo_corpo[1:]
+                        break
+
+            if novo_corpo != resto and novo_corpo.strip():
+                removidos += 1
+                linhas_out.append(f"{prefixo_bul}{prefixo_neg}{novo_corpo}")
+            else:
+                linhas_out.append(ln)
+
+        if not removidos:
+            return texto
+        logger.info(f"Saneamento: removida(s) {removidos} atribuição(ões) a podcast/programa de terceiros.")
+        return "\n".join(linhas_out)
+    except Exception as exc:
+        logger.warning(f"Erro ao limpar atribuições a podcasts terceiros (fail-open): {exc}")
         return texto
 
 
@@ -6312,6 +6500,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = normalizar_tts(limpo, idioma=idioma)
     limpo = corrigir_titulos_gaguejados(limpo)
     limpo = remover_tags_entidade_vazadas(limpo)
+    limpo = limpar_atribuicao_podcasts_terceiros(limpo)
     limpo = converter_dialogos_roteiro_em_prosa(limpo, idioma=idioma)
     limpo = remover_stubs_orfaos(limpo)
     limpo = normalizar_rankings_h3_em_bullets(limpo)
