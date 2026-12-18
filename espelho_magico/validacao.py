@@ -3462,6 +3462,64 @@ def detectar_futuro_data_passada(texto):
         return []
 
 
+_RE_DIA_SEMANA_AGENDA = re.compile(
+    r"\b(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:-feira)?\b",
+    re.I,
+)
+_RE_PERIODO_SEM_DIA_AGENDA = re.compile(
+    r"^(?:manha|tarde|noite|madrugada)(?:\s*[-–—:]\s*.*)?$",
+    re.I,
+)
+
+
+def detectar_agenda_sem_dia_semana(texto):
+    """Detecta subseções `###` sem dia da semana dentro de `Agenda Esportiva` multi-dia (ex.: `### Manhã` após `### Sexta-feira`)."""
+    if not texto or not str(texto).strip():
+        return []
+    try:
+        achados = []
+        _, secoes = dividir_secoes(str(texto))
+        for s in secoes:
+            tit_sec = (s.get("titulo") or "").strip()
+            if not _RE_AGENDA.match(tit_sec):
+                continue
+            subs = []
+            for ln in (s.get("linhas") or [])[1:]:
+                mh3 = re.match(r"^\s*###\s+(.+?)\s*$", ln)
+                if mh3:
+                    subs.append(mh3.group(1).strip())
+            if len(subs) < 2:
+                continue
+
+            visto_dia = False
+            subs_sem_dia_apos_dia = []
+            subs_periodo_solto = []
+            tem_sabado_ou_domingo = False
+            tem_sexta = False
+            for sub in subs:
+                sub_norm = _sem_acento(sub).lower()
+                tem_dia = bool(_RE_DIA_SEMANA_AGENDA.search(sub_norm))
+                if tem_dia:
+                    visto_dia = True
+                    if "sexta" in sub_norm:
+                        tem_sexta = True
+                    if "sabado" in sub_norm or "domingo" in sub_norm:
+                        tem_sabado_ou_domingo = True
+                else:
+                    if visto_dia:
+                        subs_sem_dia_apos_dia.append(sub)
+                    if _RE_PERIODO_SEM_DIA_AGENDA.match(sub_norm):
+                        subs_periodo_solto.append(sub)
+
+            if subs_periodo_solto or (tem_sexta and not tem_sabado_ou_domingo and subs_sem_dia_apos_dia):
+                for item in (subs_sem_dia_apos_dia or subs_periodo_solto):
+                    if item not in achados:
+                        achados.append(item)
+        return achados
+    except Exception:
+        return []
+
+
 def detectar_giro_requentando_pauta_principal(texto):
     """Detecta bullets de Giro cujo sujeito e substância já tenham sido cobertos em `##` do mesmo episódio."""
     if not texto or not str(texto).strip():
@@ -4062,6 +4120,18 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             })
     except Exception as exc:
         logger.debug(f"[QA] Verificação primeira_pessoa_newsletter ignorada: {exc}")
+
+    # 8c-31) Subtítulos `###` na Agenda Esportiva de fim de semana sem o dia da semana explícito (v6.9)
+    try:
+        ag_sem_dia = detectar_agenda_sem_dia_semana(texto)
+        if ag_sem_dia:
+            alertas.append({
+                "nivel": _severidade_qa("agenda_sem_dia_semana", "aviso"),
+                "codigo": "agenda_sem_dia_semana",
+                "msg": f"Agenda Esportiva com subtítulo(s) ### sem dia da semana explícito: {', '.join(ag_sem_dia[:4])}",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação agenda_sem_dia_semana ignorada: {exc}")
 
     # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
     if prog_alvo:

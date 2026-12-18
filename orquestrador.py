@@ -39,8 +39,10 @@ def parse_args(argv=None):
     parser.add_argument("--dry-run", action="store_true",
                         help="Gera os arquivos em resultados_markdown/_dry_run sem subir ao Drive, "
                              "sem marcar e-mails como lidos e sem atualizar o controle do futebol.")
-    parser.add_argument("--unificar", choices=["perguntar", "sim", "nao"], default="perguntar",
-                        help="O que fazer quando um grupo tiver 2+ e-mails (padrão: perguntar).")
+    parser.add_argument("--unificar", choices=["perguntar", "sim", "nao"], default=None,
+                        help="O que fazer quando um grupo tiver 2+ e-mails (padrão: automático conforme config.json).")
+    parser.add_argument("--perguntar-unificacao", action="store_true",
+                        help="Pergunta (S/N) antes de unificar múltiplos e-mails do mesmo programa (sobrescreve unificar_automatico).")
     parser.add_argument("--grupo", action="append", default=[], metavar="FILTRO",
                         help="Processa apenas grupos cujo prefixo ou título contenha FILTRO (pode repetir).")
     parser.add_argument("--sem-interacao", action="store_true",
@@ -132,9 +134,14 @@ def main(argv=None):
                 sem_ui=args.sem_ui,
                 interativo=interativo_disponivel() and not args.sem_interacao,
             )
+        unificar_eff = (
+            "perguntar"
+            if getattr(args, "perguntar_unificacao", False)
+            else (args.unificar if args.unificar is not None else "auto")
+        )
         opcoes = Opcoes(
             dry_run=args.dry_run,
-            unificar=args.unificar,
+            unificar=unificar_eff,
             grupos=args.grupo,
             interativo=interativo_disponivel() and not args.sem_interacao,
             max_workers=args.max_workers,

@@ -4244,6 +4244,8 @@ _MARCAS_AMPLAS_PROMOCAO_H3_PADRAO = frozenset({
     "google", "meta", "microsoft", "apple", "openai", "amazon",
     "nvidia", "sony", "nintendo", "disney", "netflix", "samsung",
     "tesla", "flamengo", "palmeiras", "corinthians", "sao paulo",
+    "cruzeiro", "gremio", "internacional", "botafogo", "vasco",
+    "santos", "atletico", "bahia", "fluminense", "real madrid", "barcelona",
 })
 _RE_ANAF_TIT_SUB = re.compile(
     r"\b(?:o|a|do|da|no|na|pelo|pela|ao|esse|essa|deste|desta|desse|dessa)\s+"
@@ -4381,19 +4383,20 @@ def promover_subsecoes_desconexas(texto):
                     (sb in pai_ents) or any(w in pai_toks for w in re.findall(r"[a-z0-9]{3,}", sb))
                     for sb in sujeitos_bullets_sub
                 )
-                tem_entidade_pai_no_filho = any(
-                    re.search(rf"\b{re.escape(e)}\b", sub_norm_total)
-                    for e in pai_ents
-                    if len(e) >= 4
-                )
-                tem_entidade_filho_no_pai = bool(sub_tit_ents & pai_ents) or any(
-                    re.search(rf"\b{re.escape(e)}\b", _sem_acento_consolidacao(pai_texto_base).lower())
-                    for e in sub_tit_ents
-                    if len(e) >= 4
-                )
+                pai_norm_base = _sem_acento_consolidacao(pai_texto_base).lower()
+                ents_pai_no_filho = {
+                    e for e in pai_ents
+                    if len(e) >= 4 and re.search(rf"\b{re.escape(e)}\b", sub_norm_total)
+                }
+                ents_filho_no_pai = (sub_tit_ents & pai_ents) | {
+                    e for e in sub_tit_ents
+                    if len(e) >= 4 and re.search(rf"\b{re.escape(e)}\b", pai_norm_base)
+                }
+                tem_entidade_pai_no_filho = bool(ents_pai_no_filho)
+                tem_entidade_filho_no_pai = bool(ents_filho_no_pai)
 
-                # Empresas guarda-chuva (Big Techs/clubes) geram matérias independentes no mesmo dia que o LLM aninha por coincidência de marca.
-                # Se a subseção tem corpo de matéria própria e os dois títulos só compartilham marcas amplas (+ stopwords de domínio), promove para ##.
+                # Empresas/clubes guarda-chuva geram matérias independentes no mesmo dia que o LLM aninha por coincidência de marca ou menção cruzada entre clubes.
+                # Se a subseção tem corpo de matéria própria e todo vínculo entre títulos/entidades cruzadas se restringe a marcas amplas (+ stopwords de domínio), promove para ##.
                 paragrafos_sub = [
                     p.strip()
                     for p in re.split(r"\n\s*\n", corpo_sub_txt)
@@ -4411,9 +4414,13 @@ def promover_subsecoes_desconexas(texto):
                 sub_tit_sem_marca = _tokens_titulo_sem_marcas_amplas(tit_sub, marcas_amplas)
                 inter_assunto_real = sub_tit_sem_marca & tit_pai_sem_marca
                 tit_sub_norm = _sem_acento_consolidacao(tit_sub).lower()
+                ents_cruzadas = ents_pai_no_filho | ents_filho_no_pai
+                vinculo_so_marca_ampla = bool(inter_titulos_bruta) or (
+                    bool(ents_cruzadas) and all(e in marcas_amplas for e in ents_cruzadas)
+                )
                 promover_por_marca_ampla = (
                     eh_corpo_materia_propria
-                    and bool(inter_titulos_bruta)
+                    and vinculo_so_marca_ampla
                     and not inter_assunto_real
                     and not _RE_ANAF_TIT_SUB.search(tit_sub_norm)
                 )
@@ -4427,9 +4434,10 @@ def promover_subsecoes_desconexas(texto):
                 if deve_promover:
                     alterou = True
                     if promover_por_marca_ampla:
+                        marcas_log = sorted(inter_titulos_bruta | (ents_cruzadas & marcas_amplas))
                         logger.info(
                             f"Hierarquia: promovida '### {tit_sub}' sob '## {tit_pai}' para seção '##' independente "
-                            f"(marca_ampla={sorted(inter_titulos_bruta)}, interseção_assunto=0)."
+                            f"(marca_ampla={marcas_log}, interseção_assunto=0)."
                         )
                     else:
                         logger.info(

@@ -790,6 +790,14 @@ MAX_CHARS_POR_CHAMADA = _env_int("MAX_CHARS_POR_CHAMADA", 16000)
 PAUSA_ENTRE_GRUPOS = _env_int("PAUSA_ENTRE_GRUPOS", 15)
 MAX_WORKERS = _env_int("MAX_WORKERS", 0) or max(1, min(len(GEMINI_API_KEYS), 3))
 NOTIFICAR_SOM = _env_bool("NOTIFICAR_SOM", True)
+UNIFICAR_AUTOMATICO = _env_bool(
+    "UNIFICAR_AUTOMATICO",
+    bool(_CONFIG.get("unificar_automatico", True)),
+)
+NOTIFICAR_POPUP_WINDOWS = _env_bool(
+    "NOTIFICAR_POPUP_WINDOWS",
+    bool(_CONFIG.get("notificar_popup_windows", True)),
+)
 CONDENSAR_CATALOGO_MAX_ITENS = _env_int("CONDENSAR_CATALOGO_MAX_ITENS", 5)
 # Compactação factual de matérias muito extensas em mega-edições (>30 KB), preservando 100% das pautas e números.
 COMPACTAR_MEGA_EDICAO = _env_bool("COMPACTAR_MEGA_EDICAO", True)
@@ -887,6 +895,7 @@ GROUNDING_NAO_PESSOAS_EXTRAS = list(GROUNDING_ENTIDADES_CFG.get("nao_pessoas_ext
 GROUNDING_PAISES_BLOQUEADOS_EXTRAS = list(GROUNDING_ENTIDADES_CFG.get("paises_bloqueados_extras") or [])
 GROUNDING_ESTADIOS_LOCAIS_EXTRAS = list(GROUNDING_ENTIDADES_CFG.get("estadios_locais_extras") or [])
 GROUNDING_VINCULOS_GENERICOS_EXTRAS = list(GROUNDING_ENTIDADES_CFG.get("vinculos_genericos_bloqueados_extras") or [])
+GROUNDING_VINCULOS_GENERICOS_IGNORAR = list(GROUNDING_ENTIDADES_CFG.get("vinculos_genericos_ignorar") or [])
 GROUNDING_CARGOS_EX_NORMALIZACAO = list(GROUNDING_ENTIDADES_CFG.get("cargos_ex_normalizacao") or [])
 GROUNDING_CONFLITO_CONTEXTO_FUNCAO = dict(
     GROUNDING_ENTIDADES_CFG.get("conflito_contexto_termos_funcao") or {}

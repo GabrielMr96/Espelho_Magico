@@ -78,6 +78,7 @@ from .memoria_editorial import (
     injetar_callbacks_memoria_detalhado,
     sincronizar_memoria_incremental,
 )
+from .notificacao import notificar_conclusao_rodada
 from .pos_producao import (
     ErroFFmpegAusente,
     executar_lote_pos_producao,
@@ -212,7 +213,7 @@ _INSTRUCAO_SEGUNDA_PASSAGEM = _INSTRUCAO_SEGUNDA_PASSAGEM_POR_IDIOMA["pt"]
 @dataclass
 class Opcoes:
     dry_run: bool = False
-    unificar: str = "perguntar"  # "perguntar" | "sim" | "nao"
+    unificar: str = "auto"  # "auto" | "perguntar" | "sim" | "nao"
     grupos: list = field(default_factory=list)
     interativo: bool = True
     max_workers: int = 0
@@ -275,6 +276,7 @@ class ResultadoGrupo:
     grounding_resumo: str = "—"
     qa_erros: int = 0
     qa_avisos: int = 0
+    qa_detalhes: list = field(default_factory=list)
 
     def __str__(self):
         return self.mensagem
@@ -521,9 +523,15 @@ class Pipeline:
             return False
         if self.opcoes.unificar == "nao":
             return False
-        if forcar_auto or self.opcoes.unificar == "sim":
+        unificar_cfg = bool(getattr(config, "UNIFICAR_AUTOMATICO", True))
+        # Por padrão unifica múltiplos e-mails automaticamente quando `unificar_automatico` estiver ativo, evitando travar o lote em `(S/N)`.
+        if forcar_auto or self.opcoes.unificar == "sim" or (self.opcoes.unificar in ("auto", "") and unificar_cfg):
+            if not forcar_auto and self.opcoes.unificar in ("auto", ""):
+                logger.info(
+                    f"[dim]🔗 Unificação automática ativada para '{escape(titulo_base)}' ({len(emails_grupo)} e-mails).[/dim]"
+                )
             return True
-        if self.opcoes.unificar == "perguntar" and self.opcoes.interativo:
+        if self.opcoes.unificar in ("perguntar", "auto", "") and self.opcoes.interativo:
             resposta = self._perguntar(
                 f"▶ {len(emails_grupo)} e-mails para '{titulo_base}'. Unificar de forma inteligente "
                 f"em um único texto (mesclando assuntos e evitando repetições)? (S/N): "
@@ -2003,6 +2011,7 @@ class Pipeline:
 
         qa_erros, qa_avisos = 0, 0
         qa_res = None
+        qa_detalhes_estrut = []
         try:
             qa_res, qa_erros, qa_avisos = _auditar_e_contar_qa(
                 final,
@@ -2019,13 +2028,22 @@ class Pipeline:
                 )
         except Exception as exc_qa_fin:
             logger.debug(f"[QA] Auditoria final ignorada (fail-open): {exc_qa_fin}")
+        if qa_res is not None:
+            qa_detalhes_estrut = [
+                {
+                    "nivel": a.get("nivel", "aviso"),
+                    "codigo": a.get("codigo", ""),
+                    "msg": a.get("msg", ""),
+                }
+                for a in (qa_res.get("alertas") or [])
+                if a.get("nivel") in ("erro", "aviso")
+            ]
         if not self.opcoes.dry_run and qa_res is not None:
             m_ed = re.search(r"#(\d+)", cfg.nome_final)
             ed_num = int(m_ed.group(1)) if m_ed else None
             detalhes_qa = [
-                f"[{a.get('nivel', '?')}] {a.get('codigo', '')}: {a.get('msg', '')}".strip(": ")
-                for a in (qa_res.get("alertas") or [])
-                if a.get("nivel") in ("erro", "aviso")
+                f"[{d['nivel']}] {d['codigo']}: {d['msg']}".strip(": ")
+                for d in qa_detalhes_estrut
             ]
             registrar_qa_programa(
                 cfg.titulo_base,
@@ -2105,6 +2123,7 @@ class Pipeline:
             grounding_resumo=grounding_resumo,
             qa_erros=qa_erros,
             qa_avisos=qa_avisos,
+            qa_detalhes=qa_detalhes_estrut,
         )
         if self.opcoes.dry_run:
             log_detalhe.info("[dim]🧪 Dry-run: sem upload, sem marcar e-mails e sem atualizar controle do futebol[/dim]")
@@ -2709,8 +2728,7 @@ def executar(opcoes):
     if opcoes.urls:
         modo_partes.append("--url")
     det_filtro = ", ".join(opcoes.grupos) if opcoes.grupos else None
-    ui.mostrar_cabecalho(modo=" · ".join(modo_partes), detalhes=det_filtro)
-    ui.mostrar_renderable(_painel_configuracao(opcoes))
+    ui.mostrar_cabecalho(modo=" · ".join(modo_partes), detalhes=det_filtro, opcoes=opcoes)
 
     if not config.GEMINI_API_KEYS and config.IA_PADRAO != "perplexity":
         logger.error("[bold red]Erro:[/bold red] Nenhuma GEMINI_API_KEY encontrada no .env.")
@@ -2837,6 +2855,10 @@ def executar(opcoes):
     codigo_saida = 0 if all(r.status != "erro" for r in resultados) else 2
     if config.NOTIFICAR_SOM and not opcoes.sem_som and not opcoes.dry_run and opcoes.interativo:
         tocar_sinal_conclusao(sucesso=(codigo_saida == 0))
+    try:
+        notificar_conclusao_rodada(resultados, total, opcoes=opcoes)
+    except Exception:
+        pass
     return codigo_saida
 
 

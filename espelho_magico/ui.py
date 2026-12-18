@@ -16,6 +16,7 @@ from .deduplicacao import contar_urls_controle_noticias
 from .llm import modelo_eh_inferior
 from .log import escape
 from .rss_client import janela_horaria_liberada
+from .ui_terminal import VERSAO_ORQUESTRADOR
 from .validacao import renderizar_relatorio
 from .web_sources import (
     _FUSO_BRT,
@@ -175,7 +176,7 @@ def painel_configuracao(opcoes):
     if verbose:
         badges.append("[magenta][VERBOSE][/magenta]")
     sufixo_titulo = (" " + " ".join(badges)) if badges else ""
-    return Panel(grade, title=f"✨ Espelho Mágico{sufixo_titulo}", title_align="left", border_style="cyan", expand=False)
+    return Panel(grade, title=f"✨ Espelho Mágico {VERSAO_ORQUESTRADOR}{sufixo_titulo}", title_align="left", border_style="cyan", expand=False)
 
 
 def painel_standby(itens_standby, rss_standby=None):
@@ -291,7 +292,7 @@ def tabela_plano(configs):
             modo = "🧹 único (sem rep.)"
         else:
             modo = "🔗 unificado" if cfg.unificar else ("✂ separado" if len(cfg.emails) > 1 else "📄 único")
-        idioma = "🇬🇧 EN" if (cfg.chave or "").lower() in config.PREFIXOS_INGLES else "🇧🇷 PT"
+        idioma = "[EN]" if (cfg.chave or "").lower() in config.PREFIXOS_INGLES else "[PT-BR]"
         tabela.add_row(
             str(i),
             escape(Path(cfg.nome_final).stem),
@@ -455,7 +456,7 @@ def painel_status(
         elif titulo in pares_titulos:
             origem = f"🔗 Par ({len(chaves)})"
         elif eh_en:
-            origem = "🇬🇧 Gmail + site"
+            origem = "[EN] Gmail + site"
         else:
             origem = "📧 Gmail + site"
 

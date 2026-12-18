@@ -618,7 +618,9 @@
     "marcas_amplas_promocao_h3": [
       "google", "meta", "microsoft", "apple", "openai", "amazon",
       "nvidia", "sony", "nintendo", "disney", "netflix", "samsung",
-      "tesla", "flamengo", "palmeiras", "corinthians", "sao paulo"
+      "tesla", "flamengo", "palmeiras", "corinthians", "sao paulo",
+      "cruzeiro", "gremio", "internacional", "botafogo", "vasco",
+      "santos", "atletico", "bahia", "fluminense", "real madrid", "barcelona"
     ],
     "qa_severidades": {
       "secao_metatexto": "erro",
@@ -646,7 +648,8 @@
       "conflito_placar_clube": "aviso",
       "quiz_visual_ou_incompleto": "erro",
       "bullets_colados_mesma_linha": "erro",
-      "primeira_pessoa_newsletter": "aviso"
+      "primeira_pessoa_newsletter": "aviso",
+      "agenda_sem_dia_semana": "aviso"
     },
     "giro_prefixos_categoria_genericos": [
       "saude", "politica", "economia", "mercado", "mercados",
@@ -887,6 +890,9 @@
 
   "usar_google_search_nativo": false,
 
+  "unificar_automatico": true,
+  "notificar_popup_windows": true,
+
   "qa_auto_reparo_ativo": true,
   "qa_auto_reparo_max_tentativas": 1,
   "qa_auditor_semantico_ativo": true,
@@ -924,6 +930,12 @@
     "paises_bloqueados_extras": [],
     "estadios_locais_extras": [],
     "vinculos_genericos_bloqueados_extras": ["product", "device", "produto", "pessoa", "organizacao"],
+    "vinculos_genericos_ignorar": [
+      "Competição de Futebol",
+      "Competição da UEFA",
+      "World Surf League",
+      "Liga de Futebol"
+    ],
     "cargos_ex_normalizacao": [
       "governador", "governadora", "ministro", "ministra",
       "presidente", "prefeito", "prefeita", "senador", "senadora",

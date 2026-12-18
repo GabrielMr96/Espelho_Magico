@@ -113,7 +113,8 @@ _ENTIDADES_NAO_PESSOA = {
     "toluca", "mamelodi sundowns", "los angeles chargers", "seattle seahawks", "dallas cowboys",
     "boston celtics", "atlanta hawks", "san antonio spurs", "memphis grizzlies", "newcastle",
     "libertadores", "copa do brasil", "brasileirao", "brasileirão", "campeonato brasileiro",
-    "champions league", "premier league", "intercontinental", "copa america", "copa américa",
+    "champions league", "conference league", "uefa conference league", "premier league", "intercontinental",
+    "supercopa de juniores", "torneo clausura", "torneo finalizacao", "torneo finalización", "copa america", "copa américa",
     "serie a", "série a", "serie b", "série b", "superliga feminina", "superliga masculina",
     "mundial de clubes", "nba cup", "copinha feminina", "paulista", "carioca", "gaucho",
     "brasilia", "brasília", "brasil", "mexico", "méxico", "doha", "globo", "sbt", "tnt",
@@ -231,6 +232,7 @@ _VINCULOS_GENERICOS_BLOQUEADOS = {
     "corporacao", "organizacao", "marca", "midia", "governo", "agencia",
     "plataforma", "veiculo", "portal", "montadora",
     "product", "device", "produto", "pessoa",
+    "competicao de futebol", "competicao da uefa", "world surf league", "liga de futebol",
 }
 
 _PROMPT_SISTEMA_GROUNDING = (
@@ -383,26 +385,33 @@ def _vinculo_redundante_ou_autoreferencial(nome, vinculo):
 
 
 def _eh_vinculo_generico_bloqueado(vinculo):
-    """Bloqueia rótulos genéricos de categoria (Commodity, Indicador, Company, Union, Team, YouTube Channel...)."""
-    v_norm = re.sub(r"[^a-z0-9]+", " ", _norm(vinculo)).strip()
-    if not v_norm:
-        return True
-    extras = {
-        re.sub(r"[^a-z0-9]+", " ", _norm(x)).strip()
-        for x in (getattr(config, "GROUNDING_VINCULOS_GENERICOS_EXTRAS", None) or ())
-        if _norm(x)
-    }
-    if v_norm in _VINCULOS_GENERICOS_BLOQUEADOS or v_norm in extras:
-        return True
-    return bool(
-        re.match(
-            r"^(?:commodity|commodities|indicador(?:\s+econ[oô]mico|\s+macroecon[oô]mico)?|"
-            r"[ií]ndice(?:\s+econ[oô]mico|\s+financeiro|\s+de\s+\w+)?|economic\s+indicator|stock\s+index|"
-            r"youtube\s+channel|canal\s+do\s+youtube|sports?\s+team|national\s+team|"
-            r"(?:soccer|football)\s+team|labou?r\s+union|tech\s+company|media\s+company)\b",
-            v_norm,
+    """Bloqueia rótulos genéricos de categoria/liga (Commodity, Indicador, Company, Competição de Futebol, World Surf League...)."""
+    try:
+        v_norm = re.sub(r"[^a-z0-9]+", " ", _norm(vinculo)).strip()
+        if not v_norm:
+            return True
+        extras = {
+            re.sub(r"[^a-z0-9]+", " ", _norm(x)).strip()
+            for x in (
+                list(getattr(config, "GROUNDING_VINCULOS_GENERICOS_EXTRAS", None) or ())
+                + list(getattr(config, "GROUNDING_VINCULOS_GENERICOS_IGNORAR", None) or ())
+            )
+            if _norm(x)
+        }
+        if v_norm in _VINCULOS_GENERICOS_BLOQUEADOS or v_norm in extras:
+            return True
+        return bool(
+            re.match(
+                r"^(?:commodity|commodities|indicador(?:\s+econ[oô]mico|\s+macroecon[oô]mico)?|"
+                r"[ií]ndice(?:\s+econ[oô]mico|\s+financeiro|\s+de\s+\w+)?|economic\s+indicator|stock\s+index|"
+                r"youtube\s+channel|canal\s+do\s+youtube|sports?\s+team|national\s+team|"
+                r"(?:soccer|football)\s+team|labou?r\s+union|tech\s+company|media\s+company|"
+                r"competi[cç][aã]o\s+(?:de|da|do)\b|liga\s+de\s+futebol\b)",
+                v_norm,
+            )
         )
-    )
+    except Exception:
+        return False
 
 
 def remover_rotulos_genericos_entidades(markdown):

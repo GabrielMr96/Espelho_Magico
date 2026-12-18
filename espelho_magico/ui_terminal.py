@@ -52,7 +52,7 @@ except Exception:  # pragma: no cover
     _log_console = None
 
 
-VERSAO_ORQUESTRADOR = "v4.2"
+VERSAO_ORQUESTRADOR = "v6.9"
 
 ETAPAS_UI_NOMES = (
     "Coleta/Fontes",
@@ -340,8 +340,8 @@ class UITerminal:
         cons_tmp.print(obj)
         return remover_ansi(buf.getvalue()).rstrip("\r\n")
 
-    def construir_cabecalho(self, modo="Extração", total_programas=None, agora=None, detalhes=None):
-        """Constroi o painel de cabeçalho Rich (ou retorna string se Rich indisponível)."""
+    def construir_cabecalho(self, modo="Extração", total_programas=None, agora=None, detalhes=None, opcoes=None):
+        """Constroi o painel único de cabeçalho Rich (ou retorna string se Rich indisponível)."""
         dt = agora or datetime.datetime.now()
         data_txt = dt.strftime("%d/%m/%Y %H:%M:%S")
         fila_txt = (
@@ -349,10 +349,76 @@ class UITerminal:
             if total_programas is not None
             else "Aguardando coleta"
         )
+        linhas_opcoes = []
+        badges = []
+        if opcoes is not None:
+            try:
+                from . import config as _cfg
+
+                so_rss = bool(getattr(opcoes, "so_rss", False))
+                verbose = bool(getattr(opcoes, "verbose", False))
+                urls = getattr(opcoes, "urls", None) or []
+                web = (not urls) and bool(getattr(opcoes, "verificar_web", True)) and bool(getattr(_cfg, "VERIFICAR_FONTES_WEB", True))
+                if urls:
+                    origem = "URL(s) informada(s)"
+                elif so_rss:
+                    origem = "Feeds RSS oficiais (modo --so-rss)"
+                else:
+                    origem = "Gmail (não lidos)" + (" + sites & feeds RSS oficiais" if web else "")
+
+                ia = (getattr(opcoes, "ia", "") or getattr(_cfg, "IA_PADRAO", "gemini")).lower()
+                if ia != "perplexity":
+                    chaves = getattr(_cfg, "GEMINI_API_KEYS", ()) or ()
+                    chaves_txt = f" · {len(chaves)} chave(s) com rotação + circuit breaker"
+                    modelos = list(getattr(_cfg, "GEMINI_MODELS", ()) or ())
+                    if verbose or len(modelos) <= 3:
+                        modelos_txt = " → ".join(modelos)
+                    else:
+                        top3 = " → ".join(modelos[:3])
+                        modelos_txt = f"{top3} (+{len(modelos) - 3} fallbacks)"
+                else:
+                    chaves_txt = ""
+                    modelos_txt = ""
+
+                workers = getattr(opcoes, "max_workers", 0) or getattr(_cfg, "MAX_WORKERS", 1)
+                max_chars = int(getattr(_cfg, "MAX_CHARS_POR_CHAMADA", 16000))
+                pasta = getattr(_cfg, "DRY_RUN_DIR", "") if getattr(opcoes, "dry_run", False) else getattr(_cfg, "RESULTADOS_DIR", "")
+                destino = str(pasta) + (" (dry-run: sem Drive e sem marcar e-mails)" if getattr(opcoes, "dry_run", False) else " + Google Drive")
+
+                linhas_opcoes.append(("Origem", origem))
+                linhas_opcoes.append(("IA", f"{ia}{chaves_txt}"))
+                if modelos_txt:
+                    linhas_opcoes.append(("Modelos", modelos_txt))
+                linhas_opcoes.append(("Execução", f"até {workers} em paralelo · fatias de {max_chars:,} chars · cache de partes ativo"))
+                linhas_opcoes.append(("Saída", destino))
+
+                turno_cfg = (getattr(opcoes, "turno", "") or "").strip().lower()
+                if getattr(opcoes, "respeitar_grade", False) or turno_cfg:
+                    grupos = getattr(opcoes, "grupos", None) or []
+                    if grupos or urls:
+                        turno_desc = "bypass (filtro explícito)"
+                    else:
+                        turno_eff = turno_cfg or _cfg.detectar_turno_atual()
+                        turno_desc = f"{turno_eff}" + (" (auto)" if not turno_cfg else "")
+                        if getattr(opcoes, "forcar", False):
+                            turno_desc += " · --forcar (permite refazer edição de hoje)"
+                    linhas_opcoes.append(("Grade", turno_desc))
+
+                if getattr(opcoes, "dry_run", False):
+                    badges.append("[DRY-RUN]")
+                if so_rss:
+                    badges.append("[SÓ RSS]")
+                if verbose:
+                    badges.append("[VERBOSE]")
+            except Exception:
+                linhas_opcoes = []
+
         if not self.modo_rich or Panel is None or Table is None:
             base = f"=== Espelho Mágico {self.versao} | {data_txt} | Modo: {modo} | Fila: {fila_txt} ==="
             if detalhes:
                 base += f"\n{detalhes}"
+            for k_op, v_op in linhas_opcoes:
+                base += f"\n  - {k_op}: {v_op}"
             return base
 
         grade = Table.grid(padding=(0, 2))
@@ -360,23 +426,28 @@ class UITerminal:
         grade.add_column()
         grade.add_row("Versão", f"[bold]{_rich_escape(self.versao)}[/bold]  [dim]·[/dim]  {data_txt}")
         grade.add_row("Modo", _rich_escape(modo))
-        grade.add_row("Fila", _rich_escape(fila_txt))
+        if opcoes is None or total_programas is not None:
+            grade.add_row("Fila", _rich_escape(fila_txt))
         if detalhes:
             grade.add_row("Alvo", _rich_escape(detalhes))
+        for k_op, v_op in linhas_opcoes:
+            grade.add_row(_rich_escape(k_op), _rich_escape(v_op))
+        suf_titulo = (" " + " ".join(f"[yellow]{_rich_escape(b)}[/yellow]" for b in badges)) if badges else ""
         return Panel(
             grade,
-            title="✨ Espelho Mágico",
+            title=f"✨ Espelho Mágico {_rich_escape(self.versao)}{suf_titulo}",
             title_align="left",
             border_style="cyan",
             expand=False,
         )
 
-    def mostrar_cabecalho(self, modo="Extração", total_programas=None, agora=None, detalhes=None):
+    def mostrar_cabecalho(self, modo="Extração", total_programas=None, agora=None, detalhes=None, opcoes=None):
         cab = self.construir_cabecalho(
             modo=modo,
             total_programas=total_programas,
             agora=agora,
             detalhes=detalhes,
+            opcoes=opcoes,
         )
         if self.modo_rich and self.console is not None:
             self.console.print()
@@ -538,13 +609,76 @@ class UITerminal:
         tabela.caption_justify = "left"
         return tabela
 
+    def construir_detalhes_qa_resumo(self, resultados):
+        """Constroi bloco compacto detalhando códigos e mensagens de QA para programas com erros/avisos."""
+        try:
+            itens = []
+            tem_erro = False
+            for r in sorted(list(resultados or []), key=lambda x: getattr(x, "nome", "")):
+                detalhes = list(getattr(r, "qa_detalhes", None) or [])
+                if not detalhes:
+                    continue
+                prog_nome = str(getattr(r, "nome", "") or "Programa")
+                for d in detalhes:
+                    if isinstance(d, dict):
+                        nivel = str(d.get("nivel") or "aviso").lower()
+                        cod = str(d.get("codigo") or "").strip()
+                        msg = str(d.get("msg") or "").strip()
+                    else:
+                        nivel = "aviso"
+                        cod = ""
+                        msg = str(d or "").strip()
+                    if not (cod or msg):
+                        continue
+                    if nivel == "erro":
+                        tem_erro = True
+                    itens.append((prog_nome, nivel, cod, msg))
+            if not itens:
+                return None
+
+            if not self.modo_rich or Panel is None:
+                linhas = ["=== Detalhes de QA ==="]
+                for prog_nome, nivel, cod, msg in itens:
+                    rot = "ERRO" if nivel == "erro" else "AVISO"
+                    cod_txt = f"{cod}: " if cod else ""
+                    linhas.append(f"- {prog_nome} [{rot}] {cod_txt}{msg}")
+                return "\n".join(linhas)
+
+            linhas_rich = []
+            for prog_nome, nivel, cod, msg in itens:
+                if nivel == "erro":
+                    cor = "bold red"
+                    icone = "✖"
+                else:
+                    cor = "yellow"
+                    icone = "⚠"
+                cod_txt = f"[bold]{_rich_escape(cod)}[/bold] — " if cod else ""
+                linhas_rich.append(
+                    f"[{cor}]{icone}[/{cor}] [bold]{_rich_escape(prog_nome)}[/bold]: "
+                    f"{cod_txt}{_rich_escape(msg)}"
+                )
+            return Panel(
+                "\n".join(linhas_rich),
+                title="🩺 Detalhes dos avisos/erros de QA",
+                title_align="left",
+                border_style="red" if tem_erro else "yellow",
+                expand=False,
+            )
+        except Exception:
+            return None
+
     def mostrar_resumo_final(self, resultados, total_segundos):
         resumo = self.construir_tabela_resumo_final(resultados, total_segundos)
+        det_qa = self.construir_detalhes_qa_resumo(resultados)
         if self.modo_rich and self.console is not None:
             self.console.print()
             self.console.print(resumo)
+            if det_qa is not None:
+                self.console.print(det_qa)
         else:
             self._escrever_plain(resumo)
+            if det_qa is not None:
+                self._escrever_plain(det_qa)
 
     def construir_painel_alertas_saude(self, diag):
         """Retorna painel compacto de alertas quando há anomalias, ou ``None`` se tudo saudável."""
