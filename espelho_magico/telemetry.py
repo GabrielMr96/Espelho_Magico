@@ -59,6 +59,13 @@ def registrar_metrica(resultado, caminho=None, agora=None):
         "tem_aviso": bool(getattr(resultado, "tem_aviso", False)),
         "modo_notebooklm": modo,
         "verificacao": getattr(resultado, "verificacao", ""),
+        "grounding_modelo": _limpar_markup(getattr(resultado, "grounding_modelo", "")),
+        "grounding_segundos": round(float(getattr(resultado, "grounding_segundos", 0.0) or 0.0), 2),
+        "grounding_candidatos": int(getattr(resultado, "grounding_candidatos", 0) or 0),
+        "grounding_injetados": int(getattr(resultado, "grounding_injetados", 0) or 0),
+        "grounding_corrigidos": int(getattr(resultado, "grounding_corrigidos", 0) or 0),
+        "grounding_descartados_evidencia": int(getattr(resultado, "grounding_descartados_evidencia", 0) or 0),
+        "grounding_fallbacks_429": int(getattr(resultado, "grounding_fallbacks_429", 0) or 0),
     }
     linha = json.dumps(registro, ensure_ascii=False)
     with _LOCK_METRICAS:
@@ -160,9 +167,27 @@ def painel_metricas(dias=30, caminho=None, hoje=None):
     t_global = soma_seg / max(1, total_ed)
     kb_global = soma_kb / max(1, total_ed)
     mod_global = modelos_globais.most_common(1)[0][0] if modelos_globais else "—"
-    tabela.caption = (
+    caption_partes = [
         f"Total: {total_ed} edição(ões) · Tempo médio: {t_global:.1f}s · "
         f"KB médio: {kb_global:.1f} · Avisos: {total_avisos} · Modelo líder: {mod_global}"
-    )
+    ]
+    regs_gr = [
+        r for r in registros
+        if r.get("grounding_modelo") or r.get("grounding_segundos") or r.get("grounding_injetados")
+        or r.get("grounding_descartados_evidencia") or r.get("grounding_fallbacks_429")
+    ]
+    if regs_gr:
+        mods_gr = Counter(r["grounding_modelo"] for r in regs_gr if r.get("grounding_modelo"))
+        mod_gr = mods_gr.most_common(1)[0][0] if mods_gr else "—"
+        segs_gr = [float(r.get("grounding_segundos") or 0.0) for r in regs_gr if r.get("grounding_segundos")]
+        t_gr = (sum(segs_gr) / len(segs_gr)) if segs_gr else 0.0
+        tot_inj_gr = sum(int(r.get("grounding_injetados") or 0) for r in regs_gr)
+        tot_desc_gr = sum(int(r.get("grounding_descartados_evidencia") or 0) for r in regs_gr)
+        tot_429_gr = sum(int(r.get("grounding_fallbacks_429") or 0) for r in regs_gr)
+        caption_partes.append(
+            f"Grounding: modelo {mod_gr} · média {t_gr:.1f}s · +{tot_inj_gr} vínculo(s) · "
+            f"{tot_desc_gr} descartado(s) s/ evidência · {tot_429_gr} fallback(s) 429"
+        )
+    tabela.caption = "\n".join(caption_partes)
     tabela.caption_justify = "left"
     return tabela

@@ -6887,7 +6887,253 @@ def aplicar_cabecalho_edicao(texto, nome_final, idioma="pt"):
     return f"# {identificador}\n\n{texto_limpo}"
 
 
-def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
+def _fatiar_indices_equilibrados(total, max_bloco=6, tam_alvo=5):
+    """Divide `total` itens em fatias contíguas de 3–5 itens sem gerar fatia final órfã de 1 item."""
+    if total <= max_bloco:
+        return [(0, total)]
+    alvo = max(3, min(max_bloco, int(tam_alvo)))
+    n_blocos = max(2, (total + alvo - 1) // alvo)
+    base, resto = divmod(total, n_blocos)
+    fatias = []
+    pos = 0
+    for idx in range(n_blocos):
+        tam = base + (1 if idx < resto else 0)
+        fatias.append((pos, pos + tam))
+        pos += tam
+    return fatias
+
+
+def _inferir_programa_do_markdown(texto):
+    """Extrai o nome do programa do cabeçalho H1 (`# Programa #123 — ...`)."""
+    for ln in (texto or "").splitlines()[:5]:
+        m = re.match(r"^#\s+([^#\n]+?)(?:\s+#\d+|\s+[—–\-]|$)", ln.strip())
+        if m:
+            return m.group(1).strip()
+    return ""
+
+
+def _resolver_config_giro_programa(programa, idioma="pt"):
+    """Busca rótulos neutros e mapa fechado de subcategorias no `config.json` para o programa."""
+    neutros_cfg = getattr(config, "CONSOLIDACAO_GIRO_SUBTITULOS_NEUTROS_POR_PROGRAMA", None) or {}
+    subcats_cfg = getattr(config, "CONSOLIDACAO_GIRO_SUBCATEGORIAS_POR_PROGRAMA", None) or {}
+    eh_en = str(idioma or "pt").strip().lower().startswith("en")
+    prog_norm = _norm_titulo_chave(programa or "")
+
+    neutros = None
+    if prog_norm:
+        for ch, vals in neutros_cfg.items():
+            if _norm_titulo_chave(ch) == prog_norm and isinstance(vals, list) and vals:
+                neutros = [str(v).strip() for v in vals if str(v).strip()]
+                break
+    if not neutros:
+        chave_pad = "padrao_en" if eh_en else "padrao_pt"
+        bruto = neutros_cfg.get(chave_pad)
+        if isinstance(bruto, list) and bruto:
+            neutros = [str(v).strip() for v in bruto if str(v).strip()]
+        else:
+            neutros = (
+                ["Top Quick Picks", "More Quick Picks", "Around the World", "Additional Briefs"]
+                if eh_en
+                else ["Destaques do Giro", "Mais Notas Rápidas", "Outros Destaques", "Notas Adicionais"]
+            )
+
+    subcats = {}
+    if prog_norm:
+        for ch, mapa in subcats_cfg.items():
+            if _norm_titulo_chave(ch) == prog_norm and isinstance(mapa, dict):
+                subcats = mapa
+                break
+    return neutros, subcats
+
+
+def _escolher_subtitulo_fatia_giro(bullets_fatia, neutros, subcats, usados_norm, idx_neutro):
+    """Escolhe subtítulo fechado compatível com a fatia sem reordenar nem vazar tema de outro programa."""
+    if subcats and len(bullets_fatia) >= 2:
+        melhor_nome = ""
+        melhor_hits = 0
+        for nome_sub, termos in subcats.items():
+            nome_limpo = str(nome_sub or "").strip()
+            if not nome_limpo or _norm_titulo_chave(nome_limpo) in usados_norm:
+                continue
+            if not isinstance(termos, list) or not termos:
+                continue
+            hits = 0
+            termos_norm = [_norm_titulo_chave(t) for t in termos if _norm_titulo_chave(t)]
+            for b in bullets_fatia:
+                b_norm = _norm_titulo_chave(b)
+                if any(
+                    re.search(rf"(?<![a-z0-9]){re.escape(tk)}(?![a-z0-9])", b_norm)
+                    for tk in termos_norm
+                ):
+                    hits += 1
+            if hits >= 2 and hits > melhor_hits:
+                melhor_hits = hits
+                melhor_nome = nome_limpo
+        if melhor_nome:
+            usados_norm.add(_norm_titulo_chave(melhor_nome))
+            return melhor_nome, idx_neutro
+
+    for off in range(len(neutros)):
+        cand = neutros[(idx_neutro + off) % len(neutros)]
+        cand_norm = _norm_titulo_chave(cand)
+        if cand_norm not in usados_norm:
+            usados_norm.add(cand_norm)
+            return cand, idx_neutro + off + 1
+    fallback = f"{neutros[0]} ({idx_neutro + 1})"
+    usados_norm.add(_norm_titulo_chave(fallback))
+    return fallback, idx_neutro + 1
+
+
+def _quebrar_bloco_bullets_giro(linhas_bloco, max_bullets, tam_bloco, neutros, subcats, usados_norm, idx_neutro):
+    """Se um bloco contíguo sem `###` tiver `> max_bullets` bullets, fatia preservando 100% da ordem editorial."""
+    indices_bullets = [i for i, ln in enumerate(linhas_bloco) if re.match(r"^\s*[-*•]\s+", ln)]
+    if len(indices_bullets) <= max_bullets:
+        return linhas_bloco, False, idx_neutro
+
+    # Separa preâmbulo (antes do 1º bullet) e itens completos (bullet + eventuais linhas de continuação).
+    prim_i = indices_bullets[0]
+    preambulo = [ln for ln in linhas_bloco[:prim_i] if ln.strip()]
+    itens = []
+    for k, pos_i in enumerate(indices_bullets):
+        pos_fim = indices_bullets[k + 1] if (k + 1) < len(indices_bullets) else len(linhas_bloco)
+        bloco_item = [ln for ln in linhas_bloco[pos_i:pos_fim] if ln.strip()]
+        itens.append("\n".join(bloco_item))
+
+    fatias = _fatiar_indices_equilibrados(len(itens), max_bloco=max_bullets, tam_alvo=tam_bloco)
+    saida = []
+    if preambulo:
+        saida.extend(preambulo)
+        saida.append("")
+    for fi, (ini, fim) in enumerate(fatias):
+        fatia_itens = itens[ini:fim]
+        subtitulo, idx_neutro = _escolher_subtitulo_fatia_giro(
+            fatia_itens, neutros, subcats, usados_norm, idx_neutro
+        )
+        if fi > 0:
+            saida.append("")
+        saida.append(f"### {subtitulo}")
+        saida.append("")
+        for it_txt in fatia_itens:
+            saida.extend(it_txt.splitlines())
+    return saida, True, idx_neutro
+
+
+def agrupar_giro_extenso_deterministico(texto, programa="", idioma="pt", max_bullets_bloco=None, tam_bloco=None):
+    """Agrupa `## Giro Rápido` / `## Quick Picks` extensos (`> 6` bullets) em `###` mantendo 100% da ordem editorial.
+
+    É no-op se o Giro já estiver dividido em subseções `###` com até `max_bullets_bloco` itens cada.
+    Nunca reordena bullets e usa apenas vocabulário fechado por programa definido em `config.json`.
+    """
+    if not texto or not str(texto).strip():
+        return texto, {"secoes_agrupadas": 0, "subtitulos_criados": 0}
+    try:
+        lim_max = int(
+            max_bullets_bloco
+            if max_bullets_bloco is not None
+            else getattr(config, "CONSOLIDACAO_GIRO_MAX_BULLETS_SEM_H3", 6)
+        )
+        alvo_fatia = int(
+            tam_bloco
+            if tam_bloco is not None
+            else getattr(config, "CONSOLIDACAO_GIRO_TAM_BLOCO", 5)
+        )
+        prog_eff = (programa or "").strip() or _inferir_programa_do_markdown(texto)
+        eh_en = str(idioma or "pt").strip().lower().startswith("en")
+        neutros, subcats = _resolver_config_giro_programa(prog_eff, idioma=("en" if eh_en else "pt"))
+
+        secoes = _dividir_h2(texto)
+        alterou_global = False
+        stats = {"secoes_agrupadas": 0, "subtitulos_criados": 0}
+        novas_secoes = []
+
+        for s in secoes:
+            tit = (s.get("titulo") or "").strip()
+            if not tit or not _RE_SECAO_GIRO_MANCHETES.match(tit):
+                novas_secoes.append(s)
+                continue
+
+            conteudo, rabo = _separar_rabo(s["linhas"][1:])
+            intro_txt, subs = _dividir_blocos_com_h3("\n".join(conteudo))
+            usados_norm = {_norm_titulo_chave(sub.get("titulo") or "") for sub in subs if sub.get("titulo")}
+            idx_neutro = 0
+            alterou_secao = False
+            novos_subs_count = 0
+
+            linhas_out = [f"## {tit}"]
+            if not subs:
+                bloco_in = conteudo
+                novas_linhas, mudou, idx_neutro = _quebrar_bloco_bullets_giro(
+                    bloco_in, lim_max, alvo_fatia, neutros, subcats, usados_norm, idx_neutro
+                )
+                if mudou:
+                    alterou_secao = True
+                    novos_subs_count += sum(1 for ln in novas_linhas if ln.startswith("### "))
+                    linhas_out.append("")
+                    linhas_out.extend(novas_linhas)
+                else:
+                    novas_secoes.append(s)
+                    continue
+            else:
+                # Mantém `###` já existentes intactos quando já estiverem dentro do limite (no-op por subseção).
+                if intro_txt:
+                    intro_linhas = intro_txt.splitlines()
+                    n_intro, mudou_intro, idx_neutro = _quebrar_bloco_bullets_giro(
+                        intro_linhas, lim_max, alvo_fatia, neutros, subcats, usados_norm, idx_neutro
+                    )
+                    if mudou_intro:
+                        alterou_secao = True
+                        novos_subs_count += sum(1 for ln in n_intro if ln.startswith("### "))
+                    linhas_out.extend([""] + n_intro)
+                for sub in subs:
+                    sub_tit = (sub.get("titulo") or "").strip()
+                    sub_linhas = list(sub.get("linhas") or [])
+                    n_bullets_sub = sum(1 for ln in sub_linhas if re.match(r"^\s*[-*•]\s+", ln))
+                    if n_bullets_sub <= lim_max:
+                        linhas_out.extend(["", f"### {sub_tit}", ""] + sub_linhas)
+                        continue
+                    # Quando uma subseção `###` específica ainda passa do limite, fatiá-la sem duplicar o título.
+                    indices_b = [i for i, ln in enumerate(sub_linhas) if re.match(r"^\s*[-*•]\s+", ln)]
+                    itens_s = []
+                    for k, pos_i in enumerate(indices_b):
+                        pos_fim = indices_b[k + 1] if (k + 1) < len(indices_b) else len(sub_linhas)
+                        itens_s.append("\n".join(ln for ln in sub_linhas[pos_i:pos_fim] if ln.strip()))
+                    fatias_s = _fatiar_indices_equilibrados(len(itens_s), max_bloco=lim_max, tam_alvo=alvo_fatia)
+                    for fi, (ini, fim) in enumerate(fatias_s):
+                        if fi == 0:
+                            rot_f = sub_tit
+                        else:
+                            rot_f, idx_neutro = _escolher_subtitulo_fatia_giro(
+                                itens_s[ini:fim], neutros, subcats, usados_norm, idx_neutro
+                            )
+                            novos_subs_count += 1
+                        linhas_out.extend(["", f"### {rot_f}", ""])
+                        for it_txt in itens_s[ini:fim]:
+                            linhas_out.extend(it_txt.splitlines())
+                    alterou_secao = True
+
+            if not alterou_secao:
+                novas_secoes.append(s)
+                continue
+            linhas_out.extend(rabo)
+            novas_secoes.append({"titulo": tit, "linhas": linhas_out})
+            alterou_global = True
+            stats["secoes_agrupadas"] += 1
+            stats["subtitulos_criados"] += novos_subs_count
+
+        if not alterou_global:
+            return texto, stats
+        reconstruido = "\n\n".join(
+            re.sub(r"\n{3,}", "\n\n", "\n".join(s["linhas"]).strip())
+            for s in novas_secoes
+            if any(l.strip() for l in s["linhas"])
+        )
+        return re.sub(r"\n{3,}", "\n\n", reconstruido).strip(), stats
+    except Exception as exc:
+        logger.debug(f"[Consolidação] Agrupamento automático de Giro ignorado (fail-open): {exc}")
+        return texto, {"secoes_agrupadas": 0, "subtitulos_criados": 0}
+
+
+def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     """Higieniza o Markdown final antes de salvar e subir para o Drive."""
     m_cerca = _RE_CERCA_EXTERNA.match(texto)
     if m_cerca:
@@ -6977,6 +7223,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt"):
     limpo = deduplicar_fechamento_mercado(limpo)
     limpo = remover_secoes_clickbait_e_listas_vazias(limpo)
     limpo = remover_secoes_metatexto_e_vazias(limpo)
+    limpo, _ = agrupar_giro_extenso_deterministico(limpo, programa=programa, idioma=idioma)
     return re.sub(r"\n{3,}", "\n\n", limpo).strip()
 
 

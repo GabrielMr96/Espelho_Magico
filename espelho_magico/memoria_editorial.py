@@ -305,6 +305,16 @@ def inicializar_banco_memoria(conn: sqlite3.Connection) -> None:
             atualizado_em TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS edicoes_drive (
+            programa TEXT NOT NULL,
+            edicao INTEGER NOT NULL,
+            data_iso TEXT NOT NULL DEFAULT '',
+            drive_id TEXT NOT NULL,
+            nome_arquivo TEXT NOT NULL DEFAULT '',
+            atualizado_em TEXT NOT NULL,
+            PRIMARY KEY (programa, edicao)
+        );
+
         CREATE TABLE IF NOT EXISTS arquivos_memoria_sincronizados (
             caminho_relativo TEXT PRIMARY KEY,
             arquivo_nome TEXT NOT NULL,
@@ -3336,3 +3346,71 @@ def salvar_cache_http_rss(
     except Exception as exc:
         logger.debug(f"[RSS HTTP Cache] Falha não-bloqueante ao salvar cache de '{chave_url}': {exc}")
         return False
+
+
+def registrar_drive_id_edicao(
+    programa: str,
+    edicao: int,
+    drive_id: str,
+    data_iso: str = "",
+    nome_arquivo: str = "",
+    caminho_db: Path | str | None = None,
+    agora: datetime.datetime | None = None,
+) -> bool:
+    """Persiste o mapeamento `(programa, edicao) -> drive_id` em `edicoes_drive` (UPSERT atômico)."""
+    prog = str(programa or "").strip()
+    did = str(drive_id or "").strip()
+    try:
+        ed_int = int(edicao)
+    except (TypeError, ValueError):
+        return False
+    if not prog or not did or ed_int <= 0:
+        return False
+    ts = _normalizar_ts_utc_iso(agora)
+    dt_limpo = str(data_iso or "").strip()
+    arq_limpo = str(nome_arquivo or "").strip()
+    try:
+        with _SQLITE_ESTADO_LOCK:
+            with _abrir_conexao(caminho_db) as conn:
+                conn.execute(
+                    """
+                    INSERT INTO edicoes_drive (programa, edicao, data_iso, drive_id, nome_arquivo, atualizado_em)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(programa, edicao) DO UPDATE SET
+                        drive_id = excluded.drive_id,
+                        data_iso = CASE WHEN excluded.data_iso <> '' THEN excluded.data_iso ELSE edicoes_drive.data_iso END,
+                        nome_arquivo = CASE WHEN excluded.nome_arquivo <> '' THEN excluded.nome_arquivo ELSE edicoes_drive.nome_arquivo END,
+                        atualizado_em = excluded.atualizado_em
+                    """,
+                    (prog, ed_int, dt_limpo, did, arq_limpo, ts),
+                )
+        return True
+    except Exception as exc:
+        logger.warning(f"[Drive Cache SQLite] Falha não-bloqueante ao registrar {prog} #{ed_int}: {exc}")
+        return False
+
+
+def obter_drive_id_edicao(
+    programa: str,
+    edicao: int,
+    caminho_db: Path | str | None = None,
+) -> str:
+    """Consulta o `drive_id` salvo para `(programa, edicao)` em `edicoes_drive` (retorna '' se ausente)."""
+    prog = str(programa or "").strip()
+    try:
+        ed_int = int(edicao)
+    except (TypeError, ValueError):
+        return ""
+    if not prog or ed_int <= 0:
+        return ""
+    try:
+        with _SQLITE_ESTADO_LOCK:
+            with _abrir_conexao(caminho_db) as conn:
+                row = conn.execute(
+                    "SELECT drive_id FROM edicoes_drive WHERE programa = ? AND edicao = ?",
+                    (prog, ed_int),
+                ).fetchone()
+                return str(row["drive_id"] or "") if row else ""
+    except Exception as exc:
+        logger.debug(f"[Drive Cache SQLite] Falha ao consultar {prog} #{ed_int}: {exc}")
+        return ""

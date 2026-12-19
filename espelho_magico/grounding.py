@@ -544,6 +544,15 @@ def _eh_parentese_protegido_nao_vinculo(conteudo_par, nome_entidade=""):
         return True
     if re.search(r"\b(?:arena|est[áa]dio|stadium|parque|park|coliseu|gin[áa]sio|aut[óo]dromo|hip[óo]dromo)\b", norm_v):
         return True
+    # Protege posições esportivas e rótulos de lance entre parênteses (ex.: Weverton (goleiro), gol (contra)).
+    pos_prot = {_norm(x) for x in (getattr(config, "GROUNDING_POSICOES_ESPORTIVAS_PROTEGIDAS", None) or ()) if _norm(x)}
+    if pos_prot:
+        norm_par_limpo = re.sub(r"^(?:gol\s+|de\s+|ex[\s\-]+)", "", norm_v).strip()
+        if norm_v in pos_prot or norm_par_limpo in pos_prot:
+            return True
+        partes_pos = [p.strip() for p in re.split(r"\s*(?:/|,|\be\b|\band\b)\s*", norm_par_limpo) if p.strip()]
+        if partes_pos and all(p in pos_prot for p in partes_pos):
+            return True
     if re.fullmatch(r"[A-Za-zÀ-ÿ\s.\-]{2,35},\s*[A-Z]{2}", v):
         return True
     if nome_entidade and re.fullmatch(r"[A-Z0-9]{2,8}", v):
@@ -693,18 +702,85 @@ def parsear_resposta_grounding_json(texto):
 
 
 def _selecionar_modelos_grounding(modelos=None):
+    """Ordena candidatos preservando modelos configurados sem 'flash' no nome (ex.: gemini-helium).
+
+    Quando o chamador informa `modelos` explicitamente (ex.: override pontual ou teste), respeita
+    a ordem solicitada em vez de forçar `GROUNDING_ENTIDADES_MODELO` na posição 0.
+    """
     preferido = config.GROUNDING_ENTIDADES_MODELO
-    base = list(modelos or config.GEMINI_MODELS or [])
-    flash = [m for m in base if m and "gemma" not in m.lower() and "flash" in m.lower()]
-    if not flash:
-        flash = [m for m in base if m and "gemma" not in m.lower()]
+    if modelos is not None:
+        validos = [m for m in modelos if m and "gemma" not in m.lower()]
+        return list(dict.fromkeys(validos)) if validos else ["gemini-3-flash-preview"]
+    base = list(config.GEMINI_MODELS or [])
+    validos = [m for m in base if m and "gemma" not in m.lower()]
     if preferido:
-        flash = [preferido] + [m for m in flash if m != preferido]
-    if "gemini-flash-latest" not in flash and modelos is None:
-        flash.append("gemini-flash-latest")
-    if not flash:
-        flash = ["gemini-flash-latest"]
-    return list(dict.fromkeys(flash))
+        validos = [preferido] + [m for m in validos if m != preferido]
+    if not validos:
+        validos = ["gemini-3-flash-preview"]
+    return list(dict.fromkeys(validos))
+
+
+_STOPWORDS_EVIDENCIA_VINCULO = frozenset({
+    "clube", "club", "futebol", "football", "soccer", "sport", "sports", "esporte",
+    "time", "team", "selecao", "tecnico", "tecnica", "treinador", "treinadora",
+    "coach", "manager", "jogador", "jogadora", "atleta", "atacante", "meia",
+    "volante", "zagueiro", "goleiro", "lateral", "ponta", "centroavante", "player",
+    "presidente", "president", "ministro", "ministra", "minister", "secretario",
+    "secretaria", "secretary", "senador", "senadora", "senator", "governador",
+    "governadora", "governor", "prefeito", "prefeita", "mayor", "deputado", "deputada",
+    "ceo", "cfo", "cto", "diretor", "diretora", "director", "fundador", "fundadora",
+    "founder", "atual", "current", "former", "dos", "das", "del", "las", "los",
+    "the", "and", "for", "com", "sem", "por", "para", "uma", "uno", "les",
+})
+
+
+def _expandir_tokens_vinculo_com_aliases(vinculo):
+    """Retorna tokens distintivos do vínculo acrescidos de aliases canônicos de clubes/países."""
+    norm_v = re.sub(r"[-/]+", " ", _norm(vinculo))
+    tokens = {
+        t for t in re.findall(r"[a-z0-9]{3,}", norm_v)
+        if t not in _STOPWORDS_EVIDENCIA_VINCULO
+    }
+    aliases_cfg = (getattr(config, "FUTEBOL", None) or {}).get("aliases_placares") or {}
+    grupos_alias = {
+        "psg": {"psg", "paris", "saint", "germain"},
+        "eua": {"eua", "usa", "estados", "unidos", "united", "states"},
+    }
+    for apelido, canon in aliases_cfg.items():
+        ap_n = re.sub(r"[-/]+", " ", _norm(apelido))
+        ca_n = re.sub(r"[-/]+", " ", _norm(canon))
+        if not ap_n or not ca_n:
+            continue
+        if ap_n == norm_v or ca_n == norm_v:
+            tokens.update(t for t in re.findall(r"[a-z0-9]{3,}", f"{ap_n} {ca_n}") if t not in _STOPWORDS_EVIDENCIA_VINCULO)
+    for ch_g, conjunto in grupos_alias.items():
+        if norm_v == ch_g or ch_g in tokens or (conjunto & tokens and len(conjunto & tokens) >= 2):
+            tokens.update(conjunto)
+    return tokens
+
+
+def tem_evidencia_vinculo_nas_manchetes(vinculo, manchetes_entidade):
+    """Exige que ao menos 1 token distintivo do vínculo apareça nas manchetes RSS da própria entidade.
+
+    Bloqueia contaminação cruzada em lotes JSON (ex.: atribuir 'Barcelona' a 'Gabriel Jesus'
+    quando 'Barcelona' veio das manchetes de outro atleta do mesmo lote).
+    """
+    try:
+        if not vinculo or not manchetes_entidade:
+            return False
+        tokens_v = _expandir_tokens_vinculo_com_aliases(vinculo)
+        if not tokens_v:
+            return False
+        texto_m = " ".join(str(m or "") for m in manchetes_entidade)
+        norm_m = re.sub(r"[-/]+", " ", _norm(texto_m))
+        tokens_m = set(re.findall(r"[a-z0-9]{2,}", norm_m))
+        # Casamento de substring controlada para siglas curtas (ex.: 'psg', 'eua', 'cbs', 'bbc').
+        for tok in tokens_v:
+            if tok in tokens_m:
+                return True
+        return False
+    except Exception:
+        return True
 
 
 def _selecionar_modelos_leve_primeiro(modelos=None):
@@ -1030,8 +1106,14 @@ def consultar_vinculos_rss_e_gemini(
     idioma="pt",
     gerenciador_gemini=None,
     max_dias_rss=None,
+    telemetria_out=None,
 ):
     """Camada primária gratuita: Google News RSS (filtrado por `<pubDate>`) + `GerenciadorGemini.gerar_json`."""
+    tel = telemetria_out if isinstance(telemetria_out, dict) else None
+    if tel is not None:
+        tel.setdefault("modelo_usado", "")
+        tel.setdefault("descartados_evidencia", 0)
+        tel.setdefault("fallbacks_429", 0)
     if not entidades:
         return [], ""
     chaves = list(api_keys if api_keys is not None else (config.GEMINI_API_KEYS or []))
@@ -1042,6 +1124,11 @@ def consultar_vinculos_rss_e_gemini(
         (e.get("query_desambiguacao") or e["nome"]) if isinstance(e, dict) else str(e)
         for e in entidades
     ]
+    mapa_query_por_nome = {}
+    for e, q in zip(entidades, lista_nomes):
+        n_orig = e["nome"] if isinstance(e, dict) else str(e)
+        mapa_query_por_nome[_norm(n_orig)] = q
+
     timeout_seg = int(timeout or config.GROUNDING_ENTIDADES_TIMEOUT or 25)
     manchetes_rss = buscar_manchetes_google_news_rss(
         lista_nomes,
@@ -1070,9 +1157,8 @@ def consultar_vinculos_rss_e_gemini(
         manchetes_rss=manchetes_rss,
         idioma=idioma,
     )
-    texto_resp, modelo_usado = broker.gerar_json(
-        conteudo_rss,
-        _prompt_sistema_rss_por_perfil(perfil=perfil, idioma=idioma),
+    stats_llm = {}
+    kwargs_json = dict(
         modelos=modelos_cand,
         temperature=0.0,
         timeout_override=timeout_seg,
@@ -1080,9 +1166,60 @@ def consultar_vinculos_rss_e_gemini(
         abortar_em_429_total=True,
         rotulo_log="Grounding RSS+Gemini",
     )
+    try:
+        texto_resp, modelo_usado = broker.gerar_json(
+            conteudo_rss,
+            _prompt_sistema_rss_por_perfil(perfil=perfil, idioma=idioma),
+            estatisticas_out=stats_llm,
+            **kwargs_json,
+        )
+    except TypeError:
+        # Compatibilidade com dublês de teste que não declaram `estatisticas_out`.
+        texto_resp, modelo_usado = broker.gerar_json(
+            conteudo_rss,
+            _prompt_sistema_rss_por_perfil(perfil=perfil, idioma=idioma),
+            **kwargs_json,
+        )
+    if tel is not None:
+        tel["modelo_usado"] = modelo_usado or (modelos_cand[0] if modelos_cand else "")
+        tel["fallbacks_429"] = int(tel.get("fallbacks_429", 0)) + int(stats_llm.get("fallbacks_429", 0))
+
     itens = parsear_resposta_grounding_json(texto_resp)
-    if itens:
-        return itens, f"rss_gemini:{modelo_usado or modelos_cand[0]}"
+    if not itens:
+        return [], ""
+
+    # Trava anti-contaminação cruzada: exige evidência textual nas manchetes RSS daquela entidade específica.
+    itens_validados = []
+    descartados_ev = 0
+    for it in itens:
+        nome_it = str(it.get("nome") or "").strip()
+        vinc_it = str(it.get("vinculo") or "").strip()
+        if not nome_it or not vinc_it:
+            continue
+        chave_q = mapa_query_por_nome.get(_norm(nome_it))
+        manchs_ent = manchetes_rss.get(chave_q) if chave_q else None
+        if manchs_ent is None:
+            # Fallback por substring caso o LLM tenha devolvido nome ligeiramente encurtado/expandido.
+            norm_it = _norm(nome_it)
+            for k_q, v_m in manchetes_rss.items():
+                k_n = _norm(k_q)
+                if norm_it and k_n and (norm_it in k_n or k_n in norm_it):
+                    manchs_ent = v_m
+                    break
+        if manchs_ent is not None and not tem_evidencia_vinculo_nas_manchetes(vinc_it, manchs_ent):
+            descartados_ev += 1
+            logger.warning(
+                f"[Grounding] Vínculo descartado sem evidência nas manchetes da entidade: "
+                f"{nome_it} -> {vinc_it}"
+            )
+            continue
+        itens_validados.append(it)
+
+    if tel is not None:
+        tel["descartados_evidencia"] = int(tel.get("descartados_evidencia", 0)) + descartados_ev
+
+    if itens_validados:
+        return itens_validados, f"rss_gemini:{modelo_usado or modelos_cand[0]}"
     return [], ""
 
 
@@ -1102,6 +1239,7 @@ def consultar_vinculos_gemini_search(
     idioma="pt",
     gerenciador_gemini=None,
     max_dias_rss=None,
+    telemetria_out=None,
 ):
     """Consulta vínculos atuais (Camada A gratuita: RSS + GerenciadorGemini JSON; Camadas B/C pagas só via opt-in)."""
     def _retornar(itens, provedor=""):
@@ -1140,6 +1278,7 @@ def consultar_vinculos_gemini_search(
             idioma=idioma,
             gerenciador_gemini=gerenciador_gemini,
             max_dias_rss=max_dias_rss,
+            telemetria_out=telemetria_out,
         )
         if itens_rss:
             return _retornar(itens_rss, prov_rss)
@@ -1344,8 +1483,52 @@ def encontrar_vinculos_fantasmas_ancora(markdown):
         return []
 
 
+_TERMOS_CARGO_REDUNDANTE_ANCORA = frozenset({
+    "writer", "author", "columnist", "journalist", "editor", "reporter",
+    "correspondent", "contributor", "escritor", "escritora", "colunista",
+    "jornalista", "autor", "autora", "redator", "redatora",
+    "secretario", "secretaria", "secretary", "ministro", "ministra", "minister",
+    "presidente", "president", "governador", "governadora", "governor",
+    "senador", "senadora", "senator", "prefeito", "prefeita", "mayor",
+    "deputado", "deputada", "ceo", "cfo", "cto", "diretor", "diretora", "director",
+    "tecnico", "treinador", "coach",
+})
+
+
+def _vinculo_ancora_redundante_no_corpo(nome, vinculo, corpo_sem_ancora):
+    """Retorna True se o vínculo da âncora NÃO foi injetado como `(Vínculo)` no corpo e já consta na frase."""
+    try:
+        if not nome or not vinculo or not corpo_sem_ancora:
+            return False
+        # Se o próprio vínculo já está escrito entre parênteses no corpo (ex.: Donald Trump (Presidente dos EUA)),
+        # trata-se de injeção confirmada e deve permanecer na âncora.
+        pad_injetado = re.compile(
+            rf"(?<![\w-]){re.escape(nome)}\s*\(\s*{re.escape(vinculo)}\s*\)",
+            re.I,
+        )
+        if pad_injetado.search(corpo_sem_ancora):
+            return False
+        stop = {"for", "the", "and", "of", "at", "in", "on", "to", "a", "an", "de", "da", "do", "das", "dos", "para", "por", "em"}
+        toks_v = [t for t in re.findall(r"[a-z0-9]{3,}", _norm(vinculo)) if t not in stop]
+        if not toks_v or not any(t in _TERMOS_CARGO_REDUNDANTE_ANCORA for t in toks_v):
+            return False
+        pad_nome = re.compile(rf"(?<![\w-]){re.escape(nome)}(?![\w-])", re.I)
+        ocorrencias = 0
+        redundantes = 0
+        for linha in corpo_sem_ancora.splitlines():
+            for m in pad_nome.finditer(linha):
+                ocorrencias += 1
+                janela = _norm(f"{linha[max(0, m.start() - 85):m.start()]} {linha[m.end():min(len(linha), m.end() + 85)]}")
+                toks_j = set(re.findall(r"[a-z0-9]{3,}", janela))
+                if all(t in toks_j for t in toks_v):
+                    redundantes += 1
+        return ocorrencias > 0 and redundantes == ocorrencias
+    except Exception:
+        return False
+
+
 def podar_vinculos_fantasmas_ancora(markdown):
-    """Remove da linha `Vínculos confirmados` entidades ausentes no corpo final (ou apaga a linha vazia)."""
+    """Remove da linha `Vínculos confirmados` entidades ausentes ou cargos já redundantes no corpo final."""
     if not markdown or not str(markdown).strip():
         return markdown, []
     try:
@@ -1356,11 +1539,21 @@ def podar_vinculos_fantasmas_ancora(markdown):
         mantidos = []
         removidos = []
         for it in itens:
-            nome = it.split("(", 1)[0].strip() if "(" in it else it.strip()
-            if nome and _entidade_presente_no_corpo(nome, corpo_sem_ancora):
-                mantidos.append(it)
+            m_it = re.match(r"^(.*?)\s*\(([^()]+)\)\s*$", it.strip())
+            if m_it:
+                nome = m_it.group(1).strip()
+                vinculo = m_it.group(2).strip()
             else:
+                nome = it.strip()
+                vinculo = ""
+
+            if not nome or not _entidade_presente_no_corpo(nome, corpo_sem_ancora):
                 removidos.append(it)
+                continue
+            if vinculo and _vinculo_ancora_redundante_no_corpo(nome, vinculo, corpo_sem_ancora):
+                removidos.append(it)
+                continue
+            mantidos.append(it)
 
         if not removidos:
             return markdown, []
@@ -1372,7 +1565,7 @@ def podar_vinculos_fantasmas_ancora(markdown):
             del novas_linhas[idx]
         limpo = re.sub(r"\n{3,}", "\n\n", "\n".join(novas_linhas)).strip()
         logger.info(
-            f"Grounding: podado(s) {len(removidos)} vínculo(s) fantasma(s) da âncora "
+            f"Grounding: podado(s) {len(removidos)} vínculo(s) fantasma(s)/redundante(s) da âncora "
             f"({', '.join(removidos[:4])})."
         )
         return limpo, removidos
@@ -2115,11 +2308,18 @@ def enriquecer_vinculos_entidades_detalhado(
 ):
     """Etapa seletiva e fail-open de verificação e auditoria zero-trust de vínculos por perfil de programa."""
     perfil_efetivo = perfil or obter_perfil_grounding(programa)
+    t0_grounding = time.perf_counter()
     info = {
         "acionado": False,
         "motivo_skip": "",
         "perfil": perfil_efetivo,
         "provedor_usado": "",
+        "modelo": "",
+        "segundos": 0.0,
+        "candidatos_qtd": 0,
+        "injetados_qtd": 0,
+        "descartados_evidencia": 0,
+        "fallbacks_429": 0,
         "entidades_consultadas": [],
         "injetados": [],
         "corrigidos": [],
@@ -2167,6 +2367,7 @@ def enriquecer_vinculos_entidades_detalhado(
 
         info["acionado"] = True
         info["entidades_consultadas"] = [c["nome"] for c in candidatos]
+        info["candidatos_qtd"] = len(candidatos)
 
         ttl_ef = float(getattr(config, "GROUNDING_CACHE_TTL_HORAS", 48.0) if ttl_cache_horas is None else ttl_cache_horas)
         agora_ep = time.time() if agora_epoch is None else float(agora_epoch)
@@ -2207,6 +2408,7 @@ def enriquecer_vinculos_entidades_detalhado(
 
             provedor_usado = "cache" if confirmadas and not faltantes else ""
             novos_confirmados = []
+            tel_grounding = {"modelo_usado": "", "descartados_evidencia": 0, "fallbacks_429": 0}
             if faltantes:
                 novos_confirmados, prov_remoto = consultar_vinculos_gemini_search(
                     faltantes,
@@ -2217,9 +2419,13 @@ def enriquecer_vinculos_entidades_detalhado(
                     idioma=idioma,
                     rss_fetcher=rss_fetcher,
                     gerenciador_gemini=gerenciador_gemini,
+                    telemetria_out=tel_grounding,
                 )
                 provedor_usado = prov_remoto or ("cache" if confirmadas else "nenhum")
                 confirmadas.extend(novos_confirmados or [])
+                info["modelo"] = tel_grounding.get("modelo_usado") or ""
+                info["descartados_evidencia"] = int(tel_grounding.get("descartados_evidencia", 0))
+                info["fallbacks_429"] = int(tel_grounding.get("fallbacks_429", 0))
 
                 if cache_ativo and novos_confirmados:
                     alterou_cache = False
@@ -2256,6 +2462,8 @@ def enriquecer_vinculos_entidades_detalhado(
                                 ttl_horas=ttl_ef,
                                 agora_epoch=agora_ep,
                             )
+            elif provedor_usado == "cache":
+                info["modelo"] = "cache"
 
             info["provedor_usado"] = provedor_usado or "nenhum"
 
@@ -2332,6 +2540,7 @@ def enriquecer_vinculos_entidades_detalhado(
             usar_cache=True,
         )
         info["injetados"] = detalhes["injetados"]
+        info["injetados_qtd"] = len(detalhes["injetados"])
         info["corrigidos"] = list(detalhes["corrigidos"]) + list(corrs_ex)
         info["ignorados_conflito_contextual"] = detalhes.get("ignorados_conflito_contextual") or []
         info["vinculos_confirmados_rodada"] = list(confirmadas or []) + extrair_vinculos_ancora_markdown(novo_md)
@@ -2394,10 +2603,12 @@ def enriquecer_vinculos_entidades_detalhado(
                 f"[dim]  ℹ Grounding confirmou vínculo já explícito: "
                 f"{escape(', '.join(detalhes['confirmados_iguais']))}[/dim]"
             )
+        info["segundos"] = round(time.perf_counter() - t0_grounding, 2)
         return novo_md, info
     except Exception as exc:
         logger.warning(
             f"[yellow]⚠ Grounding de entidades falhou (fail-open, .md preservado): {escape(str(exc))}[/yellow]"
         )
         info["motivo_skip"] = f"erro_fail_open: {exc}"
+        info["segundos"] = round(time.perf_counter() - t0_grounding, 2)
         return markdown, info

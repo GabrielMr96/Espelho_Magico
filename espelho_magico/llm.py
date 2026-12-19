@@ -782,20 +782,32 @@ class GerenciadorGemini:
         preferir_leve=True,
         abortar_em_429_total=True,
         rotulo_log="JSON",
+        fail_fast_instabilidade=True,
+        estatisticas_out=None,
     ):
-        """Executa chamada JSON enxuta usando rotação de chaves, circuit breaker e cache 404 (fail-open)."""
+        """Executa chamada JSON enxuta usando rotação de chaves, circuit breaker e cache 404 (fail-open).
+
+        Preserva explicitamente modelos sem a substring ``flash`` (ex.: ``gemini-helium``) para que
+        overrides de configuração não sejam descartados silenciosamente. Quando ``fail_fast_instabilidade``
+        está ativo, erros de sobrecarga do modelo (500/502/503/504 ou timeout) interrompem imediatamente o
+        laço de chaves e pulam para o próximo modelo candidato em vez de queimar timeouts nas demais chaves.
+        """
         base = list(modelos if modelos is not None else (self.modelos or []))
-        flash = [m for m in base if m and "gemma" not in m.lower() and "flash" in m.lower()]
-        if not flash:
-            flash = [m for m in base if m and "gemma" not in m.lower()]
-        if not flash:
-            flash = ["gemini-flash-latest"]
+        validos = [m for m in base if m and "gemma" not in m.lower()]
+        if not validos:
+            validos = ["gemini-3-flash-preview"]
         if preferir_leve:
-            lites = [m for m in flash if "lite" in m.lower()]
-            principais = [m for m in flash if "lite" not in m.lower()]
+            lites = [m for m in validos if "lite" in m.lower()]
+            principais = [m for m in validos if "lite" not in m.lower()]
             candidatos = list(dict.fromkeys(lites + principais))
         else:
-            candidatos = list(dict.fromkeys(flash))
+            candidatos = list(dict.fromkeys(validos))
+
+        stats = estatisticas_out if isinstance(estatisticas_out, dict) else None
+        if stats is not None:
+            stats.setdefault("fallbacks_429", 0)
+            stats.setdefault("fallbacks_503", 0)
+            stats.setdefault("modelo_usado", "")
 
         cfg_kwargs = {
             "system_instruction": prompt_sistema,
@@ -846,6 +858,8 @@ class GerenciadorGemini:
                     if texto.strip():
                         self._registrar_sucesso_modelo(modelo)
                         registrar_evento_chave_gemini(idx + 1, "sucesso", modelo=modelo)
+                        if stats is not None:
+                            stats["modelo_usado"] = modelo
                         return texto, modelo
                     houve_erro_anterior = True
                     log_detalhe.warning(
@@ -855,9 +869,16 @@ class GerenciadorGemini:
                     houve_erro_anterior = True
                     registrar_evento_chave_gemini(idx + 1, "timeout", modelo=modelo)
                     self._registrar_instabilidade_modelo(modelo)
+                    if stats is not None:
+                        stats["fallbacks_503"] = int(stats.get("fallbacks_503", 0)) + 1
                     log_detalhe.warning(
                         f"[yellow]  ⚠ {escape(rotulo_log)} ({escape(modelo)}) falhou (timeout): {escape(str(exc_t)[:120])}[/yellow]"
                     )
+                    if fail_fast_instabilidade:
+                        log_detalhe.info(
+                            f"[dim]  ⚡ Fail-fast: pulando {escape(modelo)} após timeout sem insistir nas demais chaves.[/dim]"
+                        )
+                        break
                 except Exception as exc:
                     houve_erro_anterior = True
                     msg_err = str(exc)
@@ -866,6 +887,10 @@ class GerenciadorGemini:
                     eh_429 = codigo == 429 or (
                         "429" in msg_err
                         and ("resource_exhausted" in msg_low or "quota" in msg_low or "limit: 0" in msg_low)
+                    )
+                    eh_sobrecarga = codigo in (500, 502, 503, 504) or any(
+                        tok in msg_low
+                        for tok in ("unavailable", "deadline_exceeded", "high demand", "overloaded", "timed out")
                     )
                     if codigo == 404:
                         self._registrar_modelo_404(modelo)
@@ -877,13 +902,23 @@ class GerenciadorGemini:
                         self._registrar_cooldown_chave(idx, modelo)
                         registrar_evento_chave_gemini(idx + 1, "429", modelo=modelo)
                         quota_erros += 1
-                    elif codigo in (500, 502, 503, 504):
+                        if stats is not None:
+                            stats["fallbacks_429"] = int(stats.get("fallbacks_429", 0)) + 1
+                    elif eh_sobrecarga:
                         self._registrar_instabilidade_modelo(modelo)
+                        if stats is not None:
+                            stats["fallbacks_503"] = int(stats.get("fallbacks_503", 0)) + 1
                     log_detalhe.warning(
                         f"[yellow]  ⚠ {escape(rotulo_log)} ({escape(modelo)}) falhou: {escape(msg_err[:120])}[/yellow]"
                     )
                     if eh_429:
                         continue
+                    if eh_sobrecarga and fail_fast_instabilidade:
+                        log_detalhe.info(
+                            f"[dim]  ⚡ Fail-fast: pulando {escape(modelo)} após sobrecarga ({codigo or '5xx/timeout'}) "
+                            "para tentar próximo modelo.[/dim]"
+                        )
+                        break
             if abortar_em_429_total and quota_erros >= len(chaves_disponiveis) and quota_erros > 0:
                 log_detalhe.warning(
                     f"[yellow]  ⚠ {escape(rotulo_log)} abortado após {quota_erros} falhas de cota 429 "

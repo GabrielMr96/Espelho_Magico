@@ -52,7 +52,7 @@ except Exception:  # pragma: no cover
     _log_console = None
 
 
-VERSAO_ORQUESTRADOR = "v6.10"
+VERSAO_ORQUESTRADOR = "v6.11"
 
 ETAPAS_UI_NOMES = (
     "Coleta/Fontes",
@@ -182,17 +182,30 @@ def _formatar_tempo_curto(segundos):
 def _formatar_grounding_celula(res):
     texto = getattr(res, "grounding_resumo", "") or ""
     if texto and texto != "—":
-        return texto
-    inj = getattr(res, "grounding_injetados", 0) or 0
-    corr = getattr(res, "grounding_corrigidos", 0) or 0
-    if inj or corr:
-        partes = []
-        if inj:
-            partes.append(f"+{inj}")
-        if corr:
-            partes.append(f"{corr} corr")
-        return " / ".join(partes)
-    return "0"
+        base = texto
+    else:
+        inj = getattr(res, "grounding_injetados", 0) or 0
+        corr = getattr(res, "grounding_corrigidos", 0) or 0
+        if inj or corr:
+            partes = []
+            if inj:
+                partes.append(f"+{inj}")
+            if corr:
+                partes.append(f"{corr} corr")
+            base = " / ".join(partes)
+        else:
+            base = "0"
+    modelo_gr = str(getattr(res, "grounding_modelo", "") or "").strip()
+    if modelo_gr:
+        from .ui import encurtar_nome_modelo
+
+        mod_curto = encurtar_nome_modelo(modelo_gr)
+        seg_gr = float(getattr(res, "grounding_segundos", 0.0) or 0.0)
+        if seg_gr > 0:
+            seg_txt = f"{seg_gr:.1f}s".replace(".", ",")
+            return f"{base} · {mod_curto} {seg_txt}"
+        return f"{base} · {mod_curto}"
+    return base
 
 
 def _formatar_qa_celula(res):

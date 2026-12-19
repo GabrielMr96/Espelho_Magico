@@ -404,9 +404,9 @@ def test_v36_sem_groq_max_chars_16k_modelos_limpos_e_cache_404_24h(tmp_path, mon
     cfg_json = _json.loads(cfg_raw)
     assert cfg_json["gemini_models"] == [
         "gemini-3-flash-preview",
-        "gemini-3.5-flash",
-        "gemini-flash-latest",
+        "gemini-helium",
         "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
         "gemini-flash-lite-latest",
     ]
     if "MAX_CHARS_POR_CHAMADA" not in __import__("os").environ:

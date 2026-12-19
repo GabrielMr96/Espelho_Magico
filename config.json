@@ -331,9 +331,9 @@
 
   "gemini_models": [
     "gemini-3-flash-preview",
-    "gemini-3.5-flash",
-    "gemini-flash-latest",
+    "gemini-helium",
     "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
     "gemini-flash-lite-latest"
   ],
 
@@ -665,7 +665,64 @@
       "quiz_visual_ou_incompleto": "erro",
       "bullets_colados_mesma_linha": "erro",
       "primeira_pessoa_newsletter": "aviso",
-      "agenda_sem_dia_semana": "aviso"
+      "agenda_sem_dia_semana": "aviso",
+      "prompt_placeholder_vinheta": "erro",
+      "prompt_acima_limite": "erro",
+      "prompt_paridade_md": "erro",
+      "prompt_residuo_template": "erro",
+      "prompt_vazamento_idioma": "erro",
+      "prompt_trava_vocal_ausente": "erro"
+    },
+    "giro_max_bullets_sem_h3": 6,
+    "giro_tamanho_bloco_agrupamento": 5,
+    "giro_subtitulos_neutros_por_programa": {
+      "padrao_pt": ["Destaques do Giro", "Mais Notas Rápidas", "Outros Destaques", "Notas Adicionais"],
+      "padrao_en": ["Top Quick Picks", "More Quick Picks", "Around the World", "Additional Briefs"],
+      "Gol Contra": ["Destaques Esportivos", "Giro dos Gramados", "Outros Destaques Esportivos", "Mais Notas do Esporte"],
+      "Hackeando o Problema": ["Tecnologia e Segurança", "Mais Notas de Tech", "Outros Destaques de Tech", "Notas Adicionais"],
+      "Controle Quebrado": ["Destaques de Games", "Mais Notas Gamer", "Outros Destaques de Games", "Notas Adicionais"],
+      "Pipoca Vencida": ["Cinema e Séries", "Mais Notas de Cultura Pop", "Outros Destaques", "Notas Adicionais"],
+      "Fechamento de Caixa": ["Negócios e Mercado", "Mais Notas Econômicas", "Outros Destaques", "Notas Adicionais"],
+      "Ata de Reunião": ["Corporativo e Estratégia", "Mais Notas de Negócios", "Outros Destaques", "Notas Adicionais"],
+      "Alucinação Sintética": ["Inteligência Artificial", "Mais Notas de IA", "Outros Destaques", "Notas Adicionais"],
+      "Diagnóstico Sincero": ["Saúde e Ciência", "Mais Notas de Saúde", "Outros Destaques", "Notas Adicionais"],
+      "Boletim Fora de Ordem": ["Brasil e Mundo", "Mais Notas do Dia", "Outros Destaques", "Notas Adicionais"],
+      "The Out of Order Dispatch": ["Top Quick Picks", "More Quick Picks", "Around the World", "Additional Briefs"]
+    },
+    "giro_subcategorias_por_programa": {
+      "Gol Contra": {
+        "Futebol Brasileiro": ["brasileirao", "serie a", "serie b", "copa do brasil", "cbf", "flamengo", "palmeiras", "corinthians", "sao paulo", "santos", "cruzeiro", "gremio", "internacional", "botafogo", "fluminense", "vasco", "bahia", "fortaleza", "athletico", "atletico-mg", "libertadores"],
+        "Futebol Internacional": ["premier league", "champions league", "la liga", "laliga", "serie a italiana", "bundesliga", "ligue 1", "real madrid", "barcelona", "psg", "liverpool", "arsenal", "chelsea", "manchester", "bayern", "inter de milao", "juventus", "uefa", "fifa", "mundial de clubes"],
+        "Outras Modalidades": ["nba", "nfl", "ufc", "mma", "f1", "formula 1", "tenis", "volei", "basquete", "natacao", "surf", "wsl", "atletismo", "olimpiadas", "boxe", "skate"]
+      },
+      "Hackeando o Problema": {
+        "Segurança e Privacidade": ["cve", "vulnerabilidade", "hack", "hacker", "ransomware", "malware", "phishing", "vazamento", "brecha", "seguranca", "privacidade", "zero-day", "golpe", "fraude", "ataque"],
+        "Inteligência Artificial": ["ia", "inteligencia artificial", "openai", "chatgpt", "gemini", "claude", "anthropic", "llm", "modelo", "agente"],
+        "Hardware e Plataformas": ["windows", "android", "ios", "iphone", "linux", "apple", "google", "microsoft", "chip", "processador", "amd", "nvidia", "intel", "anatel", "app", "whatsapp"]
+      },
+      "Controle Quebrado": {
+        "Lançamentos e Estúdios": ["lancamento", "trailer", "anuncio", "adiado", "dlc", "patch", "atualizacao", "estudio", "nintendo", "playstation", "ps5", "xbox", "steam", "rockstar", "capcom", "ubisoft", "gta"],
+        "Indústria e Mercado Gamer": ["venda", "vendas", "milhoes", "demissao", "demissoes", "aquisicao", "assinatura", "game pass", "ps plus", "preco", "receita"],
+        "Hardware Gamer": ["gpu", "rtx", "radeon", "placa de video", "ryzen", "console", "portatil", "switch 2", "steam deck", "rog ally", "monitor"]
+      },
+      "Pipoca Vencida": {
+        "Cinema e Estreias": ["filme", "cinema", "bilheteria", "estreia", "trailer", "diretor", "oscar", "longa", "ator", "atriz", "hollywood"],
+        "Séries e Streaming": ["serie", "temporada", "episodio", "netflix", "hbo", "max", "prime video", "disney+", "apple tv+", "paramount+", "streaming", "emmy"]
+      },
+      "Fechamento de Caixa": {
+        "Mercados e Empresas": ["acoes", "bolsa", "ibovespa", "nasdaq", "s&p", "lucro", "receita", "balanco", "fusao", "aquisicao", "ipo", "bilhao", "bilhoes"],
+        "Macroeconomia e Juros": ["selic", "copom", "fed", "juros", "inflacao", "ipca", "dolar", "pib", "banco central", "tarifa", "fiscal", "divida"]
+      },
+      "Boletim Fora de Ordem": {
+        "Brasil e Política": ["brasil", "lula", "governo", "congresso", "senado", "camara", "stf", "ministerio", "fazenda", "brasileiro", "haddad", "planalto"],
+        "Geopolítica e Mundo": ["eua", "trump", "china", "europa", "russia", "ucrania", "oriente medio", "israel", "ira", "onu", "otam", "otan", "g20", "canada", "mexico"],
+        "Economia e Negócios": ["inflacao", "juros", "dolar", "bolsa", "mercado", "empresa", "tarifa", "economia", "banco", "petroleo"]
+      },
+      "The Out of Order Dispatch": {
+        "Markets & Business": ["market", "stock", "revenue", "profit", "merger", "ipo", "ceo", "company", "billion", "deal", "bank", "fed", "rates"],
+        "Tech & AI": ["ai", "openai", "google", "apple", "meta", "microsoft", "nvidia", "chip", "software", "app", "data center"],
+        "World & Policy": ["canada", "carney", "trump", "u.s.", "congress", "senate", "tariff", "war", "election", "government", "china", "europe"]
+      }
     },
     "giro_prefixos_categoria_genericos": [
       "saude", "politica", "economia", "mercado", "mercados",
@@ -965,7 +1022,14 @@
     "conflito_contexto_termos_funcao": {
       "tecnico": ["tecnico", "treinador", "comandante", "coach", "manager"],
       "jogador": ["jogador", "atleta", "atacante", "meia", "volante", "zagueiro", "goleiro", "lateral", "ponta", "centroavante", "player", "striker", "forward", "midfielder", "defender", "goalkeeper"]
-    }
+    },
+    "posicoes_esportivas_parenteses_protegidos": [
+      "goleiro", "goleira", "zagueiro", "zagueira", "lateral",
+      "lateral-direito", "lateral-esquerdo", "ala", "volante",
+      "meia", "meia-atacante", "armador", "atacante", "ponta",
+      "centroavante", "tecnico", "treinador", "treinadora",
+      "auxiliar", "contra", "penalti", "capitao", "capita"
+    ]
   },
 
   "memoria_editorial": {

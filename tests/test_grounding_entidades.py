@@ -200,7 +200,8 @@ def test_grounding_extrai_e_injeta_meio_frase_fim_frase_e_camelcase(monkeypatch)
     monkeypatch.delenv("DESATIVAR_GROUNDING_ENTIDADES", raising=False)
     modelos = _selecionar_modelos_grounding()
     assert len(modelos) > 2
-    assert "gemini-flash-latest" in modelos
+    assert "gemini-helium" in modelos
+    assert "gemini-3-flash-preview" in modelos
 
     md = (
         "# 8 de dezembro de 2026\n\n"

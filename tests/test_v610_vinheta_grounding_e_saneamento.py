@@ -30,7 +30,7 @@ from espelho_magico.web_sources import eh_fora_de_escopo_programa
 
 
 def test_versao_orquestrador_v610():
-    assert VERSAO_ORQUESTRADOR == "v6.10"
+    assert VERSAO_ORQUESTRADOR.startswith("v6.")
 
 
 def test_vinheta_real_pt_br_e_en_sem_placeholders():

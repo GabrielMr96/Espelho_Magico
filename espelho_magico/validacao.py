@@ -4510,7 +4510,7 @@ PROMPT_REESTRUTURACAO_LISTA = {
 }
 
 
-def aplicar_limpeza_estrutural_pos_auditoria(md, idioma="pt"):
+def aplicar_limpeza_estrutural_pos_auditoria(md, idioma="pt", programa=""):
     """Executa 1 passagem determinística (0 tokens LLM) removendo lixo estrutural e memórias contraditórias."""
     if not md or not str(md).strip():
         return md
@@ -4562,12 +4562,13 @@ def aplicar_limpeza_estrutural_pos_auditoria(md, idioma="pt"):
             atual, _ = consolidar_secoes_mesmo_assunto_detalhado(atual)
 
         # Reaplica a bateria determinística unificada (meta-texto, tags vazadas, ativos duplicados, bullets ocos, enquetes, giros e cabeçalhos vazios).
-        atual = sanitizar_markdown_final(atual, idioma=idioma, consolidar=True)
+        atual = sanitizar_markdown_final(atual, idioma=idioma, consolidar=True, programa=programa)
         atual = sanitizar_markdown_estrutural(atual)
         try:
-            from .consolidacao import converter_paragrafos_giro_em_bullets
+            from .consolidacao import agrupar_giro_extenso_deterministico, converter_paragrafos_giro_em_bullets
 
             atual, _ = converter_paragrafos_giro_em_bullets(atual)
+            atual, _ = agrupar_giro_extenso_deterministico(atual, programa=programa, idioma=idioma)
         except Exception:
             pass
         try:
@@ -5460,3 +5461,193 @@ def auto_reparar_qa_cirurgico(
             break
 
     return atual, info
+
+
+_RE_TAG_HTML_PROMPT = re.compile(
+    r"</?(?:div|span|p|br|table|tr|td|th|a|img|html|body|head|script|style|ul|ol|li|h[1-6])\b[^>]*>",
+    re.I,
+)
+_RE_CIFRAO_ESCAPADO_PROMPT = re.compile(r"(?:R|US|CA|AU|NZ|HK|MX)\\\$|\\\$")
+_RE_VAZAMENTO_EN_EM_PT = re.compile(r"\b(?:MALE\s+HOST|FEMALE\s+HOST|Central\s+do\s+Caos\s+Memory)\b")
+_RE_VAZAMENTO_PT_EM_EN = re.compile(
+    r"\b(?:APRESENTADORA|APRESENTADOR|VOZ\s+FEMININA|VOZ\s+MASCULINA|pirulitinhos|foda-se)\b",
+    re.I,
+)
+_RE_DATA_PT_EXT_H1 = re.compile(r"(\d{1,2})\s+de\s+([A-Za-zÀ-ÿ]+)\s+de\s+(\d{4})", re.I)
+_RE_DATA_DMY_H1 = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
+_RE_DATA_EN_EXT_H1 = re.compile(r"\b([A-Za-z]+)\s+(\d{1,2}),\s+(\d{4})\b")
+_MESES_PT_PROMPT = (
+    "",
+    "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+    "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+)
+_MESES_EN_PROMPT = (
+    "",
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)
+
+
+def _extrair_paridade_md_para_prompt(md_texto="", nome_edicao=""):
+    """Extrai `(programa, edicao_num, data_obj)` do H1 do `.md` ou do nome do arquivo."""
+    import datetime as _dt
+
+    fonte_h1 = ""
+    if md_texto:
+        for ln in md_texto.splitlines()[:5]:
+            if ln.strip().startswith("# "):
+                fonte_h1 = ln.strip()[2:].strip()
+                break
+    alvo = fonte_h1 or str(nome_edicao or "").strip()
+    programa = ""
+    edicao = None
+    m_prog_ed = re.match(r"^([^#—–\n]+?)\s+#(\d+)", alvo)
+    if m_prog_ed:
+        programa = m_prog_ed.group(1).strip()
+        edicao = int(m_prog_ed.group(2))
+    elif nome_edicao:
+        m_n = re.match(r"^([^#\n]+?)\s+#(\d+)", str(nome_edicao).strip())
+        if m_n:
+            programa = m_n.group(1).strip()
+            edicao = int(m_n.group(2))
+
+    data_obj = None
+    m_dmy = _RE_DATA_DMY_H1.search(fonte_h1)
+    if m_dmy:
+        try:
+            data_obj = _dt.date(int(m_dmy.group(3)), int(m_dmy.group(2)), int(m_dmy.group(1)))
+        except ValueError:
+            pass
+    if data_obj is None:
+        m_pt = _RE_DATA_PT_EXT_H1.search(fonte_h1)
+        if m_pt:
+            mes_nome = _sem_acento(m_pt.group(2)).lower()
+            for idx_m in range(1, 13):
+                if _sem_acento(_MESES_PT_PROMPT[idx_m]).lower() == mes_nome:
+                    try:
+                        data_obj = _dt.date(int(m_pt.group(3)), idx_m, int(m_pt.group(1)))
+                    except ValueError:
+                        pass
+                    break
+    if data_obj is None:
+        m_en = _RE_DATA_EN_EXT_H1.search(fonte_h1)
+        if m_en:
+            mes_nome = m_en.group(1).lower()
+            for idx_m in range(1, 13):
+                if _MESES_EN_PROMPT[idx_m].lower() == mes_nome:
+                    try:
+                        data_obj = _dt.date(int(m_en.group(3)), idx_m, int(m_en.group(2)))
+                    except ValueError:
+                        pass
+                    break
+    return programa, edicao, data_obj
+
+
+def auditar_prompt_edicao_qa(prompt_texto, nome_edicao="", md_texto="", idioma=None, limite_chars=4500):
+    """Audita o `.prompt.txt` renderizado em `temp_prompts/` antes de enviar ao NotebookLM.
+
+    Verifica: 0 placeholders literais de vinheta, teto de 4.500 chars, paridade de programa/edição/data
+    com o `.md` correspondente, ausência de resíduos de template/HTML/escapes, isolamento PT/EN e trava vocal.
+    """
+    alertas = []
+    if not prompt_texto or not str(prompt_texto).strip():
+        return alertas
+    try:
+        from .prompt_renderer import encontrar_placeholders_vinheta
+
+        limpo = str(prompt_texto).strip()
+        programa_md, edicao_md, data_md = _extrair_paridade_md_para_prompt(md_texto=md_texto, nome_edicao=nome_edicao)
+        prog_ref = programa_md or re.sub(r"\s+#\d+.*$", "", str(nome_edicao or "")).strip()
+        if idioma is not None:
+            eh_en = str(idioma).strip().lower().startswith("en")
+        else:
+            eh_en = "out of order dispatch" in prog_ref.lower()
+
+        def _add(codigo, msg):
+            nivel = _severidade_qa(codigo, "erro")
+            alertas.append({"nivel": nivel, "codigo": codigo, "msg": msg})
+
+        # 1. Zero placeholders literais de vinheta
+        placeholders = encontrar_placeholders_vinheta(limpo)
+        if placeholders:
+            _add(
+                "prompt_placeholder_vinheta",
+                f"Prompt com placeholder(s) de vinheta não preenchido(s): {', '.join(placeholders[:4])}.",
+            )
+
+        # 2. Teto de tamanho
+        if len(limpo) > int(limite_chars):
+            _add(
+                "prompt_acima_limite",
+                f"Prompt excede o limite do NotebookLM ({len(limpo):,} > {int(limite_chars):,} chars).",
+            )
+
+        # 3. Paridade com o .md (programa, edição e data por extenso)
+        if prog_ref or edicao_md is not None or data_md is not None:
+            faltas_par = []
+            low_p = limpo.lower()
+            if prog_ref and prog_ref.lower() not in low_p:
+                faltas_par.append(f"programa '{prog_ref}'")
+            if edicao_md is not None and not re.search(rf"(?<!\d){edicao_md}(?!\d)", limpo):
+                faltas_par.append(f"edição #{edicao_md}")
+            if data_md is not None:
+                if eh_en:
+                    data_esp = f"{_MESES_EN_PROMPT[data_md.month]} {data_md.day}, {data_md.year}"
+                else:
+                    data_esp = f"{data_md.day} de {_MESES_PT_PROMPT[data_md.month]} de {data_md.year}"
+                if data_esp.lower() not in low_p:
+                    faltas_par.append(f"data '{data_esp}'")
+            if faltas_par:
+                _add(
+                    "prompt_paridade_md",
+                    f"Prompt divergente do .md — ausente(s): {', '.join(faltas_par)}.",
+                )
+
+        # 4. Zero resíduo de template ({CHAVE}), cercas ```, tags HTML ou cifrões escapados R\$
+        residuos_tpl = []
+        m_ch = re.findall(r"\{[^{}]*\}", limpo)
+        if m_ch or "{" in limpo or "}" in limpo:
+            residuos_tpl.append(", ".join(dict.fromkeys(m_ch[:3])) if m_ch else "chave '{'/'}' solta")
+        if "```" in limpo:
+            residuos_tpl.append("cerca Markdown ```")
+        m_html = _RE_TAG_HTML_PROMPT.findall(limpo)
+        if m_html:
+            residuos_tpl.append(f"tag HTML ({m_html[0][:25]})")
+        if _RE_CIFRAO_ESCAPADO_PROMPT.search(limpo):
+            residuos_tpl.append("cifrão escapado (R\\$/US\\$)")
+        if residuos_tpl:
+            _add(
+                "prompt_residuo_template",
+                f"Prompt com resíduo de template/HTML/escape: {'; '.join(residuos_tpl)}.",
+            )
+
+        # 5. Isolamento de idioma
+        if eh_en:
+            vaz_en = _RE_VAZAMENTO_PT_EM_EN.findall(limpo)
+            if vaz_en:
+                _add(
+                    "prompt_vazamento_idioma",
+                    f"Prompt EN com termo(s) em PT-BR: {', '.join(dict.fromkeys(v for v in vaz_en[:4]))}.",
+                )
+        else:
+            vaz_pt = _RE_VAZAMENTO_EN_EM_PT.findall(limpo)
+            if vaz_pt:
+                _add(
+                    "prompt_vazamento_idioma",
+                    f"Prompt PT-BR com termo(s) em EN: {', '.join(dict.fromkeys(v for v in vaz_pt[:4]))}.",
+                )
+
+        # 6. Trava vocal intacta
+        if eh_en:
+            obrig_voc = ("[MALE HOST]", "[FEMALE HOST]")
+        else:
+            obrig_voc = ("[APRESENTADORA (VOZ FEMININA)]", "[APRESENTADOR (VOZ MASCULINA)]")
+        faltam_voc = [m for m in obrig_voc if m not in limpo]
+        if faltam_voc:
+            _add(
+                "prompt_trava_vocal_ausente",
+                f"Prompt sem trava(s) vocal(is) obrigatória(s): {', '.join(faltam_voc)}.",
+            )
+    except Exception as exc:
+        logger.debug(f"[QA Prompt] Auditoria de prompt ignorada (fail-open): {exc}")
+    return alertas

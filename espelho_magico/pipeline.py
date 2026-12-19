@@ -76,6 +76,7 @@ from .memoria_editorial import (
     indexar_drive_memoria,
     indexar_markdown_memoria,
     injetar_callbacks_memoria_detalhado,
+    registrar_drive_id_edicao,
     sincronizar_memoria_incremental,
 )
 from .notificacao import notificar_conclusao_rodada
@@ -123,6 +124,7 @@ from .validacao import (
     aplicar_limpeza_estrutural_pos_auditoria,
     auditar_consistencia_semantica_detalhado,
     auditar_markdown_qa,
+    auditar_prompt_edicao_qa,
     auto_reparar_qa_cirurgico,
     compactar_mega_edicao_detalhado,
     contar_noticias,
@@ -274,6 +276,11 @@ class ResultadoGrupo:
     grounding_injetados: int = 0
     grounding_corrigidos: int = 0
     grounding_resumo: str = "—"
+    grounding_modelo: str = ""
+    grounding_segundos: float = 0.0
+    grounding_candidatos: int = 0
+    grounding_descartados_evidencia: int = 0
+    grounding_fallbacks_429: int = 0
     qa_erros: int = 0
     qa_avisos: int = 0
     qa_detalhes: list = field(default_factory=list)
@@ -2127,6 +2134,11 @@ class Pipeline:
             grounding_injetados=gr_inj,
             grounding_corrigidos=gr_corr,
             grounding_resumo=grounding_resumo,
+            grounding_modelo=str(info_grounding.get("modelo") or ""),
+            grounding_segundos=float(info_grounding.get("segundos") or 0.0),
+            grounding_candidatos=int(info_grounding.get("candidatos_qtd") or 0),
+            grounding_descartados_evidencia=int(info_grounding.get("descartados_evidencia") or 0),
+            grounding_fallbacks_429=int(info_grounding.get("fallbacks_429") or 0),
             qa_erros=qa_erros,
             qa_avisos=qa_avisos,
             qa_detalhes=qa_detalhes_estrut,
@@ -2215,6 +2227,20 @@ class Pipeline:
             if isinstance(res_drive, str):
                 drive_id = res_drive
         base["drive_id"] = drive_id
+        if drive_id and m_ed:
+            try:
+                prim_ln_drv = final.splitlines()[0] if final else ""
+                dt_drv = extrair_data_de_texto(prim_ln_drv) or self._hoje_ref or datetime.date.today()
+                registrar_drive_id_edicao(
+                    cfg.titulo_base,
+                    int(m_ed.group(1)),
+                    drive_id,
+                    data_iso=(dt_drv.isoformat() if isinstance(dt_drv, datetime.date) else ""),
+                    nome_arquivo=cfg.nome_final,
+                    caminho_db=self.caminho_memoria_editorial,
+                )
+            except Exception as exc_drv_db:
+                logger.warning(f"[yellow]⚠ Erro ao salvar drive_id no SQLite (fail-open): {escape(str(exc_drv_db))}[/yellow]")
 
         if self.gmail:
             for email_item in emails_ok + emails_so_duplicados:
@@ -2608,8 +2634,8 @@ def _selecionar_arquivos_md(alvos=None, pasta_resultados=None):
     )
 
 
-def executar_auditar(alvos=None, pasta_resultados=None, sem_ui=False):
-    """Executa pré-auditoria QA (`--auditar`) nos Markdowns de hoje ou informados."""
+def executar_auditar(alvos=None, pasta_resultados=None, pasta_prompts=None, sem_ui=False):
+    """Executa pré-auditoria QA (`--auditar`) nos Markdowns de hoje ou informados (e `.prompt.txt` correspondentes)."""
     ui = UITerminal(sem_ui=sem_ui)
     arquivos = _selecionar_arquivos_md(alvos=alvos, pasta_resultados=pasta_resultados)
     ui.mostrar_cabecalho(modo="Auditoria (--auditar)", total_programas=len(arquivos))
@@ -2619,10 +2645,36 @@ def executar_auditar(alvos=None, pasta_resultados=None, sem_ui=False):
             fallback_texto="Nenhum arquivo Markdown encontrado para auditar.",
         )
         return 1
+    pasta_pr = (
+        Path(pasta_prompts)
+        if pasta_prompts is not None
+        else (Path(config.TEMP_PROMPTS_DIR) if pasta_resultados is None else (Path(pasta_resultados).parent / "temp_prompts"))
+    )
+    sufixo_pr = (getattr(config, "PROMPT_SAIDA_SUFIXO", "") or ".prompt.txt")
+    limite_pr = int(getattr(config, "PROMPT_LIMITE_CARACTERES", 4500) or 4500)
+
     relatorios = []
     for arq in arquivos:
         md = arq.read_text(encoding="utf-8")
-        relatorios.append(auditar_markdown_qa(md, nome=arq.stem))
+        rel = auditar_markdown_qa(md, nome=arq.stem)
+        arq_prompt = pasta_pr / f"{arq.stem}{sufixo_pr}"
+        if arq_prompt.exists() and arq_prompt.is_file():
+            try:
+                prompt_txt = arq_prompt.read_text(encoding="utf-8")
+                alertas_pr = auditar_prompt_edicao_qa(
+                    prompt_txt,
+                    nome_edicao=arq.stem,
+                    md_texto=md,
+                    limite_chars=limite_pr,
+                )
+                rel["prompt_auditado"] = True
+                if alertas_pr:
+                    rel["alertas"].extend(alertas_pr)
+                    rel["tem_erro"] = any(a.get("nivel") == "erro" for a in rel["alertas"])
+                    rel["tem_aviso"] = any(a.get("nivel") == "aviso" for a in rel["alertas"])
+            except Exception as exc_pr:
+                logger.warning(f"[yellow]⚠ Falha ao auditar prompt '{escape(str(arq_prompt))}': {escape(str(exc_pr))}[/yellow]")
+        relatorios.append(rel)
     ui.mostrar_renderable(tabela_auditoria_qa(relatorios))
     tem_erro = any(any(a["nivel"] == "erro" for a in r["alertas"]) for r in relatorios)
     return 2 if tem_erro else 0

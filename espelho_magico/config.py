@@ -517,6 +517,18 @@ CONSOLIDACAO_MARCAS_AMPLAS_PROMOCAO_H3 = list(
 )
 QA_SEVERIDADES = dict(CONSOLIDACAO.get("qa_severidades") or {})
 CONSOLIDACAO_GIRO_PREFIXOS_GENERICOS = list(CONSOLIDACAO.get("giro_prefixos_categoria_genericos") or [])
+CONSOLIDACAO_GIRO_MAX_BULLETS_SEM_H3 = max(
+    2, int(CONSOLIDACAO.get("giro_max_bullets_sem_h3", 6))
+)
+CONSOLIDACAO_GIRO_TAM_BLOCO = max(
+    2, int(CONSOLIDACAO.get("giro_tamanho_bloco_agrupamento", 5))
+)
+CONSOLIDACAO_GIRO_SUBTITULOS_NEUTROS_POR_PROGRAMA = dict(
+    CONSOLIDACAO.get("giro_subtitulos_neutros_por_programa") or {}
+)
+CONSOLIDACAO_GIRO_SUBCATEGORIAS_POR_PROGRAMA = dict(
+    CONSOLIDACAO.get("giro_subcategorias_por_programa") or {}
+)
 TRIAGEM_EDITORIAL = _CONFIG.get("triagem_editorial", {})
 BLACKLIST_GUIAS_GAMES = list(TRIAGEM_EDITORIAL.get("blacklist_guias_games") or [])
 TERMOS_CINEMA_ANIME_BLOQUEADOS_GAMES = list(TRIAGEM_EDITORIAL.get("termos_cinema_anime_bloqueados_games") or [])
@@ -907,6 +919,9 @@ GROUNDING_PRESERVAR_VINCULO_TEXTO = bool(GROUNDING_ENTIDADES_CFG.get("preservar_
 GROUNDING_CARGOS_EX_NORMALIZACAO = list(GROUNDING_ENTIDADES_CFG.get("cargos_ex_normalizacao") or [])
 GROUNDING_CONFLITO_CONTEXTO_FUNCAO = dict(
     GROUNDING_ENTIDADES_CFG.get("conflito_contexto_termos_funcao") or {}
+)
+GROUNDING_POSICOES_ESPORTIVAS_PROTEGIDAS = list(
+    GROUNDING_ENTIDADES_CFG.get("posicoes_esportivas_parenteses_protegidos") or []
 )
 
 AGENDA_RETENCAO_DIAS = _env_int("AGENDA_RETENCAO_DIAS", int(FUTEBOL.get("agenda_retencao_dias", 7)))
