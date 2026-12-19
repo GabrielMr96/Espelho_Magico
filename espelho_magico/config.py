@@ -468,6 +468,9 @@ CONSOLIDACAO_PADROES_TITULO_ENQUETE = list(
 CONSOLIDACAO_SECOES_ESTRUTURAIS_PRESERVAR_H3 = list(
     CONSOLIDACAO.get("secoes_estruturais_preservar_h3") or []
 )
+CONSOLIDACAO_SUBSECOES_ANALITICAS_EXTRAS = list(
+    CONSOLIDACAO.get("subsecoes_analiticas_extras") or []
+)
 CONSOLIDACAO_PROMOCAO_H3_LIMIAR_INTERSECAO = float(
     CONSOLIDACAO.get("promocao_h3_limiar_intersecao", 0.15)
 )
@@ -598,6 +601,9 @@ MEMORIA_ANTIREQUENTAMENTO_TERMOS_ATUALIZACAO = list(
 )
 MEMORIA_ANTIREQUENTAMENTO_TERMOS_DESFECHO = list(
     MEMORIA_EDITORIAL_CFG.get("antirequentamento_termos_desfecho") or []
+)
+MEMORIA_SINONIMOS_BILINGUES_ANTIREQUENTAMENTO = dict(
+    MEMORIA_EDITORIAL_CFG.get("sinonimos_bilingues_antirequentamento") or {}
 )
 MEMORIA_MAX_IDADE_DIAS_CALLBACK = max(
     1,
@@ -896,6 +902,8 @@ GROUNDING_PAISES_BLOQUEADOS_EXTRAS = list(GROUNDING_ENTIDADES_CFG.get("paises_bl
 GROUNDING_ESTADIOS_LOCAIS_EXTRAS = list(GROUNDING_ENTIDADES_CFG.get("estadios_locais_extras") or [])
 GROUNDING_VINCULOS_GENERICOS_EXTRAS = list(GROUNDING_ENTIDADES_CFG.get("vinculos_genericos_bloqueados_extras") or [])
 GROUNDING_VINCULOS_GENERICOS_IGNORAR = list(GROUNDING_ENTIDADES_CFG.get("vinculos_genericos_ignorar") or [])
+GROUNDING_INCLUIR_MES_ANO_QUERY = bool(GROUNDING_ENTIDADES_CFG.get("incluir_mes_ano_query", True))
+GROUNDING_PRESERVAR_VINCULO_TEXTO = bool(GROUNDING_ENTIDADES_CFG.get("preservar_vinculo_explicito_texto", True))
 GROUNDING_CARGOS_EX_NORMALIZACAO = list(GROUNDING_ENTIDADES_CFG.get("cargos_ex_normalizacao") or [])
 GROUNDING_CONFLITO_CONTEXTO_FUNCAO = dict(
     GROUNDING_ENTIDADES_CFG.get("conflito_contexto_termos_funcao") or {}

@@ -1849,6 +1849,65 @@ def obter_itens_recentes_programa(
     return saida
 
 
+_SINONIMOS_BILINGUES_ANTIREQ_PADRAO = {
+    "canceled": "cancelado",
+    "cancelled": "cancelado",
+    "cancels": "cancelado",
+    "cancela": "cancelado",
+    "cancelada": "cancelado",
+    "renewed": "renovado",
+    "renews": "renovado",
+    "renova": "renovado",
+    "renovada": "renovado",
+    "delayed": "adiado",
+    "delays": "adiado",
+    "adia": "adiado",
+    "adiada": "adiado",
+    "announced": "anunciado",
+    "announces": "anunciado",
+    "anuncia": "anunciado",
+    "acquires": "compra",
+    "acquired": "compra",
+    "buys": "compra",
+    "bought": "compra",
+    "compra": "compra",
+    "comprou": "compra",
+    "dies": "morre",
+    "dead": "morre",
+    "passed": "morre",
+    "morreu": "morre",
+    "faleceu": "morre",
+    "comedy": "comedia",
+    "series": "serie",
+    "show": "serie",
+    "movie": "filme",
+    "film": "filme",
+    "season": "temporada",
+    "seasons": "temporada",
+    "returns": "retorna",
+    "leaves": "deixa",
+    "exits": "deixa",
+}
+
+
+def _normalizar_bilingue_antirequentamento(texto_norm: str) -> str:
+    """Mapeia verbos/termos EN/PT equivalentes para o anti-requentamento detectar duplicatas entre fontes bilíngues."""
+    if not texto_norm:
+        return ""
+    mapa = dict(_SINONIMOS_BILINGUES_ANTIREQ_PADRAO)
+    try:
+        cfg_map = getattr(config, "MEMORIA_SINONIMOS_BILINGUES_ANTIREQUENTAMENTO", None) or {}
+        if isinstance(cfg_map, dict):
+            for k, v in cfg_map.items():
+                kn, vn = _normalizar_ascii(str(k)), _normalizar_ascii(str(v))
+                if kn and vn:
+                    mapa[kn] = vn
+    except Exception:
+        pass
+    toks = re.findall(r"[a-z0-9]+", texto_norm)
+    return " ".join(mapa.get(t, t) for t in toks)
+
+
 def eh_requentamento_memoria_recente(
     titulo: str,
     corpo: str,
@@ -1970,12 +2029,14 @@ def eh_requentamento_memoria_recente(
                 for ec in ents_comuns
                 for w in re.findall(r"[a-z0-9]{3,}", ec)
             }
+            toks_cur_bil = _normalizar_bilingue_antirequentamento(texto_cur_n)
+            toks_ant_bil = _normalizar_bilingue_antirequentamento(texto_ant_n)
             toks_cur_limpos = {
-                t for t in re.findall(r"[a-z0-9]{4,}", texto_cur_n)
+                t for t in re.findall(r"[a-z0-9]{4,}", toks_cur_bil)
                 if t not in toks_ents_comuns and t not in _STOPWORDS_ENTIDADE and t not in fillers_esporte
             }
             toks_ant_limpos = {
-                t for t in re.findall(r"[a-z0-9]{4,}", texto_ant_n)
+                t for t in re.findall(r"[a-z0-9]{4,}", toks_ant_bil)
                 if t not in toks_ents_comuns and t not in _STOPWORDS_ENTIDADE and t not in fillers_esporte
             }
             toks_comuns = (toks_cur & toks_ant) - toks_ents_comuns
@@ -1984,11 +2045,25 @@ def eh_requentamento_memoria_recente(
             if not ents_comuns and sim_tit < lim_tit and len(toks_pred_comuns) < (min_tok + 2):
                 continue
 
+            # Títulos curtos bilíngues (ex.: "'Leanne' Canceled at Netflix" vs "Netflix cancela a comédia Leanne")
+            # têm poucos tokens além da entidade principal; 1 entidade + 1 ação normalizada em comum já confirma duplicata.
+            titulo_curto_bilingue = (
+                bool(ents_comuns)
+                and bool(toks_pred_comuns)
+                and len(re.findall(r"[a-z0-9]{3,}", t_cur_n)) <= 8
+                and (
+                    any(
+                        t in {"cancelado", "renovado", "adiado", "anunciado", "compra", "morre", "retorna", "deixa"}
+                        for t in toks_pred_comuns
+                    )
+                )
+            )
             sobreposicao_factual = (
                 sim_tit >= lim_tit
                 or (bool(ents_comuns) and sim_res >= lim_res)
                 or (bool(ents_comuns) and len(toks_pred_comuns) >= min_tok and ratio_pred >= lim_ratio_pred)
                 or (len(toks_pred_comuns) >= (min_tok + 2) and ratio_pred >= max(lim_ratio_pred, 0.45))
+                or titulo_curto_bilingue
             )
             if not sobreposicao_factual:
                 continue

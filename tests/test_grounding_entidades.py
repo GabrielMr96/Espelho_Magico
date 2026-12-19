@@ -2,6 +2,7 @@ import json
 import logging
 from types import SimpleNamespace
 
+from espelho_magico import config
 from espelho_magico.grounding import (
     aplicar_vinculos_entidades,
     consultar_vinculos_gemini_search,
@@ -232,6 +233,7 @@ def test_grounding_extrai_e_injeta_meio_frase_fim_frase_e_camelcase(monkeypatch)
 
 def test_grounding_zero_trust_sobrescreve_clube_errado_e_preserva_quando_igual_ou_baixa_confianca(monkeypatch, caplog):
     monkeypatch.delenv("DESATIVAR_GROUNDING_ENTIDADES", raising=False)
+    monkeypatch.setattr(config, "GROUNDING_PRESERVAR_VINCULO_TEXTO", False)
     caplog.set_level(logging.WARNING)
 
     md = (
@@ -394,6 +396,7 @@ def test_auditoria_qa_sinaliza_vinculo_corrigido_revisar_causalidade_e_ancora_to
     from espelho_magico.validacao import auditar_markdown_qa
 
     monkeypatch.delenv("DESATIVAR_GROUNDING_ENTIDADES", raising=False)
+    monkeypatch.setattr(config, "GROUNDING_PRESERVAR_VINCULO_TEXTO", False)
     md = (
         "# 8 de dezembro de 2026\n\n"
         "## Vitória do Palmeiras\n\n"
@@ -414,6 +417,7 @@ def test_auditoria_qa_sinaliza_vinculo_corrigido_revisar_causalidade_e_ancora_to
 
 def test_grounding_perfis_politica_macro_e_corporativo_tech_com_zero_trust(monkeypatch):
     monkeypatch.delenv("DESATIVAR_GROUNDING_ENTIDADES", raising=False)
+    monkeypatch.setattr(config, "GROUNDING_PRESERVAR_VINCULO_TEXTO", False)
 
     # 1) Sem gatilho político/corporativo -> 0 chamadas LLM
     chamou = False

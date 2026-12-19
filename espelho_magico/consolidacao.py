@@ -2444,7 +2444,23 @@ _STOPWORDS_GEO_POL_REALINHAR = {
 
 
 def _eh_subsecao_analitica(titulo_h3):
-    return bool(_RE_SUBSECAO_ANALITICA.search((titulo_h3 or "").strip()))
+    bruto = (titulo_h3 or "").strip()
+    if not bruto:
+        return False
+    if _RE_SUBSECAO_ANALITICA.search(bruto):
+        return True
+    try:
+        norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(bruto).lower()).strip()
+        extras = getattr(config, "CONSOLIDACAO_SUBSECOES_ANALITICAS_EXTRAS", None) or (
+            "os melhores desempenhos", "melhores desempenhos",
+        )
+        for pat in extras:
+            p_norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(str(pat or "")).lower()).strip()
+            if p_norm and (norm == p_norm or norm.startswith(p_norm + " ")):
+                return True
+    except Exception:
+        pass
+    return False
 
 
 def _subsecao_possui_sujeito_independente(tit_h3, corpo_h3):
@@ -4219,7 +4235,12 @@ def _eh_secao_estrutural_preservar_h3(titulo):
     extras = getattr(config, "CONSOLIDACAO_SECOES_ESTRUTURAIS_PRESERVAR_H3", None) or ()
     for pat in extras:
         p_norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(str(pat)).lower()).strip()
-        if p_norm and (tit_norm == p_norm or tit_norm.startswith(p_norm + " ")):
+        if not p_norm:
+            continue
+        if tit_norm == p_norm or tit_norm.startswith(p_norm + " "):
+            return True
+        # Wrappers de expansão editorial ('The Peak Editorial Expansion') mantêm suas colunas-filhas como ###.
+        if ("editorial expansion" in p_norm or "expansao editorial" in p_norm) and p_norm in tit_norm:
             return True
     return False
 
@@ -4243,7 +4264,8 @@ def _tokens_distintivos_promocao_h3(texto):
 _MARCAS_AMPLAS_PROMOCAO_H3_PADRAO = frozenset({
     "google", "meta", "microsoft", "apple", "openai", "amazon",
     "nvidia", "sony", "nintendo", "disney", "netflix", "samsung",
-    "tesla", "flamengo", "palmeiras", "corinthians", "sao paulo",
+    "tesla", "gemini", "chatgpt", "claude", "copilot",
+    "flamengo", "palmeiras", "corinthians", "sao paulo",
     "cruzeiro", "gremio", "internacional", "botafogo", "vasco",
     "santos", "atletico", "bahia", "fluminense", "real madrid", "barcelona",
 })

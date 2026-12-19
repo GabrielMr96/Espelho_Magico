@@ -702,9 +702,25 @@ def _eh_guia_detonado_games(titulo, url="", corpo=""):
             + [_norm_sem_acento_rss(x) for x in extras if _norm_sem_acento_rss(x)]
         )
     )
+    termos_ambiguos_finais = {"todos os finais", "finais possiveis", "all endings"}
+    rx_ctx_guia_real = re.compile(
+        r"\b(?:guia|detonado|passo\s+a\s+passo|walkthrough|guide|how\s+to|"
+        r"como\s+(?:desbloquear|conseguir|fazer|obter|liberar|alcancar|ver)|"
+        r"unlock|get\s+all)\b",
+        re.I,
+    )
     alvo_tit_url_corpo = f"{t_norm} {u_slug} {c_norm}".strip()
-    if any(termo in t_norm or termo in u_slug or termo in c_norm for termo in termos if termo):
-        return True
+    casados = [
+        termo for termo in termos
+        if termo and (termo in t_norm or termo in u_slug or termo in c_norm)
+    ]
+    if casados:
+        # Evita falso positivo em notícias de design/narrativa (ex.: "The Witcher 4 não vai ignorar os finais de seu antecessor").
+        if all(t in termos_ambiguos_finais for t in casados):
+            if rx_ctx_guia_real.search(alvo_tit_url_corpo):
+                return True
+        else:
+            return True
     if _RE_GUIA_MISSAO_CAMPANHA.search(alvo_tit_url_corpo):
         return True
     return False

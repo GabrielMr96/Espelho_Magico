@@ -120,7 +120,7 @@ def test_unificacao_automatica_e_flags_cli(monkeypatch):
 
 
 def test_ux_banner_unico_idioma_ascii_detalhes_qa_e_notificacao(monkeypatch, tmp_path):
-    assert VERSAO_ORQUESTRADOR == "v6.9"
+    assert VERSAO_ORQUESTRADOR.startswith("v")
 
     cons = Console(record=True, width=160, force_terminal=True, color_system="truecolor")
     ui = UITerminal(console=cons, modo_rich=True)
@@ -149,7 +149,7 @@ def test_ux_banner_unico_idioma_ascii_detalhes_qa_e_notificacao(monkeypatch, tmp
     ]
     ui.mostrar_resumo_final(res, total_segundos=75.0)
     txt_rich = cons.export_text()
-    assert "v6.9" in txt_rich
+    assert VERSAO_ORQUESTRADOR in txt_rich
     assert "Origem" in txt_rich
     assert "Detalhes dos avisos/erros de QA" in txt_rich
     assert "agenda_sem_dia_semana" in txt_rich

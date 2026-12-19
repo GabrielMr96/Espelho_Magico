@@ -14,6 +14,102 @@ from .log import escape, log_detalhe, logger
 _RE_CHAVE_TEMPLATE = re.compile(r"\{([A-Za-z0-9_]+)\}")
 _RE_RESIDUO_CHAVE = re.compile(r"\{[^{}]*\}")
 _RE_BLOCO_CODE_MD = re.compile(r"```(?:text|markdown|md)?\s*\r?\n(.*?)\r?\n```", re.S | re.I)
+_RE_PLACEHOLDERS_VINHETA = re.compile(
+    r"\[(?:n[º°o]|n[úu]mero|number|#|edition|dia\s+da\s+semana|day\s+of\s+the\s+week|weekday|day|data|date)\]",
+    re.I,
+)
+_DIAS_SEMANA_PT = (
+    "segunda-feira",
+    "terça-feira",
+    "quarta-feira",
+    "quinta-feira",
+    "sexta-feira",
+    "sábado",
+    "domingo",
+)
+_MESES_PT = (
+    "",
+    "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+    "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+)
+_DIAS_SEMANA_EN = (
+    "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+)
+_MESES_EN = (
+    "",
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)
+
+
+def _coagir_data_vinheta(data_ref):
+    """Converte date, datetime, ISO YYYY-MM-DD ou texto PT/EN em `datetime.date`."""
+    if isinstance(data_ref, datetime.datetime):
+        return data_ref.date()
+    if isinstance(data_ref, datetime.date):
+        return data_ref
+    if not data_ref:
+        return None
+    bruto = str(data_ref).strip()
+    m_iso = re.search(r"\b(20\d{2})-(\d{2})-(\d{2})\b", bruto)
+    if m_iso:
+        try:
+            return datetime.date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)))
+        except ValueError:
+            pass
+    try:
+        from .consolidacao import extrair_data_de_texto
+
+        d_ext = extrair_data_de_texto(bruto)
+        if d_ext:
+            return d_ext
+    except Exception:
+        pass
+    return None
+
+
+def encontrar_placeholders_vinheta(texto):
+    """Lista placeholders de vinheta ainda literais (`[nº]`, `[dia da semana]`, `[data]`, `[weekday]`, `[date]`...)."""
+    if not texto:
+        return []
+    vistos = []
+    for m in _RE_PLACEHOLDERS_VINHETA.finditer(str(texto)):
+        tok = m.group(0)
+        if tok not in vistos:
+            vistos.append(tok)
+    return vistos
+
+
+def injetar_vinheta_real(texto, numero_edicao=None, data_ref=None, idioma="pt"):
+    """Substitui placeholders de vinheta pelos metadados reais da edição para impedir alucinação no NotebookLM."""
+    if not texto:
+        return texto
+    try:
+        resultado = str(texto)
+        eh_en = str(idioma or "pt").strip().lower().startswith("en")
+        if numero_edicao is not None and str(numero_edicao).strip():
+            num_txt = str(numero_edicao).strip().lstrip("#")
+            if eh_en:
+                resultado = re.sub(r"\[(?:n[º°o]|number|#|edition)\]", num_txt, resultado, flags=re.I)
+            else:
+                resultado = re.sub(r"\[(?:n[º°o]|n[úu]mero)\]", num_txt, resultado, flags=re.I)
+
+        dt = _coagir_data_vinheta(data_ref)
+        if dt is not None:
+            if eh_en:
+                dia_txt = _DIAS_SEMANA_EN[dt.weekday()]
+                data_txt = f"{_MESES_EN[dt.month]} {dt.day}, {dt.year}"
+                resultado = re.sub(r"\[(?:day\s+of\s+the\s+week|weekday|day)\]", dia_txt, resultado, flags=re.I)
+                resultado = re.sub(r"\[date\]", data_txt, resultado, flags=re.I)
+            else:
+                dia_txt = _DIAS_SEMANA_PT[dt.weekday()]
+                data_txt = f"{dt.day} de {_MESES_PT[dt.month]} de {dt.year}"
+                resultado = re.sub(r"\[dia\s+da\s+semana\]", dia_txt, resultado, flags=re.I)
+                resultado = re.sub(r"\[data\]", data_txt, resultado, flags=re.I)
+        return resultado
+    except Exception as exc:
+        logger.warning(f"[yellow]⚠ Falha ao injetar vinheta real no prompt (fail-open): {escape(str(exc))}[/yellow]")
+        return texto
 
 CHAVES_DINAMICAS = (
     "DINAMICA_ABERTURA",
@@ -412,6 +508,8 @@ def renderizar_prompt_programa(
     rng=None,
     retornar_metadados=False,
     emitir_log=True,
+    numero_edicao=None,
+    data_ref=None,
 ):
     """Renderiza e valida o prompt completo de um programa a partir de template, configuração e roletas globais."""
     cfg = carregar_config_programas(caminho_programas=caminho_programas)
@@ -477,6 +575,14 @@ def renderizar_prompt_programa(
             for chave, texto_val in textos_din.items():
                 prompt_renderizado = prompt_renderizado.replace("{" + chave + "}", texto_val)
 
+        if numero_edicao is not None or data_ref is not None:
+            prompt_renderizado = injetar_vinheta_real(
+                prompt_renderizado,
+                numero_edicao=numero_edicao,
+                data_ref=data_ref,
+                idioma="pt",
+            )
+
         prompt_validado = validar_prompt_renderizado(
             prompt_renderizado,
             nome_canonico,
@@ -516,6 +622,14 @@ def renderizar_prompt_programa(
             )
             for chave, texto_val in textos_din.items():
                 prompt_ext = prompt_ext.replace("{" + chave + "}", texto_val)
+
+        if numero_edicao is not None or data_ref is not None:
+            prompt_ext = injetar_vinheta_real(
+                prompt_ext,
+                numero_edicao=numero_edicao,
+                data_ref=data_ref,
+                idioma="en",
+            )
 
         prompt_validado = validar_prompt_renderizado(
             prompt_ext,
@@ -663,8 +777,17 @@ def salvar_prompt_edicao(
     mega_edicao=False,
     dinamicas_forcadas=None,
     rng=None,
+    numero_edicao=None,
+    data_ref=None,
 ):
     """Renderiza e grava o prompt junto ao arquivo da edição sem usar extensão `.md` para não interferir no histórico."""
+    if numero_edicao is None:
+        m_ed = re.search(r"#(\d+)", Path(str(nome_arquivo_md or "")).stem)
+        if m_ed:
+            numero_edicao = int(m_ed.group(1))
+    if data_ref is None:
+        data_ref = datetime.date.today()
+
     prompt_texto, _ = renderizar_prompt_programa(
         nome_programa,
         caminho_template=caminho_template,
@@ -678,9 +801,19 @@ def salvar_prompt_edicao(
         dinamicas_forcadas=dinamicas_forcadas,
         rng=rng,
         retornar_metadados=True,
+        numero_edicao=numero_edicao,
+        data_ref=data_ref,
     )
     if not prompt_texto:
         return None, ""
+
+    # Validação ativa para nunca enviar placeholder literal de vinheta em geração real para o NotebookLM.
+    sobraram_vinheta = encontrar_placeholders_vinheta(prompt_texto)
+    if sobraram_vinheta:
+        logger.error(
+            f"[bold red]✖ Prompt de '{escape(str(nome_programa))}' manteve placeholder(s) de vinheta sem substituição: "
+            f"{escape(', '.join(sobraram_vinheta))}[/bold red]"
+        )
 
     sufixo_limpo = (sufixo if sufixo is not None else config.PROMPT_SAIDA_SUFIXO) or ".prompt.txt"
     pasta = Path(pasta_saida)

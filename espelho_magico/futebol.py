@@ -145,6 +145,9 @@ LEAGUE_CODE_MAP = {
 _LIGAS_EXIBICAO = {
     "laliga": "La Liga",
     "spanish laliga": "La Liga",
+    "german bundesliga": "Bundesliga",
+    "italian serie a": "Serie A",
+    "french ligue 1": "Ligue 1",
     "dfb pokal": "Copa da Alemanha",
 }
 

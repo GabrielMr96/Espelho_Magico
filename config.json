@@ -461,7 +461,19 @@
       "quick picks",
       "agenda do dia",
       "agenda",
-      "agenda economica"
+      "agenda economica",
+      "the peak editorial expansion",
+      "editorial expansion",
+      "expansao editorial"
+    ],
+    "subsecoes_analiticas_extras": [
+      "os melhores desempenhos",
+      "melhores desempenhos",
+      "principais numeros",
+      "estatisticas",
+      "retrospecto",
+      "historico",
+      "trajetoria"
     ],
     "promocao_h3_limiar_intersecao": 0.15,
     "giro_poda_limiar_predicado": 0.25,
@@ -566,7 +578,10 @@
       "Pensamento do dia",
       "Tour de Headlines",
       "Headlines",
-      "Resumo do Dia"
+      "Resumo do Dia",
+      "Sobre o TheDrops",
+      "Sobre a newsletter",
+      "Sobre o autor"
     ],
     "rotulo_destaques_internacionais_mercado": "**Destaques internacionais**",
     "prefixos_titulo_pesquisa_suspeita": [
@@ -618,7 +633,8 @@
     "marcas_amplas_promocao_h3": [
       "google", "meta", "microsoft", "apple", "openai", "amazon",
       "nvidia", "sony", "nintendo", "disney", "netflix", "samsung",
-      "tesla", "flamengo", "palmeiras", "corinthians", "sao paulo",
+      "tesla", "gemini", "chatgpt", "claude", "copilot",
+      "flamengo", "palmeiras", "corinthians", "sao paulo",
       "cruzeiro", "gremio", "internacional", "botafogo", "vasco",
       "santos", "atletico", "bahia", "fluminense", "real madrid", "barcelona"
     ],
@@ -654,7 +670,10 @@
     "giro_prefixos_categoria_genericos": [
       "saude", "politica", "economia", "mercado", "mercados",
       "tecnologia", "ia", "seguranca", "cinema", "games",
-      "esportes", "futebol", "mundo", "brasil", "negocios", "curtas"
+      "esportes", "futebol", "mundo", "brasil", "negocios", "curtas",
+      "geopolitica", "internacional", "diplomacia", "defesa", "justica",
+      "educacao", "ciencia", "clima", "meio ambiente", "energia",
+      "entretenimento", "cultura"
     ],
     "entidades_ombrela": [
       "marvel", "marvel studios", "dc", "universo dc", "disney", "disney plus",
@@ -923,7 +942,9 @@
     },
     "timeout_segundos": 25,
     "max_entidades": 25,
-    "modelo": "",
+    "modelo": "gemini-helium",
+    "incluir_mes_ano_query": true,
+    "preservar_vinculo_explicito_texto": true,
     "rss_max_dias": 90,
     "cache_ttl_horas": 48,
     "nao_pessoas_extras": [],
@@ -1019,6 +1040,45 @@
       "eliminado", "demitido", "lesao", "desfalque", "gol",
       "recorde", "vitoria", "derrota", "vence", "venceu", "perdeu"
     ],
+    "sinonimos_bilingues_antirequentamento": {
+      "canceled": "cancelado",
+      "cancelled": "cancelado",
+      "cancels": "cancelado",
+      "cancela": "cancelado",
+      "cancelada": "cancelado",
+      "renewed": "renovado",
+      "renews": "renovado",
+      "renova": "renovado",
+      "renovada": "renovado",
+      "delayed": "adiado",
+      "delays": "adiado",
+      "adia": "adiado",
+      "adiada": "adiado",
+      "announced": "anunciado",
+      "announces": "anunciado",
+      "anuncia": "anunciado",
+      "acquires": "compra",
+      "acquired": "compra",
+      "buys": "compra",
+      "bought": "compra",
+      "compra": "compra",
+      "comprou": "compra",
+      "dies": "morre",
+      "dead": "morre",
+      "passed": "morre",
+      "morreu": "morre",
+      "faleceu": "morre",
+      "comedy": "comedia",
+      "series": "serie",
+      "show": "serie",
+      "movie": "filme",
+      "film": "filme",
+      "season": "temporada",
+      "seasons": "temporada",
+      "returns": "retorna",
+      "leaves": "deixa",
+      "exits": "deixa"
+    },
     "padroes_conflito_status_saida": [
       "renunciou",
       "deixou o cargo",

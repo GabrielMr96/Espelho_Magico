@@ -773,6 +773,7 @@ def test_gol_contra_independente_no_turno_tarde_com_e_sem_email(tmp_path, monkey
 
 def test_v47_frente1_bloqueio_paises_agencias_e_protecao_parenteses_nao_vinculo(monkeypatch):
     monkeypatch.delenv("DESATIVAR_GROUNDING_ENTIDADES", raising=False)
+    monkeypatch.setattr(config, "GROUNDING_PRESERVAR_VINCULO_TEXTO", False)
 
     md_gol = (
         "# Gol Contra #221 — 12 de dezembro de 2026\n\n"
@@ -971,7 +972,7 @@ def test_v47_frente3_broker_gerenciador_gemini_e_cache_ttl(tmp_path, monkeypatch
     assert info1["cache_hits"] == 0
     assert info1["cache_misses"] == 1
     assert info1["provedor_usado"].startswith("rss_gemini:")
-    assert chamadas_broker[0][0] == "gemini-3.5-flash-lite"  # preferir_leve=True
+    assert chamadas_broker[0][0] == "gemini-3-flash-preview"  # v6.10: preferir_leve=False prioriza precisão
     assert rss_calls == 1
     assert cache_path.exists()
 

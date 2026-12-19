@@ -2079,6 +2079,10 @@ class Pipeline:
         erro_prompt = False
         if self.salvar_prompt:
             try:
+                m_ed_pr = re.search(r"#(\d+)", Path(str(cfg.nome_final or "")).stem)
+                ed_num_pr = int(m_ed_pr.group(1)) if m_ed_pr else None
+                prim_ln_pr = final.splitlines()[0] if final else ""
+                dt_pr = extrair_data_de_texto(prim_ln_pr) or self._hoje_ref or datetime.date.today()
                 arq_prompt, prompt_podcast_txt = salvar_prompt_edicao(
                     cfg.titulo_base,
                     self.pasta_prompts_temp,
@@ -2090,6 +2094,8 @@ class Pipeline:
                     caminho_historico_dinamicas=self.caminho_historico_dinamicas,
                     persistir_dinamicas=not self.opcoes.dry_run,
                     mega_edicao=len(final.encode("utf-8")) > config.COMPACTAR_MEGA_EDICAO_BYTES,
+                    numero_edicao=ed_num_pr,
+                    data_ref=dt_pr,
                 )
                 if arq_prompt:
                     caminho_prompt_str = str(arq_prompt)

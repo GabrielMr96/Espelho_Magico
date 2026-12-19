@@ -884,9 +884,16 @@ def buscar_manchetes_google_news_rss(
         sufixo = "soccer OR coach" if idioma == "en" else "futebol"
 
     hl, gl, ceid = ("en-US", "US", "US:en") if idioma == "en" else ("pt-BR", "BR", "BR:pt-419")
+    meses_pt = ("", "janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
+    meses_en = ("", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+    sufixo_data = ""
+    if bool(getattr(config, "GROUNDING_INCLUIR_MES_ANO_QUERY", True)) and dt_ref is not None:
+        # Força mês/ano atual na busca para evitar snippets de 2024/2025 em atletas que mudaram de clube recentemente.
+        sufixo_data = f"{meses_en[dt_ref.month]} {dt_ref.year}" if idioma == "en" else f"{meses_pt[dt_ref.month]} {dt_ref.year}"
 
     def _fetch_um(nome):
-        q = quote_plus(f'"{nome}" {sufixo}') if perfil != "esportes" else quote_plus(f"{nome} {sufixo}")
+        base_q = f'"{nome}" {sufixo}' if perfil != "esportes" else f"{nome} {sufixo}"
+        q = quote_plus(f"{base_q} {sufixo_data}".strip())
         url = f"https://news.google.com/rss/search?q={q}&hl={hl}&gl={gl}&ceid={ceid}"
         try:
             if fetcher is not None:
@@ -1054,7 +1061,8 @@ def consultar_vinculos_rss_e_gemini(
     if broker is None:
         return [], ""
 
-    modelos_cand = _selecionar_modelos_leve_primeiro(modelos)
+    # Prioriza o modelo de maior precisão configurado (ex.: gemini-helium) na validação de vínculos críticos.
+    modelos_cand = _selecionar_modelos_grounding(modelos)
     conteudo_rss = _montar_prompt_grounding(
         entidades,
         data_edicao=data_edicao,
@@ -1068,7 +1076,7 @@ def consultar_vinculos_rss_e_gemini(
         modelos=modelos_cand,
         temperature=0.0,
         timeout_override=timeout_seg,
-        preferir_leve=True,
+        preferir_leve=False,
         abortar_em_429_total=True,
         rotulo_log="Grounding RSS+Gemini",
     )
@@ -1868,6 +1876,33 @@ def validar_coerencia_contextual_vinculo(markdown, nome, vinculo, papel_item="")
         return True, "", {}
 
 
+_TERMOS_CARGO_REDUNDANTE_FRASE = frozenset({
+    "writer", "author", "columnist", "journalist", "editor", "reporter",
+    "correspondent", "contributor", "escritor", "escritora", "colunista",
+    "jornalista", "autor", "autora", "redator", "redatora",
+})
+
+
+def _vinculo_redundante_na_frase(linha, inicio, fim, vinculo):
+    """Retorna True se rótulo editorial de cargo/função (ex.: 'Writer for The Peak', 'Travel Writer') já está literal na mesma frase."""
+    try:
+        stop = {"for", "the", "and", "of", "at", "in", "on", "to", "a", "an", "de", "da", "do", "das", "dos", "para", "por", "em"}
+        toks_v = [
+            t for t in re.findall(r"[a-z0-9]{3,}", _norm(vinculo))
+            if t not in stop
+        ]
+        if not toks_v:
+            return False
+        # Só bloqueia rótulos editoriais de profissão/função para não suprimir clubes/empresas citados na mesma frase (ex.: PSG, Grêmio, Nvidia).
+        if not any(t in _TERMOS_CARGO_REDUNDANTE_FRASE for t in toks_v):
+            return False
+        janela = _norm(f"{linha[max(0, inicio - 85):inicio]} {linha[fim:min(len(linha), fim + 85)]}")
+        toks_j = set(re.findall(r"[a-z0-9]{3,}", janela))
+        return all(t in toks_j for t in toks_v)
+    except Exception:
+        return False
+
+
 def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
     """Injeta ou corrige ` (<Clube>)` de forma determinística na 1ª menção por seção quando confiança == 'alta'."""
     detalhes = {
@@ -1999,6 +2034,23 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
                     detalhes["confirmados_iguais"].append(f"{nome} ({vinculo_atual})")
                     injetados_na_secao.add(chave)
                     continue
+                if bool(getattr(config, "GROUNDING_PRESERVAR_VINCULO_TEXTO", True)):
+                    # Não sobrescreve vínculo já explícito na matéria do dia usando snippet da web potencialmente defasado; sinaliza para revisão humana.
+                    injetados_na_secao.add(chave)
+                    detalhes["ignorados_conflito_contextual"].append(
+                        f"{nome}: preservado ({vinculo_atual}) em vez de ({vinculo})"
+                    )
+                    detalhes["alertas_causalidade"].append({
+                        "nome": nome,
+                        "de": vinculo_atual,
+                        "para": vinculo,
+                        "trecho": atual.strip()[:180],
+                    })
+                    logger.warning(
+                        f"[yellow]⚠ Grounding preservou vínculo explícito do texto: {escape(nome)} "
+                        f"({escape(vinculo_atual)}) vs web ({escape(vinculo)}) — revisão humana recomendada.[/yellow]"
+                    )
+                    continue
                 pos_ini = m_valido.end(1) + desloc_enfase + m_par.start()
                 pos_fim = m_valido.end(1) + desloc_enfase + m_par.end()
                 atual = f"{atual[:pos_ini]} ({vinculo}){atual[pos_fim:]}"
@@ -2024,10 +2076,14 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
                     )
                 continue
 
-            # Evita repetir "(Vinculo)" se já houver menção explícita igual na linha
+            # Evita repetir "(Vinculo)" se já houver menção explícita igual na linha ou cargo redundante na própria frase.
             if re.search(rf"{re.escape(nome)}(?:\*\*|\*)?\s*\(\s*{re.escape(vinculo)}\s*\)", atual, re.I):
                 detalhes["ignorados_ja_explicitos"].append(nome)
                 detalhes["confirmados_iguais"].append(f"{nome} ({vinculo})")
+                injetados_na_secao.add(chave)
+                continue
+            if _vinculo_redundante_na_frase(atual, m_valido.start(1), m_valido.end(1), vinculo):
+                detalhes["ignorados_ja_explicitos"].append(nome)
                 injetados_na_secao.add(chave)
                 continue
             atual = f"{atual[:m_valido.end(1)]} ({vinculo}){atual[m_valido.end(1):]}"

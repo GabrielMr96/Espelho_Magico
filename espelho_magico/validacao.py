@@ -3412,6 +3412,11 @@ def detectar_futuro_data_passada(texto):
         )
         rx_ano_simples = re.compile(r"\b(?:em|para)\s+(20\d{2})\b(?![-/–—]\d)", re.I)
 
+        rx_ctx_passado_cancelado = re.compile(
+            r"\b(?:estava|estavam|era|eram|havia|tinha|foi|foram|seria|seriam|ficou|acabou|"
+            r"cancelad[ao]s?|adiad[ao]s?|suspens[ao]s?|anteriormente|originalmente|inicialmente)\b",
+            re.I,
+        )
         achados = []
         vistos = set()
         spans_data = set()
@@ -3420,6 +3425,10 @@ def detectar_futuro_data_passada(texto):
                 cauda_bruta = corpo[m.end():m.end() + 105]
                 fim_frase = re.search(r"[.!?\n]", cauda_bruta)
                 janela = cauda_bruta[:fim_frase.start()] if fim_frase else cauda_bruta
+                # Ignora construções no passado ou de cancelamento ('estava prevista', 'foi cancelada', 'prevista anteriormente').
+                pref_fut = corpo[max(0, m.start() - 35):m.start()]
+                if rx_ctx_passado_cancelado.search(pref_fut) or rx_ctx_passado_cancelado.search(janela[:40]):
+                    continue
 
                 # Se já houver data futura explícita na janela antes de eventual menção passada, não acusa.
                 m_ma = rx_mes_ano.search(janela)
