@@ -341,7 +341,29 @@ def salvar_historico_dinamicas(dados, caminho=None):
     tmp.replace(arq)
 
 
-def listar_combinacoes_dinamicas(idioma="pt", caminho_dinamicas=None, slots=None):
+def _filtrar_candidatos_por_programa(dados, slot, candidatos, nome_programa=None):
+    """Filtra itens do pool conforme `programas_permitidos['slot.item_id']` (fail-open se não houver regra)."""
+    if not nome_programa or not isinstance(dados, dict):
+        return candidatos
+    mapa_perm = dados.get("programas_permitidos")
+    if not isinstance(mapa_perm, dict) or not mapa_perm:
+        return candidatos
+    prog_norm = _normalizar_chave_programa(nome_programa)
+    if not prog_norm:
+        return candidatos
+    filtrados = []
+    for item_id in candidatos:
+        chave_perm = f"{slot}.{item_id}"
+        permitidos = mapa_perm.get(chave_perm)
+        if isinstance(permitidos, list) and permitidos:
+            perms_norm = {_normalizar_chave_programa(p) for p in permitidos if _normalizar_chave_programa(p)}
+            if perms_norm and prog_norm not in perms_norm:
+                continue
+        filtrados.append(item_id)
+    return filtrados if filtrados else candidatos
+
+
+def listar_combinacoes_dinamicas(idioma="pt", caminho_dinamicas=None, slots=None, nome_programa=None):
     """Retorna todas as combinações válidas `[(ids_dict, textos_dict)]` das roletas ativas para `idioma`."""
     dados = carregar_dinamicas(caminho_dinamicas=caminho_dinamicas)
     bloco = dados.get(idioma)
@@ -355,7 +377,9 @@ def listar_combinacoes_dinamicas(idioma="pt", caminho_dinamicas=None, slots=None
         if not isinstance(itens, dict) or not itens:
             msg = f"Slot '{slot}' vazio ou ausente para idioma '{idioma}' nas dinâmicas globais."
             raise ErroRenderizacaoPrompt(msg)
-        pares = [(str(k).strip(), str(v).strip()) for k, v in itens.items() if str(k).strip() and str(v).strip()]
+        ids_brutos = [str(k).strip() for k, v in itens.items() if str(k).strip() and str(v).strip()]
+        ids_filtrados = _filtrar_candidatos_por_programa(dados, slot, ids_brutos, nome_programa=nome_programa)
+        pares = [(cid, str(itens[cid]).strip()) for cid in ids_filtrados]
         if not pares:
             raise ErroRenderizacaoPrompt(f"Slot '{slot}' sem módulos válidos para '{idioma}'.")
         opcoes_por_slot.append((slot, chave_tpl, pares))
@@ -376,8 +400,12 @@ def sortear_dinamicas_programa(
     persistir=True,
     mega_edicao=False,
     rng=None,
+    data_ref=None,
 ):
-    """Sorteia módulos dos 5 pools globais sem repetir o último item por slot de `nome_programa`."""
+    """Sorteia módulos dos 5 pools globais respeitando `programas_permitidos`, janela de 3 episódios e anti-colisão PT-BR.
+
+    `The Out of Order Dispatch` (idioma == 'en') mantém histórico e sorteio 100% independentes dos programas PT-BR.
+    """
     dados = carregar_dinamicas(caminho_dinamicas=caminho_dinamicas)
     bloco = dados.get(idioma)
     if not isinstance(bloco, dict):
@@ -387,9 +415,17 @@ def sortear_dinamicas_programa(
     chave_prog = _normalizar_chave_programa(nome_programa) or (nome_programa or "").strip().lower()
     conducao_prioritaria = str(dados.get("mega_edicao_conducao_prioritaria") or "metralhadora_de_fatos").strip()
     try:
-        peso_mega = max(1, int(dados.get("mega_edicao_peso") or 3))
+        peso_mega = max(1, int(dados.get("mega_edicao_peso") or 2))
     except Exception:
-        peso_mega = 3
+        peso_mega = 2
+    try:
+        janela_ep = max(1, int(dados.get("janela_anti_repeticao_episodios") or 3))
+    except Exception:
+        janela_ep = 3
+
+    dt_hoje = _coagir_data_vinheta(data_ref) or datetime.date.today()
+    hoje_iso = dt_hoje.isoformat()
+    eh_en = str(idioma or "pt").strip().lower().startswith("en")
 
     with _LOCK_HISTORICO_DINAMICAS:
         try:
@@ -400,20 +436,54 @@ def sortear_dinamicas_programa(
         anterior = historico.get(chave_prog) or {}
         if not isinstance(anterior, dict):
             anterior = {}
+        hist_slots_ant = anterior.get("historico_slots") if isinstance(anterior.get("historico_slots"), dict) else {}
 
         ids_sorteados = {}
         textos_sorteados = {}
+        novo_hist_slots = {}
         for slot, chave_tpl in _SLOTS_DINAMICAS:
             mapa = bloco.get(slot)
             if not isinstance(mapa, dict) or not mapa:
                 raise ErroRenderizacaoPrompt(f"Slot '{slot}' ausente para '{idioma}' nas dinâmicas globais.")
-            candidatos = [str(k).strip() for k in mapa if str(k).strip() and str(mapa[k]).strip()]
+            candidatos_brutos = [str(k).strip() for k in mapa if str(k).strip() and str(mapa[k]).strip()]
+            candidatos = _filtrar_candidatos_por_programa(dados, slot, candidatos_brutos, nome_programa=nome_programa)
             if not candidatos:
                 raise ErroRenderizacaoPrompt(f"Slot '{slot}' sem itens válidos para '{idioma}'.")
-            ultimo_id = str(anterior.get(slot) or "").strip()
-            elegiveis = [c for c in candidatos if c != ultimo_id] if len(candidatos) > 1 else candidatos
 
-            # Em edições volumosas priorizamos ritmo mais enxuto configurável sem hardcoding fixo.
+            # Reconstrói os últimos N IDs do mesmo programa (compatível com registros legados sem `historico_slots`).
+            recentes_raw = hist_slots_ant.get(slot)
+            if isinstance(recentes_raw, list) and recentes_raw:
+                recentes = [str(x).strip() for x in recentes_raw if str(x).strip()]
+            else:
+                ultimo_leg = str(anterior.get(slot) or "").strip()
+                recentes = [ultimo_leg] if ultimo_leg else []
+
+            # Recua a janela caso o pool tenha menos opções do que `janela_ep`, garantindo sempre >= 1 elegível.
+            elegiveis = list(candidatos)
+            if len(candidatos) > 1:
+                for k_jan in range(min(janela_ep, len(recentes)), 0, -1):
+                    bloq = set(recentes[-k_jan:])
+                    rest = [c for c in candidatos if c not in bloq]
+                    if rest:
+                        elegiveis = rest
+                        break
+
+            # Anti-colisão no mesmo dia apenas entre programas PT-BR para `abertura` e `assinatura` (Dispatch EN isolado).
+            if not eh_en and slot in ("abertura", "assinatura") and len(elegiveis) > 1:
+                usados_hoje_pt = set()
+                for outro_k, outro_reg in historico.items():
+                    if outro_k == chave_prog or not isinstance(outro_reg, dict):
+                        continue
+                    if str(outro_reg.get("idioma") or "pt").strip().lower().startswith("en"):
+                        continue
+                    dia_outro = str(outro_reg.get("data_dia") or str(outro_reg.get("atualizado_em") or "")[:10]).strip()
+                    if dia_outro == hoje_iso and outro_reg.get(slot):
+                        usados_hoje_pt.add(str(outro_reg[slot]).strip())
+                sem_colisao = [c for c in elegiveis if c not in usados_hoje_pt]
+                if sem_colisao:
+                    elegiveis = sem_colisao
+
+            # Em edições volumosas priorizamos ritmo mais enxuto configurável sem engessar em peso excessivo.
             if slot == "conducao" and mega_edicao and conducao_prioritaria in elegiveis and len(elegiveis) > 1:
                 pesos = [peso_mega if c == conducao_prioritaria else 1 for c in elegiveis]
                 escolhido = gerador.choices(elegiveis, weights=pesos, k=1)[0]
@@ -422,12 +492,15 @@ def sortear_dinamicas_programa(
 
             ids_sorteados[slot] = escolhido
             textos_sorteados[chave_tpl] = str(mapa[escolhido]).strip()
+            novo_hist_slots[slot] = [*recentes, escolhido][-janela_ep:]
 
         if persistir:
             historico[chave_prog] = {
                 "programa": (nome_programa or "").strip(),
                 "idioma": idioma,
+                "data_dia": hoje_iso,
                 **ids_sorteados,
+                "historico_slots": novo_hist_slots,
                 "atualizado_em": datetime.datetime.now().isoformat(timespec="seconds"),
             }
             try:
@@ -716,47 +789,60 @@ def validar_todas_combinacoes_prompts(
     caminho_dinamicas=None,
     base_dir=None,
 ):
-    """Valida todas as combinações das 5 roletas sem mutar o histórico, devolvendo `{prog: {min, max, combos}}`."""
+    """Valida todas as combinações das 5 roletas (respeitando `programas_permitidos` e pior caso de vinheta)."""
     cfg = carregar_config_programas(caminho_programas=caminho_programas)
-    combos_pt = listar_combinacoes_dinamicas("pt", caminho_dinamicas=caminho_dinamicas)
-    combos_en = listar_combinacoes_dinamicas("en", caminho_dinamicas=caminho_dinamicas)
-
     programas_ext = set((cfg.get("prompts_externos") or {}).keys())
     lista_alvos = list(alvos) if alvos else [*cfg.get("programas", {}).keys(), *programas_ext]
+    data_pior_caso = datetime.date(2026, 9, 28)  # "segunda-feira, 28 de setembro de 2026" / "Monday, September 28, 2026"
 
+    template_base_pt = None
     resumo = {}
     for alvo in lista_alvos:
-        nome_pt, _ = _localizar_modulo_programa(alvo, cfg.get("programas") or {})
-        nome_ext, _ = _localizar_modulo_programa(alvo, cfg.get("prompts_externos") or {})
-        if nome_pt:
-            nome_real, combos = nome_pt, combos_pt
+        nome_pt, dados_pt = _localizar_modulo_programa(alvo, cfg.get("programas") or {})
+        nome_ext, path_ext = _localizar_modulo_programa(alvo, cfg.get("prompts_externos") or {})
+        if nome_pt and isinstance(dados_pt, dict):
+            nome_real = nome_pt
+            idioma_prog = "pt"
+            combos = listar_combinacoes_dinamicas("pt", caminho_dinamicas=caminho_dinamicas, nome_programa=nome_real)
+            if template_base_pt is None:
+                template_base_pt = carregar_template_base(caminho_template=caminho_template)
+            base_prog = template_base_pt
+            for chave_t in extrair_chaves_template(base_prog):
+                val_p = dados_pt.get(chave_t)
+                if isinstance(val_p, str) and val_p.strip():
+                    base_prog = base_prog.replace("{" + chave_t + "}", val_p.strip())
         elif nome_ext and nome_ext in programas_ext:
-            nome_real, combos = nome_ext, combos_en
+            nome_real = nome_ext
+            idioma_prog = "en"
+            combos = listar_combinacoes_dinamicas("en", caminho_dinamicas=caminho_dinamicas, nome_programa=nome_real)
+            base_prog = _carregar_prompt_externo(path_ext.strip(), base_dir=base_dir)
         else:
             raise ErroRenderizacaoPrompt(f"Programa '{alvo}' não encontrado na configuração de prompts.")
 
+        # Pré-expande a vinheta no molde base apenas 1× por programa (idêntico a expandir após substituir os slots).
+        base_prog_exp = injetar_vinheta_real(base_prog, numero_edicao=999, data_ref=data_pior_caso, idioma=idioma_prog)
         tamanhos = []
+        tamanhos_exp = []
         pior_prompt = ""
-        for ids, textos in combos:
-            forcado = {**textos, **{f"id_{k}": v for k, v in ids.items()}}
-            txt = renderizar_prompt_programa(
-                nome_real,
-                caminho_template=caminho_template,
-                caminho_programas=caminho_programas,
-                obrigar_cadastro=True,
-                base_dir=base_dir,
-                caminho_dinamicas=caminho_dinamicas,
-                persistir_dinamicas=False,
-                dinamicas_forcadas=forcado,
-                emitir_log=False,
-            )
-            tamanhos.append(len(txt))
-            if len(txt) > len(pior_prompt):
-                pior_prompt = txt
+        for _ids, textos in combos:
+            txt = base_prog
+            txt_exp = base_prog_exp
+            for k_d, v_d in textos.items():
+                tok_d = "{" + k_d + "}"
+                txt = txt.replace(tok_d, v_d)
+                txt_exp = txt_exp.replace(tok_d, v_d)
+            if "{" in txt or "}" in txt:
+                raise ErroRenderizacaoPrompt(f"Prompt de '{nome_real}' manteve chave sem substituição.")
+            tamanhos.append(len(txt.strip()))
+            t_exp_len = len(txt_exp.strip())
+            tamanhos_exp.append(t_exp_len)
+            if t_exp_len > len(pior_prompt):
+                pior_prompt = txt_exp.strip()
 
         resumo[nome_real] = {
             "min": min(tamanhos),
             "max": max(tamanhos),
+            "max_expandido": max(tamanhos_exp),
             "combos": len(combos),
             "pior_prompt": pior_prompt,
         }

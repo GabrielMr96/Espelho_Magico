@@ -1520,6 +1520,10 @@ def buscar_candidatos_callback_secao(
                 continue
             if _texto_tem_sinal_pt_para_en(f"{row['titulo_secao']} {row['resumo_1_linha']}"):
                 continue
+        else:
+            # Por quê: The Out of Order Dispatch atende audiência distinta em inglês e nunca deve vazar callbacks para PT-BR.
+            if _inferir_idioma_programa(row["programa"]) == "en":
+                continue
         score = _pontuar_correspondencia(
             entidades,
             row,
@@ -2210,6 +2214,166 @@ def deduplicar_contra_ultimos_episodios(
         return juntar_secoes(preambulo, novas_secoes), info
     except Exception as exc:
         logger.warning(f"[yellow]⚠ Deduplicação entre episódios ignorada ({escape(str(exc))}).[/yellow]")
+        return md, info
+
+
+def obter_itens_recentes_outros_programas_ptbr(
+    programas_alvo: list[str],
+    dias: int = 2,
+    caminho_db: Path | str | None = None,
+    data_referencia: str | datetime.date | None = None,
+) -> list[dict[str, Any]]:
+    """Retorna seções e bullets recentes (24–48h) apenas dos programas PT-BR informados (nunca EN)."""
+    alvo_db = _caminho_efetivo(caminho_db)
+    progs_norm = {
+        _normalizar_ascii(p)
+        for p in (programas_alvo or [])
+        if _normalizar_ascii(p) and _inferir_idioma_programa(p) != "en"
+    }
+    if not progs_norm or not alvo_db.exists():
+        return []
+    dias_ef = max(1, int(dias or 2))
+    if isinstance(data_referencia, datetime.date):
+        ref_dt = data_referencia
+    elif isinstance(data_referencia, str) and re.match(r"^\d{4}-\d{2}-\d{2}", data_referencia.strip()):
+        ref_dt = datetime.date.fromisoformat(data_referencia.strip()[:10])
+    else:
+        ref_dt = datetime.date.today()
+    data_min = (ref_dt - datetime.timedelta(days=dias_ef)).isoformat()
+
+    saida: list[dict[str, Any]] = []
+    try:
+        with _abrir_conexao(alvo_db) as conn:
+            sec_rows = conn.execute(
+                """
+                SELECT programa, edicao, data_iso, titulo_secao, entidades_chave, resumo_1_linha
+                FROM secoes_memoria
+                WHERE data_iso >= ?
+                ORDER BY data_iso DESC, COALESCE(edicao, 0) DESC, id DESC
+                """,
+                (data_min,),
+            ).fetchall()
+            bul_rows = conn.execute(
+                """
+                SELECT programa, edicao, data_iso, titulo_ou_sujeito, entidades_chave, texto_resumo
+                FROM itens_recentes_memoria
+                WHERE data_iso >= ?
+                ORDER BY data_iso DESC, COALESCE(edicao, 0) DESC, id DESC
+                """,
+                (data_min,),
+            ).fetchall()
+    except sqlite3.Error as exc:
+        logger.debug(f"[Arbitragem Giro] Consulta de programas especializados ignorada ({exc}).")
+        return []
+
+    for row in sec_rows:
+        prog_row = str(row["programa"] or "")
+        if _inferir_idioma_programa(prog_row) == "en" or _normalizar_ascii(prog_row) not in progs_norm:
+            continue
+        saida.append({
+            "origem": "secao",
+            "programa": prog_row,
+            "edicao": row["edicao"],
+            "data_iso": str(row["data_iso"] or ""),
+            "titulo_secao": str(row["titulo_secao"] or ""),
+            "entidades_chave": str(row["entidades_chave"] or ""),
+            "resumo_1_linha": str(row["resumo_1_linha"] or ""),
+        })
+    for row in bul_rows:
+        prog_row = str(row["programa"] or "")
+        if _inferir_idioma_programa(prog_row) == "en" or _normalizar_ascii(prog_row) not in progs_norm:
+            continue
+        saida.append({
+            "origem": "bullet",
+            "programa": prog_row,
+            "edicao": row["edicao"],
+            "data_iso": str(row["data_iso"] or ""),
+            "titulo_secao": str(row["titulo_ou_sujeito"] or ""),
+            "entidades_chave": str(row["entidades_chave"] or ""),
+            "resumo_1_linha": str(row["texto_resumo"] or ""),
+        })
+    return saida
+
+
+def filtrar_giro_contra_programas_donos_ptbr(
+    md: str,
+    programa: str = "",
+    edicao_atual: int | None = None,
+    caminho_db: Path | str | None = None,
+    cfg_arbitragem: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Remove do `## Giro...` do programa geral notas já publicadas recentemente em especializados PT-BR.
+
+    Nunca toca em `The Out of Order Dispatch` (EN) nem descarta manchete/destaque exclusivo de newsletter.
+    """
+    info: dict[str, Any] = {"acionado": False, "removidos": []}
+    if not (md or "").strip() or not (programa or "").strip():
+        return md, info
+    if _inferir_idioma_programa(programa) == "en":
+        return md, info
+    try:
+        cfg_arb = cfg_arbitragem if isinstance(cfg_arbitragem, dict) else (getattr(config, "ARBITRAGEM_CRUZADA_PTBR", None) or {})
+        if not cfg_arb.get("ativo", True):
+            return md, info
+        cfg_giro = cfg_arb.get("giro_dedup_contra_especializados") or {}
+        if not cfg_giro.get("ativo", True):
+            return md, info
+        prog_geral = str(cfg_giro.get("programa_geral") or "Boletim Fora de Ordem").strip()
+        if _normalizar_ascii(programa) != _normalizar_ascii(prog_geral):
+            return md, info
+        donos = [str(p).strip() for p in (cfg_giro.get("programas_donos") or []) if str(p).strip()]
+        janela_dias = max(1, int(cfg_giro.get("janela_dias") or 2))
+        _, _, dt_iso_md = _extrair_metadados_md(md, programa=programa, edicao=edicao_atual)
+        candidatos = obter_itens_recentes_outros_programas_ptbr(
+            donos,
+            dias=janela_dias,
+            caminho_db=caminho_db,
+            data_referencia=dt_iso_md,
+        )
+        if not candidatos:
+            return md, info
+
+        info["acionado"] = True
+        preambulo, secoes = dividir_secoes(md)
+        if not secoes:
+            return md, info
+
+        novas_secoes: list[dict[str, Any]] = []
+        alterou = False
+        for sec in secoes:
+            tit = (sec.get("titulo") or "").strip()
+            linhas_sec = list(sec.get("linhas") or [])
+            eh_giro = bool(re.match(r"^(?:giro|tour\s+de\s+manchetes|tiros\s+r[áa]pidos|notas\s+(?:curtas|r[áa]pidas))\b", tit, re.I))
+            if not eh_giro:
+                novas_secoes.append(sec)
+                continue
+
+            linhas_filtradas = [linhas_sec[0]]
+            for ln in linhas_sec[1:]:
+                if re.match(r"^\s*[-*•]\s+", ln):
+                    item_txt = re.sub(r"^\s*[-*•]\s+", "", ln).strip()
+                    rep_ep = any(_eh_pauta_repetida_episodio(item_txt, item_txt, c_ant) for c_ant in candidatos)
+                    rep_mem, info_req = eh_requentamento_memoria_recente(item_txt, item_txt, candidatos)
+                    if rep_ep or rep_mem:
+                        dono_ref = (info_req or {}).get("programa") or "especializado"
+                        logger.info(
+                            f"giro_dedup_especializado: bullet removido em '{escape(programa)}' "
+                            f"(já coberto por {escape(dono_ref)}): {escape(item_txt[:70])}"
+                        )
+                        info["removidos"].append(item_txt[:70])
+                        alterou = True
+                        continue
+                linhas_filtradas.append(ln)
+            if any(re.match(r"^\s*[-*•]\s+", l) for l in linhas_filtradas[1:]):
+                novas_secoes.append({**sec, "linhas": linhas_filtradas})
+            else:
+                alterou = True
+
+        if not alterou:
+            return md, info
+        return juntar_secoes(preambulo, novas_secoes), info
+    except Exception as exc:
+        logger.debug(f"[Arbitragem Giro] Falha não-bloqueante ao filtrar Giro PT-BR: {exc}")
         return md, info
 
 

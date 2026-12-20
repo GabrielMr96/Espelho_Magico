@@ -38,9 +38,9 @@ def test_feeds_rss_novos_e_gol_contra_sabado_tarde():
         "https://ge.globo.com/rss/ge/futebol/",
     ]
     assert config.TRIAGEM_EDITORIAL["padrao"]["max_destaques"] == 5
-    assert config.TRIAGEM_EDITORIAL["padrao"]["max_giro_items"] == 10
+    assert config.TRIAGEM_EDITORIAL["padrao"]["max_giro_items"] == 7
     assert config.TRIAGEM_EDITORIAL["por_programa"]["Gol Contra"]["max_destaques"] == 4
-    assert config.TRIAGEM_EDITORIAL["por_programa"]["Gol Contra"]["max_giro_items"] == 12
+    assert config.TRIAGEM_EDITORIAL["por_programa"]["Gol Contra"]["max_giro_items"] == 8
 
     sab = datetime.date(2026, 12, 12)
     assert config.programa_elegivel_na_grade("Gol Contra", data=sab, turno="manha")[0] is False
@@ -197,9 +197,9 @@ def test_fluxo_real_coletar_feed_rss_aplica_blacklist_agrupamento_e_teto_10():
     )
     assert len(emails) == 1
     html_out = emails[0]["conteudo_html"]
-    assert html_out.count("<article ") == 15
+    assert html_out.count("<article ") == 12
     assert html_out.count("[PRIORIDADE: DESTAQUE — matéria completa]") == 5
-    assert html_out.count("[PRIORIDADE: GIRO RÁPIDO — 1 frase seca]") == 10
+    assert html_out.count("[PRIORIDADE: GIRO RÁPIDO — 1 frase seca]") == 7
     assert "Melhor mouse em 2026" not in html_out
     assert "Guia de Compra" not in html_out
     assert "Esquenta 12.12" not in html_out

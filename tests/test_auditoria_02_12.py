@@ -198,14 +198,14 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
     for nome, txt in renderizados.items():
         assert len(txt) <= 5000, f"{nome} excedeu 5000 chars: {len(txt)}"
         assert "{" not in txt and "}" not in txt
-        assert "PERSONAS (TRAVADAS POR GÊNERO VOCAL" in txt
+        assert "PERSONAS (TRAVA VOCAL" in txt
         assert f"Apresentadores do {nome}" in txt
         assert f'"{nome}, edição' in txt
         assert '"mergulho profundo", "nossa missão"' in txt
-        assert "direto na 1ª notícia sem resumo prévio" in txt
+        assert "direto na 1ª notícia sem resumo" in txt
         assert "zero portais como fonte" in txt
-        assert "jamais xinguem, ironizem ou rotulem ouvintes" in txt
-        assert "sem letras A/B/C/D, números 1/2/3/4 ou ordinais" in txt
+        assert "jamais xinguem ouvintes" in txt
+        assert "sem A/B/C/D, 1/2/3/4, ordinais" in txt
         assert "Enquete do Dia" not in txt
         assert "[APRESENTADORA (VOZ FEMININA)]:" in txt and "[APRESENTADOR (VOZ MASCULINA)]:" in txt
         assert "Deixem 5 estrelas na porra do Spotify, comentem no episódio e sigam a Central do Caos!" in txt
@@ -226,8 +226,9 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
         "Fechamento de Caixa",
         "Boletim Fora de Ordem",
     ):
-        assert "empate/unanimidade ok" in renderizados[prog_pt]
-        assert "Quadro curto (30–40s" in renderizados[prog_pt]
+        assert "ENERGIA:" in renderizados[prog_pt]
+        assert "Quadro curto (30–40s):" in renderizados[prog_pt]
+        assert "unanimidade ok" not in renderizados[prog_pt]
 
     from espelho_magico.prompt_renderer import renderizar_prompt_programa
 
@@ -236,9 +237,10 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
     assert "{" not in txt_en and "}" not in txt_en
     assert "The Out of Order Dispatch" in txt_en
     assert "VOCAL-GENDER LOCK" in txt_en
-    assert "lollipops" in txt_en and "digital hostages" in txt_en
-    assert "Quick bit (30–40s, ties/unanimity ok):" in txt_en
-    assert "on obvious BS, agree and roast together (unanimity ok)" in txt_en
+    assert "lollipops" in txt_en and "digital hostages" not in txt_en
+    assert "Quick bit (30–40s):" in txt_en
+    assert "ENERGY:" in txt_en
+    assert "unanimity ok" not in txt_en
     assert "Daily Poll" not in txt_en
     assert '[MALE HOST]:' in txt_en
     assert "Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos!" in txt_en

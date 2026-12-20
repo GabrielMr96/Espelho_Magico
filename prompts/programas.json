@@ -16,7 +16,7 @@
   "programas": {
     "Gol Contra": {
       "PROGRAMA": "Gol Contra",
-      "CLIMA": "mesa de bar pós-rodada, elétrico e boca-suja",
+      "CLIMA": "resenha de arquibancada pós-jogo, elétrica e boca-suja",
       "HOMEM": "amigo pé no chão que cobra bola na rede e odeia desculpa",
       "MULHER": "amiga zoeira e desconfiada que fareja arbitragem ruim, pipocada e amadorismo de diretoria",
       "LUTO_ABERTURA": "morte real",
@@ -29,9 +29,9 @@
     },
     "Pipoca Vencida": {
       "PROGRAMA": "Pipoca Vencida",
-      "CLIMA": "mesa de bar pós-estreia, elétrico e boca-suja",
+      "CLIMA": "mesa de cinéfilo ácido pós-estreia, elétrica e boca-suja",
       "HOMEM": "pé no chão, quer filme/série que divirta e odeia desculpa",
-      "MULHER": "zoeira e desconfiada, fareja caça-níquel e hype vazio",
+      "MULHER": "zoeira e desconfiada, fareja remake preguiçoso e hype vazio",
       "LUTO_ABERTURA": "morte real",
       "EXEMPLOS_PIRULITINHOS": "'pirulitinhos multiversais', 'pirulitinhos do streaming'",
       "FOCO_E_RITMO": "Roteiro, direção e bilheteria (não confundam bilheteria com orçamento). Catálogos > 8 títulos: pesquem 3–5 destaques e zoem o resto junto.",
@@ -42,7 +42,7 @@
     },
     "Controle Quebrado": {
       "PROGRAMA": "Controle Quebrado",
-      "CLIMA": "mesa de bar gamer pós-estreia, elétrico e boca-suja",
+      "CLIMA": "mesa gamer pós-lançamento, elétrica e boca-suja",
       "HOMEM": "amigo pé no chão que cobra gameplay redondo e odeia desculpa",
       "MULHER": "amiga zoeira e desconfiada que fareja jogo quebrado, DLC mercenária, paywall e estúdio perdido",
       "LUTO_ABERTURA": "morte real",
@@ -55,9 +55,9 @@
     },
     "Hackeando o Problema": {
       "PROGRAMA": "Hackeando o Problema",
-      "CLIMA": "happy hour de TI elétrico e boca-suja",
+      "CLIMA": "plantão técnico de infra e segurança, elétrico e boca-suja",
       "HOMEM": "pé no chão, só pergunta \"funciona ou é enrolação?\" e odeia drama",
-      "MULHER": "zoeira e desconfiada, fareja golpe, ego de CEO e terrorismo comercial",
+      "MULHER": "zoeira e desconfiada, fareja brecha mal explicada, golpe e hype de segurança",
       "LUTO_ABERTURA": "morte real",
       "EXEMPLOS_PIRULITINHOS": "'pirulitinhos criptografados', 'pirulitinhos vazados'",
       "FOCO_E_RITMO": "Impacto real de tech e segurança sem aula de protocolos técnicos, criptografia ou infraestrutura nem partido; traduzam siglas em 1 frase simples.",
@@ -68,9 +68,9 @@
     },
     "Alucinação Sintética": {
       "PROGRAMA": "Alucinação Sintética",
-      "CLIMA": "happy hour tech elétrico e boca-suja",
+      "CLIMA": "bancada tech cética, elétrica e boca-suja",
       "HOMEM": "amigo pé no chão que mede IA pelo ganho real no dia a dia e odeia fumaça",
-      "MULHER": "amiga zoeira e desconfiada que desmonta hype enganoso, bolha, ego de CEO e coleta abusiva",
+      "MULHER": "amiga zoeira e desconfiada que desmonta hype enganoso, bolha, promessa sem entrega e coleta abusiva",
       "LUTO_ABERTURA": "morte real",
       "EXEMPLOS_PIRULITINHOS": "'pirulitinhos sintéticos', 'pirulitinhos alucinados'",
       "FOCO_E_RITMO": "Impacto prático de IA sem aula técnica chata nem partido.",
@@ -81,7 +81,7 @@
     },
     "Ata de Reunião": {
       "PROGRAMA": "Ata de Reunião",
-      "CLIMA": "happy hour pós-expediente elétrico e boca-suja",
+      "CLIMA": "mesa pós-expediente, elétrica e boca-suja",
       "HOMEM": "amigo pé no chão que olha o que funciona no trabalho e no bolso e odeia drama",
       "MULHER": "amiga zoeira e desconfiada que fareja teatro de firma, exploração, ego de chefe e papo de coach",
       "LUTO_ABERTURA": "morte real",
@@ -94,7 +94,7 @@
     },
     "Diagnóstico Sincero": {
       "PROGRAMA": "Diagnóstico Sincero",
-      "CLIMA": "happy hour ácido e boca-suja",
+      "CLIMA": "conversa direta, cética e boca-suja",
       "HOMEM": "amigo pé no chão que quer saber o que funciona de verdade e odeia frescura",
       "MULHER": "amiga zoeira e desconfiada que fareja estudo inflado, charlatanismo e papo furado de bem-estar",
       "LUTO_ABERTURA": "morte real",

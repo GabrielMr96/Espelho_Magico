@@ -371,7 +371,7 @@ def test_area6_prompts_travas_tts_e_pipeline_budget():
                 assert "Stance lock:" in txt
                 assert "4-point rule" in txt and "gap recorded" in txt and "our metric" in txt
             else:
-                assert "Coerência no bloco:" in txt
+                assert "Mantêm posição no bloco;" in txt
                 assert "nossa métrica" in txt and "pergunta literal" in txt and "diferença de X pontos" in txt
 
     # Normalização TTS: Lum@link, quad-curvas e backslashes sem tocar em emails/@handle/codigo
@@ -485,12 +485,12 @@ def test_triagem_editorial_dois_niveis_parametrizavel_e_log_estruturado(caplog):
 
     cfg_gol = config.obter_config_triagem("Gol Contra")
     assert cfg_gol["max_destaques"] == 4
-    assert cfg_gol["max_giro_items"] == 12
+    assert cfg_gol["max_giro_items"] == 8
     assert cfg_gol["paragrafos_destaque"] == "2-3"
 
     cfg_padrao = config.obter_config_triagem("Hackeando o Problema")
     assert cfg_padrao["max_destaques"] == 5
-    assert cfg_padrao["max_giro_items"] == 10
+    assert cfg_padrao["max_giro_items"] == 7
 
     itens = [
         {"titulo": "Guia de compra: melhores chuteiras de 2026", "url": "https://ex.com/guia-chuteiras", "resumo": "Compre agora em oferta."},
@@ -615,8 +615,8 @@ def test_triagem_editorial_dois_niveis_parametrizavel_e_log_estruturado(caplog):
         f"## Giro Rápido\n\n{bullets_14}\n"
     )
     md_12, qa_12 = validar_roteiro_md(md_14, programa="Gol Contra")
-    assert md_12.count("\n- ") == 12
-    assert any("teto_giro_removidos=2" in c for c in qa_12["correcoes_aplicadas"])
+    assert md_12.count("\n- ") == 8
+    assert any("teto_giro_removidos=6" in c for c in qa_12["correcoes_aplicadas"])
 
 
 def test_gol_contra_independente_no_turno_tarde_com_e_sem_email(tmp_path, monkeypatch, caplog):
@@ -1955,11 +1955,11 @@ def test_v51_frente1_prompts_sem_metalinguagem_e_trava_anti_jargao():
         if nome == "The Out of Order Dispatch":
             assert "at least 4 points apart" not in txt
             assert "answer are literal" not in txt
-            assert 'NEVER verbalize script/rubric rules on air or say "literal answer", "literal question", "our metric", "X-point gap"' in txt
+            assert 'NEVER say "literal answer", "literal question", "our metric", "X-point gap"' in txt
         else:
             assert "pelo menos 4 pontos de diferença" not in txt
             assert "pergunta E resposta literais na fonte" not in txt
-            assert 'nunca verbalizem regras de roteiro/rubrica nem falem "resposta literal", "pergunta literal", "texto literal da notícia", "dinâmica exata do quiz", "nossa métrica" ou "diferença de X pontos"' in txt
+            assert 'nunca falem "resposta literal", "pergunta literal", "texto literal da notícia", "dinâmica exata do quiz", "nossa métrica" ou "diferença de X pontos"' in txt
 
 
 def test_v51_frente2_cluster_evento_prioridade_temporal_e_anti_eco_giro():

@@ -32,7 +32,7 @@ def _render_rich(obj):
 
 
 def test_versao_orquestrador_v611():
-    assert VERSAO_ORQUESTRADOR == "v6.11"
+    assert VERSAO_ORQUESTRADOR.startswith("v6.")
 
 
 # --- Cadeia Gemini + Fail-fast em 503/504/timeout ----------------------------

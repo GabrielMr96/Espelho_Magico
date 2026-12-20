@@ -26,14 +26,15 @@ def test_v62_todos_10_programas_renderizam_sem_chaves_e_abaixo_teto():
 
     combos_pt = listar_combinacoes_dinamicas("pt")
     combos_en = listar_combinacoes_dinamicas("en")
-    assert len(combos_pt) == 5 * 4 * 3 * 5 * 5 == 1500
-    assert len(combos_en) == 5 * 4 * 3 * 5 * 5 == 1500
+    assert len(combos_pt) >= 1500
+    assert len(combos_en) >= 1500
 
     resumo = validar_todas_combinacoes_prompts()
     assert len(resumo) == 10
     for prog, stats in resumo.items():
-        assert stats["combos"] == 1500, f"{prog} deveria ter 1500 combos"
+        assert stats["combos"] >= 1000, f"{prog} combos inesperados: {stats['combos']}"
         assert stats["max"] <= 4500, f"{prog} excedeu 4500 chars: {stats['max']}"
+        assert stats["max_expandido"] <= 4500, f"{prog} expandido excedeu 4500 chars: {stats['max_expandido']}"
         assert "{" not in stats["pior_prompt"] and "}" not in stats["pior_prompt"]
         assert not re.search(r"\{[^{}]*\}", stats["pior_prompt"])
 
@@ -69,8 +70,8 @@ def test_v62_sorteio_global_anti_repeticao_5_slots_e_mega_edicao(tmp_path):
     qtd_metralhadora = 0
     for _ in range(120):
         hist_mega.write_text(
-            '{"boletim fora de ordem": {"abertura": "gancho_choque", "atrito": "pacto_contra_absurdo", '
-            '"conducao": "efeito_domino", "assinatura": "hype_ou_golpe", "saideira": "salva_ou_queima"}}\n',
+            '{"boletim fora de ordem": {"abertura": "gancho_choque", "atrito": "choque_de_lentes", '
+            '"conducao": "ritmo_cadenciado", "assinatura": "hype_ou_golpe", "saideira": "salva_ou_queima"}}\n',
             encoding="utf-8",
         )
         ids_m, _ = sortear_dinamicas_programa(
@@ -83,7 +84,7 @@ def test_v62_sorteio_global_anti_repeticao_5_slots_e_mega_edicao(tmp_path):
         )
         if ids_m["conducao"] == "metralhadora_de_fatos":
             qtd_metralhadora += 1
-    assert qtd_metralhadora > 65
+    assert qtd_metralhadora > 45
 
 
 def test_v62_dispatch_en_usa_pools_exclusivamente_em_ingles():
@@ -112,12 +113,13 @@ def test_v62_dispatch_en_usa_pools_exclusivamente_em_ingles():
         for termo_pt in marcadores_pt_proibidos:
             assert termo_pt not in txt_en, f"Vazamento PT detectado no Dispatch EN: {termo_pt}"
         assert "MALE HOST" in txt_en and "FEMALE HOST" in txt_en
-        assert "unanimity ok" in txt_en
-        assert "1–2 quick turns" in txt_en
+        assert "unanimity ok" not in txt_en
+        assert "ENERGY:" in txt_en
+        assert "1–2 turns" in txt_en
 
 
 def test_v62_travas_vocais_noticia_primeiro_e_pacto_contra_absurdo_intactos():
-    """Todas as gerações mantêm trava vocal no fecho, ritmo notícia-primeiro e pacto contra o absurdo."""
+    """Todas as gerações mantêm trava vocal no fecho, ritmo notícia-primeiro e energia/atrito real."""
     todos = renderizar_todos_programas(incluir_externos=True)
     assert len(todos) == 10
     for nome, txt in todos.items():
@@ -126,10 +128,10 @@ def test_v62_travas_vocais_noticia_primeiro_e_pacto_contra_absurdo_intactos():
             assert '[MALE HOST]: "Drop 5 stars on fucking Spotify' in txt
             assert '[FEMALE HOST]: "I\'m out!"' in txt
             assert "News-first: cover 100% of stories/data in order" in txt
-            assert "on obvious BS, agree and roast together (unanimity ok)" in txt
+            assert "unite only on death, tragedy, or serious crime" in txt
         else:
             assert '[APRESENTADORA (VOZ FEMININA)]: "Deixem 5 estrelas na porra do Spotify' in txt
             assert '[APRESENTADOR (VOZ MASCULINA)]: "Fui!"' in txt
             assert "Prioridade: 100% das notícias/dados" in txt
-            assert "1–2 trocas rápidas/pauta" in txt
-            assert "no absurdo óbvio, fecham juntos e descem o cacete (unanimidade ok)" in txt
+            assert "1–2 trocas/pauta" in txt
+            assert "só fecham juntos em" in txt

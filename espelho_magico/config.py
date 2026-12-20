@@ -529,6 +529,23 @@ CONSOLIDACAO_GIRO_SUBTITULOS_NEUTROS_POR_PROGRAMA = dict(
 CONSOLIDACAO_GIRO_SUBCATEGORIAS_POR_PROGRAMA = dict(
     CONSOLIDACAO.get("giro_subcategorias_por_programa") or {}
 )
+CONSOLIDACAO_DESTAQUE_CURTO_GIRO_ATIVO = bool(CONSOLIDACAO.get("destaque_curto_giro_ativo", True))
+CONSOLIDACAO_DESTAQUE_CURTO_GIRO_MAX_CHARS = max(
+    80, int(CONSOLIDACAO.get("destaque_curto_giro_max_chars", 280))
+)
+CONSOLIDACAO_DESTAQUE_CURTO_GIRO_PROTEGIDOS = list(
+    CONSOLIDACAO.get("destaque_curto_giro_titulos_protegidos") or []
+)
+CONSOLIDACAO_LISTA_LONGA_MIN_ITENS = max(
+    6, int(CONSOLIDACAO.get("lista_longa_materia_min_itens", 12))
+)
+CONSOLIDACAO_LISTA_LONGA_MAX_PRESERVAR = max(
+    3, int(CONSOLIDACAO.get("lista_longa_materia_max_preservar", 8))
+)
+CONSOLIDACAO_LISTA_LONGA_PROTEGIDOS = list(
+    CONSOLIDACAO.get("lista_longa_materia_titulos_protegidos") or []
+)
+ARBITRAGEM_CRUZADA_PTBR = dict(_CONFIG.get("arbitragem_cruzada_ptbr") or {})
 TRIAGEM_EDITORIAL = _CONFIG.get("triagem_editorial", {})
 BLACKLIST_GUIAS_GAMES = list(TRIAGEM_EDITORIAL.get("blacklist_guias_games") or [])
 TERMOS_CINEMA_ANIME_BLOQUEADOS_GAMES = list(TRIAGEM_EDITORIAL.get("termos_cinema_anime_bloqueados_games") or [])

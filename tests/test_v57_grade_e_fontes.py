@@ -371,4 +371,4 @@ def test_v57_fechamento_preservado_e_pipoca_redundante(tmp_path):
     assert "https://variety.com/feed/" in cfg_pipoca["urls"]
     assert "https://www.hollywoodreporter.com/feed/" in cfg_pipoca["urls"]
     tri_pip = config.obter_config_triagem("Pipoca Vencida")
-    assert tri_pip["max_destaques"] == 5 and tri_pip["max_giro_items"] == 10
+    assert tri_pip["max_destaques"] == 5 and tri_pip["max_giro_items"] == 7

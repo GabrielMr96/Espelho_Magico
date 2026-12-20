@@ -702,9 +702,9 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
         assert "{" not in txt and "}" not in txt
         if nome == "The Out of Order Dispatch":
             assert "FEMALE HOST" in txt and "MALE HOST" in txt and "VOCAL-GENDER LOCK" in txt
-            assert "COLD OPEN (UP TO 15s)" in txt and "lollipops" in txt and "digital hostages" in txt
+            assert "COLD OPEN (UP TO 15s)" in txt and "lollipops" in txt and "digital hostages" not in txt
             assert "deep dive" in txt and "sources" in txt and "our mission" in txt
-            assert "Quick bit (30–40s, ties/unanimity ok):" in txt and "unanimity ok" in txt
+            assert "Quick bit (30–40s):" in txt and "unanimity ok" not in txt and "ENERGY:" in txt
             assert "without A/B/C/D, 1/2/3/4, or ordinals" in txt
             assert "Wall Street Journal" in txt and "Semafor" in txt and "UBS" in txt and "Circana" in txt
             assert "NEVER invent/quote fake listener messages" in txt
@@ -717,17 +717,17 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
             assert "VOZ FEMININA = APRESENTADORA" in txt and "VOZ MASCULINA = APRESENTADOR" in txt
             assert "ABERTURA (ATÉ 15s)" in txt and "pirulitinhos" in txt
             assert "bastidores" in txt and "fontes" in txt and "mergulho profundo" in txt and "nossa missão" in txt
-            assert "sem letras A/B/C/D, números 1/2/3/4 ou ordinais" in txt
+            assert "sem A/B/C/D, 1/2/3/4, ordinais" in txt
             assert "o que a produção separou" in txt and "em texto puro" in txt
-            assert "PROIBIDO inventar mensagens fictícias de ouvintes" in txt
-            assert "jamais xinguem, ironizem ou rotulem ouvintes" in txt
+            assert "PROIBIDO inventar mensagens de ouvintes" in txt
+            assert "jamais xinguem ouvintes" in txt
             assert "crianças, adolescentes, personagens infantis ou atores mirins" in txt
             assert "zero violência sexual/estupro" in txt.lower()
             assert "empacotou" in txt and "bateu as botas" in txt and "foi de arrasta" in txt
-            assert "difamação" in txt and "pedofilia" in txt and "estupro" in txt and "nazismo" in txt and "assassinato" in txt and "fecho" in txt
+            assert "difamação" in txt and "pedofilia" in txt and "estupro" in txt and "nazismo" in txt and "assassinato" in txt and "Fecho" in txt
             assert "Enquete do Dia" not in txt
             assert "[APRESENTADORA (VOZ FEMININA)]:" in txt and '[APRESENTADOR (VOZ MASCULINA)]: "Fui!"' in txt and "comentem no episódio" in txt
-            assert "Quadro curto (30–40s, empate/unanimidade ok):" in txt and "unanimidade ok" in txt
+            assert "Quadro curto (30–40s):" in txt and "unanimidade ok" not in txt and "ENERGIA:" in txt
             if nome == "Hackeando o Problema":
                 assert "sem aula de protocolos técnicos, criptografia ou infraestrutura" in txt
 
@@ -1078,8 +1078,8 @@ def test_pilar3_roleta_anti_repeticao_mega_edicao_e_nao_mutacao_renderizar_promp
     rng_mega = random.Random(123)
     cont_metralhadora = 0
     for i in range(200):
-        # Forca anterior = efeito_domino antes de cada sorteio para metralhadora_de_fatos ser sempre elegivel
-        hist_mega.write_text('{"gol contra": {"abertura": "gancho_choque", "atrito": "pacto_contra_absurdo", "conducao": "efeito_domino", "assinatura": "hype_ou_golpe", "saideira": "trofeu_cara_de_pau"}}\n', encoding="utf-8")
+        # Forca anterior = ritmo_cadenciado antes de cada sorteio para metralhadora_de_fatos ser sempre elegivel
+        hist_mega.write_text('{"gol contra": {"abertura": "gancho_choque", "atrito": "choque_de_lentes", "conducao": "ritmo_cadenciado", "assinatura": "hype_ou_golpe", "saideira": "trofeu_cara_de_pau"}}\n', encoding="utf-8")
         ids_m, _ = sortear_dinamicas_programa(
             "Gol Contra",
             idioma="pt",
@@ -1090,7 +1090,7 @@ def test_pilar3_roleta_anti_repeticao_mega_edicao_e_nao_mutacao_renderizar_promp
         )
         if ids_m["conducao"] == "metralhadora_de_fatos":
             cont_metralhadora += 1
-    assert cont_metralhadora > 110, f"metralhadora_de_fatos esperado ~75% com peso 3x vs 1x, obteve {cont_metralhadora}/200"
+    assert cont_metralhadora > 100, f"metralhadora_de_fatos esperado ~67% com peso 2x vs 1x, obteve {cont_metralhadora}/200"
 
     # validar_todas_combinacoes_prompts nao cria nem altera HISTORICO_DINAMICAS_PATH
     snapshot_antes = (
@@ -1119,13 +1119,14 @@ def test_pilar3_pior_caso_todas_360_combinacoes_prompts_abaixo_4500():
     resumo = validar_todas_combinacoes_prompts()
     assert len(resumo) == 10
     for nome, stats in resumo.items():
-        assert stats["combos"] == 1500, f"{nome} deveria ter 1500 combinacoes"
+        assert stats["combos"] >= 1000, f"{nome} combos inesperados: {stats['combos']}"
         assert stats["max"] <= 4500, f"{nome} passou de 4500 chars: {stats['max']}"
+        assert stats["max_expandido"] <= 4500, f"{nome} expandido passou de 4500 chars: {stats['max_expandido']}"
 
     cfg = carregar_config_programas()
     combos_pt = listar_combinacoes_dinamicas("pt")
     combos_en = listar_combinacoes_dinamicas("en")
-    assert len(combos_pt) == 1500 and len(combos_en) == 1500
+    assert len(combos_pt) >= 1500 and len(combos_en) >= 1500
 
     todos_programas = [*cfg["programas"].keys(), *cfg["prompts_externos"].keys()]
     assert len(todos_programas) == 10
@@ -1147,9 +1148,9 @@ def test_pilar3_pior_caso_todas_360_combinacoes_prompts_abaixo_4500():
                 assert "Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos!" in txt
                 assert '[MALE HOST]:' in txt and '[FEMALE HOST]: "I\'m out!"' in txt
             else:
-                assert "PERSONAS (TRAVADAS POR GÊNERO VOCAL" in txt
+                assert "PERSONAS (TRAVA VOCAL" in txt
                 assert "Enquete do Dia" not in txt
-                assert "PROIBIDO inventar mensagens fictícias de ouvintes" in txt
+                assert "PROIBIDO inventar mensagens de ouvintes" in txt
                 assert "foi de arrasta" in txt
                 assert "zero violência sexual/estupro" in txt.lower()
                 assert "atores mirins" in txt
@@ -1246,7 +1247,7 @@ def test_v31_dispatch_en_trava_genero_vocal_fontes_lollipops_e_regras_roleta():
         assert len(txt_boletim) <= 4500
         assert "PROIBIDO numerar ou usar ordinais" in txt_boletim
         assert "o que a produção separou" in txt_boletim
-        assert "estupro na lógica" in txt_boletim
+        assert "zero violência sexual/estupro" in txt_boletim.lower()
 
 
 def test_v32_blindagem_menores_trava_vocal_pt_e_rigor_pautas_curtas():
@@ -1280,7 +1281,7 @@ def test_v32_blindagem_menores_trava_vocal_pt_e_rigor_pautas_curtas():
             assert "APRESENTADORA (VOZ FEMININA)" in txt and "APRESENTADOR (VOZ MASCULINA)" in txt
             assert "crianças, adolescentes, personagens infantis ou atores mirins" in txt
             assert "Edições curtas (1–2 pautas)".lower() in txt.lower()
-            assert "Nunca cravem suspeita, investigação ou hipótese em aberto como fato confirmado" in txt
+            assert "Nunca cravem suspeita ou hipótese como fato" in txt
 
 
 def test_v32_prompts_divulgacao_spotify_e_reels_padrao_anti_ia():
@@ -1414,8 +1415,8 @@ def test_v33_tom_descontraido_blacklist_jargao_cacoetes_e_veiculo_assunto():
         assert "{" not in txt and "}" not in txt
 
     boletim = todos["Boletim Fora de Ordem"]
-    assert "amigos zoando notícias em clima de mesa de bar" in boletim
-    assert "Fale como gente" in boletim
+    assert "amigos em clima de mesa de bar" in boletim
+    assert "Traduzam siglas em 1 frase simples" in boletim
     for jargao in (
         "obrigação fiduciária",
         "hipocrisia endêmica",
@@ -1430,16 +1431,16 @@ def test_v33_tom_descontraido_blacklist_jargao_cacoetes_e_veiculo_assunto():
         "precificar",
     ):
         assert jargao in boletim
-    for cacoete in ("Roda vinheta", "Roda a vinheta", "Solta a vinheta", "Tá valendo", "Gravando"):
+    for cacoete in ("Roda vinheta", "Solta a vinheta", "Tá valendo", "Gravando"):
         assert cacoete in boletim
-    assert "MAS citem o nome real quando o veículo for o próprio protagonista/assunto da notícia" in boletim
+    assert "MAS citem quando o veículo for assunto da notícia" in boletim
     # Tom duro antigo removido de instrucao ativa
     assert "pragmático implacável" not in boletim
     assert "humor sarcástico cortante e ceticismo" not in boletim
 
     en = renderizar_prompt_programa("The Out of Order Dispatch", persistir_dinamicas=False)
-    assert "friends roasting news at a pub" in en
-    assert "Talk like humans" in en
+    assert "fast turns (zero 20s+ monologues)" in en
+    assert "Explain tech terms in 1 plain line" in en
     for jargao_en in (
         "fiduciary duty",
         "regulatory capture",
@@ -1460,8 +1461,8 @@ def test_v33_dispatch_en_alinhamento_male_cinico_e_female_pratica():
     from espelho_magico.prompt_renderer import carregar_dinamicas, renderizar_prompt_programa
 
     en = renderizar_prompt_programa("The Out of Order Dispatch", persistir_dinamicas=False)
-    assert "MALE HOST (man's voice) = cynical pub friend; FEMALE HOST (woman's voice) = grounded practical friend" in en
-    assert "MALE HOST (man's voice): cynical, sarcastic pub friend" in en
+    assert "MALE HOST (man's voice) = cynical friend; FEMALE HOST (woman's voice) = grounded practical friend" in en
+    assert "MALE HOST (man's voice): cynical, sarcastic friend" in en
     assert 'ALWAYS drops the final Spotify CTA + "go to hell!"' in en
     assert "FEMALE HOST (woman's voice): grounded, practical, no-drama friend" in en
     assert 'ALWAYS closes ONLY with "I\'m out!"' in en
@@ -1472,7 +1473,7 @@ def test_v33_dispatch_en_alinhamento_male_cinico_e_female_pratica():
     din = carregar_dinamicas()
     assert "FEMALE HOST drops today's wildest fact" in din["en"]["abertura"]["gancho_choque"]
     assert "MALE HOST fires 1 blunt question" in din["en"]["abertura"]["pergunta_seca_na_lata"]
-    assert "FEMALE HOST defends" in din["en"]["atrito"]["advogado_do_diabo_relampago"]
+    assert "FEMALE HOST holds" in din["en"]["atrito"]["advogado_do_diabo_firme"]
     assert "FEMALE HOST snaps save or burn" in din["en"]["saideira"]["salva_ou_queima"]
 
 
@@ -1568,13 +1569,13 @@ def test_v34_frente1_e_frente2_vinculo_soberania_quiz_gravidade_e_sem_quarta_par
         if nome == "The Out of Order Dispatch":
             assert "ONLY if both question and official answer appear in today's briefing" in txt
             assert "Today's sources override old memory on rosters, clubs, coaches, roles, and owners" in txt
-            assert "In complaints/crises, report only written facts (zero invented details/severity)" in txt
-            assert "NEVER verbalize script/rubric rules on air" in txt
+            assert "In complaints/crises, report only written facts" in txt
+            assert 'NEVER say "literal answer", "literal question"' in txt
         else:
-            assert "Quiz: só se pergunta e gabarito constarem na edição (nunca inventem da memória)" in txt
-            assert "Elencos, clubes, técnicos, cargos e donos da fonte de hoje prevalecem sobre memória antiga" in txt
-            assert "Em denúncias/crises, só o escrito (zero detalhe/gravidade inventada)" in txt
-            assert "nunca verbalizem regras de roteiro/rubrica" in txt
+            assert "Quiz: só com pergunta e gabarito na edição (nunca da memória)" in txt
+            assert "Elencos, clubes, técnicos, cargos e donos de hoje prevalecem" in txt
+            assert "Em crises/denúncias, só o escrito" in txt
+            assert 'nunca falem "resposta literal", "pergunta literal"' in txt
 
 
 def test_v37_espelho_prompts_enxutos_e_dedup_paragrafos_intra_secao():

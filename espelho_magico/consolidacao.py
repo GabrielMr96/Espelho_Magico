@@ -6024,6 +6024,271 @@ def _prioridade_categoria_premiacao(titulo_cat):
     return 1
 
 
+def _titulo_em_lista_cfg(titulo, lista_cfg):
+    tit_norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(titulo or "").lower()).strip()
+    if not tit_norm:
+        return True
+    for pat in (lista_cfg or ()):
+        p_norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(str(pat or "")).lower()).strip()
+        if not p_norm:
+            continue
+        if tit_norm == p_norm or tit_norm.startswith(p_norm + " ") or p_norm in tit_norm:
+            return True
+    return False
+
+
+def incorporar_destaques_curtos_no_giro(
+    texto,
+    idioma="pt",
+    max_chars=None,
+    criar_giro_se_ausente=False,
+):
+    """Absorve seções `##` de 1 único parágrafo curto (`< max_chars`) como bullet no `## Giro...`.
+
+    Ignora seções protegidas (wrappers, agenda, mercado, receita, quiz), seções com `###` filhos,
+    bullets ou callbacks de memória, e nunca reduz a edição a menos de 1 seção `##` principal.
+    """
+    stats = {"absorvidos": 0, "titulos": []}
+    if not texto or not str(texto).strip():
+        return texto, stats
+    if not getattr(config, "CONSOLIDACAO_DESTAQUE_CURTO_GIRO_ATIVO", True):
+        return texto, stats
+    try:
+        lim_chars = int(
+            max_chars
+            if max_chars is not None
+            else getattr(config, "CONSOLIDACAO_DESTAQUE_CURTO_GIRO_MAX_CHARS", 280)
+        )
+        protegidos = getattr(config, "CONSOLIDACAO_DESTAQUE_CURTO_GIRO_PROTEGIDOS", None) or ()
+        eh_en = str(idioma or "pt").strip().lower().startswith("en")
+        secoes = _dividir_h2(texto)
+        if not secoes:
+            return texto, stats
+
+        idx_giro = next(
+            (i for i, s in enumerate(secoes) if s.get("titulo") and _RE_SECAO_GIRO_MANCHETES.match(s["titulo"])),
+            None,
+        )
+        if idx_giro is None and not criar_giro_se_ausente:
+            return texto, stats
+
+        principais_nao_esp = [
+            i for i, s in enumerate(secoes)
+            if s.get("titulo")
+            and not _eh_secao_especial_nao_fundir(s["titulo"])
+            and not _titulo_em_lista_cfg(s["titulo"], protegidos)
+        ]
+        if len(principais_nao_esp) < 2:
+            return texto, stats
+
+        absorver_indices = []
+        bullets_novos = []
+        principais_restantes = len(principais_nao_esp)
+
+        for idx_s, s in enumerate(secoes):
+            tit = (s.get("titulo") or "").strip()
+            if not tit or idx_s == idx_giro:
+                continue
+            if _eh_secao_especial_nao_fundir(tit) or _titulo_em_lista_cfg(tit, protegidos):
+                continue
+            if principais_restantes <= 1:
+                continue
+            miolo, _ = _separar_rabo(s["linhas"][1:])
+            linhas_uteis = [ln.strip() for ln in miolo if ln.strip() and ln.strip() != "---"]
+            if not linhas_uteis:
+                continue
+            # Protege seções com subseções, listas, callbacks de memória ou gabaritos de quiz.
+            if any(
+                ln.startswith("#")
+                or ln.startswith(">")
+                or re.match(r"^[-*•]\s+", ln)
+                or re.match(r"^\d+\.\s+", ln)
+                or re.search(r"\*\*(?:Resposta|Answer):\*\*", ln, re.I)
+                for ln in linhas_uteis
+            ):
+                continue
+            if len(linhas_uteis) != 1:
+                continue
+            corpo = re.sub(r"\s+", " ", linhas_uteis[0]).strip()
+            if not (0 < len(corpo) < lim_chars):
+                continue
+
+            tit_limpo = re.sub(r"[:.;!?]+$", "", tit).strip()
+            if _sem_acento_consolidacao(corpo).lower().startswith(_sem_acento_consolidacao(tit_limpo).lower()):
+                bullet = f"- **{tit_limpo}:** {corpo}" if ":" not in corpo[: len(tit_limpo) + 3] else f"- {corpo}"
+            else:
+                bullet = f"- **{tit_limpo}:** {corpo}"
+            absorver_indices.append(idx_s)
+            bullets_novos.append(bullet)
+            stats["titulos"].append(tit_limpo)
+            principais_restantes -= 1
+
+        if not absorver_indices:
+            return texto, stats
+
+        stats["absorvidos"] = len(absorver_indices)
+        set_abs = set(absorver_indices)
+        novas_secoes = []
+        inserido_giro = False
+        for idx_s, s in enumerate(secoes):
+            if idx_s in set_abs:
+                continue
+            if idx_s == idx_giro:
+                linhas_g = list(s["linhas"])
+                while linhas_g and not linhas_g[-1].strip():
+                    linhas_g.pop()
+                if linhas_g and not re.match(r"^\s*[-*•]\s+", linhas_g[-1]):
+                    linhas_g.append("")
+                linhas_g.extend(bullets_novos)
+                novas_secoes.append({**s, "linhas": linhas_g})
+                inserido_giro = True
+            else:
+                novas_secoes.append(s)
+
+        if not inserido_giro:
+            tit_giro = "Quick Picks" if eh_en else "Giro Rápido"
+            novas_secoes.append({"titulo": tit_giro, "linhas": [f"## {tit_giro}", ""] + bullets_novos})
+
+        logger.info(
+            f"destaque_curto_absorvido_giro: {len(bullets_novos)} seção(ões) curta(s) "
+            f"incorporada(s) ao Giro ({', '.join(stats['titulos'][:4])})"
+        )
+        reconstruido = "\n\n".join(
+            re.sub(r"\n{3,}", "\n\n", "\n".join(s["linhas"]).strip())
+            for s in novas_secoes
+            if any(l.strip() for l in s["linhas"])
+        )
+        return re.sub(r"\n{3,}", "\n\n", reconstruido).strip(), stats
+    except Exception as exc:
+        logger.debug(f"[Consolidação] Incorporação de destaques curtos ignorada (fail-open): {exc}")
+        return texto, stats
+
+
+def _condensar_lista_inline_paragrafo(paragrafo, min_itens, max_preservar, eh_en=False):
+    """Condensa parágrafos com `>= min_itens` nomes próprios curtos separados por vírgula."""
+    if ":" not in paragrafo:
+        return paragrafo, 0
+    prefixo, resto = paragrafo.split(":", 1)
+    if resto.count(",") < (min_itens - 2):
+        return paragrafo, 0
+    partes = [p.strip().rstrip(".") for p in re.split(r",\s*|\s+e\s+|\s+and\s+", resto.strip()) if p.strip()]
+    # Só condensa quando a grande maioria dos trechos são nomes/itens curtos (evita cortar prosa normal com vírgulas).
+    if len(partes) < min_itens:
+        return paragrafo, 0
+    curtos = sum(1 for p in partes if 1 <= len(p.split()) <= 5 and len(p) <= 42)
+    if curtos / max(1, len(partes)) < 0.75:
+        return paragrafo, 0
+    mantidos = partes[:max_preservar]
+    omitidos = len(partes) - max_preservar
+    sufixo = (
+        f", among {omitidos} other names listed in the source."
+        if eh_en
+        else f", entre outros {omitidos} nomes listados na fonte."
+    )
+    return f"{prefixo.strip()}: {', '.join(mantidos)}{sufixo}", omitidos
+
+
+def condensar_listas_longas_materia(texto, idioma="pt", min_itens=None, max_preservar=None):
+    """Condensa listas gigantes não-premiação (`>= 12` itens) em matérias comuns preservando tabelas/placares."""
+    stats = {"listas_condensadas": 0, "itens_omitidos": 0}
+    if not texto or not str(texto).strip():
+        return texto, stats
+    try:
+        lim_min = int(
+            min_itens
+            if min_itens is not None
+            else getattr(config, "CONSOLIDACAO_LISTA_LONGA_MIN_ITENS", 12)
+        )
+        n_keep = int(
+            max_preservar
+            if max_preservar is not None
+            else getattr(config, "CONSOLIDACAO_LISTA_LONGA_MAX_PRESERVAR", 8)
+        )
+        protegidos = getattr(config, "CONSOLIDACAO_LISTA_LONGA_PROTEGIDOS", None) or ()
+        eh_en = str(idioma or "pt").strip().lower().startswith("en")
+        secoes = _dividir_h2(texto)
+        if not secoes:
+            return texto, stats
+
+        alterou_global = False
+        novas_secoes = []
+        for s in secoes:
+            tit = (s.get("titulo") or "").strip()
+            if not tit or _titulo_em_lista_cfg(tit, protegidos) or _RE_TITULO_PREMIACAO_EXT.search(tit):
+                novas_secoes.append(s)
+                continue
+
+            linhas = list(s["linhas"])
+            linhas_out = [linhas[0]]
+            i = 1
+            alterou_sec = False
+            while i < len(linhas):
+                ln = linhas[i]
+                # 1) Bloco contínuo de bullets `- ` ou itens numerados `1. `
+                eh_item = bool(re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", ln))
+                if eh_item:
+                    j = i
+                    while j < len(linhas) and (
+                        re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", linhas[j])
+                        or (not linhas[j].strip() and j + 1 < len(linhas) and re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", linhas[j + 1]))
+                    ):
+                        j += 1
+                    itens_bloco = [x for x in linhas[i:j] if re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", x)]
+                    if len(itens_bloco) >= lim_min:
+                        mantidos = itens_bloco[:n_keep]
+                        omitidos = len(itens_bloco) - n_keep
+                        linhas_out.extend(mantidos)
+                        nota = (
+                            f"- **Other items ({omitidos}):** among others listed in the source."
+                            if eh_en
+                            else f"- **Demais itens ({omitidos}):** entre outros listados na fonte."
+                        )
+                        linhas_out.append(nota)
+                        alterou_sec = True
+                        stats["listas_condensadas"] += 1
+                        stats["itens_omitidos"] += omitidos
+                    else:
+                        linhas_out.extend(linhas[i:j])
+                    i = j
+                    continue
+
+                # 2) Lista inline separada por vírgula em um único parágrafo
+                if ln.strip() and not ln.strip().startswith(("#", ">", "|")):
+                    novo_p, n_om = _condensar_lista_inline_paragrafo(ln, lim_min, n_keep, eh_en=eh_en)
+                    if n_om > 0:
+                        linhas_out.append(novo_p)
+                        alterou_sec = True
+                        stats["listas_condensadas"] += 1
+                        stats["itens_omitidos"] += n_om
+                        i += 1
+                        continue
+
+                linhas_out.append(ln)
+                i += 1
+
+            if alterou_sec:
+                alterou_global = True
+                novas_secoes.append({**s, "linhas": linhas_out})
+            else:
+                novas_secoes.append(s)
+
+        if not alterou_global:
+            return texto, stats
+        logger.info(
+            f"lista_longa_condensada: {stats['listas_condensadas']} lista(s) "
+            f"({stats['itens_omitidos']} item(ns) resumido(s))"
+        )
+        reconstruido = "\n\n".join(
+            re.sub(r"\n{3,}", "\n\n", "\n".join(s["linhas"]).strip())
+            for s in novas_secoes
+            if any(l.strip() for l in s["linhas"])
+        )
+        return re.sub(r"\n{3,}", "\n\n", reconstruido).strip(), stats
+    except Exception as exc:
+        logger.debug(f"[Consolidação] Condensação de listas longas ignorada (fail-open): {exc}")
+        return texto, stats
+
+
 def condensar_premiacoes_extensas(texto, max_categorias=8):
     """Condensa listas gigantes de categorias de premiação (>= 10 subseções de bullets) preservando destaques narrativos."""
     if not texto or not texto.strip() or max_categorias < 1:
@@ -7205,6 +7470,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     limpo = remover_paragrafos_redundantes_secao(limpo)
     limpo = limpar_sinopses_repetidas_subsecoes(limpo)
     limpo = condensar_premiacoes_extensas(limpo)
+    limpo, _ = condensar_listas_longas_materia(limpo, idioma=idioma)
     limpo = remover_quadros_visuais_newsletter(limpo)
     limpo = remover_secoes_enquete_audiencia(limpo)
     limpo = remover_quizzes_visuais_ou_incompletos(limpo)
@@ -7216,6 +7482,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     limpo = deduplicar_bullets_internos_giro(limpo)
     if consolidar:
         limpo = deduplicar_giros_contra_manchetes(limpo)
+        limpo, _ = incorporar_destaques_curtos_no_giro(limpo, idioma=idioma, criar_giro_se_ausente=False)
     limpo, _ = remover_subsecoes_h3_vazias_ou_duplicadas(limpo)
     limpo = remover_wrappers_coluna_newsletter(limpo)
     limpo = promover_subsecoes_desconexas(limpo)

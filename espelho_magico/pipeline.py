@@ -72,6 +72,7 @@ from .llm import (
 from .log import console, contexto_grupo, escape, log_arquivo, log_detalhe, logger
 from .memoria_editorial import (
     deduplicar_contra_ultimos_episodios,
+    filtrar_giro_contra_programas_donos_ptbr,
     indexar_diretorios_memoria,
     indexar_drive_memoria,
     indexar_markdown_memoria,
@@ -291,6 +292,175 @@ class ResultadoGrupo:
 
 def carregar_prompt(nome):
     return (config.PROMPTS_DIR / f"{nome}.md").read_text(encoding="utf-8").strip()
+
+
+def _norm_arb(texto):
+    import unicodedata
+
+    sem_ac = "".join(
+        ch for ch in unicodedata.normalize("NFKD", str(texto or "").lower())
+        if not unicodedata.combining(ch)
+    )
+    return re.sub(r"\s+", " ", sem_ac).strip()
+
+
+def _extrair_artigos_html_rss(conteudo_html):
+    """Extrai blocos `<article ...>...</article>` de HTML RSS agregado preservando o markup original."""
+    import html as _html
+
+    artigos = []
+    if not conteudo_html or "<article" not in conteudo_html.lower():
+        return artigos
+    for m in re.finditer(r"(<article\b[^>]*>.*?</article>)", conteudo_html, re.I | re.S):
+        bloco = m.group(1)
+        m_url = re.search(r'data-url="([^"]+)"', bloco, re.I) or re.search(r'href="([^"]+)"', bloco, re.I)
+        url = _html.unescape(m_url.group(1)).strip().lower().rstrip("/") if m_url else ""
+        m_tit = re.search(r"<h2[^>]*>(.*?)</h2>", bloco, re.I | re.S)
+        tit_raw = re.sub(r"<[^>]+>", " ", m_tit.group(1)) if m_tit else ""
+        titulo = re.sub(r"\s+", " ", _html.unescape(tit_raw)).strip()
+        texto = re.sub(r"<[^>]+>", " ", bloco)
+        texto = re.sub(r"\s+", " ", _html.unescape(texto)).strip()
+        eh_destaque = "[prioridade: destaque" in bloco.lower()
+        artigos.append({
+            "bloco": bloco,
+            "url": url,
+            "titulo": titulo,
+            "texto": texto,
+            "eh_destaque": eh_destaque,
+        })
+    return artigos
+
+
+def _reconstruir_html_rss_sem_blocos(conteudo_html, blocos_remover):
+    """Remove os blocos `<article>` indicados mantendo o cabeçalho/rodapé HTML do feed."""
+    alvo_set = set(blocos_remover or ())
+    if not alvo_set:
+        return conteudo_html
+    partes = re.split(r"\s*<hr\s*/?>\s*", conteudo_html, flags=re.I)
+    mantidas = [p for p in partes if not any(b in p for b in alvo_set)]
+    return "\n<hr/>\n".join(mantidas)
+
+
+def _artigos_rss_sao_mesma_pauta(a, b, limiar_sim=0.55, min_tokens=3):
+    from difflib import SequenceMatcher
+
+    if a.get("url") and b.get("url") and a["url"] == b["url"]:
+        return True
+    ta, tb = _norm_arb(a.get("titulo")), _norm_arb(b.get("titulo"))
+    if not ta or not tb:
+        return False
+    if SequenceMatcher(None, ta, tb).ratio() >= float(limiar_sim):
+        return True
+    stop = {"para", "com", "sobre", "apos", "entre", "como", "mais", "nova", "novo", "anos", "pode", "esta", "este", "that", "with", "from", "will"}
+    toks_a = {t for t in re.findall(r"[a-z0-9]{4,}", ta) if t not in stop}
+    toks_b = {t for t in re.findall(r"[a-z0-9]{4,}", tb) if t not in stop}
+    return len(toks_a & toks_b) >= int(min_tokens)
+
+
+def _escolher_dono_artigo_ptbr(artigo, prog_a, prog_b, regra):
+    """Decide o programa dono conforme hits de `dono_se_termos` no título+texto (fallback `dono_padrao`)."""
+    texto_n = _norm_arb(f"{artigo.get('titulo', '')} {artigo.get('texto', '')[:450]}")
+    mapa_termos = regra.get("dono_se_termos") or {}
+    hits = {}
+    for prog in (prog_a, prog_b):
+        termos = mapa_termos.get(prog) or []
+        hits[prog] = sum(
+            1 for t in termos
+            if re.search(rf"(?<![a-z0-9]){re.escape(_norm_arb(t))}(?![a-z0-9])", texto_n)
+        )
+    if hits[prog_a] > hits[prog_b]:
+        return prog_a, prog_b
+    if hits[prog_b] > hits[prog_a]:
+        return prog_b, prog_a
+    padrao = str(regra.get("dono_padrao") or prog_a).strip()
+    if _norm_arb(padrao) == _norm_arb(prog_b):
+        return prog_b, prog_a
+    return prog_a, prog_b
+
+
+def arbitrar_conflitos_rss_ptbr(configs, cfg_arbitragem=None):
+    """Arbitra pautas RSS duplicadas entre pares PT-BR antes do `ThreadPoolExecutor` (sem tocar no `Dispatch` EN).
+
+    Nunca remove um artigo se isso esvaziar o concorrente abaixo de 1 destaque/artigo restante.
+    """
+    resumo = {"conflitos": 0, "removidos": []}
+    cfg_arb = cfg_arbitragem if isinstance(cfg_arbitragem, dict) else (getattr(config, "ARBITRAGEM_CRUZADA_PTBR", None) or {})
+    if not configs or not cfg_arb.get("ativo", True):
+        return resumo
+    try:
+        regras = list(cfg_arb.get("regras_dono_rss") or [])
+        ignorar_idiomas = {str(x).strip().lower() for x in (cfg_arb.get("ignorar_idiomas") or ["en"])}
+        lim_sim = float(cfg_arb.get("limiar_similaridade_titulo", 0.55))
+        min_tok = int(cfg_arb.get("min_tokens_comuns_titulo", 3))
+
+        mapa_cfg = {}
+        for cfg in configs:
+            if (getattr(cfg, "chave", "") or "").lower() in config.PREFIXOS_INGLES and "en" in ignorar_idiomas:
+                continue
+            if "out of order dispatch" in _norm_arb(getattr(cfg, "titulo_base", "")) and "en" in ignorar_idiomas:
+                continue
+            mapa_cfg[_norm_arb(cfg.titulo_base)] = cfg
+
+        for regra in regras:
+            pares = list(regra.get("pares") or [])
+            if len(pares) != 2:
+                continue
+            p_a, p_b = str(pares[0]).strip(), str(pares[1]).strip()
+            cfg_a = mapa_cfg.get(_norm_arb(p_a))
+            cfg_b = mapa_cfg.get(_norm_arb(p_b))
+            if not cfg_a or not cfg_b:
+                continue
+
+            rss_a = [e for e in (cfg_a.emails or []) if (e.get("origem") or "").lower() == "rss"]
+            rss_b = [e for e in (cfg_b.emails or []) if (e.get("origem") or "").lower() == "rss"]
+            if not rss_a or not rss_b:
+                continue
+
+            arts_a = [(e, a) for e in rss_a for a in _extrair_artigos_html_rss(e.get("conteudo_html") or "")]
+            arts_b = [(e, a) for e in rss_b for a in _extrair_artigos_html_rss(e.get("conteudo_html") or "")]
+            rem_por_email = {}
+
+            for em_a, art_a in arts_a:
+                for em_b, art_b in arts_b:
+                    if art_a["bloco"] in rem_por_email.get(id(em_a), set()) or art_b["bloco"] in rem_por_email.get(id(em_b), set()):
+                        continue
+                    if not _artigos_rss_sao_mesma_pauta(art_a, art_b, limiar_sim=lim_sim, min_tokens=min_tok):
+                        continue
+
+                    dono, perdedor = _escolher_dono_artigo_ptbr(art_a, p_a, p_b, regra)
+                    if dono == p_a:
+                        em_perd, art_perd, arts_perd = em_b, art_b, arts_b
+                    else:
+                        em_perd, art_perd, arts_perd = em_a, art_a, arts_a
+
+                    # Garante que o programa perdedor nunca fique sem pelo menos 1 destaque/artigo restante.
+                    blos_rem = rem_por_email.setdefault(id(em_perd), set())
+                    restantes = [a for em_x, a in arts_perd if a["bloco"] not in blos_rem and a["bloco"] != art_perd["bloco"]]
+                    destaques_antes = sum(1 for _, a in arts_perd if a["eh_destaque"] and a["bloco"] not in blos_rem)
+                    if not restantes:
+                        continue
+                    if art_perd["eh_destaque"] and destaques_antes <= 1:
+                        continue
+
+                    blos_rem.add(art_perd["bloco"])
+                    resumo["conflitos"] += 1
+                    resumo["removidos"].append({
+                        "titulo": art_perd["titulo"],
+                        "dono": dono,
+                        "perdedor": perdedor,
+                    })
+                    logger.info(
+                        f"arbitragem_ptbr: '{escape(art_perd['titulo'][:70])}' atribuído a "
+                        f"'{escape(dono)}' (removido de '{escape(perdedor)}')"
+                    )
+
+            for em in (*rss_a, *rss_b):
+                blos = rem_por_email.get(id(em))
+                if blos:
+                    em["conteudo_html"] = _reconstruir_html_rss_sem_blocos(em.get("conteudo_html") or "", blos)
+    except Exception as exc:
+        logger.warning(f"[yellow]⚠ Arbitragem cruzada PT-BR ignorada (fail-open): {escape(str(exc))}[/yellow]")
+    return resumo
 
 
 def _formatar_codigos_qa_log(alertas):
@@ -1771,6 +1941,18 @@ class Pipeline:
                         f"[cyan]🧹 Memória (últimos 2 episódios): {len(info_dedup_ep['removidos'])} "
                         f"pauta(s) repetida(s) removida(s)[/cyan]"
                     )
+                if idioma != "en":
+                    final, info_giro_esp = filtrar_giro_contra_programas_donos_ptbr(
+                        final,
+                        programa=cfg.titulo_base,
+                        edicao_atual=ed_cb,
+                        caminho_db=self.caminho_memoria_editorial,
+                    )
+                    if info_giro_esp.get("removidos"):
+                        log_detalhe.info(
+                            f"[cyan]🧹 Arbitragem Giro PT-BR: {len(info_giro_esp['removidos'])} "
+                            f"nota(s) já coberta(s) em programa especializado removida(s)[/cyan]"
+                        )
                 final, info_mem = injetar_callbacks_memoria_detalhado(
                     final,
                     programa=cfg.titulo_base,
@@ -2299,6 +2481,14 @@ class Pipeline:
                     )
                 except Exception as exc_limp:
                     logger.warning(f"[yellow]⚠ Erro ao limpar prompts temporários ({escape(str(exc_limp))}).[/yellow]")
+        # Arbitragem determinística de pautas RSS duplicadas entre programas PT-BR antes do pool paralelo.
+        if len(configs) > 1:
+            arb_res = arbitrar_conflitos_rss_ptbr(configs)
+            if arb_res.get("conflitos"):
+                log_detalhe.info(
+                    f"[cyan]⚖ Arbitragem PT-BR: {arb_res['conflitos']} pauta(s) RSS duplicada(s) "
+                    f"atribuída(s) ao programa dono[/cyan]"
+                )
         workers = max(1, min(self.opcoes.max_workers or config.MAX_WORKERS, len(configs)))
         self._nao_iniciados = len(configs)
         self.ui.mostrar_regra(f"④ Extração com IA · {len(configs)} programa(s) · {workers} em paralelo")
