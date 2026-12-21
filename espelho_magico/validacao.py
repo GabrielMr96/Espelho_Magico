@@ -4565,10 +4565,15 @@ def aplicar_limpeza_estrutural_pos_auditoria(md, idioma="pt", programa=""):
         atual = sanitizar_markdown_final(atual, idioma=idioma, consolidar=True, programa=programa)
         atual = sanitizar_markdown_estrutural(atual)
         try:
-            from .consolidacao import agrupar_giro_extenso_deterministico, converter_paragrafos_giro_em_bullets
+            from .consolidacao import (
+                converter_paragrafos_giro_em_bullets,
+                descolar_e_reorganizar_giro,
+                remover_tags_entidade_vazadas,
+            )
 
+            atual = remover_tags_entidade_vazadas(atual)
             atual, _ = converter_paragrafos_giro_em_bullets(atual)
-            atual, _ = agrupar_giro_extenso_deterministico(atual, programa=programa, idioma=idioma)
+            atual = descolar_e_reorganizar_giro(atual, programa=programa, idioma=idioma, consolidar=True)
         except Exception:
             pass
         try:
@@ -5397,6 +5402,14 @@ def auto_reparar_qa_cirurgico(
             pass
 
         cand = sanitizar_markdown_estrutural(cand)
+        try:
+            from .consolidacao import descolar_e_reorganizar_giro, remover_tags_entidade_vazadas
+
+            cand = remover_tags_entidade_vazadas(cand)
+            # Reorganiza o Giro antes da re-auditoria porque o auto-reparo LLM pode fundir subseções ### de volta em 1 lista longa.
+            cand = descolar_e_reorganizar_giro(cand, programa=programa, idioma=idioma, consolidar=True)
+        except Exception:
+            pass
 
         # Gate factual mínimo: não perder notícias nem números legítimos nem adicionar erros novos.
         n_orig = contar_noticias(atual)

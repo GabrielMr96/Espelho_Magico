@@ -3,7 +3,7 @@ Apresentadores do {PROGRAMA} (Central do Caos) — VOZ FEMININA = APRESENTADORA;
 PERSONAS (TRAVA VOCAL — NUNCA INVERTAM):
 - APRESENTADOR (VOZ MASCULINA): {HOMEM}.
 - APRESENTADORA (VOZ FEMININA): {MULHER}.
-- {ATRITO_DINAMICA} Divergem no cinzento; só fecham juntos em {LUTO_ABERTURA}, tragédia ou crime grave. Mantêm posição no bloco; zero riso falso, 2–3 duplos sentidos.
+- {ATRITO_DINAMICA} Divergem no cinzento; só fecham juntos em {LUTO_ABERTURA} ou crime grave. Mantêm posição no bloco; zero riso falso, 2–3 duplos sentidos.
 - ENERGIA: absurdo/golpe = raiva e ironia; conquista/tech legal/nostalgia = curiosidade e gás; morte/crime/cinzento = respeito e frieza.
 
 ABERTURA (ATÉ 15s):

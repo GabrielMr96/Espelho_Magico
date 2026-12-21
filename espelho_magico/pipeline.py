@@ -1895,6 +1895,12 @@ class Pipeline:
                 )
         except Exception as exc_ex:
             logger.debug(f"[Consistência cargos] Falha ignorada (fail-open): {exc_ex}")
+        try:
+            from .consolidacao import remover_tags_entidade_vazadas
+
+            final = remover_tags_entidade_vazadas(final)
+        except Exception as exc_tags:
+            logger.debug(f"[Tags entidade] Falha ignorada (fail-open): {exc_tags}")
 
         gr_inj = len(info_grounding.get("injetados") or [])
         gr_corr = len(info_grounding.get("corrigidos") or [])
@@ -2111,7 +2117,7 @@ class Pipeline:
                     logger.info(
                         f"Limpeza pós-auditoria ({escape(cfg.titulo_base)}): acionada para corrigir ({escape(cods_log)})."
                     )
-                    final_limpo = aplicar_limpeza_estrutural_pos_auditoria(final, idioma=idioma)
+                    final_limpo = aplicar_limpeza_estrutural_pos_auditoria(final, idioma=idioma, programa=cfg.titulo_base)
                     if final_limpo and final_limpo.strip() and final_limpo != final:
                         final = final_limpo
                         executou_pos_qa = True
@@ -2163,6 +2169,15 @@ class Pipeline:
                         )
                         if info_rep_qa.get("aceito"):
                             executou_pos_qa = True
+                            try:
+                                from .consolidacao import descolar_e_reorganizar_giro, remover_tags_entidade_vazadas
+
+                                final = remover_tags_entidade_vazadas(final)
+                                final = descolar_e_reorganizar_giro(
+                                    final, programa=cfg.titulo_base, idioma=idioma, consolidar=True
+                                )
+                            except Exception:
+                                pass
                             if info_rep_qa.get("zerou_erros") and info_rep_qa.get("depois_reparaveis", 0) == 0:
                                 log_detalhe.info(
                                     f"[green]🩺 Auto-reparo QA ({escape(cfg.titulo_base)}): "

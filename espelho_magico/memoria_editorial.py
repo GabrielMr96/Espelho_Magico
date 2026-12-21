@@ -2079,7 +2079,22 @@ def eh_requentamento_memoria_recente(
                 or (len(toks_pred_comuns) >= (min_tok + 2) and ratio_pred >= max(lim_ratio_pred, 0.45))
                 or titulo_curto_bilingue
             )
-            if not sobreposicao_factual:
+            # Bullets curtos do Giro (<= 220 chars) frequentemente parafraseiam contratações/anúncios já
+            # cobertos na edição anterior usando verbos diferentes; >= 2 entidades específicas distintas
+            # (sem substrings redundantes) sem número ou desfecho inédito caracteriza requentamento.
+            ents_curtas_indep: list[str] = []
+            for e_cand in sorted({e for e in ents_comuns if len(e) >= 4}, key=len, reverse=True):
+                toks_ec = set(re.findall(r"[a-z0-9]{3,}", e_cand))
+                if not any(
+                    toks_ec and toks_ec.issubset(set(re.findall(r"[a-z0-9]{3,}", e_ok)))
+                    for e_ok in ents_curtas_indep
+                ):
+                    ents_curtas_indep.append(e_cand)
+            bullet_curto_requentado = (
+                len(texto_cur_total) <= 220
+                and len(ents_curtas_indep) >= 2
+            )
+            if not sobreposicao_factual and not bullet_curto_requentado:
                 continue
 
             # Libera continuações reais com novo ângulo editorial + entidade ou número inédito relevante,
@@ -2090,7 +2105,10 @@ def eh_requentamento_memoria_recente(
             )
             ents_novas = ents_cur - ents_ant
             nums_novos = nums_cur - nums_ant
-            if tem_sinal_upd and (ents_novas or nums_novos):
+            if bullet_curto_requentado and not sobreposicao_factual:
+                if nums_novos or tem_sinal_upd:
+                    continue
+            elif tem_sinal_upd and (ents_novas or nums_novos):
                 continue
             tem_desfecho_inedito = any(
                 re.search(rf"\b{re.escape(td)}\b", texto_cur_n)

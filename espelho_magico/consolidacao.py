@@ -3497,6 +3497,58 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
                     and len(toks_sub_sem_suj) >= 3
                 ):
                     return True
+        # Fallback conservador por sentença individual dentro de seções guarda-chuva (ex.: `## Mercado da Bola`):
+        # exige >= 2 entidades específicas distintas (não amplas/genéricas) na mesma frase, ou 1 entidade + >= 3 tokens do predicado.
+        sents_m = m_info.get("sentencas_corpo") or ()
+        if sents_m:
+            ents_cand_limpas = {
+                e for e in (ents_cand | cap_cand)
+                if len(e) >= 4
+                and _sem_acento_consolidacao(e).lower() not in _ENTIDADES_AMPLAS_GIRO
+                and not _eh_sujeito_generico_giro(e, suj_gen_frases, suj_gen_toks)
+            }
+            toks_cand_sent = {
+                t for t in (tokens_cand | toks_cand_corpo)
+                if len(t) >= 4
+                and _sem_acento_consolidacao(t).lower() not in _ENTIDADES_AMPLAS_GIRO
+                and _sem_acento_consolidacao(t).lower() not in suj_gen_toks
+            }
+            if ents_cand_limpas:
+                for sent_info in sents_m:
+                    ents_s = {
+                        e for e in (sent_info.get("ents") or ())
+                        if len(e) >= 4
+                        and _sem_acento_consolidacao(e).lower() not in _ENTIDADES_AMPLAS_GIRO
+                        and not _eh_sujeito_generico_giro(e, suj_gen_frases, suj_gen_toks)
+                    }
+                    comuns_s_raw = sorted(ents_cand_limpas & ents_s, key=len, reverse=True)
+                    comuns_s_indep = []
+                    for ec_s in comuns_s_raw:
+                        toks_ec_s = set(re.findall(r"[a-z0-9]{3,}", _sem_acento_consolidacao(ec_s).lower()))
+                        if not any(
+                            toks_ec_s and toks_ec_s.issubset(set(re.findall(r"[a-z0-9]{3,}", _sem_acento_consolidacao(ok_s).lower())))
+                            for ok_s in comuns_s_indep
+                        ):
+                            comuns_s_indep.append(ec_s)
+                    if len(comuns_s_indep) >= 2:
+                        return True
+                    if comuns_s_indep:
+                        toks_s = {
+                            t for t in (sent_info.get("toks") or ())
+                            if len(t) >= 4
+                            and _sem_acento_consolidacao(t).lower() not in _ENTIDADES_AMPLAS_GIRO
+                            and _sem_acento_consolidacao(t).lower() not in suj_gen_toks
+                        }
+                        toks_ec_all = {
+                            w
+                            for ec_s in comuns_s_indep
+                            for w in re.findall(r"[a-z0-9]{3,}", _sem_acento_consolidacao(ec_s).lower())
+                        }
+                        pred_s_c = {t for t in toks_cand_sent if _sem_acento_consolidacao(t).lower() not in toks_ec_all}
+                        pred_s_m = {t for t in toks_s if _sem_acento_consolidacao(t).lower() not in toks_ec_all}
+                        comuns_pred_s = pred_s_c & pred_s_m
+                        if len(comuns_pred_s) >= 3 and (len(comuns_pred_s) / max(1, min(len(pred_s_c), len(pred_s_m)))) >= 0.45:
+                            return True
     return False
 
 
@@ -4343,7 +4395,8 @@ def promover_subsecoes_desconexas(texto):
             }
 
             subs_mantidas = []
-            blocos_promovidos = []
+            blocos_promovidos_objs = []
+            bloco_promovido_ativo = None
             for sub in subs:
                 tit_sub = sub.get("titulo") or ""
                 corpo_sub_linhas = (sub.get("linhas") or [])[1:]
@@ -4417,6 +4470,31 @@ def promover_subsecoes_desconexas(texto):
                 tem_entidade_pai_no_filho = bool(ents_pai_no_filho)
                 tem_entidade_filho_no_pai = bool(ents_filho_no_pai)
 
+                # Quando já há um ### recém-promovido nesta mesma seção, anexa aqui subseções filhas
+                # claramente ligadas a ele (ex.: vacinação de Mpox logo após `### Brasil ultrapassa 3 mil casos de Mpox`).
+                if bloco_promovido_ativo is not None and not eh_bloco_notas_bullets:
+                    inter_ativo_toks = sub_tit_toks & bloco_promovido_ativo["toks"]
+                    ents_ativo = {
+                        e for e in bloco_promovido_ativo["ents"]
+                        if len(e) >= 4 and re.search(rf"\b{re.escape(e)}\b", sub_norm_total)
+                    } | (sub_tit_ents & bloco_promovido_ativo["ents"])
+                    ratio_ativo = len(inter_ativo_toks) / max(1, len(sub_tit_toks))
+                    if (
+                        (inter_ativo_toks or ents_ativo)
+                        and not tem_entidade_filho_no_pai
+                        and not tem_entidade_pai_no_filho
+                        and (ratio_ativo > ratio_tit or ratio_tit < limiar)
+                    ):
+                        bloco_promovido_ativo["subs_filhas"].append(sub)
+                        bloco_promovido_ativo["toks"] |= _tokens_distintivos_promocao_h3(f"{tit_sub}\n{corpo_sub_txt}")
+                        bloco_promovido_ativo["ents"] |= sub_tit_ents
+                        alterou = True
+                        logger.info(
+                            f"Hierarquia: subseção '### {tit_sub}' anexada ao bloco promovido "
+                            f"'## {bloco_promovido_ativo['titulo']}' (em vez de '## {tit_pai}')."
+                        )
+                        continue
+
                 # Empresas/clubes guarda-chuva geram matérias independentes no mesmo dia que o LLM aninha por coincidência de marca ou menção cruzada entre clubes.
                 # Se a subseção tem corpo de matéria própria e todo vínculo entre títulos/entidades cruzadas se restringe a marcas amplas (+ stopwords de domínio), promove para ##.
                 paragrafos_sub = [
@@ -4466,11 +4544,37 @@ def promover_subsecoes_desconexas(texto):
                             f"Hierarquia: promovida '### {tit_sub}' sob '## {tit_pai}' para seção '##' independente "
                             f"(interseção={ratio_tit:.2f})."
                         )
-                    blocos_promovidos.append(
-                        f"## {tit_sub}\n\n{corpo_sub_txt}".strip() if corpo_sub_txt else f"## {tit_sub}"
-                    )
+                    sub_corpo_toks = _tokens_distintivos_promocao_h3(f"{tit_sub}\n{corpo_sub_txt}")
+                    sub_corpo_ents = {
+                        _sem_acento_consolidacao(e).lower()
+                        for e in (_entidades_especificas_texto(f"{tit_sub}\n{corpo_sub_txt}") | _ancoras_titulo_realinhar(tit_sub))
+                        if _sem_acento_consolidacao(e).lower() not in fillers
+                    }
+                    bloco_novo = {
+                        "titulo": tit_sub,
+                        "corpo_txt": corpo_sub_txt,
+                        "toks": sub_corpo_toks,
+                        "ents": sub_corpo_ents,
+                        "subs_filhas": [],
+                    }
+                    blocos_promovidos_objs.append(bloco_novo)
+                    bloco_promovido_ativo = bloco_novo
                 else:
                     subs_mantidas.append(sub)
+                    if tem_entidade_filho_no_pai or tem_entidade_pai_no_filho or ratio_tit >= limiar:
+                        bloco_promovido_ativo = None
+
+            blocos_promovidos = []
+            for bp in blocos_promovidos_objs:
+                bp_lns = [f"## {bp['titulo']}"]
+                if bp["corpo_txt"]:
+                    bp_lns.extend(["", bp["corpo_txt"]])
+                for sf in bp["subs_filhas"]:
+                    sf_corpo = "\n".join((sf.get("linhas") or [])[1:]).strip()
+                    bp_lns.extend(["", f"### {sf['titulo']}"])
+                    if sf_corpo:
+                        bp_lns.extend(["", sf_corpo])
+                blocos_promovidos.append("\n".join(bp_lns).strip())
 
             # Se sobrou apenas 1 subseção ### órfã sem texto introdutório antes dela e no mesmo assunto do ## pai, colapsa a hierarquia redundante.
             intro_sem_meta = [
@@ -5458,7 +5562,7 @@ def _secao_eh_bloco_notas_dedup(titulo):
 
 
 def _coletar_manchetes_dedicadas_para_giro(secoes):
-    """Mapeia assinaturas de título e corpo de todas as seções `##` principais para detectar eco no Giro."""
+    """Mapeia assinaturas de título e sentenças de todas as seções `##` principais para detectar eco no Giro."""
     manchetes_dedicadas = []
     for s in secoes:
         tit = s["titulo"]
@@ -5466,15 +5570,27 @@ def _coletar_manchetes_dedicadas_para_giro(secoes):
             continue
         h3_tits = [l[4:].strip() for l in s["linhas"][1:] if l.startswith("### ")]
         obras_destacadas = []
+        sentencas_corpo = []
         for ln_sec in s["linhas"][1:]:
+            st_ln = ln_sec.strip()
             for m_ob in re.finditer(r"(?<!\*)\*([A-ZÀ-Ý][^*\n]{4,60})\*(?!\*)", ln_sec):
                 obra_txt = m_ob.group(1).strip()
                 if len(re.findall(r"[A-Za-zÀ-ÿ0-9]{3,}", obra_txt)) >= 2:
                     obras_destacadas.append(obra_txt)
+            # Sentenças narrativas individuais cobrem seções guarda-chuva (ex.: Mercado da Bola)
+            # sem misturar entidades de parágrafos/frases não relacionados.
+            if st_ln and not st_ln.startswith(("#", ">", "```")):
+                for sent in re.split(r"(?<=[.!?])\s+", st_ln):
+                    sent_l = sent.strip()
+                    if len(sent_l) >= 40:
+                        sentencas_corpo.append({
+                            "ents": _entidades_especificas_texto(sent_l),
+                            "toks": _tokens_manchete_distintivos(sent_l),
+                        })
         fontes_tit = [tit] + h3_tits + obras_destacadas
         ents_corpo_sec = _entidades_recorrentes_corpo_secao(s["linhas"][1:])
         ents_corpo_todas, toks_corpo, nums_corpo = _metadados_corpo_secao_giro(s["linhas"][1:])
-        for t_ref in fontes_tit:
+        for idx_f, t_ref in enumerate(fontes_tit):
             toks = _tokens_manchete_distintivos(t_ref)
             ents_tit = _entidades_especificas_texto(t_ref)
             ids_unicos = _identificadores_distintivos_manchete(t_ref)
@@ -5498,6 +5614,7 @@ def _coletar_manchetes_dedicadas_para_giro(secoes):
                     "cap_palavras": cap_pals,
                     "frases_evento": frases_ev,
                     "palavras_tema": pals_tema,
+                    "sentencas_corpo": sentencas_corpo if idx_f == 0 else (),
                 })
     return manchetes_dedicadas
 
@@ -7398,6 +7515,24 @@ def agrupar_giro_extenso_deterministico(texto, programa="", idioma="pt", max_bul
         return texto, {"secoes_agrupadas": 0, "subtitulos_criados": 0}
 
 
+def descolar_e_reorganizar_giro(texto, programa="", idioma="pt", consolidar=True):
+    """Separa bullets concatenados e reaplica dedup + agrupamento do Giro na ordem correta (0 tokens LLM)."""
+    if not texto or not str(texto).strip():
+        return texto
+    try:
+        atual = separar_bullets_colados_mesma_linha(str(texto))
+        atual, _ = unificar_secoes_giro_duplicadas(atual)
+        atual, _ = normalizar_e_deduplicar_giro(atual)
+        atual = deduplicar_bullets_internos_giro(atual)
+        if consolidar:
+            atual = deduplicar_giros_contra_manchetes(atual)
+        atual, _ = agrupar_giro_extenso_deterministico(atual, programa=programa, idioma=idioma)
+        return re.sub(r"\n{3,}", "\n\n", atual).strip()
+    except Exception as exc:
+        logger.warning(f"Erro ao descolar e reorganizar Giro (fail-open): {exc}")
+        return texto
+
+
 def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     """Higieniza o Markdown final antes de salvar e subir para o Drive."""
     m_cerca = _RE_CERCA_EXTERNA.match(texto)
@@ -7476,12 +7611,8 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     limpo = remover_quizzes_visuais_ou_incompletos(limpo)
     limpo = filtrar_bullets_ocos_sem_fato(limpo)
     limpo = deduplicar_secoes(limpo, consolidar=consolidar)
-    limpo = separar_bullets_colados_mesma_linha(limpo)
-    limpo, _ = unificar_secoes_giro_duplicadas(limpo)
-    limpo, _ = normalizar_e_deduplicar_giro(limpo)
-    limpo = deduplicar_bullets_internos_giro(limpo)
+    limpo = descolar_e_reorganizar_giro(limpo, programa=programa, idioma=idioma, consolidar=consolidar)
     if consolidar:
-        limpo = deduplicar_giros_contra_manchetes(limpo)
         limpo, _ = incorporar_destaques_curtos_no_giro(limpo, idioma=idioma, criar_giro_se_ausente=False)
     limpo, _ = remover_subsecoes_h3_vazias_ou_duplicadas(limpo)
     limpo = remover_wrappers_coluna_newsletter(limpo)
