@@ -705,20 +705,22 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
             assert "COLD OPEN (UP TO 15s)" in txt and "lollipops" in txt and "digital hostages" not in txt
             assert "deep dive" in txt and "sources" in txt and "our mission" in txt
             assert "Quick bit (30–40s):" in txt and "unanimity ok" not in txt and "ENERGY:" in txt
-            assert "without A/B/C/D, 1/2/3/4, or ordinals" in txt
+            assert "Quizzes:" not in txt
             assert "Wall Street Journal" in txt and "Semafor" in txt and "UBS" in txt and "Circana" in txt
             assert "NEVER invent/quote fake listener messages" in txt
             assert "kicked the bucket" in txt and "croaked" in txt and "bit the dust" in txt
             assert "Zero sexual violence/rape (even metaphors/analogies" in txt
             assert "defamation" in txt and "pedophilia" in txt and "rape" in txt and "Nazism" in txt and "murder" in txt and "sign-off" in txt
             assert "Daily Poll" not in txt
-            assert '[MALE HOST]: "Drop 5 stars' in txt and '[FEMALE HOST]: "I\'m out!"' in txt and "leave a comment on the episode" in txt
+            assert "[MALE HOST]" in txt and "[FEMALE HOST]" in txt and "Spotify" in txt and "Central do Caos" in txt
         else:
             assert "VOZ FEMININA = APRESENTADORA" in txt and "VOZ MASCULINA = APRESENTADOR" in txt
-            assert "ABERTURA (ATÉ 15s)" in txt and "pirulitinhos" in txt
+            if nome == "Boletim Fora de Ordem":
+                assert "ABERTURA (ATÉ 15s)" in txt and "pirulitinhos" in txt
+            else:
+                assert "ABERTURA (ATÉ 15s)" in txt and "pirulitinhos" not in txt
             assert "bastidores" in txt and "fontes" in txt and "mergulho profundo" in txt and "nossa missão" in txt
-            assert "sem A/B/C/D, 1/2/3/4, ordinais" in txt
-            assert "o que a produção separou" in txt and "em texto puro" in txt
+            assert "Quiz:" not in txt
             assert "PROIBIDO inventar mensagens de ouvintes" in txt
             assert "jamais xinguem ouvintes" in txt
             assert "crianças, adolescentes, personagens infantis ou atores mirins" in txt
@@ -726,7 +728,7 @@ def test_prompts_possuem_travas_anti_alucinacao_ouvintes_e_morte_real():
             assert "empacotou" in txt and "bateu as botas" in txt and "foi de arrasta" in txt
             assert "difamação" in txt and "pedofilia" in txt and "estupro" in txt and "nazismo" in txt and "assassinato" in txt and "Fecho" in txt
             assert "Enquete do Dia" not in txt
-            assert "[APRESENTADORA (VOZ FEMININA)]:" in txt and '[APRESENTADOR (VOZ MASCULINA)]: "Fui!"' in txt and "comentem no episódio" in txt
+            assert "[APRESENTADORA (VOZ FEMININA)]" in txt and "[APRESENTADOR (VOZ MASCULINA)]" in txt and "Spotify" in txt
             assert "Quadro curto (30–40s):" in txt and "unanimidade ok" not in txt and "ENERGIA:" in txt
             if nome == "Hackeando o Problema":
                 assert "sem aula de protocolos técnicos, criptografia ou infraestrutura" in txt
@@ -1145,8 +1147,8 @@ def test_pilar3_pior_caso_todas_360_combinacoes_prompts_abaixo_4500():
                 assert "Wall Street Journal" in txt and "Semafor" in txt and "UBS" in txt and "Circana" in txt
                 assert "Zero sexual violence/rape (even metaphors" in txt
                 assert "pedophilia" in txt and "defamation" in txt
-                assert "Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos!" in txt
-                assert '[MALE HOST]:' in txt and '[FEMALE HOST]: "I\'m out!"' in txt
+                assert "Spotify" in txt and "Central do Caos" in txt
+                assert "[MALE HOST]" in txt and "[FEMALE HOST]" in txt
             else:
                 assert "PERSONAS (TRAVA VOCAL" in txt
                 assert "Enquete do Dia" not in txt
@@ -1155,8 +1157,8 @@ def test_pilar3_pior_caso_todas_360_combinacoes_prompts_abaixo_4500():
                 assert "zero violência sexual/estupro" in txt.lower()
                 assert "atores mirins" in txt
                 assert "difamação" in txt and "pedofilia" in txt
-                assert "Deixem 5 estrelas na porra do Spotify, comentem no episódio e sigam a Central do Caos!" in txt
-                assert '[APRESENTADORA (VOZ FEMININA)]:' in txt and '[APRESENTADOR (VOZ MASCULINA)]: "Fui!"' in txt
+                assert "Spotify" in txt and "Central do Caos" in txt
+                assert "[APRESENTADORA (VOZ FEMININA)]" in txt and "[APRESENTADOR (VOZ MASCULINA)]" in txt
 
 
 def test_v31_bloqueia_enquetes_comentarios_leitores_e_preserva_pesquisas_reais():
@@ -1232,7 +1234,7 @@ def test_v31_dispatch_en_trava_genero_vocal_fontes_lollipops_e_regras_roleta():
     assert "lollipops" in txt_en
     for fonte in ("Wall Street Journal", "Bloomberg", "Reuters", "NYT", "Semafor", "UBS", "Circana"):
         assert fonte in txt_en
-    assert 'never say "pure text" or "what production picked"' in txt_en
+    assert "Quizzes:" not in txt_en
 
     resumo = validar_todas_combinacoes_prompts()
     for prog, stats in resumo.items():
@@ -1246,7 +1248,7 @@ def test_v31_dispatch_en_trava_genero_vocal_fontes_lollipops_e_regras_roleta():
         )
         assert len(txt_boletim) <= 4500
         assert "PROIBIDO numerar ou usar ordinais" in txt_boletim
-        assert "o que a produção separou" in txt_boletim
+        assert "Quiz:" not in txt_boletim
         assert "zero violência sexual/estupro" in txt_boletim.lower()
 
 
@@ -1280,8 +1282,8 @@ def test_v32_blindagem_menores_trava_vocal_pt_e_rigor_pautas_curtas():
         else:
             assert "APRESENTADORA (VOZ FEMININA)" in txt and "APRESENTADOR (VOZ MASCULINA)" in txt
             assert "crianças, adolescentes, personagens infantis ou atores mirins" in txt
-            assert "Edições curtas (1–2 pautas)".lower() in txt.lower()
-            assert "Nunca cravem suspeita ou hipótese como fato" in txt
+            assert "edições curtas: direto" in txt.lower()
+            assert "Não cravem suspeita como fato" in txt
 
 
 def test_v32_prompts_divulgacao_spotify_e_reels_padrao_anti_ia():
@@ -1416,7 +1418,7 @@ def test_v33_tom_descontraido_blacklist_jargao_cacoetes_e_veiculo_assunto():
 
     boletim = todos["Boletim Fora de Ordem"]
     assert "amigos em clima de mesa de bar" in boletim
-    assert "Traduzam siglas em 1 frase simples" in boletim
+    assert "Traduzam siglas em 1 frase" in boletim
     for jargao in (
         "obrigação fiduciária",
         "hipocrisia endêmica",
@@ -1433,13 +1435,13 @@ def test_v33_tom_descontraido_blacklist_jargao_cacoetes_e_veiculo_assunto():
         assert jargao in boletim
     for cacoete in ("Roda vinheta", "Solta a vinheta", "Tá valendo", "Gravando"):
         assert cacoete in boletim
-    assert "MAS citem quando o veículo for assunto da notícia" in boletim
+    assert "MAS citem se for assunto da notícia" in boletim
     # Tom duro antigo removido de instrucao ativa
     assert "pragmático implacável" not in boletim
     assert "humor sarcástico cortante e ceticismo" not in boletim
 
     en = renderizar_prompt_programa("The Out of Order Dispatch", persistir_dinamicas=False)
-    assert "fast turns (zero 20s+ monologues)" in en
+    assert "agile turns (let a firm argument breathe, zero lectures)" in en
     assert "Explain tech terms in 1 plain line" in en
     for jargao_en in (
         "fiduciary duty",
@@ -1463,12 +1465,11 @@ def test_v33_dispatch_en_alinhamento_male_cinico_e_female_pratica():
     en = renderizar_prompt_programa("The Out of Order Dispatch", persistir_dinamicas=False)
     assert "MALE HOST (man's voice) = cynical friend; FEMALE HOST (woman's voice) = grounded practical friend" in en
     assert "MALE HOST (man's voice): cynical, sarcastic friend" in en
-    assert 'ALWAYS drops the final Spotify CTA + "go to hell!"' in en
-    assert "FEMALE HOST (woman's voice): grounded, practical, no-drama friend" in en
-    assert 'ALWAYS closes ONLY with "I\'m out!"' in en
-    assert "FEMALE HOST drops fact/number in 1 dry line, MALE HOST lands 1 punchline" in en
-    assert '[MALE HOST]: "Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos!' in en
-    assert '[FEMALE HOST]: "I\'m out!"' in en
+    assert "ALWAYS leads the final Spotify CTA" in en
+    assert "FEMALE HOST (woman's voice): grounded, practical friend" in en
+    assert "ALWAYS lands the final short sign-off" in en
+    assert "alternate freely who drops the fact/number and who lands the jab" in en
+    assert "[MALE HOST]" in en and "[FEMALE HOST]" in en and "Spotify" in en
 
     din = carregar_dinamicas()
     assert "FEMALE HOST drops today's wildest fact" in din["en"]["abertura"]["gancho_choque"]
@@ -1567,15 +1568,15 @@ def test_v34_frente1_e_frente2_vinculo_soberania_quiz_gravidade_e_sem_quarta_par
         assert len(txt) <= 4500, f"{nome} excedeu 4500 chars ({len(txt)})"
         assert "{" not in txt and "}" not in txt
         if nome == "The Out of Order Dispatch":
-            assert "ONLY if both question and official answer appear in today's briefing" in txt
+            assert "Quizzes:" not in txt
             assert "Today's sources override old memory on rosters, clubs, coaches, roles, and owners" in txt
             assert "In complaints/crises, report only written facts" in txt
-            assert 'NEVER say "literal answer", "literal question"' in txt
+            assert '"literal answer", "literal question"' in txt
         else:
-            assert "Quiz: só com pergunta e gabarito na edição (nunca da memória)" in txt
+            assert "Quiz:" not in txt
             assert "Elencos, clubes, técnicos, cargos e donos de hoje prevalecem" in txt
             assert "Em crises/denúncias, só o escrito" in txt
-            assert 'nunca falem "resposta literal", "pergunta literal"' in txt
+            assert '"resposta literal", "pergunta literal"' in txt
 
 
 def test_v37_espelho_prompts_enxutos_e_dedup_paragrafos_intra_secao():

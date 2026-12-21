@@ -2028,6 +2028,21 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto, titulos_protegidos=None):
         info["bullets_absorvidos"] = absorvidos
         nums_titulos_dup_descartados = set()
 
+        prefixos_guarda_chuva = [
+            _sem_acento_consolidacao(str(p)).lower().strip()
+            for p in (getattr(config, "CONSOLIDACAO_PREFIXOS_GUARDA_CHUVA_NAO_ABSORVER", None) or ())
+            if str(p).strip()
+        ]
+        marcas_amplas_merge = _obter_marcas_amplas_promocao_h3()
+
+        def _prefixo_guarda_chuva(titulo_s):
+            tn = re.sub(r"[^a-z0-9\s]", " ", _sem_acento_consolidacao(str(titulo_s or "")).lower())
+            tn = re.sub(r"\s+", " ", tn).strip()
+            for pf in prefixos_guarda_chuva:
+                if pf and tn.startswith(pf):
+                    return pf
+            return ""
+
         consolidadas = []
         meta_norm = []
         for s in secoes:
@@ -2038,6 +2053,7 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto, titulos_protegidos=None):
                 continue
 
             t_nov = _palavras_topico(tit)
+            pf_nov = _prefixo_guarda_chuva(tit)
             pares_nov = _pares_proprios_adjacentes(tit)
             pares_curtos_nov = _pares_proprios_curtos(tit)
             obras_nov, prefixo_lider_nov = _extrair_obras_e_franquias(tit)
@@ -2066,6 +2082,12 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto, titulos_protegidos=None):
                         tit_ant_norm,
                         tit_ant,
                     ) = meta
+
+                    # Impede que matérias independentes (ex.: calendário do Palmeiras) sejam engolidas por
+                    # seções guarda-chuva anteriores (ex.: Mercado da Bola) que apenas citam o mesmo clube.
+                    pf_ant = _prefixo_guarda_chuva(tit_ant)
+                    if pf_ant and pf_nov != pf_ant:
+                        continue
 
                     if _tem_conflito_obra_principal(
                         prefixo_lider_nov,
@@ -2105,6 +2127,16 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto, titulos_protegidos=None):
 
                     ents_tit_ant_dist = _termos_distintivos(ents_tit_ant | obras_ant) - (ents_tit_nov | obras_nov)
                     ents_tit_nov_dist = _termos_distintivos(ents_tit_nov | obras_nov) - (ents_tit_ant | obras_ant)
+                    # Quando os títulos não compartilham assunto fora de marcas amplas/anos, ignora marcas amplas no cruzamento bidirecional.
+                    tit_ant_sem_marca = _tokens_titulo_sem_marcas_amplas(tit_ant, marcas_amplas_merge)
+                    tit_nov_sem_marca = _tokens_titulo_sem_marcas_amplas(tit, marcas_amplas_merge)
+                    assunto_tit_comum = {
+                        tok for tok in (tit_ant_sem_marca & tit_nov_sem_marca)
+                        if not (tok.isdigit() and 2020 <= int(tok) <= 2035)
+                    }
+                    if not assunto_tit_comum:
+                        ents_tit_ant_dist = {e for e in ents_tit_ant_dist if _sem_acento_consolidacao(e).lower() not in marcas_amplas_merge}
+                        ents_tit_nov_dist = {e for e in ents_tit_nov_dist if _sem_acento_consolidacao(e).lower() not in marcas_amplas_merge}
                     cruz_bidirecional = (
                         any(re.search(rf"\b{re.escape(e)}\b", texto_nov_norm) for e in ents_tit_ant_dist)
                         and any(re.search(rf"\b{re.escape(e)}\b", texto_ant_norm) for e in ents_tit_nov_dist)
@@ -7329,28 +7361,45 @@ def _resolver_config_giro_programa(programa, idioma="pt"):
 
 
 def _escolher_subtitulo_fatia_giro(bullets_fatia, neutros, subcats, usados_norm, idx_neutro):
-    """Escolhe subtítulo fechado compatível com a fatia sem reordenar nem vazar tema de outro programa."""
+    """Escolhe subtítulo fechado apenas quando há maioria estrita coerente; em fatia mista usa rótulo neutro."""
     if subcats and len(bullets_fatia) >= 2:
-        melhor_nome = ""
-        melhor_hits = 0
+        contagens = {}
+        exclusivos_por_cat = {}
         for nome_sub, termos in subcats.items():
             nome_limpo = str(nome_sub or "").strip()
-            if not nome_limpo or _norm_titulo_chave(nome_limpo) in usados_norm:
+            if not nome_limpo or not isinstance(termos, list) or not termos:
                 continue
-            if not isinstance(termos, list) or not termos:
-                continue
-            hits = 0
             termos_norm = [_norm_titulo_chave(t) for t in termos if _norm_titulo_chave(t)]
-            for b in bullets_fatia:
+            hits_idxs = set()
+            for bi, b in enumerate(bullets_fatia):
                 b_norm = _norm_titulo_chave(b)
                 if any(
                     re.search(rf"(?<![a-z0-9]){re.escape(tk)}(?![a-z0-9])", b_norm)
                     for tk in termos_norm
                 ):
-                    hits += 1
-            if hits >= 2 and hits > melhor_hits:
+                    hits_idxs.add(bi)
+            contagens[nome_limpo] = hits_idxs
+
+        for nome_c, idxs_c in contagens.items():
+            outros = set()
+            for nome_o, idxs_o in contagens.items():
+                if nome_o != nome_c:
+                    outros |= idxs_o
+            exclusivos_por_cat[nome_c] = idxs_c - outros
+
+        melhor_nome = ""
+        melhor_hits = 0
+        for nome_sub, idxs_hit in contagens.items():
+            if _norm_titulo_chave(nome_sub) in usados_norm:
+                continue
+            hits = len(idxs_hit)
+            # Evita rotular fatia mista (ex.: esqui + marcha atlética + futebol europeu como 'Futebol Brasileiro').
+            outros_excl = sum(
+                len(idxs_e) for nome_e, idxs_e in exclusivos_por_cat.items() if nome_e != nome_sub
+            )
+            if hits > (len(bullets_fatia) / 2.0) and outros_excl < 2 and hits > melhor_hits:
                 melhor_hits = hits
-                melhor_nome = nome_limpo
+                melhor_nome = nome_sub
         if melhor_nome:
             usados_norm.add(_norm_titulo_chave(melhor_nome))
             return melhor_nome, idx_neutro
@@ -7515,6 +7564,231 @@ def agrupar_giro_extenso_deterministico(texto, programa="", idioma="pt", max_bul
         return texto, {"secoes_agrupadas": 0, "subtitulos_criados": 0}
 
 
+_RE_TRECHO_PROTEGIDO_BASTIDOR = re.compile(r"(`[^`\n]+`|\[[^\]]+\]\([^)]+\)|\"[^\"\n]+\"|“[^”\n]+”|\*[^*\n]+\*)")
+
+
+def sanear_bastidores_prosa(texto):
+    """Substitui menções soltas a 'bastidores' na prosa por termo neutro sem alterar títulos ou obras citadas."""
+    if not texto or not bool(getattr(config, "CONSOLIDACAO_SUBSTITUIR_BASTIDORES_ATIVO", True)):
+        return texto
+    if "bastidor" not in str(texto).lower():
+        return texto
+    try:
+        padrao_sub = str(getattr(config, "CONSOLIDACAO_SUBSTITUICAO_BASTIDORES_PADRAO", "detalhes internos") or "detalhes internos").strip()
+        linhas_out = []
+        em_codigo = False
+        trocas = 0
+        for ln in str(texto).splitlines():
+            st = ln.strip()
+            if st.startswith("```"):
+                em_codigo = not em_codigo
+                linhas_out.append(ln)
+                continue
+            if em_codigo or st.startswith("#") or "bastidor" not in ln.lower():
+                linhas_out.append(ln)
+                continue
+
+            partes = _RE_TRECHO_PROTEGIDO_BASTIDOR.split(ln)
+            for idx_p in range(0, len(partes), 2):
+                seg = partes[idx_p]
+                if "bastidor" not in seg.lower():
+                    continue
+
+                def _rep_nos(m):
+                    nonlocal trocas
+                    trocas += 1
+                    return "Internamente" if m.group(0)[0].isupper() else "internamente"
+
+                def _rep_solto(m):
+                    nonlocal trocas
+                    trocas += 1
+                    return (padrao_sub[0].upper() + padrao_sub[1:]) if m.group(0)[0].isupper() else padrao_sub
+
+                seg = re.sub(
+                    r"\bnos\s+bastidores\b(?=\s*(?:[,.;:!?)]|para\b|antes\b|ap[óo]s\b|durante\b|$))",
+                    _rep_nos,
+                    seg,
+                    flags=re.I,
+                )
+                seg = re.sub(r"\bbastidores\b", _rep_solto, seg, flags=re.I)
+                partes[idx_p] = seg
+            linhas_out.append("".join(partes))
+        if not trocas:
+            return texto
+        logger.info(f"Saneamento: substituída(s) {trocas} ocorrência(s) de 'bastidores' na prosa.")
+        return "\n".join(linhas_out)
+    except Exception as exc:
+        logger.warning(f"Erro ao sanear 'bastidores' (fail-open): {exc}")
+        return texto
+
+
+def limpar_atribuicao_portais_vetados(texto):
+    """Remove atribuições de fonte a portais vetados quando o portal não for assunto da matéria/bullet."""
+    if not texto or not str(texto).strip():
+        return texto
+    try:
+        portais_raw = getattr(config, "CONSOLIDACAO_PORTAIS_VETADOS_ATRIBUICAO", None) or ()
+        portais = sorted(
+            {str(p).strip() for p in portais_raw if str(p).strip()},
+            key=len,
+            reverse=True,
+        )
+        if not portais:
+            return texto
+        alt_portais = "|".join(re.escape(p) for p in portais)
+        mod_tipo = r"(?:portal|site|jornal|revista|ag[êe]ncia|rede|canal)\s+"
+
+        rx_entrevista_pt = re.compile(
+            rf"\b(Em\s+(?:entrevista|nota|declara[çc][aã]o|conversa))(?:\s+concedida)?\s+"
+            rf"(?:ao|à|com\s+o|com\s+a|para\s+o|para\s+a)\s+(?:{mod_tipo})?(?P<portal>{alt_portais})(?=\s*[,.;:]|\s+o\b|\s+a\b|\s+os\b|\s+as\b)",
+            re.I,
+        )
+        rx_segundo_ini_pt = re.compile(
+            rf"^(?:Segundo|De\s+acordo\s+com|Conforme)\s+"
+            rf"(?:(?:informa[çc][õo]es|reportagem|apura[çc][aã]o)\s+d[oa]\s+)?"
+            rf"(?:[oa]\s+)?(?:{mod_tipo})?(?P<portal>{alt_portais})\s*,\s+",
+            re.I,
+        )
+        rx_segundo_meio_pt = re.compile(
+            rf",\s*(?:segundo|de\s+acordo\s+com|conforme)\s+"
+            rf"(?:[oa]\s+)?(?:{mod_tipo})?(?P<portal>{alt_portais})(?=[,.;:])",
+            re.I,
+        )
+        rx_portal_disse_pt = re.compile(
+            rf"^(?:O|A)\s+(?:{mod_tipo})?(?P<portal>{alt_portais})\s+"
+            rf"(?:apurou|noticiou|informou|revelou|divulgou|publicou|reportou)\s+que\s+",
+            re.I,
+        )
+        rx_according_en = re.compile(
+            rf"^(?:According\s+to|Per)\s+(?:the\s+)?(?P<portal>{alt_portais})\s*,\s+",
+            re.I,
+        )
+        rx_interview_en = re.compile(
+            rf"\b(in\s+an\s+interview)\s+with\s+(?:the\s+)?(?P<portal>{alt_portais})(?=\s*[,.;:])",
+            re.I,
+        )
+
+        def _portal_eh_protagonista(portal_txt, titulo_ctx, sujeito_bul):
+            p_low = portal_txt.strip().lower()
+            ctx = f"{titulo_ctx} {sujeito_bul}".lower()
+            if not p_low or not ctx.strip():
+                return False
+            return bool(re.search(rf"(?<![a-z0-9]){re.escape(p_low)}(?![a-z0-9])", ctx))
+
+        linhas_out = []
+        em_codigo = False
+        titulo_corrente = ""
+        removidos = 0
+        for ln in str(texto).splitlines():
+            st = ln.strip()
+            if st.startswith("```"):
+                em_codigo = not em_codigo
+                linhas_out.append(ln)
+                continue
+            if em_codigo:
+                linhas_out.append(ln)
+                continue
+            if st.startswith("#"):
+                titulo_corrente = st.lstrip("#").strip()
+                linhas_out.append(ln)
+                continue
+            if not st or st.startswith(">"):
+                linhas_out.append(ln)
+                continue
+
+            prefixo_bul = ""
+            resto = ln
+            sujeito_bul = ""
+            m_bul = re.match(r"^(\s*[-*•]\s+)(.+)$", ln)
+            if m_bul:
+                prefixo_bul, resto = m_bul.group(1), m_bul.group(2)
+            m_neg = re.match(r"^(\*{2}([^*\n]{1,50}):\*{2}\s+)(.+)$", resto)
+            if m_neg:
+                prefixo_bul += m_neg.group(1)
+                sujeito_bul = m_neg.group(2)
+                resto = m_neg.group(3)
+
+            orig_resto = resto
+
+            def _sub_entrev(m):
+                nonlocal removidos
+                if _portal_eh_protagonista(m.group("portal"), titulo_corrente, sujeito_bul):
+                    return m.group(0)
+                removidos += 1
+                return m.group(1)
+
+            def _sub_vazio(m):
+                nonlocal removidos
+                if _portal_eh_protagonista(m.group("portal"), titulo_corrente, sujeito_bul):
+                    return m.group(0)
+                removidos += 1
+                return ""
+
+            resto = rx_entrevista_pt.sub(_sub_entrev, resto)
+            resto = rx_interview_en.sub(_sub_entrev, resto)
+            resto = rx_segundo_meio_pt.sub(_sub_vazio, resto)
+            for rx_ini in (rx_segundo_ini_pt, rx_portal_disse_pt, rx_according_en):
+                m_i = rx_ini.match(resto)
+                if m_i and not _portal_eh_protagonista(m_i.group("portal"), titulo_corrente, sujeito_bul):
+                    removidos += 1
+                    resto = resto[m_i.end():].lstrip()
+                    if resto and resto[0].islower():
+                        resto = resto[0].upper() + resto[1:]
+
+            if resto != orig_resto:
+                linhas_out.append(f"{prefixo_bul}{resto}")
+            else:
+                linhas_out.append(ln)
+
+        if not removidos:
+            return texto
+        logger.info(f"Saneamento: removida(s) {removidos} atribuição(ões) a portal vetado.")
+        return "\n".join(linhas_out)
+    except Exception as exc:
+        logger.warning(f"Erro ao limpar atribuições a portais vetados (fail-open): {exc}")
+        return texto
+
+
+def filtrar_bullets_fora_escopo_giro(texto, programa=""):
+    """Remove bullets fora do escopo temático do programa dentro de `## Giro Rápido` / `## Quick Picks`."""
+    if not texto or not str(programa or "").strip():
+        return texto
+    try:
+        from .web_sources import eh_fora_de_escopo_programa
+
+        secoes = _dividir_h2(str(texto))
+        mudou = False
+        novas_secoes = []
+        for s in secoes:
+            tit = (s.get("titulo") or "").strip()
+            linhas_s = list(s.get("linhas") or [])
+            if not tit or not _RE_SECAO_GIRO_MANCHETES.match(tit):
+                novas_secoes.append(s)
+                continue
+            linhas_ok = [linhas_s[0]]
+            for ln in linhas_s[1:]:
+                m_b = re.match(r"^\s*[-*•]\s+\*\*([^:*\n]{2,60}):\*\*\s+(.+)$", ln)
+                if m_b:
+                    suj, corpo_b = m_b.group(1).strip(), m_b.group(2).strip()
+                    bloq, mot = eh_fora_de_escopo_programa(suj, corpo=corpo_b, programa=programa)
+                    if bloq:
+                        mudou = True
+                        logger.info(f"Saneamento Giro ({programa}): removido bullet fora de escopo '{suj}' ({mot}).")
+                        continue
+                linhas_ok.append(ln)
+            novas_secoes.append({"titulo": tit, "linhas": linhas_ok})
+        if not mudou:
+            return texto
+        return re.sub(
+            r"\n{3,}",
+            "\n\n",
+            "\n\n".join("\n".join(s["linhas"]).strip() for s in novas_secoes if s.get("linhas")),
+        ).strip()
+    except Exception as exc:
+        logger.debug(f"[Saneamento Giro] Filtro de escopo ignorado (fail-open): {exc}")
+        return texto
+
+
 def descolar_e_reorganizar_giro(texto, programa="", idioma="pt", consolidar=True):
     """Separa bullets concatenados e reaplica dedup + agrupamento do Giro na ordem correta (0 tokens LLM)."""
     if not texto or not str(texto).strip():
@@ -7594,6 +7868,8 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     limpo = corrigir_titulos_gaguejados(limpo)
     limpo = remover_tags_entidade_vazadas(limpo)
     limpo = limpar_atribuicao_podcasts_terceiros(limpo)
+    limpo = limpar_atribuicao_portais_vetados(limpo)
+    limpo = sanear_bastidores_prosa(limpo)
     limpo = limpar_primeira_pessoa_newsletter(limpo)
     limpo = converter_dialogos_roteiro_em_prosa(limpo, idioma=idioma)
     limpo = remover_stubs_orfaos(limpo)
@@ -7611,6 +7887,8 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     limpo = remover_quizzes_visuais_ou_incompletos(limpo)
     limpo = filtrar_bullets_ocos_sem_fato(limpo)
     limpo = deduplicar_secoes(limpo, consolidar=consolidar)
+    if programa:
+        limpo = filtrar_bullets_fora_escopo_giro(limpo, programa=programa)
     limpo = descolar_e_reorganizar_giro(limpo, programa=programa, idioma=idioma, consolidar=consolidar)
     if consolidar:
         limpo, _ = incorporar_destaques_curtos_no_giro(limpo, idioma=idioma, criar_giro_se_ausente=False)
@@ -7622,6 +7900,13 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     limpo = remover_secoes_clickbait_e_listas_vazias(limpo)
     limpo = remover_secoes_metatexto_e_vazias(limpo)
     limpo, _ = agrupar_giro_extenso_deterministico(limpo, programa=programa, idioma=idioma)
+    if not bool(getattr(config, "GROUNDING_INSERIR_ANCORA_TOPO", False)):
+        try:
+            from .grounding import remover_ancora_vinculos_topo
+
+            limpo = remover_ancora_vinculos_topo(limpo)
+        except Exception:
+            pass
     return re.sub(r"\n{3,}", "\n\n", limpo).strip()
 
 

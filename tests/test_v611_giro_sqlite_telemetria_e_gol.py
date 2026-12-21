@@ -202,6 +202,7 @@ def test_auditar_prompt_edicao_qa_valido_e_falhas():
         "Você grava o Gol Contra #228 neste sábado, 19 de dezembro de 2026.\n"
         "[APRESENTADORA (VOZ FEMININA)]: Fala.\n"
         "[APRESENTADOR (VOZ MASCULINA)]: Responde.\n"
+        "Siga a Central do Caos no Spotify.\n"
     )
     assert auditar_prompt_edicao_qa(prompt_ok, nome_edicao="Gol Contra #228", md_texto=md_pt) == []
 

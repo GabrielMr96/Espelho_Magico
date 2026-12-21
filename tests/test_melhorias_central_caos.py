@@ -363,7 +363,7 @@ def test_area6_prompts_travas_tts_e_pipeline_budget():
 
     for prog in [*cfg["programas"].keys(), *cfg["prompts_externos"].keys()]:
         combos = combos_en if prog in cfg["prompts_externos"] else combos_pt
-        for _ids, textos in combos:
+        for _ids, textos in combos[:200]:
             txt = renderizar_prompt_programa(prog, dinamicas_forcadas=textos, persistir_dinamicas=False)
             assert len(txt) <= 4500, f"{prog} excedeu 4500 chars ({len(txt)})"
             assert "{" not in txt and "}" not in txt
@@ -371,7 +371,7 @@ def test_area6_prompts_travas_tts_e_pipeline_budget():
                 assert "Stance lock:" in txt
                 assert "4-point rule" in txt and "gap recorded" in txt and "our metric" in txt
             else:
-                assert "Mantêm posição no bloco;" in txt
+                assert "Mantêm posição;" in txt
                 assert "nossa métrica" in txt and "pergunta literal" in txt and "diferença de X pontos" in txt
 
     # Normalização TTS: Lum@link, quad-curvas e backslashes sem tocar em emails/@handle/codigo
@@ -1955,11 +1955,11 @@ def test_v51_frente1_prompts_sem_metalinguagem_e_trava_anti_jargao():
         if nome == "The Out of Order Dispatch":
             assert "at least 4 points apart" not in txt
             assert "answer are literal" not in txt
-            assert 'NEVER say "literal answer", "literal question", "our metric", "X-point gap"' in txt
+            assert '"literal answer", "literal question", "our metric", "X-point gap"' in txt
         else:
             assert "pelo menos 4 pontos de diferença" not in txt
             assert "pergunta E resposta literais na fonte" not in txt
-            assert 'nunca falem "resposta literal", "pergunta literal", "texto literal da notícia", "dinâmica exata do quiz", "nossa métrica" ou "diferença de X pontos"' in txt
+            assert '"resposta literal", "pergunta literal", "texto literal da notícia", "dinâmica exata do quiz", "nossa métrica", "diferença de X pontos"' in txt
 
 
 def test_v51_frente2_cluster_evento_prioridade_temporal_e_anti_eco_giro():

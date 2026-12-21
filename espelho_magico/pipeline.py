@@ -2210,7 +2210,12 @@ class Pipeline:
                 logger.warning(f"[yellow]⚠ Conversão fallback do Giro falhou (fail-open): {escape(str(exc_giro_conv))}[/yellow]")
 
         # Poda final de âncora após todas as limpezas/auto-reparos para evitar entidade fantasma no topo.
-        final, _ = podar_vinculos_fantasmas_ancora(final)
+        if bool(getattr(config, "GROUNDING_INSERIR_ANCORA_TOPO", False)):
+            final, _ = podar_vinculos_fantasmas_ancora(final)
+        else:
+            from .grounding import remover_ancora_vinculos_topo
+
+            final = remover_ancora_vinculos_topo(final)
         final = escapar_cifroes_moeda_markdown(final)
 
         qa_erros, qa_avisos = 0, 0
@@ -2300,6 +2305,7 @@ class Pipeline:
                     mega_edicao=len(final.encode("utf-8")) > config.COMPACTAR_MEGA_EDICAO_BYTES,
                     numero_edicao=ed_num_pr,
                     data_ref=dt_pr,
+                    md_texto=final,
                 )
                 if arq_prompt:
                     caminho_prompt_str = str(arq_prompt)

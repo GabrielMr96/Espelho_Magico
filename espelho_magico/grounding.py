@@ -1430,6 +1430,26 @@ def inserir_ancora_vinculos_topo(markdown, vinculos_ordenados, data_referencia="
     return re.sub(r"\n{3,}", "\n\n", novo).strip()
 
 
+def remover_ancora_vinculos_topo(markdown):
+    """Remove o cabeçalho `> **Vínculos confirmados (...):**` do `.md` final para evitar leitura literal no áudio."""
+    if not markdown or ("confirmados" not in str(markdown).lower() and "affiliations" not in str(markdown).lower()):
+        return markdown
+    try:
+        linhas = str(markdown).splitlines()
+        novas = []
+        removeu = False
+        for i, ln in enumerate(linhas):
+            if i <= 8 and _RE_BLOCO_VINCULOS_TOPO.match(ln.strip()):
+                removeu = True
+                continue
+            novas.append(ln)
+        if not removeu:
+            return markdown
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(novas)).strip()
+    except Exception:
+        return markdown
+
+
 def _extrair_partes_ancora_vinculos(markdown):
     """Localiza linha da âncora no topo e separa rótulo/itens `(nome, item_bruto)`."""
     linhas = str(markdown or "").splitlines()
@@ -2559,7 +2579,8 @@ def enriquecer_vinculos_entidades_detalhado(
             mi = re.match(r"^(.*?)\s*->\s*\(([^)]+)\)$", s_inj)
             if mi:
                 ancoras_pares.append((mi.group(1), mi.group(2)))
-        if ancoras_pares:
+        info["ancoras_confirmadas"] = [f"{n} ({v})" for n, v in ancoras_pares]
+        if ancoras_pares and bool(getattr(config, "GROUNDING_INSERIR_ANCORA_TOPO", False)):
             data_ref = data_referencia or ""
             if not data_ref and novo_md:
                 m_h1 = re.match(r"^#\s+([^\n]+)", novo_md.lstrip())
@@ -2571,6 +2592,10 @@ def enriquecer_vinculos_entidades_detalhado(
                 idioma=idioma,
             )
             info["ancora_topo_inserida"] = True
+        elif not bool(getattr(config, "GROUNDING_INSERIR_ANCORA_TOPO", False)):
+            # Mantém vínculos apenas inline no corpo e nos logs/QA, evitando leitura do cabeçalho no NotebookLM.
+            novo_md = remover_ancora_vinculos_topo(novo_md)
+            info["ancora_topo_inserida"] = False
 
         prov_txt = info["provedor_usado"] or "desconhecido"
         if detalhes["injetados"] or detalhes["corrigidos"]:

@@ -598,7 +598,10 @@ _RE_AUDIOVISUAL_EXCECAO = re.compile(
     r"\b(?:serie|series|filme|filmes|longa|longa-metragem|temporada|episodio|episodios|"
     r"adaptacao|adaptacoes|live-action|live\s+action|animacao|cinema|cinemas|bilheteria|"
     r"elenco|showrunner|hbo|netflix|prime\s+video|disney\+|disney\s+plus|apple\s+tv|"
-    r"paramount|globoplay|oscar|emmy|globo\s+de\s+ouro|ator|atriz|roteirista)\b",
+    r"paramount|globoplay|oscar|emmy|globo\s+de\s+ouro|ator|atriz|roteirista|"
+    r"movie|movies|film|films|filmmaker|actress|actor|director|screenwriter|"
+    r"broadway|box\s+office|hollywood|disney|marvel|warner|universal\s+pictures|"
+    r"sony\s+pictures|lucasfilm|pixar|tv\s+show|television|streaming|biopic|sitcom)\b",
     re.I,
 )
 _RE_CIBER_EXCECAO = re.compile(
@@ -781,7 +784,12 @@ def _eh_cinema_anime_sem_foco_game(titulo, url="", corpo=""):
         sinal_game_tit = any(re.search(rf"(?<!\w){re.escape(tg)}(?!\w)", tit_url_raw) for tg in termos_game if tg)
 
         sinal_url = any(seg in u_norm for seg in url_padroes if seg)
-        sinal_cine = sinal_url or any(
+        sinal_cine_tit = sinal_url or any(
+            re.search(rf"(?<!\w){re.escape(termo)}(?!\w)", tit_url_sem_hw)
+            for termo in termos_cine
+            if termo
+        )
+        sinal_cine = sinal_cine_tit or any(
             re.search(rf"(?<!\w){re.escape(termo)}(?!\w)", tit_url_corpo)
             for termo in termos_cine
             if termo
@@ -807,6 +815,16 @@ def _eh_cinema_anime_sem_foco_game(titulo, url="", corpo=""):
             re.search(rf"(?<!\w){re.escape(sa)}(?!\w)", tit_url_sem_hw)
             for sa in sinais_av_fortes_tit
         )
+        # Se a menção audiovisual veio apenas no corpo (ex.: "James Bond movies" numa notícia sobre `007 First Light Sequel`),
+        # libera quando houver sinal claro de sequência/campanha/estúdio gamer sem marcador audiovisual forte no título.
+        if not sinal_cine_tit and not tem_av_inequivoco_tit:
+            if re.search(
+                r"\b(?:007\s+first\s+light|io\s+interactive|sequel|prequel|remake|remaster|"
+                r"campaign|story\s+mode|playable|co-op|developer|developers)\b",
+                tit_url_corpo,
+                re.I,
+            ):
+                return False
         if (sinal_hw or sinal_game_tit) and not tem_av_inequivoco_tit:
             return False
 
@@ -840,7 +858,16 @@ def _eh_esporte_sem_gancho_audiovisual(titulo, url="", corpo=""):
         c_norm = _norm_sem_acento_rss(_limpar_html_breve_escopo(corpo)[:400])
         alvo = f"{t_norm} {u_norm} {c_norm[:260]}".strip()
 
-        tem_esporte = any(
+        tem_esporte_tit = any(
+            re.search(rf"(?<!\w){re.escape(te)}(?!\w)", t_norm)
+            for te in termos_esp
+        )
+        # Se o título já tem âncora audiovisual explícita e nenhum termo esportivo está no título,
+        # menção incidental no corpo (ex.: anúncio em intervalo da NFL/NBA ou "scored 100") não barra cinema/TV.
+        if not tem_esporte_tit and _RE_AUDIOVISUAL_EXCECAO.search(t_norm):
+            return False
+
+        tem_esporte = tem_esporte_tit or any(
             re.search(rf"(?<!\w){re.escape(te)}(?!\w)", alvo)
             for te in termos_esp
         )

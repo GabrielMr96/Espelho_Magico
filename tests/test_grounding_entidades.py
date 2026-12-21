@@ -268,10 +268,9 @@ def test_grounding_zero_trust_sobrescreve_clube_errado_e_preserva_quando_igual_o
     assert info["corrigidos"] == ["Vitor Roque: (Grêmio) -> (Palmeiras)"]
     assert info["confirmados_iguais"] == ["Flaco López (Palmeiras)"]
     assert info["ignorados_confianca"] == ["Weverton (baixa)"]
-    assert info["ancora_topo_inserida"] is True
-    assert out.splitlines()[2].startswith("> **Vínculos confirmados (08/12/2026):** Vitor Roque (Palmeiras)")
-    low_topo = out.splitlines()[2].lower()
-    assert not any(meta in low_topo for meta in ("memória anterior", "regra", "prompt", "notebooklm"))
+    assert info["ancora_topo_inserida"] is False
+    assert "Vínculos confirmados" not in out
+    assert "Vitor Roque (Palmeiras)" in info["ancoras_confirmadas"]
     assert len(info["alertas_causalidade"]) == 1
     assert info["alertas_causalidade"][0]["nome"] == "Vitor Roque"
     assert any("vinculo_corrigido_revisar_causalidade" in rec.message for rec in caplog.records)
@@ -413,7 +412,8 @@ def test_auditoria_qa_sinaliza_vinculo_corrigido_revisar_causalidade_e_ancora_to
     qa = auditar_markdown_qa(out, nome="Gol Contra #217", alertas_grounding=info["alertas_causalidade"])
     codigos = [a["codigo"] for a in qa["alertas"]]
     assert "vinculo_corrigido_revisar_causalidade" in codigos
-    assert "> **Vínculos confirmados (08/12/2026):** Vitor Roque (Palmeiras)." in out
+    assert "Vínculos confirmados" not in out
+    assert "Vitor Roque (Palmeiras)" in info["ancoras_confirmadas"]
 
 
 def test_grounding_perfis_politica_macro_e_corporativo_tech_com_zero_trust(monkeypatch):
@@ -460,7 +460,9 @@ def test_grounding_perfis_politica_macro_e_corporativo_tech_com_zero_trust(monke
     assert "Fernando Haddad (Ministro da Fazenda)" in out_pol
     assert "Fernando Haddad (MDB)" not in out_pol
     assert "Gabriel Galípolo (Presidente do BC)" in out_pol
-    assert "> **Vínculos confirmados (08/12/2026):** Fernando Haddad (Ministro da Fazenda) · Gabriel Galípolo (Presidente do BC)." in out_pol
+    assert "Vínculos confirmados" not in out_pol
+    assert "Fernando Haddad (Ministro da Fazenda)" in info_pol["ancoras_confirmadas"]
+    assert "Gabriel Galípolo (Presidente do BC)" in info_pol["ancoras_confirmadas"]
 
     # 3) Perfil corporativo_tech: extrai nomes ancorados em CEO/fundador e corrige empresa errada
     md_corp = (
@@ -482,7 +484,9 @@ def test_grounding_perfis_politica_macro_e_corporativo_tech_com_zero_trust(monke
     assert "Dario Amodei (CEO da Anthropic)" in out_corp
     assert "Dario Amodei (Google)" not in out_corp
     assert "Sam Altman (CEO da OpenAI)" in out_corp
-    assert "> **Vínculos confirmados (08/12/2026):** Dario Amodei (CEO da Anthropic) · Sam Altman (CEO da OpenAI)." in out_corp
+    assert "Vínculos confirmados" not in out_corp
+    assert "Dario Amodei (CEO da Anthropic)" in info_corp["ancoras_confirmadas"]
+    assert "Sam Altman (CEO da OpenAI)" in info_corp["ancoras_confirmadas"]
 
 
 def test_v373_grounding_nao_quebra_hifen_nem_aninha_parenteses_e_qa_detecta_regressao(monkeypatch):

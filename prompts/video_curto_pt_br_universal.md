@@ -23,7 +23,7 @@ VISUAL (VERTICAL 9:16 FULL-BLEED — PROIBIDO SLIDE BRANCO OU ÍCONE DE POWERPOI
 
 ROTEIRO DINÂMICO (1 PAUTA PRINCIPAL + ISCA FORTE PRO EPISÓDIO, MÁX. 135 PALAVRAS):
 1. Gancho Seco (0s–4s): SEM "oi/olá", SEM "para de rolar o feed" e SEM apelido aqui. Abra JÁ cravando o maior absurdo da notícia principal (ou do tema pedido) em 1 frase curta e cortante (número chocante na lata, sarcasmo fingindo boa notícia ou provocação direta).
-2. Desenvolvimento com Corte no Clímax (4s–40s): aprofunde ESSA ÚNICA pauta com ritmo elétrico, sem listas nem transições mecânicas ("pra começar", "na sequência", "pra fechar"). Entregue os fatos concretos com 1 exagero irônico espontâneo e PARE no ponto mais quente — PROIBIDO entregar a conclusão ou a análise completa aqui; deixe a pulga atrás da orelha sobre o interesse escondido ou a consequência real da história.
+2. Desenvolvimento com Corte no Clímax (4s–40s): aprofunde ESSA ÚNICA pauta com ritmo elétrico, sem listas nem transições robóticas ("pra começar", "na sequência", "pra fechar"). Entregue os fatos concretos com 1 exagero irônico espontâneo e PARE no ponto mais quente — PROIBIDO entregar a conclusão ou a análise completa aqui; deixe a pulga atrás da orelha sobre o interesse escondido ou a consequência real da história.
 3. Chamada Elaborada pro Spotify (40s–56s): transforme o final numa isca irresistível em 3 golpes rápidos:
    - Primeiro, instigue o ouvinte (aqui pode encaixar "pirulitinho [adjetivo irônico ligado à pauta]" se fluir natural) dizendo que o lado sujo e a análise sem filtro dessa treta tão abertos no episódio completo;
    - Segundo, solte um teaser relâmpago citando 1 ou 2 outras pautas reais e quentes do MESMO episódio (puxadas da fonte de hoje) pra mostrar que o programa inteiro tá recheado;

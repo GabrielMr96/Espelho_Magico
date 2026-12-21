@@ -22,6 +22,7 @@ def test_v62_todos_10_programas_renderizam_sem_chaves_e_abaixo_teto():
         "DINAMICA_CONDUCAO",
         "ASSINATURA",
         "DINAMICA_SAIDEIRA",
+        "DINAMICA_FECHO",
     )
 
     combos_pt = listar_combinacoes_dinamicas("pt")
@@ -90,8 +91,8 @@ def test_v62_sorteio_global_anti_repeticao_5_slots_e_mega_edicao(tmp_path):
 def test_v62_dispatch_en_usa_pools_exclusivamente_em_ingles():
     """The Out of Order Dispatch só pode usar pools EN (zero vazamento PT-BR)."""
     din = carregar_dinamicas()
-    assert set(din["en"].keys()) == {"abertura", "atrito", "conducao", "assinatura", "saideira"}
-    assert set(din["pt"].keys()) == {"abertura", "atrito", "conducao", "assinatura", "saideira"}
+    assert set(din["en"].keys()) == {"abertura", "atrito", "conducao", "assinatura", "saideira", "fecho"}
+    assert set(din["pt"].keys()) == {"abertura", "atrito", "conducao", "assinatura", "saideira", "fecho"}
 
     marcadores_pt_proibidos = (
         "APRESENTADOR",
@@ -125,13 +126,11 @@ def test_v62_travas_vocais_noticia_primeiro_e_pacto_contra_absurdo_intactos():
     for nome, txt in todos.items():
         assert len(txt) <= 4500
         if nome == "The Out of Order Dispatch":
-            assert '[MALE HOST]: "Drop 5 stars on fucking Spotify' in txt
-            assert '[FEMALE HOST]: "I\'m out!"' in txt
+            assert "[MALE HOST]" in txt and "[FEMALE HOST]" in txt and "Spotify" in txt
             assert "News-first: cover 100% of stories/data in order" in txt
             assert "unite only on death, tragedy, or serious crime" in txt
         else:
-            assert '[APRESENTADORA (VOZ FEMININA)]: "Deixem 5 estrelas na porra do Spotify' in txt
-            assert '[APRESENTADOR (VOZ MASCULINA)]: "Fui!"' in txt
+            assert "[APRESENTADORA (VOZ FEMININA)]" in txt and "[APRESENTADOR (VOZ MASCULINA)]" in txt and "Spotify" in txt
             assert "Prioridade: 100% das notícias/dados" in txt
             assert "1–2 trocas/pauta" in txt
             assert "só fecham juntos em" in txt

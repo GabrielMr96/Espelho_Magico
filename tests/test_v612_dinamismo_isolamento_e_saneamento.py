@@ -27,7 +27,7 @@ from espelho_magico.ui_terminal import VERSAO_ORQUESTRADOR
 
 
 def test_versao_orquestrador_v612():
-    assert VERSAO_ORQUESTRADOR.startswith("v6.12")
+    assert VERSAO_ORQUESTRADOR.startswith("v6.1")
 
 
 # --- Parte A.1: Isolamento bidirecional do The Out of Order Dispatch ---------

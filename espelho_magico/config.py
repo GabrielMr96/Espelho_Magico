@@ -529,6 +529,18 @@ CONSOLIDACAO_GIRO_SUBTITULOS_NEUTROS_POR_PROGRAMA = dict(
 CONSOLIDACAO_GIRO_SUBCATEGORIAS_POR_PROGRAMA = dict(
     CONSOLIDACAO.get("giro_subcategorias_por_programa") or {}
 )
+CONSOLIDACAO_SUBSTITUIR_BASTIDORES_ATIVO = bool(
+    CONSOLIDACAO.get("substituir_bastidores_ativo", True)
+)
+CONSOLIDACAO_SUBSTITUICAO_BASTIDORES_PADRAO = str(
+    CONSOLIDACAO.get("substituicao_bastidores_padrao") or "detalhes internos"
+)
+CONSOLIDACAO_PREFIXOS_GUARDA_CHUVA_NAO_ABSORVER = list(
+    CONSOLIDACAO.get("prefixos_secao_guarda_chuva_nao_absorver") or []
+)
+CONSOLIDACAO_PORTAIS_VETADOS_ATRIBUICAO = list(
+    CONSOLIDACAO.get("portais_vetados_atribuicao") or []
+)
 CONSOLIDACAO_DESTAQUE_CURTO_GIRO_ATIVO = bool(CONSOLIDACAO.get("destaque_curto_giro_ativo", True))
 CONSOLIDACAO_DESTAQUE_CURTO_GIRO_MAX_CHARS = max(
     80, int(CONSOLIDACAO.get("destaque_curto_giro_max_chars", 280))
@@ -939,6 +951,9 @@ GROUNDING_CONFLITO_CONTEXTO_FUNCAO = dict(
 )
 GROUNDING_POSICOES_ESPORTIVAS_PROTEGIDAS = list(
     GROUNDING_ENTIDADES_CFG.get("posicoes_esportivas_parenteses_protegidos") or []
+)
+GROUNDING_INSERIR_ANCORA_TOPO = bool(
+    GROUNDING_ENTIDADES_CFG.get("inserir_ancora_vinculos_topo", False)
 )
 
 AGENDA_RETENCAO_DIAS = _env_int("AGENDA_RETENCAO_DIAS", int(FUTEBOL.get("agenda_retencao_dias", 7)))

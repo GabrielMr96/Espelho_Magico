@@ -5650,16 +5650,20 @@ def auditar_prompt_edicao_qa(prompt_texto, nome_edicao="", md_texto="", idioma=N
                     f"Prompt PT-BR com termo(s) em EN: {', '.join(dict.fromkeys(v for v in vaz_pt[:4]))}.",
                 )
 
-        # 6. Trava vocal intacta
+        # 6. Trava vocal intacta + assinatura Spotify/Central do Caos (aceita todas as variações do pool `fecho`)
         if eh_en:
             obrig_voc = ("[MALE HOST]", "[FEMALE HOST]")
         else:
             obrig_voc = ("[APRESENTADORA (VOZ FEMININA)]", "[APRESENTADOR (VOZ MASCULINA)]")
         faltam_voc = [m for m in obrig_voc if m not in limpo]
+        if "spotify" not in limpo.lower():
+            faltam_voc.append("Spotify")
+        if "central do caos" not in limpo.lower():
+            faltam_voc.append("Central do Caos")
         if faltam_voc:
             _add(
                 "prompt_trava_vocal_ausente",
-                f"Prompt sem trava(s) vocal(is) obrigatória(s): {', '.join(faltam_voc)}.",
+                f"Prompt sem trava(s) vocal(is)/CTA obrigatória(s): {', '.join(faltam_voc)}.",
             )
     except Exception as exc:
         logger.debug(f"[QA Prompt] Auditoria de prompt ignorada (fail-open): {exc}")

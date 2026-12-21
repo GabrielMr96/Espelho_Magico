@@ -4,7 +4,13 @@
   "janela_anti_repeticao_episodios": 3,
   "programas_permitidos": {
     "abertura.fofoca_de_firma": ["Boletim Fora de Ordem", "Ata de Reunião", "Fechamento de Caixa"],
-    "conducao.efeito_domino": ["Boletim Fora de Ordem", "Ata de Reunião", "Fechamento de Caixa"]
+    "conducao.efeito_domino": ["Boletim Fora de Ordem", "Ata de Reunião", "Fechamento de Caixa"],
+    "assinatura.bola_fora_ou_golaco": ["Gol Contra"],
+    "assinatura.ingresso_ou_streaming": ["Pipoca Vencida"],
+    "assinatura.day_one_ou_promocao": ["Controle Quebrado"],
+    "assinatura.solucao_ou_gambiarra": ["Hackeando o Problema", "Alucinação Sintética"],
+    "assinatura.conta_fecha_ou_fura": ["Fechamento de Caixa", "Ata de Reunião", "Boletim Fora de Ordem"],
+    "assinatura.ciencia_ou_papo_furado": ["Diagnóstico Sincero"]
   },
   "pt": {
     "abertura": {
@@ -13,7 +19,9 @@
       "velorio_ironico": "Velório Irônico: APRESENTADOR e APRESENTADORA abrem em tom fúnebre sarcástico pro fiasco do dia antes da vinheta",
       "pergunta_seca_na_lata": "Pergunta Seca na Lata: APRESENTADORA faz pergunta direta da capa (máx. 12 palavras) e APRESENTADOR corta pra vinheta",
       "manchete_seca": "Manchete Seca: APRESENTADOR crava a capa sem rodeio em 1 linha e APRESENTADORA já devolve provocação pra vinheta",
-      "fofoca_de_firma": "Fofoca de Firma: APRESENTADOR e APRESENTADORA tratam o nome da capa como colega sem noção da firma pra vinheta"
+      "fofoca_de_firma": "Fofoca de Firma: APRESENTADOR e APRESENTADORA tratam o nome da capa como colega sem noção da firma pra vinheta",
+      "vinheta_seca_na_lata": "Vinheta no Segundo 0: APRESENTADOR abre direto na vinheta sem cold open antes e APRESENTADORA já entra rasgando na notícia de capa",
+      "gancho_na_capa": "Imersão na Capa: APRESENTADORA e APRESENTADOR fazem 2 trocas curtas já dentro da notícia principal (sem metáfora externa) e soltam a vinheta de forma orgânica"
     },
     "atrito": {
       "choque_de_lentes": "Choque de Lentes: APRESENTADOR e APRESENTADORA atacam a capa por ângulos opostos (1–2 trocas firmes).",
@@ -25,14 +33,20 @@
       "ritmo_cadenciado": "Ritmo Cadenciado: APRESENTADOR e APRESENTADORA cobrem tudo com 2–3 trocas de respiro na capa e notas enxutas sem correria",
       "metralhadora_de_fatos": "Metralhadora de Fatos: APRESENTADOR e APRESENTADORA cobrem todas as pautas/números com 1 comentário ácido curto por bloco",
       "efeito_domino": "Efeito Dominó: APRESENTADOR dá o fato e APRESENTADORA crava em 1 frase o impacto no bolso ou no trabalho",
-      "foco_no_dominio": "Lupa de Especialista: APRESENTADOR dá o fato e APRESENTADORA cobra impacto real na prática (campo, tela, gameplay ou código)"
+      "foco_no_dominio": "Olhar Prático: APRESENTADOR dá o fato e APRESENTADORA cobra impacto real na prática (campo, tela, gameplay ou código)"
     },
     "assinatura": {
-      "selo_detector_bullshit": "Selo Detector de Bullshit (0–10): APRESENTADOR e APRESENTADORA dão nota por critério distinto (dados vs. cara de pau) a 1 desculpa do dia.",
-      "tradutor_de_lorota": "Tradutor de Lorota: APRESENTADOR lê o eufemismo bonito e APRESENTADORA traduz pro português direto.",
-      "hype_ou_golpe": "Hype ou Golpe (0–10): APRESENTADOR e APRESENTADORA dão nota por critério próprio (entrega vs. marketing) a 1 lançamento ou promessa.",
-      "podio_da_vergonha": "Pódio da Vergonha: em 1 treta de 2–3 lados, APRESENTADOR e APRESENTADORA defendem quem saiu mais queimado antes do veredito.",
-      "aposta_de_boteco": "Aposta de Curto Prazo: em 1 pauta quente, APRESENTADOR e APRESENTADORA cravam cenários diferentes pra 6–12 meses."
+      "selo_detector_bullshit": "Sem anunciar rótulo, APRESENTADOR e APRESENTADORA dão nota (0–10) por ângulos distintos (dados vs. cara de pau) a 1 desculpa do dia.",
+      "tradutor_de_lorota": "Sem anunciar rótulo, APRESENTADOR lê 1 eufemismo bonito e APRESENTADORA traduz pro português direto.",
+      "hype_ou_golpe": "Sem anunciar rótulo, APRESENTADOR e APRESENTADORA dão nota (0–10) por ângulos distintos (entrega vs. marketing) a 1 lançamento ou promessa.",
+      "podio_da_vergonha": "Sem anunciar rótulo, em 1 treta de 2–3 lados, APRESENTADOR e APRESENTADORA defendem quem saiu mais queimado antes do veredito.",
+      "aposta_de_boteco": "Sem anunciar rótulo, em 1 pauta quente, APRESENTADOR e APRESENTADORA cravam cenários diferentes pra 6–12 meses.",
+      "bola_fora_ou_golaco": "Sem anunciar nome de quadro, julguem 1 decisão tática, contratação ou fala de vestiário: APRESENTADOR avalia campo/bola jogada e APRESENTADORA cobra resultado.",
+      "ingresso_ou_streaming": "Sem anunciar nome de quadro, julguem 1 estreia ou anúncio: APRESENTADOR mede se vale sala de cinema e APRESENTADORA cobra se tem cara de fórmula preguiçosa.",
+      "day_one_ou_promocao": "Sem anunciar nome de quadro, julguem 1 lançamento, hardware ou remake: APRESENTADOR olha empolgação de gameplay e APRESENTADORA cobra se pede esperar patch/desconto.",
+      "solucao_ou_gambiarra": "Sem anunciar nome de quadro, avaliem 1 ferramenta, política ou medida tech: APRESENTADOR olha arquitetura real e APRESENTADORA expõe se é marketing ou remendo.",
+      "conta_fecha_ou_fura": "Sem anunciar nome de quadro, contrastem 1 número ou promessa econômica: APRESENTADOR traz o discurso oficial e APRESENTADORA bate com o impacto prático no bolso.",
+      "ciencia_ou_papo_furado": "Sem anunciar nome de quadro, avaliem 1 estudo, tendência ou medida de saúde: APRESENTADOR olha evidência clínica e APRESENTADORA cobra a prática real no paciente/posto."
     },
     "saideira": {
       "salva_ou_queima": "Salva ou Queima (30s): APRESENTADORA lê 3 itens e APRESENTADOR diz salva ou queima (PROIBIDO numerar ou usar ordinais).",
@@ -40,6 +54,12 @@
       "resumo_frase_toxica": "Resumo em 1 Frase Ácida: APRESENTADOR e APRESENTADORA resumem o caos do dia em 1 frase curta cada.",
       "dilema_impossivel": "Dilema Impossível: APRESENTADORA joga 1 escolha absurda entre dois fatos reais e APRESENTADOR responde na lata.",
       "pergunta_bomba_spotify": "Pergunta-Bomba Spotify: APRESENTADOR e APRESENTADORA jogam 1 pergunta binária rápida pros comentários."
+    },
+    "fecho": {
+      "classico_da_casa": "Fecho (TRAVA VOCAL): [APRESENTADORA (VOZ FEMININA)]: \"Deixem 5 estrelas na porra do Spotify, comentem no episódio e sigam a Central do Caos! {ALVO_FECHO}, vão à merda!\" (só alvo concreto, nunca conceito abstrato) -> [APRESENTADOR (VOZ MASCULINA)]: \"Fui!\"",
+      "cta_bate_bola": "Fecho (TRAVA VOCAL): [APRESENTADORA (VOZ FEMININA)] pede 5 estrelas, comentário e seguir a Central do Caos no Spotify colando no clima do dia -> [APRESENTADOR (VOZ MASCULINA)] manda 1 alfinetada seca em {ALVO_FECHO} (alvo concreto, nunca abstrato) e fecha curto (\"Valeu!\" ou \"Até a próxima!\").",
+      "fecho_emendado": "Fecho (TRAVA VOCAL): sem pausa nem dupla despedida — [APRESENTADORA (VOZ FEMININA)] emenda a saideira direto no pedido de 5 estrelas, comentário e seguir a Central do Caos no Spotify -> [APRESENTADOR (VOZ MASCULINA)]: \"É isso, fui!\"",
+      "fecho_seco_sem_vilao": "Fecho (TRAVA VOCAL): tom limpo (ideal sem vilão óbvio ou em pauta séria/luto) — [APRESENTADORA (VOZ FEMININA)] agradece quem ouviu e pede 5 estrelas e seguir a Central do Caos no Spotify sem xingamento forçado -> [APRESENTADOR (VOZ MASCULINA)]: \"Valeu, até amanhã!\""
     }
   },
   "en": {
@@ -48,7 +68,9 @@
       "choque_de_numeros": "Number Shock: FEMALE HOST drops the lead's wildest figure and MALE HOST snaps back in disbelief into the intro",
       "velorio_ironico": "Ironic Funeral: MALE HOST and FEMALE HOST open in sarcastic mourning for today's biggest flop into the intro",
       "pergunta_seca_na_lata": "Blunt Question: MALE HOST fires 1 blunt question on the lead (max 12 words); FEMALE HOST snaps back into the intro",
-      "manchete_seca": "Dry Headline: MALE HOST lands the lead straight in 1 line and FEMALE HOST fires a sharp jab into the intro"
+      "manchete_seca": "Dry Headline: MALE HOST lands the lead straight in 1 line and FEMALE HOST fires a sharp jab into the intro",
+      "vinheta_seca_na_lata": "Zero-Second Intro: MALE HOST opens straight on the show intro at 0:00 with no cold open and FEMALE HOST jumps right into Story 1",
+      "gancho_na_capa": "In-Story Hook: FEMALE HOST and MALE HOST trade 2 crisp lines already inside the lead story (zero outside metaphor), then drop the intro naturally"
     },
     "atrito": {
       "choque_de_lentes": "Clashing Lenses: MALE HOST and FEMALE HOST hit the lead from opposite angles (1–2 firm turns).",
@@ -60,14 +82,16 @@
       "ritmo_cadenciado": "Measured Pace: FEMALE HOST and MALE HOST cover every story with 2–3 breathing turns on leads and crisp picks",
       "metralhadora_de_fatos": "Fact Machine-Gun: FEMALE HOST and MALE HOST cover every story/number with 1 sharp comment per block (no dry list)",
       "efeito_domino": "Domino Effect: FEMALE HOST gives the fact and MALE HOST nails the wallet or work fallout in 1 dry line",
-      "foco_no_dominio": "Specialist Lens: FEMALE HOST gives the fact and MALE HOST presses the real-world impact behind the headline"
+      "foco_no_dominio": "Practical Angle: FEMALE HOST gives the fact and MALE HOST presses the real-world impact behind the headline"
     },
     "assinatura": {
-      "selo_detector_bullshit": "Bullshit Detector Seal (0–10): MALE HOST and FEMALE HOST score 1 excuse or bold claim of the day on different criteria.",
-      "tradutor_de_lorota": "Spin Translator: FEMALE HOST reads today's slick PR spin and MALE HOST translates it into plain English.",
-      "hype_ou_golpe": "Hype or Scam (0–10): MALE HOST and FEMALE HOST score 1 launch or promise on different criteria (delivery vs. marketing).",
-      "podio_da_vergonha": "Podium of Shame: in 1 messy feud today, MALE HOST and FEMALE HOST argue who looked worst before calling the verdict.",
-      "aposta_de_boteco": "Short-Term Bet: on 1 hot story, FEMALE HOST and MALE HOST each call a different outcome 6–12 months out."
+      "selo_detector_bullshit": "Without announcing a title, MALE HOST and FEMALE HOST score (0–10) 1 excuse or bold claim of the day from different angles.",
+      "tradutor_de_lorota": "Without announcing a title, FEMALE HOST reads today's slick PR spin and MALE HOST translates it into plain English.",
+      "hype_ou_golpe": "Without announcing a title, MALE HOST and FEMALE HOST score (0–10) 1 launch or promise (delivery vs. marketing).",
+      "podio_da_vergonha": "Without announcing a title, in 1 messy feud today, MALE HOST and FEMALE HOST argue who looked worst before calling the verdict.",
+      "aposta_de_boteco": "Without announcing a title, on 1 hot story, FEMALE HOST and MALE HOST each call a different outcome 6–12 months out.",
+      "reality_check": "Without announcing a segment title, FEMALE HOST tests 1 official number or promise against real-world math while MALE HOST exposes the PR spin.",
+      "quick_bet": "Without announcing a segment title, MALE HOST bets on the cynical outcome of 1 major move today while FEMALE HOST calls the practical outcome."
     },
     "saideira": {
       "salva_ou_queima": "Save or Burn (30s): MALE HOST fires 3 items and FEMALE HOST snaps save or burn (NEVER number/ordinals).",
@@ -75,6 +99,12 @@
       "resumo_frase_toxica": "1-Line Sharp Recap: FEMALE HOST and MALE HOST sum up today's chaos in 1 short sharp line each before sign-off.",
       "dilema_impossivel": "Impossible Dilemma: MALE HOST drops 1 absurd choice between two real stories and FEMALE HOST answers on the spot.",
       "pergunta_bomba_spotify": "Spotify Bomb Question: FEMALE HOST and MALE HOST throw 1 quick yes/no question for listeners in the comments."
+    },
+    "fecho": {
+      "classico_da_casa": "Sign-off (VOCAL LOCK): [MALE HOST]: \"Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos! [concrete person/company/agency culprit in 3rd person — never abstract nouns], go to hell!\" -> [FEMALE HOST]: \"I'm out!\"",
+      "cta_bate_bola": "Sign-off (VOCAL LOCK): [MALE HOST] asks for 5 stars, a comment, and a follow for Central do Caos on Spotify tied to today's mood -> [FEMALE HOST] lands 1 dry jab at a concrete culprit and closes short (\"Catch you next time!\" or \"Later.\").",
+      "fecho_emendado": "Sign-off (VOCAL LOCK): zero pause or double goodbye — [MALE HOST] rolls straight from the outro bit into the 5-star, comment, and follow Central do Caos Spotify CTA -> [FEMALE HOST]: \"That's it, I'm out!\"",
+      "fecho_seco_sem_vilao": "Sign-off (VOCAL LOCK): clean close (for heavy or no-villain days) — [MALE HOST] thanks listeners and asks for 5 stars and a follow for Central do Caos on Spotify with zero forced curse-out -> [FEMALE HOST]: \"Catch you tomorrow!\""
     }
   }
 }

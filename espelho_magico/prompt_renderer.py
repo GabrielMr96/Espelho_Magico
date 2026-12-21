@@ -117,6 +117,7 @@ CHAVES_DINAMICAS = (
     "DINAMICA_CONDUCAO",
     "ASSINATURA",
     "DINAMICA_SAIDEIRA",
+    "DINAMICA_FECHO",
 )
 _SLOTS_DINAMICAS = (
     ("abertura", "DINAMICA_ABERTURA"),
@@ -124,7 +125,48 @@ _SLOTS_DINAMICAS = (
     ("conducao", "DINAMICA_CONDUCAO"),
     ("assinatura", "ASSINATURA"),
     ("saideira", "DINAMICA_SAIDEIRA"),
+    ("fecho", "DINAMICA_FECHO"),
 )
+_RE_SECAO_QUIZ_MD = re.compile(
+    r"^#{2,3}\s*(?:Quiz|Quizzes|Trivia|Desafio|Pergunta\s+do\s+Dia)\b",
+    re.I | re.M,
+)
+_LINHA_QUIZ_PT = (
+    '- Quiz: só com pergunta e gabarito na edição (nunca da memória); sem A/B/C/D, 1/2/3/4, '
+    'ordinais, "em texto puro" ou "o que a produção separou" — chutem e revelem.'
+)
+_LINHA_QUIZ_EN = (
+    '- Quizzes: ONLY if both question and official answer appear in today\'s briefing (never invent from memory); '
+    'without A/B/C/D, 1/2/3/4, or ordinals; never say "pure text" or "what production picked" — guess, then reveal.'
+)
+
+
+def markdown_contem_quiz(md_texto):
+    """Detecta explicitamente se o `.md` da edição contém seção/subseção de quiz."""
+    if not md_texto or not str(md_texto).strip():
+        return False
+    try:
+        return bool(_RE_SECAO_QUIZ_MD.search(str(md_texto)))
+    except Exception:
+        return False
+
+
+def _injetar_bloco_quiz_condicional(prompt_texto, idioma="pt", md_texto="", incluir_quiz=None):
+    """Injeta instrução de Quiz somente quando a edição real tiver bloco de quiz (evita quiz fantasma)."""
+    deve_incluir = bool(incluir_quiz) if incluir_quiz is not None else markdown_contem_quiz(md_texto)
+    if not deve_incluir or not prompt_texto:
+        return prompt_texto
+    eh_en = str(idioma or "pt").strip().lower().startswith("en")
+    linha_quiz = _LINHA_QUIZ_EN if eh_en else _LINHA_QUIZ_PT
+    if linha_quiz in prompt_texto:
+        return prompt_texto
+    ancora_rx = re.compile(
+        r"^(-\s+(?:Quick bit|Quadro curto)\b[^\n]*)$",
+        re.I | re.M,
+    )
+    if ancora_rx.search(prompt_texto):
+        return ancora_rx.sub(r"\1\n" + linha_quiz, prompt_texto, count=1)
+    return prompt_texto.rstrip() + "\n" + linha_quiz
 _LOCK_HISTORICO_DINAMICAS = threading.Lock()
 _CACHE_LEITURA_PROMPT = {}
 
@@ -458,30 +500,46 @@ def sortear_dinamicas_programa(
                 ultimo_leg = str(anterior.get(slot) or "").strip()
                 recentes = [ultimo_leg] if ultimo_leg else []
 
-            # Recua a janela caso o pool tenha menos opções do que `janela_ep`, garantindo sempre >= 1 elegível.
-            elegiveis = list(candidatos)
-            if len(candidatos) > 1:
-                for k_jan in range(min(janela_ep, len(recentes)), 0, -1):
-                    bloq = set(recentes[-k_jan:])
-                    rest = [c for c in candidatos if c not in bloq]
-                    if rest:
-                        elegiveis = rest
-                        break
-
-            # Anti-colisão no mesmo dia apenas entre programas PT-BR para `abertura` e `assinatura` (Dispatch EN isolado).
-            if not eh_en and slot in ("abertura", "assinatura") and len(elegiveis) > 1:
-                usados_hoje_pt = set()
+            # Anti-colisão no mesmo dia entre programas PT-BR tem prioridade sobre a janela histórica do programa
+            # para garantir que edições do mesmo turno nunca repitam abertura, assinatura ou fecho (Dispatch EN isolado).
+            if not eh_en and slot in ("abertura", "assinatura", "fecho") and len(candidatos) > 1:
+                registros_hoje = []
                 for outro_k, outro_reg in historico.items():
                     if outro_k == chave_prog or not isinstance(outro_reg, dict):
                         continue
                     if str(outro_reg.get("idioma") or "pt").strip().lower().startswith("en"):
                         continue
                     dia_outro = str(outro_reg.get("data_dia") or str(outro_reg.get("atualizado_em") or "")[:10]).strip()
-                    if dia_outro == hoje_iso and outro_reg.get(slot):
-                        usados_hoje_pt.add(str(outro_reg[slot]).strip())
-                sem_colisao = [c for c in elegiveis if c not in usados_hoje_pt]
-                if sem_colisao:
-                    elegiveis = sem_colisao
+                    val_slot = str(outro_reg.get(slot) or "").strip()
+                    if dia_outro == hoje_iso and val_slot:
+                        ts_outro = str(outro_reg.get("atualizado_em") or "")
+                        registros_hoje.append((ts_outro, val_slot))
+                registros_hoje.sort(key=lambda item: item[0])
+                usados_hoje_ord = [val for _, val in registros_hoje]
+                usados_hoje_uniq = []
+                for val in reversed(usados_hoje_ord):
+                    if val not in usados_hoje_uniq:
+                        usados_hoje_uniq.append(val)
+                usados_hoje_uniq.reverse()
+                limite_bloq_hoje = min(len(candidatos) - 1, len(usados_hoje_uniq))
+                pool_sem_colisao = list(candidatos)
+                if limite_bloq_hoje > 0:
+                    bloq_hoje = set(usados_hoje_uniq[-limite_bloq_hoje:])
+                    rest_hoje = [c for c in candidatos if c not in bloq_hoje]
+                    if rest_hoje:
+                        pool_sem_colisao = rest_hoje
+            else:
+                pool_sem_colisao = list(candidatos)
+
+            # Sobre o pool já livre de colisão diária, recua a janela de `janela_ep` episódios do próprio programa.
+            elegiveis = list(pool_sem_colisao)
+            if len(pool_sem_colisao) > 1:
+                for k_jan in range(min(janela_ep, len(recentes)), 0, -1):
+                    bloq = set(recentes[-k_jan:])
+                    rest = [c for c in pool_sem_colisao if c not in bloq]
+                    if rest:
+                        elegiveis = rest
+                        break
 
             # Em edições volumosas priorizamos ritmo mais enxuto configurável sem engessar em peso excessivo.
             if slot == "conducao" and mega_edicao and conducao_prioritaria in elegiveis and len(elegiveis) > 1:
@@ -558,6 +616,7 @@ def _formatar_resumo_slots(ids_din):
         ("conducao", "condução"),
         ("assinatura", "assinatura"),
         ("saideira", "saideira"),
+        ("fecho", "fecho"),
     )
     partes = [
         f"{rotulo}={escape(ids_din[chave])}"
@@ -583,6 +642,8 @@ def renderizar_prompt_programa(
     emitir_log=True,
     numero_edicao=None,
     data_ref=None,
+    md_texto="",
+    incluir_quiz=None,
 ):
     """Renderiza e valida o prompt completo de um programa a partir de template, configuração e roletas globais."""
     cfg = carregar_config_programas(caminho_programas=caminho_programas)
@@ -648,6 +709,17 @@ def renderizar_prompt_programa(
             for chave, texto_val in textos_din.items():
                 prompt_renderizado = prompt_renderizado.replace("{" + chave + "}", texto_val)
 
+        # Reaplica chaves do programa após as dinâmicas porque módulos de `fecho` podem conter `{ALVO_FECHO}`.
+        for chave_pos, val_pos in dados_prog.items():
+            if isinstance(val_pos, str) and val_pos.strip():
+                tok_pos = "{" + chave_pos + "}"
+                if tok_pos in prompt_renderizado:
+                    prompt_renderizado = prompt_renderizado.replace(tok_pos, val_pos.strip())
+
+        prompt_renderizado = _injetar_bloco_quiz_condicional(
+            prompt_renderizado, idioma="pt", md_texto=md_texto, incluir_quiz=incluir_quiz
+        )
+
         if numero_edicao is not None or data_ref is not None:
             prompt_renderizado = injetar_vinheta_real(
                 prompt_renderizado,
@@ -695,6 +767,10 @@ def renderizar_prompt_programa(
             )
             for chave, texto_val in textos_din.items():
                 prompt_ext = prompt_ext.replace("{" + chave + "}", texto_val)
+
+        prompt_ext = _injetar_bloco_quiz_condicional(
+            prompt_ext, idioma="en", md_texto=md_texto, incluir_quiz=incluir_quiz
+        )
 
         if numero_edicao is not None or data_ref is not None:
             prompt_ext = injetar_vinheta_real(
@@ -819,31 +895,67 @@ def validar_todas_combinacoes_prompts(
         else:
             raise ErroRenderizacaoPrompt(f"Programa '{alvo}' não encontrado na configuração de prompts.")
 
-        # Pré-expande a vinheta no molde base apenas 1× por programa (idêntico a expandir após substituir os slots).
+        # Pré-calcula tamanho base e variações por slot evitando concatenar strings em 15k+ combos quando possível.
+        dados_din = carregar_dinamicas(caminho_dinamicas=caminho_dinamicas)
+        bloco_din = dados_din.get(idioma_prog) or {}
         base_prog_exp = injetar_vinheta_real(base_prog, numero_edicao=999, data_ref=data_pior_caso, idioma=idioma_prog)
-        tamanhos = []
-        tamanhos_exp = []
-        pior_prompt = ""
-        for _ids, textos in combos:
-            txt = base_prog
-            txt_exp = base_prog_exp
-            for k_d, v_d in textos.items():
-                tok_d = "{" + k_d + "}"
-                txt = txt.replace(tok_d, v_d)
-                txt_exp = txt_exp.replace(tok_d, v_d)
-            if "{" in txt or "}" in txt:
-                raise ErroRenderizacaoPrompt(f"Prompt de '{nome_real}' manteve chave sem substituição.")
-            tamanhos.append(len(txt.strip()))
-            t_exp_len = len(txt_exp.strip())
-            tamanhos_exp.append(t_exp_len)
-            if t_exp_len > len(pior_prompt):
-                pior_prompt = txt_exp.strip()
+        alvo_fecho_val = (
+            dados_pt.get("ALVO_FECHO", "").strip()
+            if (idioma_prog == "pt" and isinstance(dados_pt, dict))
+            else ""
+        )
+
+        opcoes_lens_slot = []
+        opcoes_pior_slot = {}
+        base_sem_slots = base_prog
+        base_exp_sem_slots = base_prog_exp
+        for slot_nome, chave_tpl in _SLOTS_DINAMICAS:
+            tok_d = "{" + chave_tpl + "}"
+            if tok_d not in base_prog:
+                continue
+            mapa_slot = bloco_din.get(slot_nome)
+            if not isinstance(mapa_slot, dict) or not mapa_slot:
+                raise ErroRenderizacaoPrompt(f"Slot '{slot_nome}' vazio para '{idioma_prog}'.")
+            ids_brutos = [str(k).strip() for k, v in mapa_slot.items() if str(k).strip() and str(v).strip()]
+            ids_filtrados = _filtrar_candidatos_por_programa(dados_din, slot_nome, ids_brutos, nome_programa=nome_real)
+            vals_slot = []
+            for cid in ids_filtrados:
+                val_txt = str(mapa_slot[cid]).strip()
+                if alvo_fecho_val and "{ALVO_FECHO}" in val_txt:
+                    val_txt = val_txt.replace("{ALVO_FECHO}", alvo_fecho_val)
+                if "{" in val_txt or "}" in val_txt:
+                    raise ErroRenderizacaoPrompt(f"Módulo '{idioma_prog}.{slot_nome}.{cid}' em '{nome_real}' manteve chave sem substituição.")
+                vals_slot.append(val_txt)
+            base_sem_slots = base_sem_slots.replace(tok_d, "")
+            base_exp_sem_slots = base_exp_sem_slots.replace(tok_d, "")
+            opcoes_lens_slot.append([len(v) for v in vals_slot])
+            opcoes_pior_slot[chave_tpl] = max(vals_slot, key=len)
+
+        if "{" in base_sem_slots or "}" in base_sem_slots:
+            raise ErroRenderizacaoPrompt(f"Prompt de '{nome_real}' manteve chave sem substituição.")
+
+        len_base = len(base_sem_slots.strip())
+        len_base_exp = len(base_exp_sem_slots.strip())
+        total_combos = 1
+        soma_min = 0
+        soma_max = 0
+        for lens in opcoes_lens_slot:
+            total_combos *= len(lens)
+            soma_min += min(lens)
+            soma_max += max(lens)
+
+        pior_prompt = base_prog_exp
+        for chave_tpl, val_pior in opcoes_pior_slot.items():
+            pior_prompt = pior_prompt.replace("{" + chave_tpl + "}", val_pior)
+        pior_prompt = pior_prompt.strip()
+        pior_com_quiz = _injetar_bloco_quiz_condicional(pior_prompt, idioma=idioma_prog, incluir_quiz=True)
 
         resumo[nome_real] = {
-            "min": min(tamanhos),
-            "max": max(tamanhos),
-            "max_expandido": max(tamanhos_exp),
-            "combos": len(combos),
+            "min": len_base + soma_min,
+            "max": len_base + soma_max,
+            "max_expandido": len(pior_prompt),
+            "max_expandido_com_quiz": len(pior_com_quiz),
+            "combos": total_combos,
             "pior_prompt": pior_prompt,
         }
     return resumo
@@ -865,6 +977,8 @@ def salvar_prompt_edicao(
     rng=None,
     numero_edicao=None,
     data_ref=None,
+    md_texto="",
+    incluir_quiz=None,
 ):
     """Renderiza e grava o prompt junto ao arquivo da edição sem usar extensão `.md` para não interferir no histórico."""
     if numero_edicao is None:
@@ -889,6 +1003,8 @@ def salvar_prompt_edicao(
         retornar_metadados=True,
         numero_edicao=numero_edicao,
         data_ref=data_ref,
+        md_texto=md_texto,
+        incluir_quiz=incluir_quiz,
     )
     if not prompt_texto:
         return None, ""
