@@ -1,6 +1,5 @@
 import sqlite3
 
-from espelho_magico import config
 from espelho_magico.consolidacao import realinhar_subsecoes_desalinhadas_detalhado
 from espelho_magico.memoria_editorial import (
     extrair_resumo_1_linha,

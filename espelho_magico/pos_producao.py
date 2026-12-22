@@ -28,7 +28,7 @@ import time
 from typing import Any
 
 from . import config
-from .log import escape, log_detalhe
+from .log import escape
 
 logger = logging.getLogger("EspelhoMagico")
 

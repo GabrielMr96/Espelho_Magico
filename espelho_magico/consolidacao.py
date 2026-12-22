@@ -9513,7 +9513,6 @@ def _aplicar_substituicao_cargo_vigente_linha(linha, reg, apenas_detectar=False)
         for n in nomes_alvo
     )
     cargo_pt = str(reg.get("cargo_vigente_pt") or "presidente dos EUA").strip()
-    cargo_en = str(reg.get("cargo_vigente_en") or "U.S. president").strip()
 
     # Sempre bloqueia variante inequívoca ligada ao país ('presidente eleito dos EUA'), e variantes genéricas só quando citam o titular.
     substituições = [

@@ -629,6 +629,9 @@ TRIAGEM_LIMIAR_CLUSTER_EVENTO = _env_float(
     float(TRIAGEM_EDITORIAL.get("limiar_cluster_evento", 0.45)),
     minimo=0.1,
 )
+ORCAMENTOS_PROMPTS = dict(_CONFIG.get("orcamentos_prompts") or {})
+TRIAGEM_LLM_LOTE = dict(_CONFIG.get("triagem_llm_lote") or {})
+CACHE_TRIAGEM_LOTE_DIR = BASE_DIR / str(TRIAGEM_LLM_LOTE.get("diretorio_cache") or ".cache_triagem_lote")
 MEMORIA_EDITORIAL_CFG = _CONFIG.get("memoria_editorial", {})
 MEMORIA_INDEXACAO_AUTOMATICA_AO_RODAR = _env_bool(
     "MEMORIA_INDEXACAO_AUTOMATICA_AO_RODAR",

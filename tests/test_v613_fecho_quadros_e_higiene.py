@@ -11,7 +11,6 @@ from espelho_magico.consolidacao import (
     filtrar_bullets_fora_escopo_giro,
     limpar_atribuicao_portais_vetados,
     sanear_bastidores_prosa,
-    sanitizar_markdown_final,
 )
 from espelho_magico.grounding import remover_ancora_vinculos_topo
 from espelho_magico.prompt_renderer import (

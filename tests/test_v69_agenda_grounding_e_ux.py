@@ -2,7 +2,6 @@
 
 import datetime
 import io
-from types import SimpleNamespace
 
 from rich.console import Console
 

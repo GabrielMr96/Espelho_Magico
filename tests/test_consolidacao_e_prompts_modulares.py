@@ -479,7 +479,7 @@ def test_consolidacao_em_edicoes_reais_recentes_sem_regressao_nem_perda_numerica
 
 
 def test_nao_aninha_por_mencao_secundaria_no_corpo_e_deduplica_noticia_repetida():
-    from espelho_magico.validacao import _anexacao_faz_sentido, _numeros
+    from espelho_magico.validacao import _anexacao_faz_sentido
 
     # 1) Seções separadas: Obra A apenas cita Obra B no corpo; nova matéria sobre Obra B vai para Obra B e deduplica.
     md_separado = (
@@ -1256,7 +1256,6 @@ def test_v32_blindagem_menores_trava_vocal_pt_e_rigor_pautas_curtas():
     from espelho_magico.prompt_renderer import (
         carregar_config_programas,
         carregar_dinamicas,
-        renderizar_prompt_programa,
         renderizar_todos_programas,
     )
 

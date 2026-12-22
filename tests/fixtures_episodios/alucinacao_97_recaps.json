@@ -1,0 +1,13 @@
+{
+  "nome": "alucinacao_97_recaps",
+  "descricao": "Poda de recaps genéricos no Giro Rápido preservando Novas terminologias sem criar ### artificial.",
+  "markdown": "# Alucinação Sintética #97 — terça-feira, 22 de dezembro de 2026\n\n## Avanços da inteligência artificial em 2026\n\nA inteligência artificial evoluiu desde 2022 na tomada de decisão autônoma. Em 2027, o diferencial será o contexto acumulado e o poder de processamento.\n\n## Giro Rápido\n\n- **Evolução histórica:** A trajetória desde 2022 mostra a transição para a tomada de decisão autônoma.\n- **Vantagem competitiva:** Em 2027, o diferencial será o contexto acumulado.\n- **Capacidade computacional:** O poder de processamento consolidou-se em 2026.\n- **Novas terminologias:** O mercado discute *Memory Engineering* como próximo passo.\n",
+  "remover": [
+    "Evolução histórica",
+    "Vantagem competitiva",
+    "Capacidade computacional"
+  ],
+  "preservar": [
+    "Novas terminologias"
+  ]
+}

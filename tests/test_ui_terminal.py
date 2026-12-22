@@ -1,7 +1,6 @@
 import datetime
 import io
 import logging
-import re
 from logging.handlers import RotatingFileHandler
 from types import SimpleNamespace
 

@@ -267,6 +267,12 @@ def montar_html_feed_rss(titulo_base, artigos, agora_brt):
         dt_esc = html_lib.escape(art.get("data_hora") or agora_brt.strftime("%d/%m/%Y às %H:%M"))
         cabecalho_h2 = f'<a href="{url_esc}">{tit_esc}</a>' if url_esc else tit_esc
         attr_url = f' data-url="{url_esc}"' if url_esc else ""
+        if art.get("evento_key"):
+            attr_url += f' data-evento-key="{html_lib.escape(str(art["evento_key"]), quote=True)}"'
+        if art.get("dono_sugerido"):
+            attr_url += f' data-dono-sugerido="{html_lib.escape(str(art["dono_sugerido"]), quote=True)}"'
+        if art.get("destaque_score") is not None:
+            attr_url += f' data-destaque-score="{html_lib.escape(str(art["destaque_score"]), quote=True)}"'
         prio = art.get("prioridade")
         tag_prio = ""
         if prio == "DESTAQUE":

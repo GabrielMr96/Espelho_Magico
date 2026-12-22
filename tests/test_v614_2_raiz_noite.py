@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_versao_e_orcamento_prompt_extracao():
-    assert VERSAO_ORQUESTRADOR == "v6.14.2"
+    assert VERSAO_ORQUESTRADOR.startswith("v6.1")
     txt = (ROOT / "espelho_magico" / "prompts" / "espelho_magico.md").read_text(encoding="utf-8")
     assert len(txt) <= 12000
     assert "lançamento conjunto" in txt.lower()

@@ -1,0 +1,17 @@
+{
+  "nome": "sony_314_315",
+  "descricao": "Paráfrase de entidade única no Giro do Controle Quebrado #315 frente à capa do #314 (Sony/tarifas/reembolso).",
+  "programa": "Controle Quebrado",
+  "edicao_anterior": {
+    "edicao": 314,
+    "data_iso": "2026-12-21",
+    "nome_arquivo": "Controle Quebrado #314.md",
+    "markdown": "# Controle Quebrado #314 — segunda-feira, 21 de dezembro de 2026\n\n## Sony é desobrigada de repassar reembolsos de tarifas a consumidores\n\nUm juiz federal dos Estados Unidos decidiu que a Sony não precisa reembolsar clientes do PlayStation após a anulação de tarifas de importação impostas pelo governo federal.\n"
+  },
+  "edicao_atual": {
+    "edicao": 315,
+    "data_iso": "2026-12-22",
+    "markdown": "# Controle Quebrado #315 — terça-feira, 22 de dezembro de 2026\n\n## Giro Rápido\n\n- **Sony:** A empresa venceu um processo judicial nos Estados Unidos que exigia o reembolso de consumidores após aumentos de preços decorrentes de tarifas de importação que foram posteriormente anuladas.\n- **PlayStation:** Uma nova patente da Sony descreve um controle para o PS6 com latência negativa.\n"
+  },
+  "bullet_atualizacao_legitima": "**Sony:** Recurso judicial reverte decisão e obriga empresa a pagar US$ 45 milhões em reembolsos de tarifas para consumidores nos Estados Unidos."
+}

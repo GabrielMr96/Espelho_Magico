@@ -1167,6 +1167,42 @@
 
   "pasta_prompts_temporarios": "temp_prompts",
 
+  "orcamentos_prompts": {
+    "espelho_magico.md": 12000,
+    "espelho_magico_en.md": 8000,
+    "unificacao.md": 10000,
+    "unificacao_en.md": 6000,
+    "triagem_lote.md": 4500,
+    "podcast_max_expandido_com_quiz": 4500
+  },
+
+  "triagem_llm_lote": {
+    "ativo": true,
+    "versao_schema": "v1",
+    "fallback_deterministico": true,
+    "usar_cache": true,
+    "diretorio_cache": ".cache_triagem_lote",
+    "max_itens_por_chamada": 35,
+    "tamanho_lead_chars": 240,
+    "timeout_s": 45,
+    "preferir_leve": true,
+    "destaque_score_min_destaque": 6,
+    "respeitar_evergreen_programas": [
+      "Hackeando o Problema",
+      "Boletim Fora de Ordem",
+      "Fechamento de Caixa",
+      "Controle Quebrado"
+    ],
+    "excluir_programas": [],
+    "programas_ptbr_arbitraveis": [
+      "Controle Quebrado",
+      "Pipoca Vencida",
+      "Hackeando o Problema",
+      "Ata de Reunião",
+      "Alucinação Sintética"
+    ]
+  },
+
   "usar_google_search_nativo": false,
 
   "unificar_automatico": true,

@@ -1,5 +1,4 @@
 import base64
-import json
 
 from espelho_magico.deduplicacao import (
     carregar_historico_noticias,

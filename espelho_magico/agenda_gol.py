@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import quote_plus
 
 import requests
-from google import genai
+from google import genai  # noqa: F401  # mantido para monkeypatch em testes
 from google.genai import types
 
 from . import config

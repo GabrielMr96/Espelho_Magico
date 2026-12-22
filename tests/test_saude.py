@@ -1,7 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import io
 import json
-from types import SimpleNamespace
 
 import pytest
 from google.genai.errors import APIError

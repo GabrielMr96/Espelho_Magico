@@ -1,0 +1,21 @@
+{
+  "nome": "storm_3429_237_238",
+  "descricao": "Continuação legítima com Contexto anterior e identificador inédito Storm-3429 não deve gerar falso positivo.",
+  "programa": "Hackeando o Problema",
+  "edicao_anterior": {
+    "edicao": 237,
+    "data_iso": "2026-12-21",
+    "nome_arquivo": "Hackeando o Problema #237.md",
+    "markdown": "# Hackeando o Problema #237 — segunda-feira, 21 de dezembro de 2026\n\n## Ivanti suspende serviços de nuvem após ataque com credenciais roubadas\n\nA Ivanti interrompeu seu serviço de nuvem após invasores acessarem credenciais compartilhadas por clientes.\n"
+  },
+  "edicao_continuacao_valida": {
+    "edicao": 238,
+    "nome_arquivo": "Hackeando o Problema #238.md",
+    "markdown": "# Hackeando o Problema #238 — terça-feira, 22 de dezembro de 2026\n\n## Microsoft detecta campanha Storm-3429 com auxílio de IA contra credenciais da Ivanti\n\n> *Contexto anterior (Hackeando o Problema #237, 21/12/2026): A Ivanti interrompeu seu serviço de nuvem.*\n\nA Microsoft revelou a campanha Storm-3429 mirando credenciais da Ivanti em locatários do Entra ID.\n"
+  },
+  "edicao_copia_pura": {
+    "edicao": 238,
+    "nome_arquivo": "Hackeando o Problema #238.md",
+    "markdown": "# Hackeando o Problema #238 — terça-feira, 22 de dezembro de 2026\n\n## Ivanti suspende serviços de nuvem após ataque com credenciais roubadas\n\n> *Contexto anterior (Hackeando o Problema #237, 21/12/2026): A Ivanti interrompeu seu serviço de nuvem.*\n\nA Ivanti interrompeu seu serviço de nuvem após invasores acessarem credenciais compartilhadas por clientes.\n"
+  }
+}

@@ -21,11 +21,10 @@ from .agenda_gol import (
     salvar_agenda_por_data,
 )
 from .consolidacao import (
-    MINIMO_CARACTERES_EDICAO,
     SEPARADOR,
     aplicar_cabecalho_edicao,
     condensar_catalogos_mensais_detalhado,
-    consolidar_secoes_mesmo_assunto,
+    consolidar_secoes_mesmo_assunto,  # noqa: F401
     consolidar_secoes_mesmo_assunto_detalhado,
     converter_dialogos_roteiro_em_prosa,
     deduplicar_fechamento_mercado,
@@ -35,7 +34,6 @@ from .consolidacao import (
     eh_extracao_vazia_ou_invalida,
     escapar_cifroes_moeda_markdown,
     extrair_data_de_texto,
-    formatar_data_com_dia_semana,
     formatar_data_email,
     identificar_secoes_multifonte,
     inserir_apos_h1,
@@ -69,7 +67,7 @@ from .llm import (
     unir_partes_extraidas,
     verificar_completude,
 )
-from .log import console, contexto_grupo, escape, log_arquivo, log_detalhe, logger
+from .log import console, contexto_grupo, escape, log_arquivo, log_detalhe, logger  # noqa: F401
 from .memoria_editorial import (
     deduplicar_contra_ultimos_episodios,
     filtrar_giro_contra_programas_donos_ptbr,
@@ -91,35 +89,34 @@ from .pos_producao import (
 from .prompt_renderer import (
     ErroRenderizacaoPrompt,
     limpar_pasta_prompts_temporarios,
-    renderizar_prompt_programa,
-    renderizar_todos_programas,
+    renderizar_prompt_programa,  # noqa: F401
+    renderizar_todos_programas,  # noqa: F401
     salvar_prompt_edicao,
     validar_todas_combinacoes_prompts,
 )
 from .saude import diagnosticar_saude, registrar_qa_programa
 from .telemetry import painel_metricas, registrar_metrica
 from .ui import (
-    _ICONE_STATUS,
-    dica_notebooklm,
+    dica_notebooklm,  # noqa: F401
     encurtar_nome_modelo,
     formatar_aviso_emails_outro_turno,
     formatar_kb as _formatar_kb,
     formatar_modelo_resumo,
-    painel_configuracao as _painel_configuracao,
+    painel_configuracao as _painel_configuracao,  # noqa: F401
     painel_emails_outro_turno,
     painel_standby as _painel_standby,
     painel_status,
     renderizar_verificacao_se_preciso,
-    resumo_datas_grupo as _resumo_datas_grupo,
+    resumo_datas_grupo as _resumo_datas_grupo,  # noqa: F401
     tabela_auditoria_qa,
     tabela_plano as _tabela_plano,
-    tabela_resumo as _tabela_resumo,
+    tabela_resumo as _tabela_resumo,  # noqa: F401
     tocar_sinal_conclusao,
 )
 from .ui_terminal import ETAPAS_UI, UITerminal
 from .validacao import (
     AVISO,
-    CODIGOS_AUDITOR_SEMANTICO,
+    CODIGOS_AUDITOR_SEMANTICO,  # noqa: F401
     CODIGOS_QA_REPARAVEIS,
     aplicar_dupla_verificacao,
     aplicar_limpeza_estrutural_pos_auditoria,
@@ -132,7 +129,7 @@ from .validacao import (
     detectar_giro_sem_bullets,
     encontrar_blocos_lista_extensa,
     reestruturar_listas_extensas_detalhado,
-    renderizar_relatorio,
+    renderizar_relatorio,  # noqa: F401
     reorganizar_bloco_final,
     sanitizar_markdown_estrutural,
     validar_roteiro_md,
@@ -143,14 +140,13 @@ from .web_sources import (
     _chave_cronologica_email,
     _eh_edicao_night,
     _extrair_data_item,
-    _post_ja_extraido_localmente,
+    _post_ja_extraido_localmente,  # noqa: F401
     agrupar_emails,
     buscar_edicoes_faltantes_na_web,
     buscar_email_de_url,
-    carregar_controle_fontes,
+    carregar_controle_fontes,  # noqa: F401
     desfazer_controle_fonte,
     eh_peak_weekend_reader,
-    glob_escape,
     limpar_pasta_resultados_markdown,
     maior_edicao_existente,
     montar_contexto_edicao_anterior,
@@ -159,10 +155,9 @@ from .web_sources import (
     registrar_edicao_processada,
     registrar_fontes_processadas,
     registrar_historico_pautas,
-    salvar_controle_fontes,
     sincronizar_controle_edicoes,
-    sincronizar_controle_fontes_com_local,
-    ultima_data_extraida_local,
+    sincronizar_controle_fontes_com_local,  # noqa: F401
+    ultima_data_extraida_local,  # noqa: F401
 )
 
 ETAPAS_GRUPO = ETAPAS_UI  # Coleta · Pré-limpeza HTML · Extração LLM · Consolidação · Grounding · Validação & QA · Gravação
@@ -315,6 +310,12 @@ def _extrair_artigos_html_rss(conteudo_html):
         bloco = m.group(1)
         m_url = re.search(r'data-url="([^"]+)"', bloco, re.I) or re.search(r'href="([^"]+)"', bloco, re.I)
         url = _html.unescape(m_url.group(1)).strip().lower().rstrip("/") if m_url else ""
+        m_ek = re.search(r'data-evento-key="([^"]+)"', bloco, re.I)
+        evento_key = _html.unescape(m_ek.group(1)).strip().lower() if m_ek else ""
+        m_ds = re.search(r'data-dono-sugerido="([^"]+)"', bloco, re.I)
+        dono_sugerido = _html.unescape(m_ds.group(1)).strip() if m_ds else ""
+        m_sc = re.search(r'data-destaque-score="(\d+)"', bloco, re.I)
+        destaque_score = int(m_sc.group(1)) if m_sc else None
         m_tit = re.search(r"<h2[^>]*>(.*?)</h2>", bloco, re.I | re.S)
         tit_raw = re.sub(r"<[^>]+>", " ", m_tit.group(1)) if m_tit else ""
         titulo = re.sub(r"\s+", " ", _html.unescape(tit_raw)).strip()
@@ -327,6 +328,9 @@ def _extrair_artigos_html_rss(conteudo_html):
             "titulo": titulo,
             "texto": texto,
             "eh_destaque": eh_destaque,
+            "evento_key": evento_key,
+            "dono_sugerido": dono_sugerido,
+            "destaque_score": destaque_score,
         })
     return artigos
 
@@ -345,6 +349,10 @@ def _artigos_rss_sao_mesma_pauta(a, b, limiar_sim=0.55, min_tokens=3):
     from difflib import SequenceMatcher
 
     if a.get("url") and b.get("url") and a["url"] == b["url"]:
+        return True
+    ek_a = str(a.get("evento_key") or "").strip().lower()
+    ek_b = str(b.get("evento_key") or "").strip().lower()
+    if ek_a and ek_b and len(ek_a) >= 6 and ek_a == ek_b:
         return True
     ta, tb = _norm_arb(a.get("titulo")), _norm_arb(b.get("titulo"))
     if not ta or not tb:
@@ -393,6 +401,18 @@ def _escolher_dono_artigo_ptbr(artigo, prog_a, prog_b, regra, artigo_b=None):
             perd_g = prog_b if dono_g == prog_a else prog_a
             return dono_g, perd_g
 
+    # Sinal forte da triagem semântica em lote (v6.15), nunca cruzando com Dispatch EN.
+    for art_ref in (artigo, artigo_b):
+        if not isinstance(art_ref, dict):
+            continue
+        ds_n = _norm_arb(art_ref.get("dono_sugerido") or "")
+        if not ds_n or "out of order dispatch" in ds_n:
+            continue
+        if ds_n == _norm_arb(prog_a):
+            hits[prog_a] += 4
+        elif ds_n == _norm_arb(prog_b):
+            hits[prog_b] += 4
+
     if hits[prog_a] > hits[prog_b]:
         return prog_a, prog_b
     if hits[prog_b] > hits[prog_a]:
@@ -439,6 +459,112 @@ def _enriquecer_html_dono_arbitragem(em_dono, art_dono, art_perd):
     art_dono["bloco"] = bloco_novo
     art_dono["texto"] = f"{art_dono.get('texto', '')} {art_perd.get('texto', '')}".strip()
     return True
+
+
+def aplicar_triagem_lote_rss_configs(configs, *, cliente_llm=None, modo_offline=False, cfg_triagem=None):
+    """Roda 1 chamada de triagem semântica em lote por programa com e-mail RSS (v6.15, fail-open)."""
+    import html as _html
+
+    from .triagem_lote import aplicar_triagem_lote_itens
+
+    resumo_total = {
+        "programas": 0,
+        "descartados_escopo": 0,
+        "descartados_evergreen": 0,
+        "agrupados_evento": 0,
+        "fallbacks": 0,
+    }
+    if not configs or modo_offline or cliente_llm is None:
+        return resumo_total
+    try:
+        for cfg in configs:
+            rss_emails = [e for e in (getattr(cfg, "emails", None) or []) if (e.get("origem") or "").lower() == "rss"]
+            if not rss_emails:
+                continue
+            eh_en = (
+                (getattr(cfg, "chave", "") or "").lower() in config.PREFIXOS_INGLES
+                or "out of order dispatch" in _norm_arb(getattr(cfg, "titulo_base", ""))
+            )
+            idioma_cfg = "en" if eh_en else "pt"
+            teto_dest = config.obter_config_triagem(cfg.titulo_base).get("max_destaques", 5)
+
+            for em in rss_emails:
+                html_orig = em.get("conteudo_html") or ""
+                arts = _extrair_artigos_html_rss(html_orig)
+                if not arts:
+                    continue
+                itens_in = [
+                    {
+                        "id": f"a_{i}",
+                        "titulo": a["titulo"],
+                        "url": a["url"],
+                        "conteudo_html": a["bloco"],
+                        "prioridade": "DESTAQUE" if a["eh_destaque"] else "GIRO_RAPIDO",
+                    }
+                    for i, a in enumerate(arts)
+                ]
+                filtrados, st = aplicar_triagem_lote_itens(
+                    cfg.titulo_base,
+                    itens_in,
+                    idioma=idioma_cfg,
+                    cliente_llm=cliente_llm,
+                    cfg=cfg_triagem,
+                    modo_offline=modo_offline,
+                    max_destaques=teto_dest,
+                )
+                resumo_total["programas"] += 1
+                resumo_total["descartados_escopo"] += int(st.get("descartados_escopo", 0))
+                resumo_total["descartados_evergreen"] += int(st.get("descartados_evergreen", 0))
+                resumo_total["agrupados_evento"] += int(st.get("agrupados_evento", 0))
+                if st.get("fallback"):
+                    resumo_total["fallbacks"] += 1
+                    continue
+
+                blocos_out = []
+                for f_it in filtrados:
+                    bloco = str(f_it.get("conteudo_html") or "")
+                    attrs_extra = ""
+                    if f_it.get("evento_key"):
+                        attrs_extra += f' data-evento-key="{_html.escape(str(f_it["evento_key"]), quote=True)}"'
+                    if f_it.get("dono_sugerido") and not eh_en:
+                        attrs_extra += f' data-dono-sugerido="{_html.escape(str(f_it["dono_sugerido"]), quote=True)}"'
+                    if f_it.get("destaque_score") is not None:
+                        attrs_extra += f' data-destaque-score="{_html.escape(str(f_it["destaque_score"]), quote=True)}"'
+                    if attrs_extra and re.search(r"<article\b[^>]*>", bloco, re.I):
+                        bloco = re.sub(
+                            r"(<article\b)([^>]*)(>)",
+                            lambda m: f"{m.group(1)}{m.group(2)}{attrs_extra}{m.group(3)}",
+                            bloco,
+                            count=1,
+                            flags=re.I,
+                        )
+                    if f_it.get("prioridade") == "DESTAQUE":
+                        bloco = re.sub(
+                            r"\[PRIORIDADE:\s*GIRO\s+R[ÁA]PIDO[^\]]*\]",
+                            "[PRIORIDADE: DESTAQUE — matéria completa]",
+                            bloco,
+                            flags=re.I,
+                        )
+                    elif f_it.get("prioridade") == "GIRO_RAPIDO":
+                        bloco = re.sub(
+                            r"\[PRIORIDADE:\s*DESTAQUE[^\]]*\]",
+                            "[PRIORIDADE: GIRO RÁPIDO — 1 frase seca]",
+                            bloco,
+                            flags=re.I,
+                        )
+                    blocos_out.append(bloco)
+
+                if blocos_out:
+                    em["conteudo_html"] = (
+                        "<html><body>\n"
+                        f"<h1>{_html.escape(cfg.titulo_base)}</h1>\n"
+                        "<hr/>\n"
+                        + "\n<hr/>\n".join(blocos_out)
+                        + "\n</body></html>"
+                    )
+    except Exception as exc:
+        logger.warning(f"[yellow]⚠ Triagem semântica em lote ignorada (fail-open): {escape(str(exc))}[/yellow]")
+    return resumo_total
 
 
 def arbitrar_conflitos_rss_ptbr(configs, cfg_arbitragem=None):
@@ -2612,6 +2738,21 @@ class Pipeline:
                     )
                 except Exception as exc_limp:
                     logger.warning(f"[yellow]⚠ Erro ao limpar prompts temporários ({escape(str(exc_limp))}).[/yellow]")
+        # Triagem semântica em lote (v6.15) antes da arbitragem PT-BR (pula em --dry-run / --sem-web).
+        modo_offline_triagem = bool(self.opcoes.dry_run or not getattr(self.opcoes, "verificar_web", True))
+        cliente_triagem = getattr(self.extrator, "gemini", None)
+        if cliente_triagem is not None and not modo_offline_triagem:
+            res_tl = aplicar_triagem_lote_rss_configs(
+                configs,
+                cliente_llm=cliente_triagem,
+                modo_offline=modo_offline_triagem,
+            )
+            if res_tl.get("programas"):
+                log_detalhe.info(
+                    f"[cyan]🧠 Triagem em lote: {res_tl['programas']} programa(s) · "
+                    f"escopo=-{res_tl['descartados_escopo']} · evergreen=-{res_tl['descartados_evergreen']} · "
+                    f"agrupados={res_tl['agrupados_evento']}[/cyan]"
+                )
         # Arbitragem determinística de pautas RSS duplicadas entre programas PT-BR antes do pool paralelo.
         if len(configs) > 1:
             arb_res = arbitrar_conflitos_rss_ptbr(configs)

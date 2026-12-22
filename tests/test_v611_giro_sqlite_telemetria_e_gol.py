@@ -1,6 +1,5 @@
 """Testes automatizados (100% offline) da release v6.11."""
 import datetime
-from pathlib import Path
 from types import SimpleNamespace
 
 from rich.console import Console

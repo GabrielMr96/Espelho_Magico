@@ -3708,7 +3708,7 @@ _MAPA_MESES_TEMPORAL = {
     "agosto": 8, "august": 8, "ago": 8, "aug": 8,
     "setembro": 9, "september": 9, "set": 9, "sep": 9,
     "outubro": 10, "october": 10, "out": 10, "oct": 10,
-    "novembro": 11, "november": 11, "nov": 11, "nov": 11,
+    "novembro": 11, "november": 11, "nov": 11,
     "dezembro": 12, "december": 12, "dez": 12, "dec": 12,
 }
 

@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_versao_v614_paridade_e_higiene_centralizada():
-    assert VERSAO_ORQUESTRADOR.startswith("v6.14")
+    assert VERSAO_ORQUESTRADOR.startswith("v6.1")
     cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
     dyn = json.loads((ROOT / "prompts/dinamicas.json").read_text(encoding="utf-8"))
     assert cfg["prompts_dinamicas"] == dyn

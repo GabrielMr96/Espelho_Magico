@@ -1,0 +1,15 @@
+{
+  "nome": "zelda_arbitragem",
+  "descricao": "Conflito Controle Quebrado x Pipoca Vencida: enriquecimento sem perda silenciosa e proteção de matéria pura de game.",
+  "caso_filme_enriquecer": {
+    "controle_html": "<article><p>[PRIORIDADE: DESTAQUE]</p><h2>Todos os easter eggs, personagens e inimigos no trailer de The Legend of Zelda</h2><p>Detalhes extensos sobre personagens, cenários e easter eggs de outros jogos da franquia apresentados no trailer oficial da adaptação. Detalhes extensos sobre personagens, cenários e easter eggs de outros jogos da franquia apresentados no trailer oficial da adaptação. Detalhes extensos sobre personagens, cenários e easter eggs de outros jogos da franquia apresentados no trailer oficial da adaptação. Detalhes extensos sobre personagens, cenários e easter eggs de outros jogos da franquia apresentados no trailer oficial da adaptação.</p></article><hr/><article><p>[PRIORIDADE: DESTAQUE]</p><h2>Novo patch melhora desempenho de RPG indie no PC</h2><p>Correções de estabilidade e carregamento.</p></article>",
+    "pipoca_html": "<article><p>[PRIORIDADE: GIRO RÁPIDO]</p><h2>'The Legend of Zelda' Movie Trailer: Link and Zelda Seek Triforce</h2><p>Curto teaser do filme live-action.</p></article><hr/><article><p>[PRIORIDADE: DESTAQUE]</p><h2>Estreia nos cinemas lidera bilheteria mundial</h2><p>Longa arrecadou milhões no fim de semana.</p></article>",
+    "dono_esperado": "Pipoca Vencida",
+    "deve_enriquecer": true
+  },
+  "caso_game_puro": {
+    "controle_html": "<article><p>[PRIORIDADE: DESTAQUE]</p><h2>Todos os easter eggs e personagens de outros jogos em Hollow Knight</h2><p>Análise de fases e referências escondidas no mapa.</p></article><hr/><article><p>[PRIORIDADE: DESTAQUE]</p><h2>Console portátil recebe atualização de sistema</h2><p>Patch mensal.</p></article>",
+    "pipoca_html": "<article><p>[PRIORIDADE: DESTAQUE]</p><h2>Easter eggs e personagens de outros jogos em Hollow Knight</h2><p>Lista curta de referências dentro do jogo.</p></article><hr/><article><p>[PRIORIDADE: DESTAQUE]</p><h2>Drama histórico estreia em festival</h2><p>Crítica positiva.</p></article>",
+    "dono_esperado": "Controle Quebrado"
+  }
+}

@@ -901,7 +901,6 @@ def validar_todas_combinacoes_prompts(
         if nome_pt and isinstance(dados_pt, dict):
             nome_real = nome_pt
             idioma_prog = "pt"
-            combos = listar_combinacoes_dinamicas("pt", caminho_dinamicas=caminho_dinamicas, nome_programa=nome_real)
             if template_base_pt is None:
                 template_base_pt = carregar_template_base(caminho_template=caminho_template)
             base_prog = template_base_pt
@@ -912,7 +911,6 @@ def validar_todas_combinacoes_prompts(
         elif nome_ext and nome_ext in programas_ext:
             nome_real = nome_ext
             idioma_prog = "en"
-            combos = listar_combinacoes_dinamicas("en", caminho_dinamicas=caminho_dinamicas, nome_programa=nome_real)
             base_prog = _carregar_prompt_externo(path_ext.strip(), base_dir=base_dir)
         else:
             raise ErroRenderizacaoPrompt(f"Programa '{alvo}' não encontrado na configuração de prompts.")
@@ -957,7 +955,6 @@ def validar_todas_combinacoes_prompts(
             raise ErroRenderizacaoPrompt(f"Prompt de '{nome_real}' manteve chave sem substituição.")
 
         len_base = len(base_sem_slots.strip())
-        len_base_exp = len(base_exp_sem_slots.strip())
         total_combos = 1
         soma_min = 0
         soma_max = 0

@@ -6,7 +6,6 @@ from pathlib import Path
 from rich.console import Console
 from rich.text import Text
 
-from espelho_magico.llm import MIN_CHARS_PARA_DIVIDIR
 from espelho_magico.pipeline import (
     ConfigGrupo,
     Opcoes,

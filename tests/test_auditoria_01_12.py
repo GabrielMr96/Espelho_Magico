@@ -12,7 +12,6 @@ from espelho_magico.consolidacao import (
     consolidar_secoes_mesmo_assunto_detalhado,
     deduplicar_secoes,
     extrair_data_de_texto,
-    remover_secoes_vazias,
     sanitizar_markdown_final,
 )
 from espelho_magico.pipeline import ResultadoGrupo

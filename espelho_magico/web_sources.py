@@ -1365,6 +1365,9 @@ def triar_noticias_dois_niveis(
     caminho_memoria=None,
     verificar_memoria_recente=True,
     data_referencia=None,
+    cliente_llm=None,
+    modo_offline=True,
+    idioma="pt",
 ):
     """Executa triagem editorial em 2 níveis parametrizada pelo `config.json` (fail-open).
 
@@ -1473,6 +1476,23 @@ def triar_noticias_dois_niveis(
         )
         resumo["agrupados"] = len(agrupados)
         resumo["descartados_cluster_antigos"] = stats_cluster.get("descartados_antigos", 0)
+
+        if cliente_llm is not None and not modo_offline and agrupados:
+            try:
+                from .triagem_lote import aplicar_triagem_lote_itens
+
+                agrupados, stats_lote = aplicar_triagem_lote_itens(
+                    titulo_base,
+                    agrupados,
+                    idioma=idioma,
+                    cliente_llm=cliente_llm,
+                    modo_offline=modo_offline,
+                    max_destaques=teto_dest,
+                )
+                resumo["triagem_lote"] = stats_lote
+            except Exception as exc_tl:
+                logger.debug(f"[Triagem] Lote LLM ignorado (fail-open: {exc_tl}).")
+
         ranqueados = ranquear_e_camadas_rss(
             agrupados,
             titulo_base=titulo_base,

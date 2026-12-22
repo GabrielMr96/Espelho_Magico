@@ -18,7 +18,6 @@ from espelho_magico.consolidacao import (
     normalizar_e_deduplicar_giro,
     normalizar_tts,
     remover_itens_fora_de_escopo,
-    remover_subsecoes_h3_vazias_ou_duplicadas,
     sanitizar_markdown_final,
     validar_e_corrigir_datas_calendario,
 )

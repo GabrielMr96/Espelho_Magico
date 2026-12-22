@@ -4,7 +4,6 @@ import json
 import random
 from pathlib import Path
 
-from espelho_magico import config
 from espelho_magico.consolidacao import (
     condensar_listas_longas_materia,
     incorporar_destaques_curtos_no_giro,

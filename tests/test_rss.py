@@ -5,10 +5,8 @@ import sqlite3
 from espelho_magico.deduplicacao import (
     carregar_historico_noticias,
     filtrar_email_noticias_repetidas,
-    normalizar_chave_noticia,
     normalizar_chave_url,
     normalizar_url_noticia,
-    registrar_noticias_extraidas,
 )
 from espelho_magico.pipeline import ConfigGrupo, Opcoes, Pipeline, buscar_edicoes_faltantes_na_web
 from espelho_magico.rss_client import (
