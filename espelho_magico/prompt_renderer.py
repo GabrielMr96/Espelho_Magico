@@ -141,12 +141,34 @@ _LINHA_QUIZ_EN = (
 )
 
 
+_RE_GABARITO_QUIZ_MD = re.compile(
+    r"^\s*(?:\*\*Resposta:\*\*|Resposta:|\*\*Gabarito:\*\*|Gabarito:|\*\*Answer:\*\*|Answer:)\s+\S+",
+    re.I | re.M,
+)
+
+
 def markdown_contem_quiz(md_texto):
-    """Detecta explicitamente se o `.md` da edição contém seção/subseção de quiz."""
+    """Detecta quiz por título explícito OU estrutura (gabarito precedido por pergunta/opções)."""
     if not md_texto or not str(md_texto).strip():
         return False
     try:
-        return bool(_RE_SECAO_QUIZ_MD.search(str(md_texto)))
+        texto = str(md_texto)
+        if _RE_SECAO_QUIZ_MD.search(texto):
+            return True
+        if not _RE_GABARITO_QUIZ_MD.search(texto):
+            return False
+        # Divide em blocos `##`/`###` para exigir pergunta ou lista curta antes do gabarito na mesma seção.
+        blocos = re.split(r"(?m)^#{2,3}\s+", texto)
+        for bloco in blocos:
+            m_gab = _RE_GABARITO_QUIZ_MD.search(bloco)
+            if not m_gab:
+                continue
+            antes = bloco[:m_gab.start()]
+            tem_pergunta = "?" in antes
+            n_bullets = len(re.findall(r"(?m)^\s*[-*•]\s+\S+", antes))
+            if tem_pergunta or (2 <= n_bullets <= 6):
+                return True
+        return False
     except Exception:
         return False
 

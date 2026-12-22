@@ -553,6 +553,18 @@ CONSOLIDACAO_CARGOS_VIGENTES_REFERENCIA = dict(
 CONSOLIDACAO_SUBSTITUICOES_PROSA_NAO_CITADA = dict(
     CONSOLIDACAO.get("substituicoes_prosa_nao_citada") or {}
 )
+CONSOLIDACAO_COLUNAS_NEWSLETTER_PERMITIDAS = dict(
+    CONSOLIDACAO.get("colunas_newsletter_permitidas") or {}
+)
+CONSOLIDACAO_PADROES_DESPEDIDA_NEWSLETTER = list(
+    CONSOLIDACAO.get("padroes_despedida_newsletter") or []
+)
+CONSOLIDACAO_EXPRESSOES_REDUPLICADAS_PERMITIDAS = list(
+    CONSOLIDACAO.get("expressoes_reduplicadas_permitidas") or []
+)
+CONSOLIDACAO_PADROES_GIRO_TEASER_VAZIO = list(
+    CONSOLIDACAO.get("padroes_giro_teaser_vazio") or []
+)
 CONSOLIDACAO_LISTA_LONGA_RESUMO_PT = str(
     CONSOLIDACAO.get("lista_longa_resumo_pt")
     or "- **Demais itens ({omitidos}):** outras movimentações menores do período."

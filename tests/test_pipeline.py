@@ -1231,7 +1231,7 @@ def test_v371_pipeline_fonte_unica_sem_reconciliacao_e_com_cifroes_escapados(tmp
     salvo = (tmp_path / "Ata de Reunião #135.md").read_text(encoding="utf-8")
     assert "Nota editorial" not in salvo
     assert r"R\$ 1 milhão" in salvo
-    assert r"US\$ 1.5 milhão" in salvo
+    assert r"US\$ 1,5 milhão" in salvo
     assert r"US\$ 200 milhões" in salvo
     assert "\\\\$" not in salvo
 

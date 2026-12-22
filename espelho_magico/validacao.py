@@ -3110,14 +3110,55 @@ def detectar_titulos_newsletter_vazados(texto):
         return []
 
 
-def detectar_titulos_coluna_newsletter(texto):
+def detectar_titulos_coluna_newsletter(texto, programa=""):
     """Detecta títulos genéricos de coluna/quadro de newsletter (`Pensei no chuveiro`, `Drops`) usados como `##`."""
     try:
         from .consolidacao import encontrar_titulos_coluna_newsletter
 
-        return encontrar_titulos_coluna_newsletter(texto)
+        return encontrar_titulos_coluna_newsletter(texto, programa=programa)
     except Exception:
         return []
+
+
+_RE_DADO_CONCRETO_GIRO = re.compile(
+    r"(?:(?:R|US|CA|AU)\\?\$|€|£|\d+\s*%|"
+    r"\b\d+(?:[.,]\d+)?\s*(?:mil\b|milh(?:ão|ões)\b|bilh(?:ão|ões)\b|trilh(?:ão|ões)\b|bi\b|mi\b|tri\b|"
+    r"pontos?\b|gols?\b|lojas?\b|vezes\b|dias?\b|meses\b))",
+    re.I,
+)
+
+
+def detectar_giro_teasers_vazios(texto):
+    """Sinaliza de forma conservadora bullets do Giro que parecem chamadas puras de link sem fato/número concreto."""
+    achados = []
+    if not texto or not str(texto).strip():
+        return achados
+    padroes_raw = getattr(config, "CONSOLIDACAO_PADROES_GIRO_TEASER_VAZIO", None) or ()
+    padroes = [re.compile(str(p), re.I) for p in padroes_raw if str(p).strip()]
+    if not padroes:
+        return achados
+    try:
+        em_giro = False
+        for ln in str(texto).splitlines():
+            st = ln.strip()
+            m_h2 = re.match(r"^##\s+(.+)$", st)
+            if m_h2:
+                tit_h2 = m_h2.group(1).strip()
+                em_giro = bool(re.match(r"^(?:giro\s+(?:r[áa]pido|de\s+not[íi]cias|esportivo)|quick\s+picks?)\b", tit_h2, re.I))
+                continue
+            if not em_giro or not re.match(r"^[-*•]\s+", st):
+                continue
+            item = re.sub(r"^[-*•]\s+", "", st).strip()
+            m_lbl = re.match(r"^\*\*([^:*\n]{2,50}):\*\*\s*(.+)$", item)
+            corpo = m_lbl.group(2).strip() if m_lbl else item
+            if _RE_DADO_CONCRETO_GIRO.search(corpo):
+                continue
+            if any(rx.search(corpo) for rx in padroes):
+                rotulo = m_lbl.group(1).strip() if m_lbl else corpo[:45]
+                achados.append(rotulo)
+    except Exception:
+        return []
+    return achados
 
 
 def detectar_tags_entidade_vazadas(texto):
@@ -4317,7 +4358,7 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
 
     # 8c-26) Títulos genéricos de coluna/quadro de newsletter usados como `##` ('Pensei no chuveiro', 'Drops', etc.)
     try:
-        tits_col = detectar_titulos_coluna_newsletter(texto)
+        tits_col = detectar_titulos_coluna_newsletter(texto, programa=prog_alvo)
         if tits_col:
             alertas.append({
                 "nivel": _severidade_qa("titulo_coluna_newsletter", "aviso"),
@@ -4422,6 +4463,18 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             })
     except Exception as exc:
         logger.debug(f"[QA] Verificação lideranca_publica_desatualizada ignorada: {exc}")
+
+    # 8c-35) Teasers puros sem dado concreto dentro do Giro Rápido (aviso conservador, v6.14.1)
+    try:
+        teasers_giro = detectar_giro_teasers_vazios(texto)
+        if teasers_giro:
+            alertas.append({
+                "nivel": _severidade_qa("giro_teaser_vazio", "aviso"),
+                "codigo": "giro_teaser_vazio",
+                "msg": f"{len(teasers_giro)} teaser(s) sem dado concreto no Giro ({', '.join(teasers_giro[:4])})",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação giro_teaser_vazio ignorada: {exc}")
 
     # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
     if prog_alvo:

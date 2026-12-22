@@ -744,7 +744,8 @@
       "autoconfronto_suspeito": "erro",
       "contradicao_transferencia_interna": "aviso",
       "lideranca_publica_desatualizada": "erro",
-      "paragrafo_clube_trocado": "aviso"
+      "paragrafo_clube_trocado": "aviso",
+      "giro_teaser_vazio": "aviso"
     },
     "giro_max_bullets_sem_h3": 6,
     "giro_tamanho_bloco_agrupamento": 5,
@@ -783,8 +784,44 @@
       "mecanismo de segurança": "sistema de segurança",
       "mecanismos": "recursos",
       "mecanismo": "sistema",
-      "a mecânica da coisa": "o funcionamento"
+      "a mecânica da coisa": "o funcionamento",
+      "ecossistemas mobile": "plataformas mobile",
+      "ecossistema mobile": "plataforma mobile",
+      "ecossistema android": "plataforma Android",
+      "ecossistema apple": "plataforma Apple",
+      "ecossistema ios": "plataforma iOS",
+      "ecossistemas": "ambientes",
+      "ecossistema": "ambiente"
     },
+    "colunas_newsletter_permitidas": {
+      "*": ["Hoje eu aprendi"],
+      "Ata de Reunião": ["Hoje eu aprendi"]
+    },
+    "padroes_despedida_newsletter": [
+      "\\bequipe\\s+do\\s+(?:drop|techdrops|moneydrops|aidrops|thedrops|the\\s+news|tns)\\b",
+      "\\baqui\\s+na\\s+newsletter\\b",
+      "\\bnossa\\s+(?:newsletter|edi[cç][aã]o)\\b",
+      "\\bvoltamos\\s+(?:com\\s+tudo|em\\s+(?:janeiro|fevereiro|breve|logo))\\b",
+      "\\bdurante\\s+as\\s+pr[óo]ximas\\s+semanas\\b",
+      "\\bn[óo]s\\s+viremos\\s+te\\s+avisar\\b",
+      "\\brelaxa\\s+e\\s+vai\\s+curtir\\b",
+      "\\bcombinado\\?",
+      "\\bboas\\s+festas\\b",
+      "\\bat[ée]\\s+o\\s+ano\\s+que\\s+vem\\b",
+      "\\bfique\\s+ligad[oa]\\s+na\\s+pr[óo]xima\\s+edi[cç][aã]o\\b"
+    ],
+    "expressoes_reduplicadas_permitidas": [
+      "mais mais", "bem bem", "tico tico", "blá blá", "bla bla",
+      "chuá chuá", "chua chua", "pára pára", "para para"
+    ],
+    "padroes_giro_teaser_vazio": [
+      "^levantamento\\s+aponta\\b",
+      "^estudo\\s+aplica\\b",
+      "^an[áa]lise\\s+visual\\s+demonstra\\b",
+      "^compara[cç][aã]o\\s+de\\s+audi[êe]ncia\\b",
+      "\\bsinaliza\\s+mudan[cç]a\\b",
+      "^postagem\\s+programada\\b.*\\bgera\\s+repercuss[aã]o\\b"
+    ],
     "lista_longa_resumo_pt": "- **Demais itens ({omitidos}):** outras movimentações menores do período.",
     "lista_longa_resumo_en": "- **Other items ({omitidos}):** other smaller items from the period.",
     "lista_longa_inline_pt": ", além de outros {omitidos} itens menores do período.",

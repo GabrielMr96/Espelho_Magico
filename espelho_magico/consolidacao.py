@@ -5139,11 +5139,29 @@ def limpar_atribuicao_podcasts_terceiros(texto):
         return texto
 
 
+def _obter_expressoes_reduplicadas_permitidas_norm():
+    lista = getattr(config, "CONSOLIDACAO_EXPRESSOES_REDUPLICADAS_PERMITIDAS", None) or ()
+    return {
+        re.sub(r"\s+", " ", _sem_acento_consolidacao(str(item)).lower()).strip()
+        for item in lista
+        if str(item).strip()
+    }
+
+
 def corrigir_titulos_gaguejados(texto):
-    """Elimina gagueira léxica imediata em títulos `##`/`###` (ex.: 'Desdobramentos e desdobramentos')."""
+    """Elimina gagueira léxica imediata em títulos `##`/`###`, preservando expressões idiomáticas permitidas."""
     if not texto or not str(texto).strip():
         return texto
     try:
+        permitidas = _obter_expressoes_reduplicadas_permitidas_norm()
+
+        def _subst_rep(m):
+            palavra = m.group(1)
+            par_norm = re.sub(r"\s+", " ", _sem_acento_consolidacao(f"{palavra} {palavra}").lower()).strip()
+            if par_norm in permitidas:
+                return m.group(0)
+            return palavra
+
         linhas_out = []
         alterou = False
         for ln in str(texto).splitlines():
@@ -5154,13 +5172,13 @@ def corrigir_titulos_gaguejados(texto):
             pref, tit = m_h.group(1), m_h.group(2)
             tit_cor = re.sub(
                 r"\b([A-Za-zÀ-ÿ]{3,})\s+e\s+\1\b",
-                lambda m: m.group(1),
+                _subst_rep,
                 tit,
                 flags=re.I,
             )
             tit_cor = re.sub(
-                r"\b([A-Za-zÀ-ÿ]{4,})\s+\1\b",
-                lambda m: m.group(1),
+                r"\b([A-Za-zÀ-ÿ]{1,})\s+\1\b",
+                _subst_rep,
                 tit_cor,
                 flags=re.I,
             )
@@ -5220,16 +5238,38 @@ def _obter_colunas_newsletter_proibidas_norm():
     }
 
 
-def _titulo_eh_coluna_newsletter_proibida(titulo_raw):
+def _obter_colunas_newsletter_permitidas_norm(programa=""):
+    mapa = getattr(config, "CONSOLIDACAO_COLUNAS_NEWSLETTER_PERMITIDAS", None)
+    if not isinstance(mapa, dict) or not mapa:
+        return set()
+    chaves = ["*"]
+    prog_norm = _sem_acento_consolidacao(str(programa or "")).lower().strip()
+    if prog_norm:
+        for k in mapa:
+            if _sem_acento_consolidacao(str(k)).lower().strip() == prog_norm:
+                chaves.append(k)
+    out = set()
+    for k in chaves:
+        for item in (mapa.get(k) or ()):
+            if str(item).strip():
+                norm = re.sub(r"\s+", " ", _sem_acento_consolidacao(str(item)).lower()).strip(" .:-—?!")
+                if norm:
+                    out.add(norm)
+    return out
+
+
+def _titulo_eh_coluna_newsletter_proibida(titulo_raw, programa=""):
     colunas_norm = _obter_colunas_newsletter_proibidas_norm()
     if not colunas_norm:
         return False
     tit_norm = re.sub(r"\s*#\d+\s*$", "", _sem_acento_consolidacao(str(titulo_raw or "")).lower())
     tit_norm = re.sub(r"\s+", " ", tit_norm).strip(" .:-—?!")
+    if tit_norm in _obter_colunas_newsletter_permitidas_norm(programa=programa):
+        return False
     return tit_norm in colunas_norm
 
 
-def encontrar_titulos_coluna_newsletter(texto):
+def encontrar_titulos_coluna_newsletter(texto, programa=""):
     """Detecta títulos `##` que repetem nome genérico de coluna/quadro da newsletter em vez de manchete factual."""
     if not texto or not str(texto).strip():
         return []
@@ -5242,7 +5282,7 @@ def encontrar_titulos_coluna_newsletter(texto):
             if not m_h:
                 continue
             tit_raw = m_h.group(1).strip()
-            if _titulo_eh_coluna_newsletter_proibida(tit_raw):
+            if _titulo_eh_coluna_newsletter_proibida(tit_raw, programa=programa):
                 achados.append(tit_raw)
         return achados
     except Exception as exc:
@@ -5250,7 +5290,7 @@ def encontrar_titulos_coluna_newsletter(texto):
         return []
 
 
-def remover_wrappers_coluna_newsletter(texto):
+def remover_wrappers_coluna_newsletter(texto, programa=""):
     """Remove `##` genéricos de coluna/wrapper (ex.: `## Tour de Headlines`) promovendo seus `###` para `##`."""
     if not texto or not str(texto).strip() or "### " not in texto:
         return texto
@@ -5261,7 +5301,7 @@ def remover_wrappers_coluna_newsletter(texto):
         for s in secoes:
             tit = (s.get("titulo") or "").strip()
             linhas_s = list(s.get("linhas") or [])
-            if not tit or not _titulo_eh_coluna_newsletter_proibida(tit):
+            if not tit or not _titulo_eh_coluna_newsletter_proibida(tit, programa=programa):
                 blocos_saida.append("\n".join(linhas_s).strip())
                 continue
 
@@ -8029,9 +8069,9 @@ def converter_listas_numeradas_opinativas_em_bullets(texto):
         return texto
 
 
-def sanear_mecanismo_prosa(texto):
-    """Substitui termos mecânicos/jargões na prosa não-citada conforme `config.json` (preserva títulos, código e aspas)."""
-    if not texto:
+def sanear_mecanismo_prosa(texto, idioma="pt"):
+    """Substitui termos banidos ('mecanismo(s)', 'ecossistema(s)', etc.) na prosa PT não-citada conforme `config.json`."""
+    if not texto or str(idioma or "pt").strip().lower().startswith("en"):
         return texto
     try:
         mapa = getattr(config, "CONSOLIDACAO_SUBSTITUICOES_PROSA_NAO_CITADA", None) or {}
@@ -8066,8 +8106,152 @@ def sanear_mecanismo_prosa(texto):
             linhas_out.append("".join(partes))
         if not trocas:
             return texto
-        logger.info(f"Saneamento: substituída(s) {trocas} ocorrência(s) de 'mecanismo(s)'/jargão na prosa.")
+        logger.info(f"Saneamento: substituída(s) {trocas} ocorrência(s) de termo(s) banido(s) na prosa.")
         return "\n".join(linhas_out)
+    except Exception:
+        return texto
+
+
+sanear_termos_banidos_prosa = sanear_mecanismo_prosa
+
+
+_RE_DADO_OBJETIVO_DESPEDIDA = re.compile(
+    r"(?:\d+\s*%|(?:R|US|CA|AU)\\?\$|€|£|\b\d+(?:[.,]\d+)?\s*(?:milh(?:ão|ões)|bilh(?:ão|ões)|trilh(?:ão|ões)|mil)\b)",
+    re.I,
+)
+_RE_ASSINATURA_EXPLICITA_NEWSLETTER = re.compile(
+    r"(?:\bequipe\s+do\s+(?:drop|techdrops|moneydrops|aidrops|thedrops|the\s+news|tns)\b|"
+    r"\bnossa\s+newsletter\b|\bboas\s+festas\b|\bvoltamos\s+com\s+tudo\b|"
+    r"\bfique\s+ligad[oa]\s+na\s+pr[óo]xima\s+edi[cç][aã]o\b)",
+    re.I,
+)
+_RE_ABREV_FIM_SENT = re.compile(r"\b(?:dr|dra|sr|sra|ex|prof|etc|p\.p)\.$", re.I)
+
+
+def _dividir_sentencas_seguro(linha):
+    """Divide parágrafo em sentenças sem quebrar decimais (`38.1`), domínios (`.com`) ou abreviações."""
+    brutas = re.split(r"(?<=[.!?])\s+(?=[A-ZÀ-Ý0-9\"“(\[*])", linha.strip())
+    sentencas = []
+    for pedaco in brutas:
+        ped = pedaco.strip()
+        if not ped:
+            continue
+        if sentencas and _RE_ABREV_FIM_SENT.search(sentencas[-1]):
+            sentencas[-1] = f"{sentencas[-1]} {ped}"
+        else:
+            sentencas.append(ped)
+    return sentencas
+
+
+def limpar_despedidas_newsletter_prosa(texto, idioma="pt"):
+    """Remove sentenças de auto-referência/despedida de newsletter preservando fatos objetivos e aspas."""
+    if not texto or str(idioma or "pt").strip().lower().startswith("en"):
+        return texto
+    try:
+        padroes_raw = getattr(config, "CONSOLIDACAO_PADROES_DESPEDIDA_NEWSLETTER", None) or ()
+        padroes = [re.compile(str(p), re.I) for p in padroes_raw if str(p).strip()]
+        if not padroes:
+            return texto
+        linhas_out = []
+        em_codigo = False
+        removidas = 0
+        for ln in str(texto).splitlines():
+            st = ln.strip()
+            if st.startswith("```"):
+                em_codigo = not em_codigo
+                linhas_out.append(ln)
+                continue
+            if em_codigo or not st or st.startswith(("#", ">", "|")):
+                linhas_out.append(ln)
+                continue
+            pref_bul = ""
+            corpo_ln = ln
+            m_b = re.match(r"^(\s*[-*•]\s+)(.+)$", ln)
+            if m_b:
+                pref_bul, corpo_ln = m_b.group(1), m_b.group(2)
+            sents = _dividir_sentencas_seguro(corpo_ln)
+            if not sents:
+                linhas_out.append(ln)
+                continue
+            mantidas = []
+            alterou_ln = False
+            for s in sents:
+                # Remove trechos entre aspas antes de testar para nunca apagar citação direta.
+                s_sem_aspas = re.sub(r"\"[^\"\n]*\"|“[^”\n]*”", " ", s)
+                bate_despedida = any(rx.search(s_sem_aspas) for rx in padroes)
+                if not bate_despedida:
+                    mantidas.append(s)
+                    continue
+                tem_dado = bool(_RE_DADO_OBJETIVO_DESPEDIDA.search(s_sem_aspas))
+                tem_assinatura = bool(_RE_ASSINATURA_EXPLICITA_NEWSLETTER.search(s_sem_aspas))
+                if tem_dado and not tem_assinatura:
+                    mantidas.append(s)
+                    continue
+                removidas += 1
+                alterou_ln = True
+            if not alterou_ln:
+                linhas_out.append(ln)
+            elif mantidas:
+                linhas_out.append(f"{pref_bul}{' '.join(mantidas)}")
+        if not removidas:
+            return texto
+        logger.info(f"Saneamento: removida(s) {removidas} sentença(s) de despedida/auto-referência de newsletter.")
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(linhas_out)).strip()
+    except Exception:
+        return texto
+
+
+_RE_PROTEGIDO_DECIMAL_PT = re.compile(
+    r"(```[\s\S]*?```|`[^`\n]+`|\[[^\]]+\]\([^)]+\)|https?://\S+|www\.\S+|"
+    r"\b[A-Za-z0-9-]+\.(?:com|net|org|br|io|ai|gov|edu|co|uk|dev|app)\b|"
+    r"\bv\d+(?:\.\d+)+\b|"
+    r"\b(?:iOS|macOS|Android|Windows|Linux|Python|GPT|Claude|Gemini|Llama)\s*\d+(?:\.\d+)+\b|"
+    r"\b\d+\.\d+\.\d+\b)",
+    re.I,
+)
+_RE_DEC_MOEDA_PT = re.compile(r"((?:R|US|CA|AU)\\?\$|€|£)(\s*)(\d+)\.(\d{1,2})(?!\.\d)(?!\d)")
+_RE_DEC_UNIDADE_PT = re.compile(
+    r"(?<![\d.])(\d+)\.(\d{1,2})(?!\.\d)(?!\d)"
+    r"(?=\s*(?:%|mil\b|milh(?:ão|ões)\b|bilh(?:ão|ões)\b|trilh(?:ão|ões)\b|bi\b|mi\b|tri\b|"
+    r"x\b|vezes\b|pontos?\b|p\.p\.|metros?\b|horas?\b|minutos?\b|segundos?\b|kg\b|cm\b|km\b))",
+    re.I,
+)
+_RE_DEC_ZERO_3_PT = re.compile(
+    r"(?<![\d.])(0)\.(\d{3})(?!\.\d)(?!\d)(?=\s*(?:segundos?\b|ms\b|metros?\b|cm\b|mm\b|kg\b|g\b|%))",
+    re.I,
+)
+
+
+def normalizar_decimais_ptbr(texto, idioma="pt"):
+    """Converte ponto decimal EN -> vírgula PT-BR em moeda/%/escala/unidade (nunca toca em EN, milhares ou domínios)."""
+    if not texto or "." not in str(texto) or str(idioma or "pt").strip().lower().startswith("en"):
+        return texto
+    try:
+        partes = _RE_PROTEGIDO_DECIMAL_PT.split(str(texto))
+        trocas = 0
+
+        def _rep_moeda(m):
+            nonlocal trocas
+            trocas += 1
+            return f"{m.group(1)}{m.group(2)}{m.group(3)},{m.group(4)}"
+
+        def _rep_unid(m):
+            nonlocal trocas
+            trocas += 1
+            return f"{m.group(1)},{m.group(2)}"
+
+        for idx in range(0, len(partes), 2):
+            seg = partes[idx]
+            if "." not in seg:
+                continue
+            seg = _RE_DEC_MOEDA_PT.sub(_rep_moeda, seg)
+            seg = _RE_DEC_UNIDADE_PT.sub(_rep_unid, seg)
+            seg = _RE_DEC_ZERO_3_PT.sub(_rep_unid, seg)
+            partes[idx] = seg
+        if not trocas:
+            return texto
+        logger.info(f"Saneamento: normalizado(s) {trocas} decimal(is) EN -> PT-BR.")
+        return "".join(partes)
     except Exception:
         return texto
 
@@ -8263,7 +8447,9 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     limpo = limpar_atribuicao_podcasts_terceiros(limpo)
     limpo = limpar_atribuicao_portais_vetados(limpo)
     limpo = sanear_bastidores_prosa(limpo)
-    limpo = sanear_mecanismo_prosa(limpo)
+    limpo = sanear_mecanismo_prosa(limpo, idioma=idioma)
+    limpo = limpar_despedidas_newsletter_prosa(limpo, idioma=idioma)
+    limpo = normalizar_decimais_ptbr(limpo, idioma=idioma)
     limpo = limpar_pontuacao_quebrada_pos_parentese(limpo)
     limpo = converter_listas_numeradas_opinativas_em_bullets(limpo)
     limpo = limpar_primeira_pessoa_newsletter(limpo)
@@ -8289,7 +8475,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     if consolidar:
         limpo, _ = incorporar_destaques_curtos_no_giro(limpo, idioma=idioma, criar_giro_se_ausente=False)
     limpo, _ = remover_subsecoes_h3_vazias_ou_duplicadas(limpo)
-    limpo = remover_wrappers_coluna_newsletter(limpo)
+    limpo = remover_wrappers_coluna_newsletter(limpo, programa=programa)
     limpo = promover_subsecoes_desconexas(limpo)
     limpo = realocar_paragrafos_orfaos_clube(limpo)
     limpo = realocar_em_alta_em_baixa(limpo)
