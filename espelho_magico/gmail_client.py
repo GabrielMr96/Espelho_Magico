@@ -323,13 +323,66 @@ def buscar_emails_anteriores(gmail_service, prefixo, max_results=30, dias=21):
     return emails
 
 
-def marcar_como_lido(gmail_service, msg_id):
+def _reconstruir_gmail_service():
+    """Reconstrói o cliente Gmail (nova sessão HTTP/SSL) após queda SSL EOF ou reset de conexão."""
     try:
-        executar_requisicao_google(
-            gmail_service.users().messages().modify(
-                userId="me", id=msg_id, body={"removeLabelIds": ["UNREAD"]}
+        if not config.TOKEN_PATH.exists():
+            return None
+        creds = Credentials.from_authorized_user_file(str(config.TOKEN_PATH), config.GOOGLE_SCOPES)
+        if creds and creds.expired and creds.refresh_token:
+            creds.refresh(Request(session=_montar_retry(requests.Session())))
+            config.TOKEN_PATH.write_text(creds.to_json(), encoding="utf-8")
+        if creds and creds.valid:
+            return build("gmail", "v1", credentials=creds, cache_discovery=False)
+    except Exception as exc:
+        logger.warning(f"[yellow]⚠ Falha ao reconstruir sessão Gmail após erro SSL: {escape(str(exc))}[/yellow]")
+    return None
+
+
+def marcar_como_lido(gmail_service, msg_id, max_tentativas=3, reconstrutor_service=None):
+    """Marca mensagem como lida com retry exponencial e reconstrução de sessão em falhas SSL/EOF/5xx."""
+    import ssl
+
+    servico = gmail_service
+    recriar = reconstrutor_service or _reconstruir_gmail_service
+    erros_conexao = (ssl.SSLError, BrokenPipeError, ConnectionResetError, TimeoutError, OSError)
+
+    for tentativa in range(1, max(1, int(max_tentativas)) + 1):
+        try:
+            executar_requisicao_google(
+                servico.users().messages().modify(
+                    userId="me", id=msg_id, body={"removeLabelIds": ["UNREAD"]}
+                )
             )
-        )
-        logger.debug(f"E-mail {msg_id} marcado como lido.")
-    except Exception as e:
-        logger.error(f"Erro ao marcar mensagem {msg_id} como lida: {escape(str(e))}")
+            logger.debug(f"E-mail {msg_id} marcado como lido.")
+            return True
+        except erros_conexao as e:
+            if tentativa < max_tentativas:
+                espera = 2 ** (tentativa - 1)
+                logger.warning(
+                    f"[yellow]⚠ Erro SSL/conexão ao marcar mensagem {msg_id} como lida "
+                    f"(tentativa {tentativa}/{max_tentativas}): {escape(str(e))} — reconstruindo sessão em {espera}s...[/yellow]"
+                )
+                time.sleep(espera)
+                novo_srv = recriar()
+                if novo_srv is not None:
+                    servico = novo_srv
+                continue
+            logger.error(f"Erro ao marcar mensagem {msg_id} como lida após {max_tentativas} tentativa(s): {escape(str(e))}")
+            return False
+        except HttpError as e:
+            status = getattr(e.resp, "status", None)
+            if status in (500, 502, 503, 504) and tentativa < max_tentativas:
+                espera = 2 ** (tentativa - 1)
+                logger.warning(
+                    f"[yellow]⚠ HTTP {status} ao marcar mensagem {msg_id} como lida "
+                    f"(tentativa {tentativa}/{max_tentativas}) — aguardando {espera}s...[/yellow]"
+                )
+                time.sleep(espera)
+                continue
+            logger.error(f"Erro ao marcar mensagem {msg_id} como lida: {escape(str(e))}")
+            return False
+        except Exception as e:
+            logger.error(f"Erro ao marcar mensagem {msg_id} como lida: {escape(str(e))}")
+            return False
+    return False

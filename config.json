@@ -739,7 +739,12 @@
       "prompt_paridade_md": "erro",
       "prompt_residuo_template": "erro",
       "prompt_vazamento_idioma": "erro",
-      "prompt_trava_vocal_ausente": "erro"
+      "prompt_trava_vocal_ausente": "erro",
+      "vinculo_conflito_web_revisar": "aviso",
+      "autoconfronto_suspeito": "erro",
+      "contradicao_transferencia_interna": "aviso",
+      "lideranca_publica_desatualizada": "erro",
+      "paragrafo_clube_trocado": "aviso"
     },
     "giro_max_bullets_sem_h3": 6,
     "giro_tamanho_bloco_agrupamento": 5,
@@ -748,8 +753,35 @@
     "prefixos_secao_guarda_chuva_nao_absorver": [
       "mercado da bola", "giro pelo mercado", "vai e vem do mercado",
       "pacotao do mercado", "resumo da rodada", "panorama da rodada",
-      "movimentacoes do mercado"
+      "movimentacoes do mercado", "mercado da premier league",
+      "mercado europeu", "janela de transferencias", "historico de transferencias"
     ],
+    "prefixos_h3_guarda_chuva_promover": [
+      "mercado da", "mercado europeu", "janela de transferencias",
+      "historico de transferencias", "panorama d", "resumo d"
+    ],
+    "titulos_excluidos_requentamento": [
+      "agenda", "agenda da semana", "agenda do dia", "agenda economica",
+      "agenda esportiva", "resultados recentes", "resultados",
+      "fechamento de mercado", "markets"
+    ],
+    "cargos_vigentes_referencia": {
+      "papa": {
+        "atual": "Papa Leão XIV",
+        "obsoletos": ["Papa Francisco", "Papa Bento XVI"],
+        "termos_historico": [
+          "em 201", "em 2020", "em 2021", "em 2022", "em 2023", "em 2024",
+          "abril de 2025", "falecido", "morte do papa", "homenagem ao papa",
+          "entao papa", "ex-papa", "antecessor"
+        ]
+      }
+    },
+    "substituicoes_prosa_nao_citada": {
+      "mecanismos de rastreamento": "sistemas de rastreamento",
+      "mecanismo de rastreamento": "sistema de rastreamento",
+      "mecanismos": "recursos",
+      "mecanismo": "sistema"
+    },
     "portais_vetados_atribuicao": [
       "Folha de S.Paulo", "Folha de S. Paulo", "The New York Times", "New York Times", "NYT",
       "The Wall Street Journal", "Wall Street Journal", "The Globe and Mail", "Globe and Mail",
@@ -816,7 +848,8 @@
       "esportes", "futebol", "mundo", "brasil", "negocios", "curtas",
       "geopolitica", "internacional", "diplomacia", "defesa", "justica",
       "educacao", "ciencia", "clima", "meio ambiente", "energia",
-      "entretenimento", "cultura"
+      "entretenimento", "cultura",
+      "situacao contratual", "mercado turco", "mercado europeu", "mercado da bola"
     ],
     "entidades_ombrela": [
       "marvel", "marvel studios", "dc", "universo dc", "disney", "disney plus",

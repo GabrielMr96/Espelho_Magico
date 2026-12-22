@@ -2116,11 +2116,31 @@ def _vinculo_redundante_na_frase(linha, inicio, fim, vinculo):
         return False
 
 
+def _eh_autoconfronto_imediato(trecho_pos, vinculo, linha_completa=""):
+    """Detecta autovinculação impossível (`Lucho Acosta (Botafogo) contra o Botafogo`) fora de gol contra."""
+    if not trecho_pos or not vinculo:
+        return False
+    if re.search(r"\bgol\s+contra\b", str(linha_completa or ""), re.I):
+        return False
+    v_norm = _norm(vinculo)
+    if len(v_norm) < 3:
+        return False
+    janela = _norm(str(trecho_pos)[:65])
+    # Remove eventual parêntese inicial `(Botafogo)` para checar o marcador adversário logo em seguida.
+    janela = re.sub(r"^\s*\([^)]{1,55}\)\s*\.?\s*", "", janela)
+    rx = re.compile(
+        rf"^(?:[.,;:]\s*)?(?:contra|diante\s+d[oa]|sobre\s+[oa]|frente\s+a[o]?|ante\s+[oa]|vs\.?)\s+(?:[oa]s?\s+)?{re.escape(v_norm)}\b"
+    )
+    return bool(rx.search(janela.strip()))
+
+
 def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
     """Injeta ou corrige ` (<Clube>)` de forma determinística na 1ª menção por seção quando confiança == 'alta'."""
     detalhes = {
         "injetados": [],
         "corrigidos": [],
+        "preservados_conflito_web": [],
+        "autoconfrontos_bloqueados": [],
         "confirmados_iguais": [],
         "ignorados_confianca": [],
         "ignorados_ja_explicitos": [],
@@ -2247,30 +2267,54 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
                     detalhes["confirmados_iguais"].append(f"{nome} ({vinculo_atual})")
                     injetados_na_secao.add(chave)
                     continue
-                if bool(getattr(config, "GROUNDING_PRESERVAR_VINCULO_TEXTO", True)):
-                    # Não sobrescreve vínculo já explícito na matéria do dia usando snippet da web potencialmente defasado; sinaliza para revisão humana.
+                autoconfronto_atual = _eh_autoconfronto_imediato(trecho_pos[desloc_enfase:], vinculo_atual, atual)
+                autoconfronto_web = _eh_autoconfronto_imediato(trecho_pos[desloc_enfase:], vinculo, atual)
+                eh_cargo_ex_web = bool(re.match(r"^ex[\s-]", vinculo, re.I)) and not bool(
+                    re.search(r"\batual\b", atual, re.I)
+                )
+                if bool(getattr(config, "GROUNDING_PRESERVAR_VINCULO_TEXTO", True)) and not (
+                    autoconfronto_atual and not autoconfronto_web
+                ):
+                    # Não sobrescreve vínculo já explícito na matéria do dia (exceto autoconfronto impossível);
+                    # registra separadamente em `preservados_conflito_web` sem logar falsamente como "corrigido".
                     injetados_na_secao.add(chave)
+                    detalhes["preservados_conflito_web"].append(f"{nome}: ({vinculo_atual}) vs web ({vinculo})")
                     detalhes["ignorados_conflito_contextual"].append(
                         f"{nome}: preservado ({vinculo_atual}) em vez de ({vinculo})"
                     )
                     detalhes["alertas_causalidade"].append({
+                        "acao": "preservado_conflito_web",
+                        "cargo_historico": eh_cargo_ex_web,
                         "nome": nome,
                         "de": vinculo_atual,
                         "para": vinculo,
                         "trecho": atual.strip()[:180],
                     })
+                    sufixo_ex = " [divergência de cargo histórico Ex-...]" if eh_cargo_ex_web else ""
                     logger.warning(
                         f"[yellow]⚠ Grounding preservou vínculo explícito do texto: {escape(nome)} "
-                        f"({escape(vinculo_atual)}) vs web ({escape(vinculo)}) — revisão humana recomendada.[/yellow]"
+                        f"({escape(vinculo_atual)}) vs web ({escape(vinculo)}){sufixo_ex} — revisão humana recomendada.[/yellow]"
                     )
+                    continue
+                if autoconfronto_web:
+                    injetados_na_secao.add(chave)
+                    detalhes["autoconfrontos_bloqueados"].append(f"{nome}: ({vinculo})")
+                    detalhes["alertas_causalidade"].append({
+                        "acao": "autoconfronto_suspeito",
+                        "nome": nome,
+                        "de": vinculo_atual,
+                        "para": vinculo,
+                        "trecho": atual.strip()[:180],
+                    })
                     continue
                 pos_ini = m_valido.end(1) + desloc_enfase + m_par.start()
                 pos_fim = m_valido.end(1) + desloc_enfase + m_par.end()
                 atual = f"{atual[:pos_ini]} ({vinculo}){atual[pos_fim:]}"
                 injetados_na_secao.add(chave)
                 detalhes["corrigidos"].append(f"{nome}: ({vinculo_atual}) -> ({vinculo})")
-                if _RE_MARCADOR_CAUSAL.search(atual):
+                if _RE_MARCADOR_CAUSAL.search(atual) or autoconfronto_atual:
                     detalhes["alertas_causalidade"].append({
+                        "acao": "corrigido_no_texto",
                         "nome": nome,
                         "de": vinculo_atual,
                         "para": vinculo,
@@ -2278,7 +2322,7 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
                     })
                     logger.warning(
                         f"[yellow]⚠ [vinculo_corrigido_revisar_causalidade] Grounding alterou {escape(nome)} "
-                        f"({escape(vinculo_atual)}) -> ({escape(vinculo)}) em frase com nexo causal: "
+                        f"({escape(vinculo_atual)}) -> ({escape(vinculo)}): "
                         f"{escape(atual.strip()[:140])}[/yellow]"
                     )
                 else:
@@ -2287,6 +2331,23 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
                         f"({escape(vinculo_atual)}) -> ({escape(vinculo)}) — revise possível consequência narrativa "
                         f"ligada ao clube anterior.[/yellow]"
                     )
+                continue
+
+            # Bloqueia autovinculação absurda (`Lucho Acosta (Botafogo) contra o Botafogo`) antes de injetar.
+            if _eh_autoconfronto_imediato(trecho_pos, vinculo, atual):
+                injetados_na_secao.add(chave)
+                detalhes["autoconfrontos_bloqueados"].append(f"{nome}: ({vinculo})")
+                detalhes["alertas_causalidade"].append({
+                    "acao": "autoconfronto_suspeito",
+                    "nome": nome,
+                    "de": "",
+                    "para": vinculo,
+                    "trecho": atual.strip()[:180],
+                })
+                logger.warning(
+                    f"[yellow]⚠ [autoconfronto_suspeito] Bloqueada injeção de {escape(nome)} ({escape(vinculo)}) "
+                    f"diante de marcador adversário igual ao próprio clube.[/yellow]"
+                )
                 continue
 
             # Evita repetir "(Vinculo)" se já houver menção explícita igual na linha ou cargo redundante na própria frase.
@@ -2299,7 +2360,12 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
                 detalhes["ignorados_ja_explicitos"].append(nome)
                 injetados_na_secao.add(chave)
                 continue
-            atual = f"{atual[:m_valido.end(1)]} ({vinculo}){atual[m_valido.end(1):]}"
+            # Evita deixar ponto órfão de abreviação (`Neymar Jr (Santos). até`) antes de continuação em minúscula.
+            pos_inj = m_valido.end(1)
+            sufixo_pos = atual[pos_inj:]
+            if re.search(r"\b(?:Jr|Sr|Dr|Dra)$", nome) and re.match(r"^\.\s+[a-zà-ÿ]", sufixo_pos):
+                sufixo_pos = sufixo_pos[1:]
+            atual = f"{atual[:pos_inj]} ({vinculo}){sufixo_pos}"
             injetados_na_secao.add(chave)
             detalhes["injetados"].append(f"{nome} -> ({vinculo})")
 
@@ -2562,6 +2628,8 @@ def enriquecer_vinculos_entidades_detalhado(
         info["injetados"] = detalhes["injetados"]
         info["injetados_qtd"] = len(detalhes["injetados"])
         info["corrigidos"] = list(detalhes["corrigidos"]) + list(corrs_ex)
+        info["preservados_conflito_web"] = list(detalhes.get("preservados_conflito_web") or [])
+        info["autoconfrontos_bloqueados"] = list(detalhes.get("autoconfrontos_bloqueados") or [])
         info["ignorados_conflito_contextual"] = detalhes.get("ignorados_conflito_contextual") or []
         info["vinculos_confirmados_rodada"] = list(confirmadas or []) + extrair_vinculos_ancora_markdown(novo_md)
         info["confirmados_iguais"] = detalhes["confirmados_iguais"]

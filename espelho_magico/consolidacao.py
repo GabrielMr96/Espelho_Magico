@@ -2086,7 +2086,7 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto, titulos_protegidos=None):
                     # Impede que matérias independentes (ex.: calendário do Palmeiras) sejam engolidas por
                     # seções guarda-chuva anteriores (ex.: Mercado da Bola) que apenas citam o mesmo clube.
                     pf_ant = _prefixo_guarda_chuva(tit_ant)
-                    if pf_ant and pf_nov != pf_ant:
+                    if (pf_ant and pf_nov != pf_ant) or (pf_nov and not pf_ant):
                         continue
 
                     if _tem_conflito_obra_principal(
@@ -2119,7 +2119,12 @@ def consolidar_secoes_mesmo_assunto_detalhado(texto, titulos_protegidos=None):
                             if len(e) >= 4 and not e.isdigit():
                                 termos.add(e)
                             pals_e = e.split()
-                            if len(pals_e) >= 2:
+                            _qualificadores_clube_geo = {
+                                "city", "united", "madrid", "milao", "milan", "munique", "munich",
+                                "palace", "villa", "forest", "hotspur", "athletic", "mineiro",
+                                "paranaense", "goianiense", "sociedad", "betis", "norte", "sul",
+                            }
+                            if len(pals_e) >= 2 and pals_e[1] not in _qualificadores_clube_geo:
                                 primeiro = pals_e[0]
                                 if len(primeiro) >= 8 and primeiro not in _STOPWORDS_TOPICO and not _eh_entidade_ombrela(primeiro):
                                     termos.add(primeiro)
@@ -3230,7 +3235,9 @@ def _metadados_corpo_secao_giro(linhas_secao):
         t for t in _palavras_topico(corpo_txt)
         if len(t) >= 3 and not t.isdigit() and t not in _STOPWORDS_TOPICO and t not in _STOPWORDS_GIRO_MANCHETE
     }
-    nums_corpo = {n for n in _numeros(corpo_txt) if len(n) >= 2}
+    # Remove rótulos de categoria de base (ex.: 'sub-21') para não colidir com idade/valor em outros bullets.
+    corpo_sem_sub = re.sub(r"\bsub[-\s]?\d{1,2}\b", " ", corpo_txt, flags=re.I)
+    nums_corpo = {n for n in _numeros(corpo_sem_sub) if len(n) >= 2}
     return ents_todas, toks_corpo, nums_corpo
 
 
@@ -3387,8 +3394,20 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
             and _sem_acento_consolidacao(t).lower() not in _STOPWORDS_TOPICO
             and _sem_acento_consolidacao(t).lower() not in _STOPWORDS_GIRO_MANCHETE
         }
-        toks_pred_comuns = toks_pred_cand & toks_pred_m
-        ratio_pred = len(toks_pred_comuns) / max(1, min(len(toks_pred_cand), len(toks_pred_m)))
+        def _expandir_sinonimos_giro(toks_set, txt_raw_n):
+            exp = set(toks_set)
+            if "ipo" in exp or re.search(r"\bipo\b", txt_raw_n) or "abertura de capital" in txt_raw_n:
+                exp |= {"ipo", "abertura_capital"}
+            if {"emprestado", "emprestimo", "cedido", "cedida"} & exp:
+                exp.add("emprestimo_cessao")
+            if {"rescisao", "rescindir", "sem custos", "gratuita"} & exp or "liberacao gratuita" in txt_raw_n or "sem custos" in txt_raw_n:
+                exp.add("liberacao_sem_custo")
+            return exp
+
+        toks_pred_cand_exp = _expandir_sinonimos_giro(toks_pred_cand, norm_cand)
+        toks_pred_m_exp = _expandir_sinonimos_giro(toks_pred_m, _sem_acento_consolidacao(m_info.get("titulo", "")).lower())
+        toks_pred_comuns = toks_pred_cand_exp & toks_pred_m_exp
+        ratio_pred = len(toks_pred_comuns) / max(1, min(len(toks_pred_cand_exp), len(toks_pred_m_exp)))
         toks_sub = {
             t for t in (m_info.get("toks_corpo", set()) & toks_cand_corpo)
             if _sem_acento_consolidacao(t).lower() not in suj_gen_toks
@@ -3506,7 +3525,11 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
                     and _sem_acento_consolidacao(t) not in _ENTIDADES_AMPLAS_GIRO
                     and _sem_acento_consolidacao(t) not in suj_gen_toks
                 }
-                suj_fortes_todos = [s for s in sujeitos_indep if s in m_info.get("ents_corpo", set()) or " " in s]
+                suj_fortes_todos = [
+                    s for s in sujeitos_indep
+                    if (s in m_info.get("ents_corpo", set()) or " " in s)
+                    and (bool(sujeitos_indep_fora_clube) or " " in s or _sem_acento_consolidacao(s).lower() not in toks_suj_ent)
+                ]
                 tem_cap_manchete_comum = bool(m_info.get("cap_palavras", set()) & cap_cand)
                 sujs_norm_set = {_sem_acento_consolidacao(s).lower() for s in sujeitos_indep}
                 tem_cap_manchete_distinta = bool((m_info.get("cap_palavras", set()) & cap_cand) - sujs_norm_set)
@@ -3525,7 +3548,7 @@ def _frase_ou_bloco_duplica_manchete(texto_cand, manchetes_dedicadas):
                     tem_cap_manchete_distinta
                     and (len(toks_sub_sem_suj) >= 1 or bool(nums_distintivos_sub))
                 ) or (
-                    (sujeitos_indep_fora_clube or (sujeitos_indep and tem_sinal_predicado))
+                    bool(sujeitos_indep_fora_clube)
                     and len(toks_sub_sem_suj) >= 3
                 ):
                     return True
@@ -4502,30 +4525,73 @@ def promover_subsecoes_desconexas(texto):
                 tem_entidade_pai_no_filho = bool(ents_pai_no_filho)
                 tem_entidade_filho_no_pai = bool(ents_filho_no_pai)
 
-                # Quando já há um ### recém-promovido nesta mesma seção, anexa aqui subseções filhas
-                # claramente ligadas a ele (ex.: vacinação de Mpox logo após `### Brasil ultrapassa 3 mil casos de Mpox`).
+                prefixos_gc_h3 = [
+                    _sem_acento_consolidacao(str(p)).lower().strip()
+                    for p in (getattr(config, "CONSOLIDACAO_PREFIXOS_H3_GUARDA_CHUVA_PROMOVER", None) or ())
+                    if str(p).strip()
+                ]
+                tit_sub_low_n = _sem_acento_consolidacao(tit_sub).lower()
+                tit_pai_low_n = _sem_acento_consolidacao(tit_pai).lower()
+                sub_eh_guarda_chuva = any(tit_sub_low_n.startswith(pf) for pf in prefixos_gc_h3 if pf)
+                pai_eh_guarda_chuva = any(tit_pai_low_n.startswith(pf) for pf in prefixos_gc_h3 if pf)
+
+                # Quando já há um ### recém-promovido nesta mesma seção, só anexa se NÃO houver conflito de
+                # entidade própria (ex.: nunca aninha Liverpool/Chelsea sob Arsenal ou Manchester City sob Richarlison).
                 if bloco_promovido_ativo is not None and not eh_bloco_notas_bullets:
+                    def _ents_conflito_titulo(tit_raw, ents_set):
+                        pals_raw = re.findall(r"[A-Za-zÀ-ÿ0-9]+", str(tit_raw or ""))
+                        prim_norm = _sem_acento_consolidacao(pals_raw[0]).lower() if pals_raw else ""
+                        resto_norm = {
+                            _sem_acento_consolidacao(w).lower()
+                            for w in pals_raw[1:]
+                        }
+                        out = set()
+                        for e in (ents_set or ()):
+                            if not e:
+                                continue
+                            if " " in e or e in marcas_amplas or e != prim_norm or e in resto_norm:
+                                out.add(e)
+                        return out
+
+                    ativo_ents_tit = bloco_promovido_ativo.get("ents_tit") or set()
+                    ativo_gc = bool(bloco_promovido_ativo.get("eh_guarda_chuva"))
+                    sub_ents_conf = _ents_conflito_titulo(tit_sub, sub_tit_ents)
+                    ativo_ents_conf = _ents_conflito_titulo(bloco_promovido_ativo["titulo"], ativo_ents_tit)
+                    conflito_ent_tit = (
+                        not ativo_gc
+                        and bool(sub_ents_conf)
+                        and bool(ativo_ents_conf)
+                        and not (sub_ents_conf & ativo_ents_conf)
+                    )
                     inter_ativo_toks = sub_tit_toks & bloco_promovido_ativo["toks"]
                     ents_ativo = {
                         e for e in bloco_promovido_ativo["ents"]
                         if len(e) >= 4 and re.search(rf"\b{re.escape(e)}\b", sub_norm_total)
                     } | (sub_tit_ents & bloco_promovido_ativo["ents"])
                     ratio_ativo = len(inter_ativo_toks) / max(1, len(sub_tit_toks))
+                    pode_anexar_no_ativo = (
+                        ativo_gc
+                        or (bool(sub_ents_conf & ativo_ents_conf) if sub_ents_conf else True)
+                    )
                     if (
-                        (inter_ativo_toks or ents_ativo)
+                        not conflito_ent_tit
+                        and pode_anexar_no_ativo
+                        and (inter_ativo_toks or ents_ativo or ativo_gc)
                         and not tem_entidade_filho_no_pai
                         and not tem_entidade_pai_no_filho
-                        and (ratio_ativo > ratio_tit or ratio_tit < limiar)
+                        and (ativo_gc or ratio_ativo > ratio_tit or ratio_tit < limiar)
                     ):
-                        bloco_promovido_ativo["subs_filhas"].append(sub)
-                        bloco_promovido_ativo["toks"] |= _tokens_distintivos_promocao_h3(f"{tit_sub}\n{corpo_sub_txt}")
-                        bloco_promovido_ativo["ents"] |= sub_tit_ents
-                        alterou = True
-                        logger.info(
-                            f"Hierarquia: subseção '### {tit_sub}' anexada ao bloco promovido "
-                            f"'## {bloco_promovido_ativo['titulo']}' (em vez de '## {tit_pai}')."
-                        )
-                        continue
+                        # Um ### guarda-chuva não deve ser absorvido dentro de outro clube específico; apenas dentro de outro guarda-chuva.
+                        if not (sub_eh_guarda_chuva and not ativo_gc):
+                            bloco_promovido_ativo["subs_filhas"].append(sub)
+                            bloco_promovido_ativo["toks"] |= _tokens_distintivos_promocao_h3(f"{tit_sub}\n{corpo_sub_txt}")
+                            bloco_promovido_ativo["ents"] |= sub_tit_ents
+                            alterou = True
+                            logger.info(
+                                f"Hierarquia: subseção '### {tit_sub}' anexada ao bloco promovido "
+                                f"'## {bloco_promovido_ativo['titulo']}' (em vez de '## {tit_pai}')."
+                            )
+                            continue
 
                 # Empresas/clubes guarda-chuva geram matérias independentes no mesmo dia que o LLM aninha por coincidência de marca ou menção cruzada entre clubes.
                 # Se a subseção tem corpo de matéria própria e todo vínculo entre títulos/entidades cruzadas se restringe a marcas amplas (+ stopwords de domínio), promove para ##.
@@ -4557,9 +4623,12 @@ def promover_subsecoes_desconexas(texto):
                     and not _RE_ANAF_TIT_SUB.search(tit_sub_norm)
                 )
 
+                # Promove ### guarda-chuva/panorama (ex.: Mercado da Premier League) preso sob sujeito específico (ex.: Richarlison).
+                promover_guarda_chuva = sub_eh_guarda_chuva and not pai_eh_guarda_chuva
                 # Promove tanto ### narrativo desconexo quanto ### de bloco de notas em bullets solto dentro de matéria ##, ou ### de pauta própria ligada só por marca ampla.
                 deve_promover = (
-                    (ratio_tit < limiar and not tem_entidade_filho_no_pai and not tem_entidade_pai_no_filho)
+                    promover_guarda_chuva
+                    or (ratio_tit < limiar and not tem_entidade_filho_no_pai and not tem_entidade_pai_no_filho)
                     or (eh_bloco_notas_bullets and ratio_tit < limiar and sujeitos_bullets_sem_overlap and not tem_entidade_filho_no_pai)
                     or promover_por_marca_ampla
                 )
@@ -4587,6 +4656,8 @@ def promover_subsecoes_desconexas(texto):
                         "corpo_txt": corpo_sub_txt,
                         "toks": sub_corpo_toks,
                         "ents": sub_corpo_ents,
+                        "ents_tit": set(sub_tit_ents),
+                        "eh_guarda_chuva": bool(sub_eh_guarda_chuva),
                         "subs_filhas": [],
                     }
                     blocos_promovidos_objs.append(bloco_novo)
@@ -6337,9 +6408,45 @@ def _condensar_lista_inline_paragrafo(paragrafo, min_itens, max_preservar, eh_en
     return f"{prefixo.strip()}: {', '.join(mantidos)}{sufixo}", omitidos
 
 
+def _extrair_chave_item_lista_valor(linha_item):
+    """Extrai (entidade_norm, valor_num) de bullets de lista financeira/transferência para dedup pré-corte."""
+    limpo = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", str(linha_item or "")).strip()
+    m_val = re.search(r"(\d+(?:[.,]\d+)?)\s*(milh[õo]es|bilh[õo]es|milh[ãa]o|bilh[ãa]o)", limpo, re.I)
+    if not m_val:
+        return "", ""
+    val_norm = re.sub(r"\s+", " ", f"{m_val.group(1)} {m_val.group(2).lower()}".replace("milhoes", "milhoes").replace("milhões", "milhoes").replace("bilhoes", "bilhoes").replace("bilhões", "bilhoes"))
+    m_ent = re.match(r"^\*{0,2}([A-ZÀ-Ý][^(:*\n]{2,45}?)(?:\s*\([^)]*\))?(?:\*{0,2}\s*:|\s*\()", limpo)
+    if not m_ent:
+        return "", ""
+    ent_norm = _sem_acento_consolidacao(m_ent.group(1)).lower().strip()
+    return (ent_norm, val_norm) if len(ent_norm) >= 4 else ("", "")
+
+
+def _item_lista_duplicado_na_prosa(linha_item, prosa_acima_norm):
+    """Verifica se o mesmo jogador/item + mesmo valor monetário já foram citados na prosa imediatamente acima."""
+    if not prosa_acima_norm:
+        return False
+    ent_norm, val_norm = _extrair_chave_item_lista_valor(linha_item)
+    if not ent_norm or not val_norm:
+        return False
+    num_tok = val_norm.split()[0]
+    if ent_norm not in prosa_acima_norm:
+        return False
+    # Confere se o valor exato aparece próximo ao nome (janela de 140 chars) para evitar falso positivo.
+    for m_e in re.finditer(re.escape(ent_norm), prosa_acima_norm):
+        janela = prosa_acima_norm[max(0, m_e.start() - 60):m_e.end() + 140]
+        if re.search(rf"(?<!\d){re.escape(num_tok)}(?!\d)\s*(?:milhoes|milhao|bilhoes|bilhao)", janela):
+            return True
+    return False
+
+
 def condensar_listas_longas_materia(texto, idioma="pt", min_itens=None, max_preservar=None):
-    """Condensa listas gigantes não-premiação (`>= 12` itens) em matérias comuns preservando tabelas/placares."""
-    stats = {"listas_condensadas": 0, "itens_omitidos": 0}
+    """Condensa listas gigantes não-premiação (`>= 12` itens) em matérias comuns preservando tabelas/placares.
+
+    Trata bullets separados apenas por linhas em branco como um único bloco lógico de lista e remove
+    itens já citados (mesmo nome + mesmo valor) na prosa imediatamente acima antes de reter os principais.
+    """
+    stats = {"listas_condensadas": 0, "itens_omitidos": 0, "itens_deduplicados": 0}
     if not texto or not str(texto).strip():
         return texto, stats
     try:
@@ -6369,35 +6476,62 @@ def condensar_listas_longas_materia(texto, idioma="pt", min_itens=None, max_pres
 
             linhas = list(s["linhas"])
             linhas_out = [linhas[0]]
+            prosa_buffer = []
             i = 1
             alterou_sec = False
             while i < len(linhas):
                 ln = linhas[i]
-                # 1) Bloco contínuo de bullets `- ` ou itens numerados `1. `
+                if ln.strip().startswith("### "):
+                    prosa_buffer = []
+                    linhas_out.append(ln)
+                    i += 1
+                    continue
+
+                # 1) Bloco lógico contínuo de bullets `- ` ou itens numerados `1. ` (ignora linhas em branco entre grupos).
                 eh_item = bool(re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", ln))
                 if eh_item:
                     j = i
-                    while j < len(linhas) and (
-                        re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", linhas[j])
-                        or (not linhas[j].strip() and j + 1 < len(linhas) and re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", linhas[j + 1]))
-                    ):
-                        j += 1
+                    while j < len(linhas):
+                        if re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", linhas[j]):
+                            j += 1
+                            continue
+                        if not linhas[j].strip():
+                            k = j
+                            while k < len(linhas) and not linhas[k].strip():
+                                k += 1
+                            if k < len(linhas) and re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", linhas[k]):
+                                j = k + 1
+                                continue
+                        break
                     itens_bloco = [x for x in linhas[i:j] if re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", x)]
                     if len(itens_bloco) >= lim_min:
-                        mantidos = itens_bloco[:n_keep]
-                        omitidos = len(itens_bloco) - n_keep
-                        linhas_out.extend(mantidos)
-                        nota = (
-                            f"- **Other items ({omitidos}):** among others listed in the source."
-                            if eh_en
-                            else f"- **Demais itens ({omitidos}):** entre outros listados na fonte."
-                        )
-                        linhas_out.append(nota)
+                        prosa_acima_norm = _sem_acento_consolidacao(" ".join(prosa_buffer)).lower()
+                        itens_unicos = []
+                        dedup_n = 0
+                        for it in itens_bloco:
+                            if _item_lista_duplicado_na_prosa(it, prosa_acima_norm):
+                                dedup_n += 1
+                                continue
+                            itens_unicos.append(it)
+                        stats["itens_deduplicados"] += dedup_n
+                        if len(itens_unicos) > n_keep:
+                            mantidos = itens_unicos[:n_keep]
+                            omitidos = len(itens_unicos) - n_keep
+                            linhas_out.extend(mantidos)
+                            nota = (
+                                f"- **Other items ({omitidos}):** among others listed in the source."
+                                if eh_en
+                                else f"- **Demais itens ({omitidos}):** entre outros listados na fonte."
+                            )
+                            linhas_out.append(nota)
+                            stats["itens_omitidos"] += omitidos
+                        else:
+                            linhas_out.extend(itens_unicos)
                         alterou_sec = True
                         stats["listas_condensadas"] += 1
-                        stats["itens_omitidos"] += omitidos
                     else:
                         linhas_out.extend(linhas[i:j])
+                    prosa_buffer = []
                     i = j
                     continue
 
@@ -6409,8 +6543,10 @@ def condensar_listas_longas_materia(texto, idioma="pt", min_itens=None, max_pres
                         alterou_sec = True
                         stats["listas_condensadas"] += 1
                         stats["itens_omitidos"] += n_om
+                        prosa_buffer.append(novo_p)
                         i += 1
                         continue
+                    prosa_buffer.append(ln)
 
                 linhas_out.append(ln)
                 i += 1
@@ -6425,7 +6561,7 @@ def condensar_listas_longas_materia(texto, idioma="pt", min_itens=None, max_pres
             return texto, stats
         logger.info(
             f"lista_longa_condensada: {stats['listas_condensadas']} lista(s) "
-            f"({stats['itens_omitidos']} item(ns) resumido(s))"
+            f"({stats['itens_omitidos']} item(ns) resumido(s), {stats['itens_deduplicados']} duplicado(s) pré-corte)"
         )
         reconstruido = "\n\n".join(
             re.sub(r"\n{3,}", "\n\n", "\n".join(s["linhas"]).strip())
@@ -6436,7 +6572,6 @@ def condensar_listas_longas_materia(texto, idioma="pt", min_itens=None, max_pres
     except Exception as exc:
         logger.debug(f"[Consolidação] Condensação de listas longas ignorada (fail-open): {exc}")
         return texto, stats
-
 
 def condensar_premiacoes_extensas(texto, max_categorias=8):
     """Condensa listas gigantes de categorias de premiação (>= 10 subseções de bullets) preservando destaques narrativos."""
@@ -7789,13 +7924,266 @@ def filtrar_bullets_fora_escopo_giro(texto, programa=""):
         return texto
 
 
+def _achatar_subtitulos_artificiais_giro(texto, programa="", idioma="pt"):
+    """Remove subtítulos `###` artificiais/numerados (`Destaques do Giro (5)`) para repodar e reagrupar sem órfãos."""
+    if not texto or "### " not in str(texto):
+        return texto
+    try:
+        prog_eff = (programa or "").strip() or _inferir_programa_do_markdown(texto)
+        eh_en = str(idioma or "pt").strip().lower().startswith("en")
+        neutros, subcats = _resolver_config_giro_programa(prog_eff, idioma=("en" if eh_en else "pt"))
+        base_artificiais = {
+            _norm_titulo_chave(x)
+            for x in [
+                *neutros,
+                *subcats.keys(),
+                "Destaques do Giro", "Mais Notas Rápidas", "Outros Destaques", "Notas Adicionais",
+                "Top Quick Picks", "More Quick Picks", "Around the World", "Additional Briefs",
+            ]
+            if str(x).strip()
+        }
+        secoes = _dividir_h2(str(texto))
+        mudou = False
+        novas_secoes = []
+        for s in secoes:
+            tit = (s.get("titulo") or "").strip()
+            linhas_s = list(s.get("linhas") or [])
+            if not tit or not _RE_SECAO_GIRO_MANCHETES.match(tit):
+                novas_secoes.append(s)
+                continue
+            novas_lns = [linhas_s[0]]
+            for ln in linhas_s[1:]:
+                m_h3 = re.match(r"^\s*###\s+(.+?)\s*$", ln)
+                if m_h3:
+                    t_sub = re.sub(r"\s*\(\d+\)\s*$", "", m_h3.group(1)).strip()
+                    t_sub_norm = _norm_titulo_chave(t_sub)
+                    tem_sufixo_num = bool(re.search(r"\(\d+\)\s*$", m_h3.group(1)))
+                    if tem_sufixo_num or t_sub_norm in base_artificiais:
+                        mudou = True
+                        continue
+                novas_lns.append(ln)
+            novas_secoes.append({"titulo": tit, "linhas": novas_lns})
+        if not mudou:
+            return texto
+        return re.sub(
+            r"\n{3,}",
+            "\n\n",
+            "\n\n".join("\n".join(s["linhas"]).strip() for s in novas_secoes if s.get("linhas")),
+        ).strip()
+    except Exception as exc:
+        logger.debug(f"[Giro] Falha ao achatar subtítulos artificiais (fail-open): {exc}")
+        return texto
+
+
+def limpar_pontuacao_quebrada_pos_parentese(texto):
+    """Corrige ponto indevido logo após parêntese de desambiguação antes de minúscula (`(Santos). até` -> `(Santos) até`)."""
+    if not texto or ")." not in str(texto):
+        return texto
+    try:
+        novo = re.sub(r"(\([A-ZÀ-Ý][^()\n]{1,45}\))\.\s+(?=[a-zà-ÿ])", r"\1 ", str(texto))
+        if novo != texto:
+            logger.info("Saneamento: corrigida pontuação indevida após parêntese de desambiguação.")
+        return novo
+    except Exception:
+        return texto
+
+
+def converter_listas_numeradas_opinativas_em_bullets(texto):
+    """Converte listas numeradas `1. **Cenário:** ...` em bullets `- **Cenário:** ...` fora de rankings/receitas."""
+    if not texto or not re.search(r"^\s*\d+[.)]\s+\*\*", str(texto), re.M):
+        return texto
+    try:
+        rx_protegido = re.compile(r"\b(?:ranking|top\s+\d+|lugar|receita|passo\s+a\s+passo|etapas|ingredientes)\b", re.I)
+        linhas = str(texto).splitlines()
+        out = []
+        em_codigo = False
+        tit_atual = ""
+        convertidos = 0
+        for ln in linhas:
+            st = ln.strip()
+            if st.startswith("```"):
+                em_codigo = not em_codigo
+                out.append(ln)
+                continue
+            if em_codigo:
+                out.append(ln)
+                continue
+            if st.startswith("#"):
+                tit_atual = st.lstrip("#").strip()
+                out.append(ln)
+                continue
+            if not rx_protegido.search(tit_atual):
+                m_num = re.match(r"^(\s*)\d+[.)]\s{1,4}(\*\*[^*\n]{2,60}:\*\*\s+.*)$", ln)
+                if m_num:
+                    out.append(f"{m_num.group(1)}- {m_num.group(2)}")
+                    convertidos += 1
+                    continue
+            out.append(ln)
+        if not convertidos:
+            return texto
+        logger.info(f"Saneamento: convertido(s) {convertidos} item(ns) numerado(s) opinativo(s) em bullets.")
+        return "\n".join(out)
+    except Exception:
+        return texto
+
+
+def sanear_mecanismo_prosa(texto):
+    """Substitui 'mecanismo(s)' na prosa não-citada conforme `config.json` (preserva títulos, código e aspas)."""
+    if not texto or "mecanism" not in str(texto).lower():
+        return texto
+    try:
+        mapa = getattr(config, "CONSOLIDACAO_SUBSTITUICOES_PROSA_NAO_CITADA", None) or {}
+        if not mapa:
+            return texto
+        pares = sorted(((str(k), str(v)) for k, v in mapa.items() if str(k).strip()), key=lambda x: -len(x[0]))
+        linhas_out = []
+        em_codigo = False
+        trocas = 0
+        for ln in str(texto).splitlines():
+            st = ln.strip()
+            if st.startswith("```"):
+                em_codigo = not em_codigo
+                linhas_out.append(ln)
+                continue
+            if em_codigo or st.startswith("#") or "mecanism" not in ln.lower():
+                linhas_out.append(ln)
+                continue
+            partes = _RE_TRECHO_PROTEGIDO_BASTIDOR.split(ln)
+            for idx_p in range(0, len(partes), 2):
+                seg = partes[idx_p]
+                for orig_t, dest_t in pares:
+                    def _rep(m, d=dest_t):
+                        nonlocal trocas
+                        trocas += 1
+                        return (d[0].upper() + d[1:]) if m.group(0)[0].isupper() else d
+                    seg = re.sub(rf"\b{re.escape(orig_t)}\b", _rep, seg, flags=re.I)
+                partes[idx_p] = seg
+            linhas_out.append("".join(partes))
+        if not trocas:
+            return texto
+        logger.info(f"Saneamento: substituída(s) {trocas} ocorrência(s) de 'mecanismo(s)' na prosa.")
+        return "\n".join(linhas_out)
+    except Exception:
+        return texto
+
+
+def realocar_paragrafos_orfaos_clube(texto):
+    """Move parágrafo órfão trocado de clube entre seções/subseções irmãs (ex.: parágrafo do Arsenal dentro de Liverpool)."""
+    if not texto or "## " not in str(texto):
+        return texto
+    try:
+        marcas = _obter_marcas_amplas_promocao_h3()
+        if not marcas:
+            return texto
+
+        def _clube_unico_titulo(tit_txt):
+            tn = _sem_acento_consolidacao(str(tit_txt or "")).lower()
+            achados = []
+            for m_c in sorted(marcas, key=len, reverse=True):
+                if m_c and re.search(rf"(?<![a-z0-9]){re.escape(m_c)}(?![a-z0-9])", tn):
+                    if not any(m_c in ja for ja in achados):
+                        achados.append(m_c)
+            if len(achados) == 1:
+                return achados[0]
+            if not achados:
+                # Fallback genérico para clubes/times fora da lista estática (ex.: 'Movimentações do Arsenal').
+                m_suf = re.search(
+                    r"\bd[oa]\s+([A-ZÀ-Ý][a-zà-ÿ]+(?:\s+[A-ZÀ-Ý][a-zà-ÿ]+)?)\s*$",
+                    str(tit_txt or "").strip(),
+                )
+                if m_suf:
+                    cand = _sem_acento_consolidacao(m_suf.group(1)).lower().strip()
+                    if len(cand) >= 4 and cand not in _STOPWORDS_TOPICO:
+                        return cand
+            return ""
+
+        # Reconstrói blocos planos mantendo o cabeçalho original (## ou ###) e lista de parágrafos.
+        linhas = str(texto).splitlines()
+        blocos = []
+        atual = {"header": None, "titulo": "", "clube": "", "linhas": []}
+        for ln in linhas:
+            m_h = re.match(r"^(#{2,3})\s+(.+?)\s*$", ln)
+            if m_h:
+                if atual["header"] is not None or atual["linhas"]:
+                    blocos.append(atual)
+                tit_h = m_h.group(2).strip()
+                atual = {"header": ln, "titulo": tit_h, "clube": _clube_unico_titulo(tit_h), "linhas": []}
+            else:
+                atual["linhas"].append(ln)
+        if atual["header"] is not None or atual["linhas"]:
+            blocos.append(atual)
+
+        mapa_clube_idx = {}
+        for idx_b, b in enumerate(blocos):
+            if b["clube"] and b["clube"] not in mapa_clube_idx:
+                mapa_clube_idx[b["clube"]] = idx_b
+        if len(mapa_clube_idx) < 2:
+            return texto
+
+        movidos = 0
+        for idx_b, b in enumerate(blocos):
+            clube_b = b["clube"]
+            if not clube_b or not b["linhas"]:
+                continue
+            corpo_txt = "\n".join(b["linhas"]).strip()
+            if not corpo_txt:
+                continue
+            paras = [p for p in re.split(r"\n\s*\n", corpo_txt) if p.strip()]
+            if len(paras) < 2:
+                continue
+            paras_ficam = []
+            for p_txt in paras:
+                p_st = p_txt.strip()
+                if p_st.startswith((">", "-", "*", "•")) or re.match(r"^\d+[.)]\s+", p_st):
+                    paras_ficam.append(p_txt)
+                    continue
+                p_norm = _sem_acento_consolidacao(p_st).lower()
+                # Se não menciona o próprio clube da seção e começa diretamente com outro clube irmão, move para a seção dona.
+                if re.search(rf"(?<![a-z0-9]){re.escape(clube_b)}(?![a-z0-9])", p_norm):
+                    paras_ficam.append(p_txt)
+                    continue
+                dest_idx = None
+                for outro_clube, o_idx in mapa_clube_idx.items():
+                    if outro_clube == clube_b or o_idx == idx_b:
+                        continue
+                    if re.match(rf"^(?:o|a)?\s*{re.escape(outro_clube)}\b", p_norm):
+                        dest_idx = o_idx
+                        break
+                if dest_idx is not None:
+                    dest_txt_norm = _sem_acento_consolidacao("\n".join(blocos[dest_idx]["linhas"])).lower()
+                    if p_norm[:80] not in dest_txt_norm:
+                        blocos[dest_idx]["linhas"].extend(["", p_st])
+                    movidos += 1
+                    logger.info(
+                        f"Hierarquia: parágrafo órfão movido de '{b['titulo']}' para '{blocos[dest_idx]['titulo']}'."
+                    )
+                else:
+                    paras_ficam.append(p_txt)
+            b["linhas"] = ("\n\n".join(paras_ficam)).splitlines() if paras_ficam else []
+
+        if not movidos:
+            return texto
+        partes_out = []
+        for b in blocos:
+            corpo_b = "\n".join(b["linhas"]).strip()
+            if b["header"] is not None:
+                partes_out.append(f"{b['header']}\n\n{corpo_b}".strip() if corpo_b else b["header"])
+            elif corpo_b:
+                partes_out.append(corpo_b)
+        return re.sub(r"\n{3,}", "\n\n", "\n\n".join(partes_out)).strip()
+    except Exception as exc:
+        logger.debug(f"[Hierarquia] Realocação de parágrafo órfão ignorada (fail-open): {exc}")
+        return texto
+
+
 def descolar_e_reorganizar_giro(texto, programa="", idioma="pt", consolidar=True):
-    """Separa bullets concatenados e reaplica dedup + agrupamento do Giro na ordem correta (0 tokens LLM)."""
+    """Separa bullets, achata subtítulos artificiais, deduplica e só então reagrupa o Giro (sem sufixos `(5)`/`(6)`)."""
     if not texto or not str(texto).strip():
         return texto
     try:
         atual = separar_bullets_colados_mesma_linha(str(texto))
         atual, _ = unificar_secoes_giro_duplicadas(atual)
+        atual = _achatar_subtitulos_artificiais_giro(atual, programa=programa, idioma=idioma)
         atual, _ = normalizar_e_deduplicar_giro(atual)
         atual = deduplicar_bullets_internos_giro(atual)
         if consolidar:
@@ -7870,6 +8258,9 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     limpo = limpar_atribuicao_podcasts_terceiros(limpo)
     limpo = limpar_atribuicao_portais_vetados(limpo)
     limpo = sanear_bastidores_prosa(limpo)
+    limpo = sanear_mecanismo_prosa(limpo)
+    limpo = limpar_pontuacao_quebrada_pos_parentese(limpo)
+    limpo = converter_listas_numeradas_opinativas_em_bullets(limpo)
     limpo = limpar_primeira_pessoa_newsletter(limpo)
     limpo = converter_dialogos_roteiro_em_prosa(limpo, idioma=idioma)
     limpo = remover_stubs_orfaos(limpo)
@@ -7895,6 +8286,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     limpo, _ = remover_subsecoes_h3_vazias_ou_duplicadas(limpo)
     limpo = remover_wrappers_coluna_newsletter(limpo)
     limpo = promover_subsecoes_desconexas(limpo)
+    limpo = realocar_paragrafos_orfaos_clube(limpo)
     limpo = realocar_em_alta_em_baixa(limpo)
     limpo = deduplicar_fechamento_mercado(limpo)
     limpo = remover_secoes_clickbait_e_listas_vazias(limpo)

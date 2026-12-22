@@ -541,6 +541,18 @@ CONSOLIDACAO_PREFIXOS_GUARDA_CHUVA_NAO_ABSORVER = list(
 CONSOLIDACAO_PORTAIS_VETADOS_ATRIBUICAO = list(
     CONSOLIDACAO.get("portais_vetados_atribuicao") or []
 )
+CONSOLIDACAO_PREFIXOS_H3_GUARDA_CHUVA_PROMOVER = list(
+    CONSOLIDACAO.get("prefixos_h3_guarda_chuva_promover") or []
+)
+CONSOLIDACAO_TITULOS_EXCLUIDOS_REQUENTAMENTO = list(
+    CONSOLIDACAO.get("titulos_excluidos_requentamento") or []
+)
+CONSOLIDACAO_CARGOS_VIGENTES_REFERENCIA = dict(
+    CONSOLIDACAO.get("cargos_vigentes_referencia") or {}
+)
+CONSOLIDACAO_SUBSTITUICOES_PROSA_NAO_CITADA = dict(
+    CONSOLIDACAO.get("substituicoes_prosa_nao_citada") or {}
+)
 CONSOLIDACAO_DESTAQUE_CURTO_GIRO_ATIVO = bool(CONSOLIDACAO.get("destaque_curto_giro_ativo", True))
 CONSOLIDACAO_DESTAQUE_CURTO_GIRO_MAX_CHARS = max(
     80, int(CONSOLIDACAO.get("destaque_curto_giro_max_chars", 280))

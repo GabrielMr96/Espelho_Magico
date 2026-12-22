@@ -1865,12 +1865,28 @@ class Pipeline:
                     f"{qtd_tot} entidade(s) tratada(s)[/cyan]"
                 )
             for al_c in info_grounding.get("alertas_causalidade") or []:
-                msg_c = (
-                    f"{al_c.get('nome', '?')} corrigido ({al_c.get('de', '?')} -> {al_c.get('para', '?')}) "
-                    "em frase com marcador causal — revisar se a reação citada pertence ao outro clube"
-                )
-                logger.warning(f"[yellow]⚠ [vinculo_corrigido_revisar_causalidade] {escape(msg_c)}[/yellow]")
-                relatorio.add("Vínculos (causalidade)", AVISO, encontrado=msg_c)
+                acao_c = str(al_c.get("acao") or "corrigido_no_texto").strip()
+                if acao_c == "preservado_conflito_web":
+                    suf_h = " [cargo histórico Ex-...]" if al_c.get("cargo_historico") else ""
+                    msg_c = (
+                        f"{al_c.get('nome', '?')} preservado no texto ({al_c.get('de', '?')}) — "
+                        f"web sugere ({al_c.get('para', '?')}){suf_h}"
+                    )
+                    logger.warning(f"[yellow]⚠ [vinculo_conflito_web_revisar] {escape(msg_c)}[/yellow]")
+                    relatorio.add("Vínculos (conflito web)", AVISO, encontrado=msg_c)
+                elif acao_c == "autoconfronto_suspeito":
+                    msg_c = (
+                        f"{al_c.get('nome', '?')} ({al_c.get('para', '?')}) bloqueado por marcador adversário igual ao clube"
+                    )
+                    logger.warning(f"[yellow]⚠ [autoconfronto_suspeito] {escape(msg_c)}[/yellow]")
+                    relatorio.add("Vínculos (autoconfronto)", AVISO, encontrado=msg_c)
+                else:
+                    msg_c = (
+                        f"{al_c.get('nome', '?')} corrigido ({al_c.get('de', '?')} -> {al_c.get('para', '?')}) "
+                        "em frase com marcador causal — revisar se a reação citada pertence ao outro clube"
+                    )
+                    logger.warning(f"[yellow]⚠ [vinculo_corrigido_revisar_causalidade] {escape(msg_c)}[/yellow]")
+                    relatorio.add("Vínculos (causalidade)", AVISO, encontrado=msg_c)
         except Exception as exc_gr:
             logger.warning(f"[yellow]⚠ Erro no grounding de entidades (fail-open): {escape(str(exc_gr))}[/yellow]")
 
@@ -1959,6 +1975,13 @@ class Pipeline:
                             f"[cyan]🧹 Arbitragem Giro PT-BR: {len(info_giro_esp['removidos'])} "
                             f"nota(s) já coberta(s) em programa especializado removida(s)[/cyan]"
                         )
+                # Reorganiza o Giro somente após todas as podas (memória + cross-programa PT-BR) para evitar subtítulos órfãos.
+                if info_dedup_ep.get("removidos") or (idioma != "en" and info_giro_esp.get("removidos")):
+                    from .consolidacao import descolar_e_reorganizar_giro
+
+                    final = descolar_e_reorganizar_giro(
+                        final, programa=cfg.titulo_base, idioma=idioma, consolidar=True
+                    )
                 final, info_mem = injetar_callbacks_memoria_detalhado(
                     final,
                     programa=cfg.titulo_base,
@@ -2018,12 +2041,14 @@ class Pipeline:
                             f"[cyan]🧩 Auto-correção estrutural: {info_listas['blocos_corrigidos']} "
                             f"lista(s) extensa(s) reorganizada(s) com 100% dos dados preservados[/cyan]"
                         )
-                    elif info_listas.get("blocos_rejeitados") or info_listas.get("blocos_falhos"):
-                        log_detalhe.info(
-                            "[dim]↪ Auto-correção de lista extensa mantida no original pelo gate de segurança.[/dim]"
-                        )
                 except Exception as exc_lst:
                     logger.warning(f"[yellow]⚠ Erro ao reestruturar lista extensa (fail-open): {escape(str(exc_lst))}[/yellow]")
+            try:
+                from .consolidacao import condensar_listas_longas_materia
+
+                final, _ = condensar_listas_longas_materia(final, idioma=idioma)
+            except Exception:
+                pass
 
         final = normalizar_tts(final, idioma=idioma)
         final = sanitizar_markdown_estrutural(final)
@@ -2546,6 +2571,30 @@ class Pipeline:
                                     pass
             finally:
                 self._progresso_ui = None
+        if not self.opcoes.dry_run and len(resultados) >= 2:
+            try:
+                from .validacao import verificar_consistencia_liderancas_rodada_ptbr
+
+                docs_ptbr = []
+                for r_item in resultados:
+                    if r_item.status not in ("ok", "parcial"):
+                        continue
+                    if "dispatch" in (r_item.nome or "").lower():
+                        # Isolamento bidirecional do The Out of Order Dispatch (EN).
+                        continue
+                    arq_md = self.pasta_saida / f"{r_item.nome}.md"
+                    if arq_md.is_file():
+                        docs_ptbr.append({
+                            "programa": r_item.nome,
+                            "texto": arq_md.read_text(encoding="utf-8", errors="ignore"),
+                            "idioma": "pt",
+                        })
+                if len(docs_ptbr) >= 2:
+                    conflitos_lid = verificar_consistencia_liderancas_rodada_ptbr(docs_ptbr)
+                    for c_lid in conflitos_lid:
+                        logger.warning(f"[bold yellow]⚠ [lideranca_publica_desatualizada] {escape(c_lid)}[/bold yellow]")
+            except Exception as exc_lid:
+                logger.debug(f"Checagem cruzada de lideranças PT-BR ignorada (fail-open): {exc_lid}")
         return resultados
 
 

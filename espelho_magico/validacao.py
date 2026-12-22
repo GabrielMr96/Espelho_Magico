@@ -3154,8 +3154,23 @@ def detectar_requentamento_edicao_recente(texto, programa="", nome="", caminho_d
         if not itens_rec:
             return achados
         _, secoes = dividir_secoes(texto)
+        tits_excluidos = {
+            _norm_ascii_simples(t)
+            for t in (getattr(config, "CONSOLIDACAO_TITULOS_EXCLUIDOS_REQUENTAMENTO", None) or [])
+            if str(t).strip()
+        }
+        re_est_padrao = re.compile(
+            r"^(?:agenda|resultados(?:\s+recentes)?|fechamento\s+de\s+mercado|markets)\b",
+            re.I,
+        )
         for sec in secoes:
             tit = (sec.get("titulo") or "").strip()
+            tit_norm = _norm_ascii_simples(re.sub(r"[^a-zA-ZÀ-ÿ0-9\s]", " ", tit)).strip()
+            tit_norm = re.sub(r"\s+", " ", tit_norm)
+            if tit and (tit_norm in tits_excluidos or re_est_padrao.match(tit_norm)):
+                # Blocos estruturais recorrentes (Agenda, Resultados, Fechamento) repetem o rótulo
+                # todo dia por natureza editorial e não configuram notícia requentada.
+                continue
             corpo = "\n".join(sec.get("linhas") or [])
             eh_giro = bool(re.match(r"^(?:giro|tour\s+de\s+manchetes|quick\s+picks?|tiros\s+r[áa]pidos|notas\s+(?:curtas|r[áa]pidas))\b", tit, re.I))
             if eh_giro:
@@ -3184,6 +3199,205 @@ def detectar_vinculos_fantasmas_ancora(texto):
         return encontrar_vinculos_fantasmas_ancora(texto)
     except Exception:
         return []
+
+
+def _norm_ascii_simples(texto):
+    import unicodedata
+
+    return "".join(
+        ch for ch in unicodedata.normalize("NFKD", str(texto or "").lower())
+        if not unicodedata.combining(ch)
+    ).strip()
+
+
+def _limpar_nome_clube_cmp(texto):
+    t = _norm_ascii_simples(texto)
+    t = re.sub(r"\b(?:fc|sc|ac|cf|ec|se|cr|ca|club|clube|de|da|do|dos|das|the)\b", " ", t)
+    t = re.sub(r"[^a-z0-9\s-]", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def detectar_autoconfronto_suspeito(texto):
+    """Detecta casos impossíveis do tipo `Jogador (Clube A) contra o Clube A` no texto."""
+    achados = []
+    if not texto or not str(texto).strip():
+        return achados
+    re_confronto = re.compile(
+        r"([A-ZÀ-Ý][\wÀ-ÿ'’.-]+(?:\s+(?:(?:de|da|do|dos|das|del|van|von)\s+)?[A-ZÀ-Ý][\wÀ-ÿ'’.-]+){0,3})"
+        r"\s*\(([^()]{2,45})\)\s*(?:\.{0,1}\s*)"
+        r"(?:contra\s+(?:o|a|os|as)|diante\s+d[oa]s?|frente\s+a[oa]s?|enfrenta(?:ndo|r|ou)?\s+(?:o|a|os|as)|vs\.?)"
+        r"\s+([A-ZÀ-Ý][\wÀ-ÿ'’.-]+(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'’.-]+){0,2})",
+        re.M,
+    )
+    try:
+        for ln in str(texto).splitlines():
+            if not ln.strip() or ln.lstrip().startswith((">", "#")):
+                continue
+            if re.search(r"\bgol\s+contra\b", ln, re.I):
+                continue
+            for m in re_confronto.finditer(ln):
+                nome, vinc, adv = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
+                if re.search(r"\bex[-\s]", vinc, re.I):
+                    continue
+                nv = _limpar_nome_clube_cmp(vinc)
+                na = _limpar_nome_clube_cmp(adv)
+                if len(nv) >= 3 and len(na) >= 3 and (nv == na or nv.startswith(na + " ") or na.startswith(nv + " ")):
+                    achados.append(f"{nome} ({vinc}) vs {adv}")
+    except Exception:
+        return []
+    return achados
+
+
+def detectar_contradicao_transferencia_interna(texto):
+    """Sinaliza contradição interna de clube comprador/vendedor dentro da mesma seção ou parágrafo."""
+    achados = []
+    if not texto or not str(texto).strip():
+        return achados
+    try:
+        re_auto_transf = re.compile(
+            r"\b([A-ZÀ-Ý][\wÀ-ÿ'’.-]+(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'’.-]+){0,2})\s+"
+            r"(?:contratou|contrata|comprou|compra|adquiriu|adquire|trouxe|traz|recebeu)\s+"
+            r"(?:o\s+|a\s+)?([A-ZÀ-Ý][\wÀ-ÿ'’.-]+(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'’.-]+){0,2})\s+"
+            r"(?:d[oa]|vindo\s+d[oa]|junto\s+a[oa])\s+"
+            r"([A-ZÀ-Ý][\wÀ-ÿ'’.-]+(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'’.-]+){0,2})\b"
+        )
+        re_chegou_de = re.compile(
+            r"\b([A-ZÀ-Ý][\wÀ-ÿ'’.-]+(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'’.-]+){0,2})\s+"
+            r"(?:foi\s+vendid[oa]|se\s+transferiu|saiu|deixou\s+o|rumou|chegou)\s+"
+            r"(?:d[oa]\s+([A-ZÀ-Ý][\wÀ-ÿ'’.-]+(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'’.-]+){0,2}))?\s*"
+            r"(?:para\s+(?:o|a)|ao|à)\s+([A-ZÀ-Ý][\wÀ-ÿ'’.-]+(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'’.-]+){0,2})\b"
+        )
+        # Mapa jogador -> (origem, destino) ao longo do documento para pegar inversão entre seções/frases.
+        fluxos_jogador = {}
+        ignorar_nomes = {"o", "a", "os", "as", "ele", "ela", "jogador", "atacante", "meia", "zagueiro", "goleiro", "tecnico", "clube", "time"}
+        for ln in str(texto).splitlines():
+            ls = ln.strip()
+            if not ls or ls.startswith(("#", ">")):
+                continue
+            for m in re_auto_transf.finditer(ls):
+                clube_dest, jog, clube_orig = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
+                cd, co = _limpar_nome_clube_cmp(clube_dest), _limpar_nome_clube_cmp(clube_orig)
+                if len(cd) >= 3 and cd == co:
+                    achados.append(f"{clube_dest} contratou {jog} do próprio {clube_orig}")
+                    continue
+                nj = _norm_ascii_simples(jog)
+                if nj not in ignorar_nomes and len(nj) >= 4 and len(cd) >= 3 and len(co) >= 3:
+                    ant = fluxos_jogador.get(nj)
+                    if ant and ant[0] == cd and ant[1] == co:
+                        achados.append(f"{jog}: fluxo invertido ({clube_orig}->{clube_dest} vs {ant[2]})")
+                    else:
+                        fluxos_jogador[nj] = (co, cd, f"{clube_orig}->{clube_dest}")
+            for m in re_chegou_de.finditer(ls):
+                jog, clube_orig, clube_dest = m.group(1).strip(), (m.group(2) or "").strip(), m.group(3).strip()
+                if not clube_orig:
+                    continue
+                cd, co = _limpar_nome_clube_cmp(clube_dest), _limpar_nome_clube_cmp(clube_orig)
+                if len(cd) >= 3 and cd == co:
+                    achados.append(f"{jog}: origem e destino iguais ({clube_orig})")
+                    continue
+                nj = _norm_ascii_simples(jog)
+                if nj not in ignorar_nomes and len(nj) >= 4 and len(cd) >= 3 and len(co) >= 3:
+                    ant = fluxos_jogador.get(nj)
+                    if ant and ant[0] == cd and ant[1] == co:
+                        achados.append(f"{jog}: fluxo invertido ({clube_orig}->{clube_dest} vs {ant[2]})")
+                    else:
+                        fluxos_jogador[nj] = (co, cd, f"{clube_orig}->{clube_dest}")
+        # Também detecta no mesmo bloco/parágrafo clube listado com "(ex-X)" em relação a transferência invertida.
+        for par in re.split(r"\n{2,}", str(texto)):
+            if re.search(r"\bcontrat(?:ou|a|acao)\b|\bcheg(?:ou|ada)\b|\bvendeu\b|\bemprestou\b", par, re.I):
+                for m_ex in re.finditer(r"\b([A-ZÀ-Ý][\wÀ-ÿ'’.-]+)\s*\(\s*ex[-\s]+([A-ZÀ-Ý][\wÀ-ÿ'’.-]+(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'’.-]+)?)\s*\)", par):
+                    jog, ex_clube = m_ex.group(1), m_ex.group(2)
+                    ex_norm = _limpar_nome_clube_cmp(ex_clube)
+                    if len(ex_norm) >= 4 and re.search(rf"\b{re.escape(jog)}\b.{{0,60}}\b(?:contratad[oa]|comprad[oa]|anunciad[oa])\s+pel[oa]\s+{re.escape(ex_clube)}\b", par, re.I):
+                        achados.append(f"{jog} marcado ex-{ex_clube} no mesmo trecho em que é contratado por {ex_clube}")
+    except Exception:
+        return []
+    return list(dict.fromkeys(achados))
+
+
+def detectar_lideranca_publica_desatualizada(texto, referencias=None):
+    """Detecta menções em tempo presente a lideranças públicas substituídas segundo `config.json`."""
+    achados = []
+    if not texto or not str(texto).strip():
+        return achados
+    refs = referencias if referencias is not None else (getattr(config, "CONSOLIDACAO_CARGOS_VIGENTES_REFERENCIA", None) or {})
+    if not isinstance(refs, dict) or not refs:
+        return achados
+    try:
+        for cargo, spec in refs.items():
+            if not isinstance(spec, dict):
+                continue
+            atual_nome = str(spec.get("atual") or "").strip()
+            obsoletos = [str(x).strip() for x in (spec.get("obsoletos") or []) if str(x).strip()]
+            termos_hist = [_norm_ascii_simples(t) for t in (spec.get("termos_historico") or []) if str(t).strip()]
+            if not obsoletos:
+                continue
+            for ln in str(texto).splitlines():
+                ls = ln.strip()
+                if not ls or ls.startswith(">"):
+                    continue
+                for obs in obsoletos:
+                    if not re.search(rf"(?<![\wÀ-ÿ]){re.escape(obs)}(?![\wÀ-ÿ])", ls, re.I):
+                        continue
+                    ln_norm = _norm_ascii_simples(ls)
+                    if any(th in ln_norm for th in termos_hist):
+                        continue
+                    achados.append(
+                        f"'{obs}' sem contexto histórico (cargo '{cargo}' vigente: {atual_nome or '?'})"
+                    )
+    except Exception:
+        return []
+    return list(dict.fromkeys(achados))
+
+
+def verificar_consistencia_liderancas_rodada_ptbr(docs_ptbr, referencias=None):
+    """Cruza programas PT-BR da mesma rodada para sinalizar nomes conflitantes no mesmo cargo público.
+
+    O `The Out of Order Dispatch` (EN) é sempre ignorado para preservar isolamento bidirecional.
+    """
+    conflitos = []
+    if not docs_ptbr:
+        return conflitos
+    refs = referencias if referencias is not None else (getattr(config, "CONSOLIDACAO_CARGOS_VIGENTES_REFERENCIA", None) or {})
+    if not isinstance(refs, dict) or not refs:
+        return conflitos
+    try:
+        for cargo, spec in refs.items():
+            if not isinstance(spec, dict):
+                continue
+            termos_hist = [_norm_ascii_simples(t) for t in (spec.get("termos_historico") or []) if str(t).strip()]
+            re_cargo = re.compile(
+                rf"(?<![\wÀ-ÿ]){re.escape(cargo)}\s+([A-ZÀ-Ý][a-zà-ÿ]+(?:\s+(?:[A-ZÀ-Ý][a-zà-ÿ]+|[IVX]+))?)",
+                re.I,
+            )
+            por_nome = {}
+            for item in docs_ptbr:
+                if isinstance(item, dict):
+                    prog = str(item.get("programa") or item.get("nome") or "").strip()
+                    txt = str(item.get("texto") or "")
+                    idi = str(item.get("idioma") or "").strip().lower()
+                elif isinstance(item, (tuple, list)) and len(item) >= 2:
+                    prog, txt, idi = str(item[0] or "").strip(), str(item[1] or ""), ""
+                else:
+                    continue
+                if idi == "en" or "dispatch" in prog.lower():
+                    continue
+                for ln in txt.splitlines():
+                    ln_norm = _norm_ascii_simples(ln)
+                    if any(th in ln_norm for th in termos_hist):
+                        continue
+                    for m in re_cargo.finditer(ln):
+                        nome_enc = re.sub(r"\s+", " ", m.group(1).strip())
+                        chave = _norm_ascii_simples(nome_enc)
+                        if len(chave) < 4:
+                            continue
+                        por_nome.setdefault(chave, (nome_enc, set()))[1].add(prog or "?")
+            if len(por_nome) > 1:
+                detalhes = [f"{v[0]} ({', '.join(sorted(v[1]))})" for v in por_nome.values()]
+                conflitos.append(f"Cargo '{cargo}' divergente na rodada PT-BR: {' vs '.join(detalhes)}")
+    except Exception:
+        return []
+    return conflitos
 
 
 def detectar_cargos_eleito_fora_transicao(texto):
@@ -3719,15 +3933,35 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
 
     for al in (alertas_grounding or []):
         if isinstance(al, dict):
-            msg_al = (
-                f"{al.get('nome', '?')} ({al.get('de', '?')} -> {al.get('para', '?')}) "
-                f"em frase causal — revisar vínculo narrativo"
-            )
+            acao = str(al.get("acao") or "corrigido_no_texto").strip()
+            if acao == "preservado_conflito_web":
+                nota_hist = " [cargo histórico]" if al.get("cargo_historico") else ""
+                msg_al = (
+                    f"{al.get('nome', '?')}: texto preservado ({al.get('de', '?')}) "
+                    f"vs web ({al.get('para', '?')}){nota_hist}"
+                )
+                cod_al = "vinculo_conflito_web_revisar"
+                niv_al = _severidade_qa(cod_al, "aviso")
+            elif acao == "autoconfronto_suspeito":
+                msg_al = (
+                    f"{al.get('nome', '?')} ({al.get('para', '?')}): possível autoconfronto bloqueado"
+                )
+                cod_al = "autoconfronto_suspeito"
+                niv_al = _severidade_qa(cod_al, "erro")
+            else:
+                msg_al = (
+                    f"{al.get('nome', '?')} ({al.get('de', '?')} -> {al.get('para', '?')}) "
+                    f"em frase causal — revisar vínculo narrativo"
+                )
+                cod_al = "vinculo_corrigido_revisar_causalidade"
+                niv_al = _severidade_qa(cod_al, "aviso")
         else:
             msg_al = str(al)
+            cod_al = "vinculo_corrigido_revisar_causalidade"
+            niv_al = _severidade_qa(cod_al, "aviso")
         alertas.append({
-            "nivel": "aviso",
-            "codigo": "vinculo_corrigido_revisar_causalidade",
+            "nivel": niv_al,
+            "codigo": cod_al,
             "msg": msg_al,
         })
 
@@ -4141,6 +4375,42 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             })
     except Exception as exc:
         logger.debug(f"[QA] Verificação agenda_sem_dia_semana ignorada: {exc}")
+
+    # 8c-32) Autoconfronto impossível (`Jogador (Clube A) contra o Clube A`) (v6.13.1)
+    try:
+        autos = detectar_autoconfronto_suspeito(texto)
+        if autos:
+            alertas.append({
+                "nivel": _severidade_qa("autoconfronto_suspeito", "erro"),
+                "codigo": "autoconfronto_suspeito",
+                "msg": f"{len(autos)} autoconfronto(s) suspeito(s): {autos[0]}",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação autoconfronto_suspeito ignorada: {exc}")
+
+    # 8c-33) Contradição interna de clube comprador/vendedor (v6.13.1)
+    try:
+        contr_tr = detectar_contradicao_transferencia_interna(texto)
+        if contr_tr:
+            alertas.append({
+                "nivel": _severidade_qa("contradicao_transferencia_interna", "aviso"),
+                "codigo": "contradicao_transferencia_interna",
+                "msg": f"{len(contr_tr)} possível(is) inversão(ões) de transferência: {contr_tr[0]}",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação contradicao_transferencia_interna ignorada: {exc}")
+
+    # 8c-34) Liderança pública substituída citada no presente sem contexto histórico (v6.13.1)
+    try:
+        lid_obs = detectar_lideranca_publica_desatualizada(texto)
+        if lid_obs:
+            alertas.append({
+                "nivel": _severidade_qa("lideranca_publica_desatualizada", "erro"),
+                "codigo": "lideranca_publica_desatualizada",
+                "msg": f"{len(lid_obs)} liderança(s) pública(s) desatualizada(s): {lid_obs[0]}",
+            })
+    except Exception as exc:
+        logger.debug(f"[QA] Verificação lideranca_publica_desatualizada ignorada: {exc}")
 
     # 8d) Itens fora de escopo temático para o programa (ex.: games em Hackeando/Pipoca, política/saúde em Gol Contra)
     if prog_alvo:
@@ -4566,6 +4836,7 @@ def aplicar_limpeza_estrutural_pos_auditoria(md, idioma="pt", programa=""):
         atual = sanitizar_markdown_estrutural(atual)
         try:
             from .consolidacao import (
+                condensar_listas_longas_materia,
                 converter_paragrafos_giro_em_bullets,
                 descolar_e_reorganizar_giro,
                 remover_tags_entidade_vazadas,
@@ -4574,6 +4845,7 @@ def aplicar_limpeza_estrutural_pos_auditoria(md, idioma="pt", programa=""):
             atual = remover_tags_entidade_vazadas(atual)
             atual, _ = converter_paragrafos_giro_em_bullets(atual)
             atual = descolar_e_reorganizar_giro(atual, programa=programa, idioma=idioma, consolidar=True)
+            atual, _ = condensar_listas_longas_materia(atual, idioma=idioma)
         except Exception:
             pass
         try:
