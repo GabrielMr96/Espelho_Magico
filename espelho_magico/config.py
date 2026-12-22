@@ -553,6 +553,15 @@ CONSOLIDACAO_CARGOS_VIGENTES_REFERENCIA = dict(
 CONSOLIDACAO_SUBSTITUICOES_PROSA_NAO_CITADA = dict(
     CONSOLIDACAO.get("substituicoes_prosa_nao_citada") or {}
 )
+CONSOLIDACAO_ALIASES_TITULOS_PTBR = dict(
+    CONSOLIDACAO.get("aliases_titulos_ptbr") or {}
+)
+CONSOLIDACAO_GIRO_ROTULOS_RECAP_GENERICOS = list(
+    CONSOLIDACAO.get("giro_rotulos_recap_genericos") or []
+)
+CONSOLIDACAO_PADROES_SCORE_DECIMAL_PTBR = list(
+    CONSOLIDACAO.get("padroes_score_decimal_ptbr") or []
+)
 CONSOLIDACAO_COLUNAS_NEWSLETTER_PERMITIDAS = dict(
     CONSOLIDACAO.get("colunas_newsletter_permitidas") or {}
 )
@@ -613,6 +622,8 @@ TERMOS_FOCO_GAME_EXCECAO = list(TRIAGEM_EDITORIAL.get("termos_foco_game_excecao"
 TERMOS_HARDWARE_EXCECAO_GAMES = list(TRIAGEM_EDITORIAL.get("termos_hardware_excecao_games") or [])
 TERMOS_ESPORTE_BLOQUEADOS_PIPOCA = list(TRIAGEM_EDITORIAL.get("termos_esporte_bloqueados_pipoca") or [])
 TERMOS_AUDIOVISUAL_EXCECAO_PIPOCA = list(TRIAGEM_EDITORIAL.get("termos_audiovisual_excecao_pipoca") or [])
+PROGRAMAS_COM_FILTRO_EVERGREEN = list(TRIAGEM_EDITORIAL.get("programas_com_filtro_evergreen") or [])
+PADROES_TITULO_EVERGREEN = list(TRIAGEM_EDITORIAL.get("padroes_titulo_evergreen") or [])
 TRIAGEM_LIMIAR_CLUSTER_EVENTO = _env_float(
     "TRIAGEM_LIMIAR_CLUSTER_EVENTO",
     float(TRIAGEM_EDITORIAL.get("limiar_cluster_evento", 0.45)),
@@ -673,6 +684,21 @@ MEMORIA_ANTIREQUENTAMENTO_ATIVO = _env_bool(
 MEMORIA_ANTIREQUENTAMENTO_DIAS = max(
     1,
     _env_int("MEMORIA_ANTIREQUENTAMENTO_DIAS", int(MEMORIA_EDITORIAL_CFG.get("antirequentamento_dias", 3))),
+)
+MEMORIA_ANTIREQUENTAMENTO_GIRO_SINGLE_ENTITY_ATIVO = _env_bool(
+    "MEMORIA_ANTIREQUENTAMENTO_GIRO_SINGLE_ENTITY_ATIVO",
+    bool(MEMORIA_EDITORIAL_CFG.get("antirequentamento_giro_single_entity_ativo", True)),
+)
+MEMORIA_ANTIREQUENTAMENTO_GIRO_MAX_CHARS = max(
+    120,
+    int(MEMORIA_EDITORIAL_CFG.get("antirequentamento_giro_max_chars", 320)),
+)
+MEMORIA_ANTIREQUENTAMENTO_GIRO_MIN_STEMS = max(
+    2,
+    int(MEMORIA_EDITORIAL_CFG.get("antirequentamento_giro_min_stems_tematicos", 3)),
+)
+MEMORIA_PADROES_IDENTIFICADOR_INEDITO = list(
+    MEMORIA_EDITORIAL_CFG.get("padroes_identificador_inedito") or []
 )
 MEMORIA_ANTIREQUENTAMENTO_LIMIAR_TITULO = _env_float(
     "MEMORIA_ANTIREQUENTAMENTO_LIMIAR_TITULO",

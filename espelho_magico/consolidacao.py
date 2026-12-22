@@ -5782,6 +5782,57 @@ def encontrar_giros_requentando_manchetes(texto):
     return achados
 
 
+def _eh_bullet_recap_generico_giro(bullet_str, texto_manchetes_principais):
+    """Identifica bullets de recap genérico no Giro sem entidade nem número inédito frente às manchetes `##`."""
+    if not bullet_str or not texto_manchetes_principais:
+        return False
+    try:
+        m_b = re.match(r"^\s*[-*•]\s+\*\*([^:*\n]{2,60}):\*\*\s+(.+)$", str(bullet_str))
+        if not m_b:
+            return False
+        rotulo_norm = _sem_acento_consolidacao(m_b.group(1)).lower().strip()
+        corpo_b = m_b.group(2).strip()
+        rotulos_raw = getattr(config, "CONSOLIDACAO_GIRO_ROTULOS_RECAP_GENERICOS", None) or ()
+        rotulos_recap = [
+            _sem_acento_consolidacao(r).lower().strip()
+            for r in rotulos_raw
+            if str(r).strip()
+        ]
+        if not rotulos_recap:
+            return False
+        eh_rotulo = any(
+            rotulo_norm == r or rotulo_norm.startswith(r + " ")
+            for r in rotulos_recap
+        )
+        if not eh_rotulo:
+            return False
+
+        manch_norm = _sem_acento_consolidacao(texto_manchetes_principais).lower()
+        nums_manch = set(re.findall(r"\d+(?:[.,]\d+)?", manch_norm))
+        nums_bul = set(re.findall(r"\d+(?:[.,]\d+)?", corpo_b))
+        # Número/percentual/ano novo ausente das manchetes caracteriza dado inédito.
+        if nums_bul - nums_manch:
+            return False
+
+        # Verifica entidade própria nova no corpo (capitalizada no meio da frase ou sigla >= 3).
+        stop_cap = {
+            "este", "esta", "isso", "essa", "esse", "como", "para", "mais", "pelo", "pela",
+            "sobre", "entre", "apenas", "ainda", "tambem", "outra", "outro", "todos", "todas",
+            "enquanto", "quando", "onde", "alem", "apos", "antes", "segundo", "mesmo", "cada",
+        }
+        # Remove primeira palavra de cada frase para não confundir início de período com entidade própria.
+        corpo_sem_ini = re.sub(r"(?:^|[.!?]\s+)[A-ZÀ-Ý][a-zà-ÿ]+", " ", corpo_b)
+        for m_ent in re.finditer(r"\b([A-ZÀ-Ý][A-Za-zÀ-ÿ0-9]{2,})\b", corpo_sem_ini):
+            tok_n = _sem_acento_consolidacao(m_ent.group(1)).lower()
+            if tok_n in stop_cap or len(tok_n) < 3:
+                continue
+            if not re.search(rf"(?<![a-z0-9]){re.escape(tok_n)}(?![a-z0-9])", manch_norm):
+                return False
+        return True
+    except Exception:
+        return False
+
+
 def deduplicar_giros_contra_manchetes(texto):
     """Padroniza Giro (`- `) e remove de Giro/Notas temáticas subitens/frases já cobertos em `##`/`###` acima."""
     if not texto or not texto.strip():
@@ -5793,6 +5844,12 @@ def deduplicar_giros_contra_manchetes(texto):
 
     if not manchetes_dedicadas:
         return texto_norm
+
+    texto_manchetes_principais = "\n".join(
+        "\n".join(s["linhas"])
+        for s in secoes
+        if s.get("titulo") and not _secao_eh_bloco_notas_dedup(s["titulo"])
+    )
 
     alteradas = []
     mudou = texto_norm != texto
@@ -5821,6 +5878,9 @@ def deduplicar_giros_contra_manchetes(texto):
                 if re.match(r"^\s*[-*•]\s+", raw):
                     if _frase_ou_bloco_duplica_manchete(st, manchetes_dedicadas):
                         logger.info(f"Poda de repetição em '{tit}': removido bullet duplicado de manchete ({st[:65]}...)")
+                        continue
+                    if _RE_SECAO_GIRO_MANCHETES.match(tit) and _eh_bullet_recap_generico_giro(st, texto_manchetes_principais):
+                        logger.info(f"Poda de recap genérico em '{tit}': removido bullet redundante ({st[:65]}...)")
                         continue
                     linhas_f.append(raw)
                     continue
@@ -5873,6 +5933,7 @@ def deduplicar_giros_contra_manchetes(texto):
             novas_subs.append({"titulo": tit_sub, "linhas": corpo_filtrado.splitlines()})
 
         if not intro_limpa and not novas_subs:
+            logger.info(f"Saneamento: seção '{tit}' removida por ficar vazia após deduplicação.")
             mudou = True
             continue
 
@@ -7826,6 +7887,15 @@ def limpar_atribuicao_portais_vetados(texto):
             rf"(?:[oa]\s+)?(?:{mod_tipo})?(?P<portal>{alt_portais})\s*,\s+",
             re.I,
         )
+        rx_pelo_portal_relatou_pt = re.compile(
+            rf"\s+pel[oa]\s+(?:{mod_tipo})?(?P<portal>{alt_portais})\s*,\s*"
+            rf"que\s+(?:relatou|informou|noticiou|apurou|revelou|afirmou|reportou|divulgou)\s+que\b",
+            re.I,
+        )
+        rx_pelo_portal_simples_pt = re.compile(
+            rf"\s+pel[oa]\s+(?:{mod_tipo})?(?P<portal>{alt_portais})(?=[,.;:])",
+            re.I,
+        )
         rx_segundo_meio_pt = re.compile(
             rf",\s*(?:segundo|de\s+acordo\s+com|conforme)\s+"
             rf"(?:[oa]\s+)?(?:{mod_tipo})?(?P<portal>{alt_portais})(?=[,.;:])",
@@ -7901,8 +7971,17 @@ def limpar_atribuicao_portais_vetados(texto):
                 removidos += 1
                 return ""
 
+            def _sub_relatos(m):
+                nonlocal removidos
+                if _portal_eh_protagonista(m.group("portal"), titulo_corrente, sujeito_bul):
+                    return m.group(0)
+                removidos += 1
+                return ", com relatos de que"
+
             resto = rx_entrevista_pt.sub(_sub_entrev, resto)
             resto = rx_interview_en.sub(_sub_entrev, resto)
+            resto = rx_pelo_portal_relatou_pt.sub(_sub_relatos, resto)
+            resto = rx_pelo_portal_simples_pt.sub(_sub_vazio, resto)
             resto = rx_segundo_meio_pt.sub(_sub_vazio, resto)
             for rx_ini in (rx_segundo_ini_pt, rx_portal_disse_pt, rx_according_en):
                 m_i = rx_ini.match(resto)
@@ -8205,8 +8284,9 @@ _RE_PROTEGIDO_DECIMAL_PT = re.compile(
     r"(```[\s\S]*?```|`[^`\n]+`|\[[^\]]+\]\([^)]+\)|https?://\S+|www\.\S+|"
     r"\b[A-Za-z0-9-]+\.(?:com|net|org|br|io|ai|gov|edu|co|uk|dev|app)\b|"
     r"\bv\d+(?:\.\d+)+\b|"
-    r"\b(?:iOS|macOS|Android|Windows|Linux|Python|GPT|Claude|Gemini|Llama)\s*\d+(?:\.\d+)+\b|"
-    r"\b\d+\.\d+\.\d+\b)",
+    r"\bCVSS\s+v?\d+\.\d+\b|"
+    r"\b(?:iOS|macOS|Android|Windows|Linux|Python|GPT|Claude|Gemini|Llama|HTTP|TLS|SSL|USB|HDMI|DirectX|OpenGL|Unreal|Unity)\s*v?\d+(?:\.\d+)+\b|"
+    r"\b\d+(?:\.\d+){2,}\b)",
     re.I,
 )
 _RE_DEC_MOEDA_PT = re.compile(r"((?:R|US|CA|AU)\\?\$|€|£)(\s*)(\d+)\.(\d{1,2})(?!\.\d)(?!\d)")
@@ -8222,12 +8302,29 @@ _RE_DEC_ZERO_3_PT = re.compile(
 )
 
 
+def _regexes_score_decimal_ptbr():
+    padroes = list(getattr(config, "CONSOLIDACAO_PADROES_SCORE_DECIMAL_PTBR", None) or [])
+    if not padroes:
+        padroes = [
+            r"(?:pontua[çc][ãa]o|score|nota|avalia[çc][ãa]o|[íi]ndice)\s+(?:(?:de\s+)?(?:gravidade\s+)?)?(?:CVSS\s+(?:v?\d+\.\d+\s+)?)?(?:de\s+)?",
+            r"CVSS\s+de\s+",
+        ]
+    out = []
+    for p in padroes:
+        try:
+            out.append(re.compile(rf"(\b(?:{p}))(\d+)\.(\d{{1,2}})(?!\.\d)(?!\d)", re.I))
+        except re.error:
+            continue
+    return out
+
+
 def normalizar_decimais_ptbr(texto, idioma="pt"):
-    """Converte ponto decimal EN -> vírgula PT-BR em moeda/%/escala/unidade (nunca toca em EN, milhares ou domínios)."""
+    """Converte ponto decimal EN -> vírgula PT-BR em moeda/%/escala/unidade/CVSS (nunca toca em EN, versões ou domínios)."""
     if not texto or "." not in str(texto) or str(idioma or "pt").strip().lower().startswith("en"):
         return texto
     try:
         partes = _RE_PROTEGIDO_DECIMAL_PT.split(str(texto))
+        rxs_score = _regexes_score_decimal_ptbr()
         trocas = 0
 
         def _rep_moeda(m):
@@ -8240,6 +8337,11 @@ def normalizar_decimais_ptbr(texto, idioma="pt"):
             trocas += 1
             return f"{m.group(1)},{m.group(2)}"
 
+        def _rep_score(m):
+            nonlocal trocas
+            trocas += 1
+            return f"{m.group(1)}{m.group(2)},{m.group(3)}"
+
         for idx in range(0, len(partes), 2):
             seg = partes[idx]
             if "." not in seg:
@@ -8247,12 +8349,84 @@ def normalizar_decimais_ptbr(texto, idioma="pt"):
             seg = _RE_DEC_MOEDA_PT.sub(_rep_moeda, seg)
             seg = _RE_DEC_UNIDADE_PT.sub(_rep_unid, seg)
             seg = _RE_DEC_ZERO_3_PT.sub(_rep_unid, seg)
+            for rx_s in rxs_score:
+                seg = rx_s.sub(_rep_score, seg)
             partes[idx] = seg
         if not trocas:
             return texto
         logger.info(f"Saneamento: normalizado(s) {trocas} decimal(is) EN -> PT-BR.")
         return "".join(partes)
     except Exception:
+        return texto
+
+
+_RE_SIGLA_AST_ENVOLTA = re.compile(r"(?<!\\)\*([A-Z](?:\*[A-Z]){2,})\*")
+_RE_SIGLA_AST_SOLTA = re.compile(r"(?<![\\*A-Za-z])([A-Z](?:\*[A-Z]){2,})(?![\\*A-Za-z])")
+
+
+def aplicar_aliases_titulos_ptbr(texto, idioma="pt"):
+    """Normaliza títulos de obras para o nome oficial no Brasil (somente PT-BR, fora de código/URLs)."""
+    if not texto or str(idioma or "pt").strip().lower().startswith("en"):
+        return texto
+    try:
+        aliases = getattr(config, "CONSOLIDACAO_ALIASES_TITULOS_PTBR", None) or {}
+        pares = sorted(
+            ((str(k).strip(), str(v).strip()) for k, v in aliases.items() if str(k).strip() and str(v).strip()),
+            key=lambda x: -len(x[0]),
+        )
+        if not pares:
+            return texto
+        txt_low = str(texto).lower()
+        if not any(orig.lower() in txt_low for orig, _ in pares):
+            return texto
+        partes = _RE_PROTEGIDO_DECIMAL_PT.split(str(texto))
+        trocas = 0
+        for idx in range(0, len(partes), 2):
+            seg = partes[idx]
+            for orig, dest in pares:
+                rx = re.compile(re.escape(orig), re.I)
+                if rx.search(seg):
+                    def _rep(_m, d=dest):
+                        nonlocal trocas
+                        trocas += 1
+                        return d
+                    seg = rx.sub(_rep, seg)
+            partes[idx] = seg
+        if not trocas:
+            return texto
+        logger.info(f"Saneamento: normalizado(s) {trocas} alias(es) de título PT-BR.")
+        return "".join(partes)
+    except Exception as exc:
+        logger.warning(f"Erro ao aplicar aliases PT-BR (fail-open): {exc}")
+        return texto
+
+
+def proteger_asteriscos_internos_markdown(texto):
+    """Escapa asteriscos internos em siglas como `*M*A*S*H*` -> `M\\*A\\*S\\*H` para não quebrar itálico Markdown."""
+    if not texto or "*" not in str(texto):
+        return texto
+    try:
+        partes = _RE_BLOCOS_CODIGO_MD.split(str(texto))
+        trocas = 0
+
+        def _esc(m):
+            nonlocal trocas
+            trocas += 1
+            return m.group(1).replace("*", r"\*")
+
+        for idx in range(0, len(partes), 2):
+            seg = partes[idx]
+            if "*" not in seg:
+                continue
+            seg = _RE_SIGLA_AST_ENVOLTA.sub(_esc, seg)
+            seg = _RE_SIGLA_AST_SOLTA.sub(_esc, seg)
+            partes[idx] = seg
+        if not trocas:
+            return texto
+        logger.info(f"Saneamento: protegida(s) {trocas} sigla(s) com asteriscos internos.")
+        return "".join(partes)
+    except Exception as exc:
+        logger.warning(f"Erro ao proteger asteriscos internos (fail-open): {exc}")
         return texto
 
 
@@ -8441,6 +8615,8 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     limpo = "\n".join(linhas_processadas)
     if idioma != "en":
         limpo = traduzir_titulos_secao_pt(limpo)
+        limpo = aplicar_aliases_titulos_ptbr(limpo, idioma=idioma)
+    limpo = proteger_asteriscos_internos_markdown(limpo)
     limpo = normalizar_tts(limpo, idioma=idioma)
     limpo = corrigir_titulos_gaguejados(limpo)
     limpo = remover_tags_entidade_vazadas(limpo)

@@ -248,6 +248,18 @@
       "director", "screenwriter", "broadway", "box office", "hollywood",
       "disney", "marvel", "warner", "universal pictures", "sony pictures",
       "lucasfilm", "pixar", "tv show", "television", "streaming", "biopic", "sitcom"
+    ],
+    "programas_com_filtro_evergreen": [
+      "Hackeando o Problema",
+      "Boletim Fora de Ordem",
+      "Fechamento de Caixa",
+      "Controle Quebrado"
+    ],
+    "padroes_titulo_evergreen": [
+      "o papel da ia", "o papel da inteligencia artificial",
+      "como usar", "como funciona", "dicas para", "guia de",
+      "guia completo", "entenda o que e", "o que e e como",
+      "tudo sobre como", "passo a passo para", "por que voce deveria"
     ]
   },
 
@@ -785,14 +797,41 @@
       "mecanismos": "recursos",
       "mecanismo": "sistema",
       "a mecânica da coisa": "o funcionamento",
+      "mecânicas": "dinâmicas",
+      "mecânica": "dinâmica",
       "ecossistemas mobile": "plataformas mobile",
       "ecossistema mobile": "plataforma mobile",
       "ecossistema android": "plataforma Android",
       "ecossistema apple": "plataforma Apple",
       "ecossistema ios": "plataforma iOS",
       "ecossistemas": "ambientes",
-      "ecossistema": "ambiente"
+      "ecossistema": "ambiente",
+      "mitigar": "reduzir",
+      "mitigou": "conteve",
+      "mitigaram": "contiveram",
+      "mitigação": "redução",
+      "mitigações": "reduções",
+      "mitigando": "reduzindo",
+      "mitigado": "reduzido",
+      "mitigada": "reduzida",
+      "bastidor": "detalhe interno"
     },
+    "aliases_titulos_ptbr": {
+      "Vingadores: Doomsday": "Vingadores: Doutor Destino",
+      "Avengers: Doomsday": "Vingadores: Doutor Destino",
+      "Avengers: Secret Wars": "Vingadores: Guerras Secretas",
+      "Spider-Man: Brand New Day": "Homem-Aranha: Um Novo Dia"
+    },
+    "giro_rotulos_recap_genericos": [
+      "evolucao historica", "vantagem competitiva", "capacidade computacional",
+      "tendencia", "tendencias", "resumo", "resumo geral",
+      "visao geral", "panorama", "panorama geral", "retrospectiva",
+      "contexto geral", "sintese", "balanco geral"
+    ],
+    "padroes_score_decimal_ptbr": [
+      "(?:pontua[çc][ãa]o|score|nota|avalia[çc][ãa]o|[íi]ndice)\\s+(?:(?:de\\s+)?(?:gravidade\\s+)?)?(?:CVSS\\s+(?:v?\\d+\\.\\d+\\s+)?)?(?:de\\s+)?",
+      "CVSS\\s+de\\s+"
+    ],
     "colunas_newsletter_permitidas": {
       "*": ["Hoje eu aprendi"],
       "Ata de Reunião": ["Hoje eu aprendi"]
@@ -835,7 +874,8 @@
       "Toronto Star", "Olhar Digital", "Brazil Journal", "InfoMoney", "Metrópoles", "Tecnoblog",
       "Canaltech", "TechCrunch", "Eurogamer", "Deadline", "Estadão", "Exame", "Omelete",
       "O Vício", "Variety", "Reuters", "Semafor", "VivaBem", "Kotaku", "Lance!", "ESPN",
-      "Voxel", "UOL", "IGN", "g1", "ge"
+      "Voxel", "UOL", "IGN", "g1", "ge", "TMZ", "Page Six", "Daily Mail",
+      "Entertainment Weekly", "Rolling Stone", "People Magazine"
     ],
     "giro_subtitulos_neutros_por_programa": {
       "padrao_pt": ["Destaques do Giro", "Mais Notas Rápidas", "Outros Destaques", "Notas Adicionais"],
@@ -1254,6 +1294,13 @@
     ],
     "antirequentamento_ativo": true,
     "antirequentamento_dias": 3,
+    "antirequentamento_giro_single_entity_ativo": true,
+    "antirequentamento_giro_max_chars": 320,
+    "antirequentamento_giro_min_stems_tematicos": 3,
+    "padroes_identificador_inedito": [
+      "\\bStorm-\\d+\\b", "\\bCVE-\\d{4}-\\d{4,}\\b", "\\bAPT\\d+\\b",
+      "\\bUNC\\d+\\b", "\\bFIN\\d+\\b", "\\bTA\\d+\\b", "\\bKB\\d{6,}\\b"
+    ],
     "antirequentamento_limiar_titulo": 0.72,
     "antirequentamento_limiar_resumo": 0.58,
     "antirequentamento_min_tokens_comuns": 3,
@@ -1369,12 +1416,14 @@
     "ignorar_idiomas": ["en"],
     "limiar_similaridade_titulo": 0.55,
     "min_tokens_comuns_titulo": 3,
+    "enriquecer_dono_se_perdedor_maior": true,
+    "enriquecer_fator_tamanho": 1.25,
     "regras_dono_rss": [
       {
         "pares": ["Controle Quebrado", "Pipoca Vencida"],
         "dono_se_termos": {
-          "Pipoca Vencida": ["filme", "filmes", "serie", "series", "cinema", "adaptacao", "live-action", "live action", "temporada", "netflix", "hbo", "prime video", "disney+", "elenco", "diretor", "bilheteria", "trailer do filme"],
-          "Controle Quebrado": ["gameplay", "console", "ps5", "xbox", "switch", "steam", "dlc", "patch", "fps", "gpu", "rtx", "hardware", "jogo", "videogame"]
+          "Pipoca Vencida": ["filme", "filmes", "movie", "movie trailer", "serie", "series", "cinema", "adaptacao", "live-action", "live action", "temporada", "netflix", "hbo", "prime video", "disney+", "animacao", "elenco", "diretor", "bilheteria", "trailer do filme"],
+          "Controle Quebrado": ["gameplay", "console", "ps5", "xbox", "switch", "steam", "dlc", "patch", "fps", "gpu", "rtx", "hardware", "jogo", "videogame", "outros jogos", "easter eggs", "inimigos", "remake", "remaster", "nintendo", "playstation"]
         },
         "dono_padrao": "Controle Quebrado"
       },

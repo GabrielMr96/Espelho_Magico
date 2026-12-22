@@ -2108,7 +2108,54 @@ def eh_requentamento_memoria_recente(
                 len(texto_cur_total) <= 220
                 and len(ents_curtas_indep) >= 2
             )
-            if not sobreposicao_factual and not bullet_curto_requentado:
+
+            # Paráfrase de Giro com entidade única (ex.: '**Sony:** venceu processo... tarifas... reembolso'):
+            # compara radicais temáticos de 5 chars para casar flexões (tarifas/tarifa, reembolsos/reembolso,
+            # consumidores/consumidor) e só bloqueia quando não há número/data/moeda nem entidade nova.
+            giro_single_entity_req = False
+            single_ativo = bool(getattr(config, "MEMORIA_ANTIREQUENTAMENTO_GIRO_SINGLE_ENTITY_ATIVO", True))
+            single_max_chars = int(getattr(config, "MEMORIA_ANTIREQUENTAMENTO_GIRO_MAX_CHARS", 320))
+            single_min_stems = int(getattr(config, "MEMORIA_ANTIREQUENTAMENTO_GIRO_MIN_STEMS", 3))
+            eh_formato_giro_curto = (
+                len(corpo_limpo) <= single_max_chars
+                and (tit_limpo == corpo_limpo or bool(re.match(r"^\*\*[^*:\n]{2,45}:\*\*", corpo_limpo)))
+            )
+            if single_ativo and eh_formato_giro_curto and ents_comuns and not sobreposicao_factual and not bullet_curto_requentado:
+                stop_stems = {
+                    "sobre", "contra", "depois", "antes", "ainda", "entre", "todos", "todas",
+                    "foram", "seria", "estar", "estao", "possa", "podem", "empresa", "empresas",
+                    "estados", "unidos", "brasil", "governo", "disse", "afirm", "relat",
+                    "decis", "usuar", "client", "consum",
+                }
+                stems_cur = {
+                    t[:5] for t in toks_cur_limpos
+                    if len(t) >= 5 and t[:5] not in stop_stems
+                }
+                stems_ant = {
+                    t[:5] for t in toks_ant_limpos
+                    if len(t) >= 5 and t[:5] not in stop_stems
+                }
+                # Inclui radicais também de termos longos como consumidores/consumidor.
+                for t_c in re.findall(r"[a-z]{5,}", texto_cur_n):
+                    if t_c not in toks_ents_comuns and t_c not in _STOPWORDS_ENTIDADE and t_c not in fillers_esporte:
+                        if t_c[:5] in {"tarif", "reemb", "impor", "anula", "consu", "proce", "judic", "preço", "preco"}:
+                            stems_cur.add(t_c[:5])
+                for t_a in re.findall(r"[a-z]{5,}", texto_ant_n):
+                    if t_a not in toks_ents_comuns and t_a not in _STOPWORDS_ENTIDADE and t_a not in fillers_esporte:
+                        if t_a[:5] in {"tarif", "reemb", "impor", "anula", "consu", "proce", "judic", "preço", "preco"}:
+                            stems_ant.add(t_a[:5])
+                stems_comuns_giro = stems_cur & stems_ant
+                nums_novos_g = nums_cur - nums_ant
+                ents_novas_g = {
+                    e for e in (ents_cur - ents_ant)
+                    if e not in {"unidos", "estados", "united", "states", "reino", "unido"}
+                    and not any(e in ea or ea in e for ea in ents_ant)
+                    and not re.search(rf"(?<![a-z0-9]){re.escape(e)}(?![a-z0-9])", texto_ant_n)
+                }
+                if len(stems_comuns_giro) >= single_min_stems and not nums_novos_g and not ents_novas_g:
+                    giro_single_entity_req = True
+
+            if not sobreposicao_factual and not bullet_curto_requentado and not giro_single_entity_req:
                 continue
 
             # Libera continuações reais com novo ângulo editorial + entidade ou número inédito relevante,
@@ -2119,18 +2166,44 @@ def eh_requentamento_memoria_recente(
             )
             ents_novas = ents_cur - ents_ant
             nums_novos = nums_cur - nums_ant
-            if bullet_curto_requentado and not sobreposicao_factual:
+            tem_reversao_valor = bool(nums_novos) and any(
+                rv in texto_cur_n and rv not in texto_ant_n
+                for rv in ("reverte", "revertid", "derruba", "recurso", "multa")
+            )
+            if tem_reversao_valor:
+                continue
+            if giro_single_entity_req:
+                # Em paráfrase judicial/decisão (ex.: 'desobrigada de reembolsar' vs 'venceu processo de reembolso'),
+                # 'venceu'/'processo' não caracteriza desfecho inédito quando o antigo já descreve decisão judicial.
+                termos_judiciais = (
+                    "juiz", "decidiu", "tribunal", "desobrigad", "processo", "condenad",
+                    "absolvid", "sentenca", "justica", "venceu", "perdeu", "judicial", "recurso",
+                )
+                ant_ja_judicial = any(tj in texto_ant_n for tj in termos_judiciais)
+                tem_reversao = any(rv in texto_cur_n for rv in ("reverte", "revertid", "derruba", "recurso", "multa"))
+                if tem_reversao:
+                    continue
+                if not ant_ja_judicial:
+                    tem_desf = any(
+                        re.search(rf"\b{re.escape(td)}\b", texto_cur_n)
+                        and not re.search(rf"\b{re.escape(td)}\b", texto_ant_n)
+                        for td in termos_desfecho
+                    )
+                    if tem_desf:
+                        continue
+            elif bullet_curto_requentado and not sobreposicao_factual:
                 if nums_novos or tem_sinal_upd:
                     continue
             elif tem_sinal_upd and (ents_novas or nums_novos):
                 continue
-            tem_desfecho_inedito = any(
-                re.search(rf"\b{re.escape(td)}\b", texto_cur_n)
-                and not re.search(rf"\b{re.escape(td)}\b", texto_ant_n)
-                for td in termos_desfecho
-            )
-            if tem_desfecho_inedito:
-                continue
+            if not giro_single_entity_req:
+                tem_desfecho_inedito = any(
+                    re.search(rf"\b{re.escape(td)}\b", texto_cur_n)
+                    and not re.search(rf"\b{re.escape(td)}\b", texto_ant_n)
+                    for td in termos_desfecho
+                )
+                if tem_desfecho_inedito:
+                    continue
 
             return True, {
                 "origem": ant.get("origem", "secao"),

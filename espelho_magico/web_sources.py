@@ -953,12 +953,65 @@ def _eh_ruido_seo_comercial(url, titulo=""):
     return False
 
 
+_RE_GANCHO_EVERGREEN_ID = re.compile(r"\b(?:CVE-\d{4}-\d{4,}|Storm-\d+|APT\d+|KB\d{6,})\b", re.I)
+_RE_GANCHO_EVERGREEN_DATA = re.compile(
+    r"\b(?:\d{1,2}/\d{1,2}(?:/\d{2,4})?|(?:janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\s+de\s+202\d)\b",
+    re.I,
+)
+_RE_GANCHO_EVERGREEN_VALOR = re.compile(
+    r"(?:(?:R|US)\$\s*\d|\b\d+(?:[.,]\d+)?\s*%|\b\d+(?:[.,]\d+)?\s*(?:milh(?:ão|ões)|bilh(?:ão|ões)|trilh(?:ão|ões))\b)",
+    re.I,
+)
+_RE_GANCHO_EVERGREEN_ACAO = re.compile(
+    r"\b(?:anunciou|lan[çc]ou|corrigiu|demitiu|comprou|adquiriu|aprovou|multou|proibiu|vazou|sofreu\s+ataque|publicou\s+patch|emitiu\s+alerta)\b",
+    re.I,
+)
+
+
+def eh_artigo_evergreen_sem_gancho(titulo, corpo="", programa=""):
+    """Descarta artigos evergreen/tutorial genéricos sem gancho noticioso nos programas configurados."""
+    try:
+        prog_norm = _norm_sem_acento_rss(programa)
+        if not prog_norm:
+            return False, ""
+        progs_cfg = getattr(config, "PROGRAMAS_COM_FILTRO_EVERGREEN", None) or ()
+        progs_set = {_norm_sem_acento_rss(p) for p in progs_cfg if str(p).strip()}
+        if prog_norm not in progs_set:
+            return False, ""
+        padroes_raw = getattr(config, "PADROES_TITULO_EVERGREEN", None) or ()
+        padroes = [_norm_sem_acento_rss(p) for p in padroes_raw if str(p).strip()]
+        if not padroes:
+            return False, ""
+        tit_norm = _norm_sem_acento_rss(titulo)
+        if not any(p in tit_norm for p in padroes):
+            return False, ""
+
+        corpo_limpo = re.sub(r"<[^>]+>", " ", str(corpo or ""))
+        corpo_limpo = re.sub(r"\s+", " ", corpo_limpo).strip()[:1500]
+        amostra = f"{titulo} {corpo_limpo}"
+        if (
+            _RE_GANCHO_EVERGREEN_ID.search(amostra)
+            or _RE_GANCHO_EVERGREEN_DATA.search(amostra)
+            or _RE_GANCHO_EVERGREEN_VALOR.search(amostra)
+            or _RE_GANCHO_EVERGREEN_ACAO.search(amostra)
+        ):
+            return False, ""
+        logger.info(f"Filtro evergreen ({programa}): descartado '{str(titulo)[:65]}'")
+        return True, "evergreen_sem_gancho"
+    except Exception as exc:
+        logger.debug(f"[Evergreen] Checagem ignorada (fail-open: {exc}).")
+        return False, ""
+
+
 def eh_lixo_seo_rss(url, titulo="", programa="", corpo=""):
-    """Retorna True se URL, título ou escopo baterem com a blacklist anti-lixo ou filtro temático."""
+    """Retorna True se URL, título ou escopo baterem com a blacklist anti-lixo, filtro temático ou evergreen."""
     if _eh_ruido_seo_comercial(url, titulo):
         return True
     bloqueado, _ = eh_fora_de_escopo_programa(titulo, url=url, corpo=corpo, programa=programa)
     if bloqueado:
+        return True
+    evergreen, _ = eh_artigo_evergreen_sem_gancho(titulo, corpo=corpo, programa=programa)
+    if evergreen:
         return True
     return False
 

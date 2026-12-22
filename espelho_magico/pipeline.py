@@ -357,9 +357,20 @@ def _artigos_rss_sao_mesma_pauta(a, b, limiar_sim=0.55, min_tokens=3):
     return len(toks_a & toks_b) >= int(min_tokens)
 
 
-def _escolher_dono_artigo_ptbr(artigo, prog_a, prog_b, regra):
-    """Decide o programa dono conforme hits de `dono_se_termos` no título+texto (fallback `dono_padrao`)."""
-    texto_n = _norm_arb(f"{artigo.get('titulo', '')} {artigo.get('texto', '')[:450]}")
+_TERMOS_AUDIOVISUAL_EXPLICITO_ARB = (
+    "filme", "filmes", "movie", "movie trailer", "serie", "series", "cinema",
+    "adaptacao", "live-action", "live action", "temporada", "netflix", "hbo",
+    "prime video", "disney+", "animacao", "bilheteria", "elenco", "diretor",
+    "trailer do filme",
+)
+
+
+def _escolher_dono_artigo_ptbr(artigo, prog_a, prog_b, regra, artigo_b=None):
+    """Decide o programa dono conforme hits de `dono_se_termos` no par de artigos (fallback `dono_padrao`)."""
+    partes_txt = [f"{artigo.get('titulo', '')} {artigo.get('texto', '')[:450]}"]
+    if isinstance(artigo_b, dict):
+        partes_txt.append(f"{artigo_b.get('titulo', '')} {artigo_b.get('texto', '')[:450]}")
+    texto_n = _norm_arb(" ".join(partes_txt))
     mapa_termos = regra.get("dono_se_termos") or {}
     hits = {}
     for prog in (prog_a, prog_b):
@@ -368,6 +379,20 @@ def _escolher_dono_artigo_ptbr(artigo, prog_a, prog_b, regra):
             1 for t in termos
             if re.search(rf"(?<![a-z0-9]){re.escape(_norm_arb(t))}(?![a-z0-9])", texto_n)
         )
+
+    # Evita desviar matéria puramente de games para Pipoca Vencida apenas por palavras como
+    # "personagens" ou "easter eggs" sem gancho audiovisual explícito no par.
+    pares_n = {_norm_arb(prog_a), _norm_arb(prog_b)}
+    if pares_n == {"controle quebrado", "pipoca vencida"}:
+        tem_audiovisual = any(
+            re.search(rf"(?<![a-z0-9]){re.escape(_norm_arb(t))}(?![a-z0-9])", texto_n)
+            for t in _TERMOS_AUDIOVISUAL_EXPLICITO_ARB
+        )
+        if not tem_audiovisual:
+            dono_g = prog_a if _norm_arb(prog_a) == "controle quebrado" else prog_b
+            perd_g = prog_b if dono_g == prog_a else prog_a
+            return dono_g, perd_g
+
     if hits[prog_a] > hits[prog_b]:
         return prog_a, prog_b
     if hits[prog_b] > hits[prog_a]:
@@ -378,12 +403,50 @@ def _escolher_dono_artigo_ptbr(artigo, prog_a, prog_b, regra):
     return prog_a, prog_b
 
 
+def _enriquecer_html_dono_arbitragem(em_dono, art_dono, art_perd):
+    """Anexa o conteúdo mais rico do artigo perdedor ao bloco do dono para evitar perda silenciosa de detalhes."""
+    import html as _html
+
+    html_dono = em_dono.get("conteudo_html") or ""
+    bloco_dono = art_dono.get("bloco") or ""
+    if not html_dono or not bloco_dono or bloco_dono not in html_dono:
+        return False
+    marcador = "[Complemento editorial]"
+    tit_perd = str(art_perd.get("titulo") or "").strip()
+    if marcador in bloco_dono and tit_perd and tit_perd in bloco_dono:
+        return False
+    corpo_perd = re.sub(r"</?(?:article|section|header|footer|div)[^>]*>", "", str(art_perd.get("bloco") or ""), flags=re.I).strip()
+    if not corpo_perd:
+        return False
+    bloco_novo = bloco_dono
+    if art_perd.get("eh_destaque") and not art_dono.get("eh_destaque"):
+        bloco_novo = re.sub(
+            r"\[PRIORIDADE:\s*GIRO\s+R[ÁA]PIDO\]",
+            "[PRIORIDADE: DESTAQUE]",
+            bloco_novo,
+            flags=re.I,
+        )
+        art_dono["eh_destaque"] = True
+    complemento = (
+        f"\n<div class=\"complemento-arbitragem\"><p><strong>{marcador}:</strong> "
+        f"{_html.escape(tit_perd)}</p>\n{corpo_perd}</div>\n"
+    )
+    if re.search(r"</article\s*>", bloco_novo, re.I):
+        bloco_novo = re.sub(r"</article\s*>", f"{complemento}</article>", bloco_novo, count=1, flags=re.I)
+    else:
+        bloco_novo = f"{bloco_novo}\n{complemento}"
+    em_dono["conteudo_html"] = html_dono.replace(bloco_dono, bloco_novo, 1)
+    art_dono["bloco"] = bloco_novo
+    art_dono["texto"] = f"{art_dono.get('texto', '')} {art_perd.get('texto', '')}".strip()
+    return True
+
+
 def arbitrar_conflitos_rss_ptbr(configs, cfg_arbitragem=None):
     """Arbitra pautas RSS duplicadas entre pares PT-BR antes do `ThreadPoolExecutor` (sem tocar no `Dispatch` EN).
 
     Nunca remove um artigo se isso esvaziar o concorrente abaixo de 1 destaque/artigo restante.
     """
-    resumo = {"conflitos": 0, "removidos": []}
+    resumo = {"conflitos": 0, "removidos": [], "enriquecidos": 0}
     cfg_arb = cfg_arbitragem if isinstance(cfg_arbitragem, dict) else (getattr(config, "ARBITRAGEM_CRUZADA_PTBR", None) or {})
     if not configs or not cfg_arb.get("ativo", True):
         return resumo
@@ -392,6 +455,8 @@ def arbitrar_conflitos_rss_ptbr(configs, cfg_arbitragem=None):
         ignorar_idiomas = {str(x).strip().lower() for x in (cfg_arb.get("ignorar_idiomas") or ["en"])}
         lim_sim = float(cfg_arb.get("limiar_similaridade_titulo", 0.55))
         min_tok = int(cfg_arb.get("min_tokens_comuns_titulo", 3))
+        enriquecer_ativo = bool(cfg_arb.get("enriquecer_dono_se_perdedor_maior", True))
+        fator_tam = float(cfg_arb.get("enriquecer_fator_tamanho", 1.25))
 
         mapa_cfg = {}
         for cfg in configs:
@@ -427,10 +492,12 @@ def arbitrar_conflitos_rss_ptbr(configs, cfg_arbitragem=None):
                     if not _artigos_rss_sao_mesma_pauta(art_a, art_b, limiar_sim=lim_sim, min_tokens=min_tok):
                         continue
 
-                    dono, perdedor = _escolher_dono_artigo_ptbr(art_a, p_a, p_b, regra)
+                    dono, perdedor = _escolher_dono_artigo_ptbr(art_a, p_a, p_b, regra, artigo_b=art_b)
                     if dono == p_a:
+                        em_dono, art_dono = em_a, art_a
                         em_perd, art_perd, arts_perd = em_b, art_b, arts_b
                     else:
+                        em_dono, art_dono = em_b, art_b
                         em_perd, art_perd, arts_perd = em_a, art_a, arts_a
 
                     # Garante que o programa perdedor nunca fique sem pelo menos 1 destaque/artigo restante.
@@ -442,17 +509,35 @@ def arbitrar_conflitos_rss_ptbr(configs, cfg_arbitragem=None):
                     if art_perd["eh_destaque"] and destaques_antes <= 1:
                         continue
 
+                    len_dono = len(art_dono.get("texto") or "")
+                    len_perd = len(art_perd.get("texto") or "")
+                    enriquecido = False
+                    if enriquecer_ativo and (
+                        (len_perd >= 350 and len_perd > len_dono * fator_tam)
+                        or (art_perd.get("eh_destaque") and not art_dono.get("eh_destaque"))
+                    ):
+                        enriquecido = _enriquecer_html_dono_arbitragem(em_dono, art_dono, art_perd)
+                        if enriquecido:
+                            resumo["enriquecidos"] += 1
+
                     blos_rem.add(art_perd["bloco"])
                     resumo["conflitos"] += 1
                     resumo["removidos"].append({
                         "titulo": art_perd["titulo"],
                         "dono": dono,
                         "perdedor": perdedor,
+                        "enriquecido": enriquecido,
                     })
-                    logger.info(
-                        f"arbitragem_ptbr: '{escape(art_perd['titulo'][:70])}' atribuído a "
-                        f"'{escape(dono)}' (removido de '{escape(perdedor)}')"
-                    )
+                    if enriquecido:
+                        logger.info(
+                            f"arbitragem_ptbr: '{escape(art_perd['titulo'][:65])}' enriquecido em "
+                            f"'{escape(dono)}' (dono: '{escape(art_dono['titulo'][:55])}', removido de '{escape(perdedor)}')"
+                        )
+                    else:
+                        logger.info(
+                            f"arbitragem_ptbr: '{escape(art_perd['titulo'][:65])}' descartado de "
+                            f"'{escape(perdedor)}' (coberto em '{escape(dono)}' por '{escape(art_dono['titulo'][:55])}')"
+                        )
 
             for em in (*rss_a, *rss_b):
                 blos = rem_por_email.get(id(em))

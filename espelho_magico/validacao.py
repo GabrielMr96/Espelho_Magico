@@ -3216,6 +3216,72 @@ def detectar_requentamento_edicao_recente(texto, programa="", nome="", caminho_d
             r"^(?:agenda|resultados(?:\s+recentes)?|fechamento\s+de\s+mercado|markets)\b",
             re.I,
         )
+        def _secao_tem_callback_e_fato_inedito(tit_sec, corpo_sec, info_req, itens_ref):
+            # Se a seção já contextualiza explicitamente a edição anterior e traz identificador/entidade/número
+            # inédito, trata-se de desdobramento válido — não de requentamento cego.
+            linhas_cb = [
+                ln.strip()
+                for ln in corpo_sec.splitlines()
+                if re.match(
+                    r"^>\s*(?:\*Contexto anterior|\*Previously on|\*\*Mem[óo]ria Central do Caos:|\*\*Central do Caos Memory:)",
+                    ln.strip(),
+                    re.I,
+                )
+            ]
+            if not linhas_cb:
+                return False
+            corpo_sem_cb = "\n".join(
+                ln for ln in corpo_sec.splitlines()
+                if not re.match(
+                    r"^>\s*(?:\*Contexto anterior|\*Previously on|\*\*Mem[óo]ria Central do Caos:|\*\*Central do Caos Memory:)",
+                    ln.strip(),
+                    re.I,
+                )
+            )
+            texto_novo = f"{tit_sec}\n{corpo_sem_cb}"
+            ed_ref = info_req.get("edicao") if isinstance(info_req, dict) else None
+            ant_match = None
+            for it_r in itens_ref:
+                if ed_ref is not None and it_r.get("edicao") == ed_ref and (
+                    (info_req.get("titulo_antigo") or "").strip() == str(it_r.get("titulo_secao") or "").strip()
+                ):
+                    ant_match = it_r
+                    break
+            texto_ant = (
+                f"{ant_match.get('titulo_secao', '')} {ant_match.get('resumo_1_linha', '')}"
+                if ant_match
+                else str((info_req or {}).get("titulo_antigo") or "")
+            )
+            texto_ant_n = _norm_ascii_simples(texto_ant)
+            padroes_id = list(getattr(config, "MEMORIA_PADROES_IDENTIFICADOR_INEDITO", None) or [])
+            if not padroes_id:
+                padroes_id = [r"\bStorm-\d+\b", r"\bCVE-\d{4}-\d{4,}\b", r"\bAPT\d+\b", r"\bKB\d{6,}\b"]
+            for pat in padroes_id:
+                try:
+                    for m_id in re.finditer(pat, texto_novo, re.I):
+                        tok_id = _norm_ascii_simples(m_id.group(0))
+                        if tok_id and tok_id not in texto_ant_n:
+                            return True
+                except re.error:
+                    continue
+            nums_ant = set(re.findall(r"\b\d+(?:[.,]\d+)?\b", texto_ant))
+            nums_novos = set(re.findall(r"\b\d+(?:[.,]\d+)?\b", texto_novo))
+            if any(len(n) >= 2 and n not in nums_ant for n in nums_novos):
+                return True
+            stop_ent = {
+                "este", "esta", "isso", "essa", "esse", "como", "para", "mais", "pelo", "pela",
+                "sobre", "entre", "apenas", "ainda", "tambem", "outra", "outro", "todos", "todas",
+                "segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo",
+            }
+            texto_novo_sem_ini = re.sub(r"(?:^|[.!?]\s+|\n)[A-ZÀ-Ý][a-zà-ÿ]+", " ", corpo_sem_cb)
+            for m_e in re.finditer(r"\b([A-ZÀ-Ý][A-Za-zÀ-ÿ0-9]{2,})\b", f"{tit_sec} {texto_novo_sem_ini}"):
+                tok_e = _norm_ascii_simples(m_e.group(1))
+                if tok_e in stop_ent or len(tok_e) < 3:
+                    continue
+                if not re.search(rf"(?<![a-z0-9]){re.escape(tok_e)}(?![a-z0-9])", texto_ant_n):
+                    return True
+            return False
+
         for sec in secoes:
             tit = (sec.get("titulo") or "").strip()
             tit_norm = _norm_ascii_simples(re.sub(r"[^a-zA-ZÀ-ÿ0-9\s]", " ", tit)).strip()
@@ -3238,6 +3304,12 @@ def detectar_requentamento_edicao_recente(texto, programa="", nome="", caminho_d
             if tit and len(corpo) >= 40:
                 eh_req, info_req = eh_requentamento_memoria_recente(tit, corpo, itens_rec)
                 if eh_req:
+                    if _secao_tem_callback_e_fato_inedito(tit, corpo, info_req, itens_rec):
+                        logger.debug(
+                            f"Desdobramento válido com contexto anterior e fato inédito: '{tit[:55]}' "
+                            f"(ref ed.{info_req.get('edicao') if info_req else '?'})."
+                        )
+                        continue
                     achados.append(f"'{tit[:45]}' (ed.{info_req.get('edicao') if info_req else '?'})")
     except Exception:
         return []
