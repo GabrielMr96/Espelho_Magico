@@ -161,7 +161,7 @@ def test_v53_localizacao_en_qa_erro_e_sanitizacao_snippets(tmp_path):
     )
     assert len(info_en["injetados"]) == 1
     assert info_en["injetados"][0]["secao"] == "Canadian Cities Are Souring on Data Centres"
-    assert "> **Central do Caos Memory:** previously covered in The Out of Order Dispatch #82 (Nov 28, 2026) — Toronto councillors voted to pause data centre construction." in out_en
+    assert "> *Previously on edition #82 (Nov 28, 2026): Toronto councillors voted to pause data centre construction.*" in out_en
     assert "Memória Central do Caos" not in out_en
     assert "[Description of Image" not in out_en
 

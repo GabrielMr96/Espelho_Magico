@@ -74,7 +74,7 @@ def test_memoria_resumo_nao_trunca_em_preposicao_nem_forca_ponto():
             }
         )
         assert esperado_ausente not in cb.lower()
-        assert cb.endswith("...")
+        assert cb.endswith("...*")
 
 
 def test_memoria_bloqueia_callbacks_cross_programa_forcados(tmp_path):

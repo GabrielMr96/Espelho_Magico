@@ -104,7 +104,7 @@ def test_v64_memoria_bloqueia_callback_antigo_e_secoes_mercado(tmp_path):
     assert len(info["injetados"]) == 1
     partes = md_injetado.split("## Carney’s Major Projects Bill Signed into Law")
     assert "Central do Caos Memory" not in partes[0]
-    assert "The Out of Order Dispatch #95" in partes[1]
+    assert "Previously on edition #95" in partes[1]
     assert "#13" not in md_injetado
 
 

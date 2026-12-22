@@ -779,9 +779,16 @@
     "substituicoes_prosa_nao_citada": {
       "mecanismos de rastreamento": "sistemas de rastreamento",
       "mecanismo de rastreamento": "sistema de rastreamento",
+      "mecanismos de segurança": "sistemas de segurança",
+      "mecanismo de segurança": "sistema de segurança",
       "mecanismos": "recursos",
-      "mecanismo": "sistema"
+      "mecanismo": "sistema",
+      "a mecânica da coisa": "o funcionamento"
     },
+    "lista_longa_resumo_pt": "- **Demais itens ({omitidos}):** outras movimentações menores do período.",
+    "lista_longa_resumo_en": "- **Other items ({omitidos}):** other smaller items from the period.",
+    "lista_longa_inline_pt": ", além de outros {omitidos} itens menores do período.",
+    "lista_longa_inline_en": ", along with {omitidos} other smaller items from the period.",
     "portais_vetados_atribuicao": [
       "Folha de S.Paulo", "Folha de S. Paulo", "The New York Times", "New York Times", "NYT",
       "The Wall Street Journal", "Wall Street Journal", "The Globe and Mail", "Globe and Mail",
@@ -1158,6 +1165,9 @@
 
   "memoria_editorial": {
     "indexacao_automatica_ao_rodar": true,
+    "formato_callback_pt": "> *Contexto anterior ({programa}{edicao_str}, {data_br}): {texto}*",
+    "formato_callback_en": "> *Previously on edition{edicao_str} ({data_en}): {texto}*",
+    "formato_callback_en_sem_edicao": "> *Previously on {programa} ({data_en}): {texto}*",
     "marcas_termos_amplos_extras": [],
     "stoplist_entidades_genericas": [
       "eua", "estados unidos", "usa", "us", "brasil", "brazil", "china", "canada",
@@ -1361,6 +1371,30 @@
     }
   },
 
+  "prompts_higiene": {
+    "termos_banidos_pt": [
+      "obrigação fiduciária", "hipocrisia endêmica", "risco soberano",
+      "pragmatismo calculista", "eficiência operacional", "alocação de capital",
+      "causalidade", "ecossistema", "relação sobrevivencialista", "mitigar",
+      "precificar", "puro suco de", "caça-níquel", "máquina de imprimir dinheiro",
+      "terrorismo comercial", "português de boteco", "a mecânica da coisa",
+      "o mecanismo", "mecanismo", "mecanismos", "mecânica", "agilidade mecânica",
+      "banho de sangue", "bastidores", "entre aspas", "enquete",
+      "memória central do caos", "listados na fonte"
+    ],
+    "termos_banidos_en": [
+      "fiduciary duty", "regulatory capture", "cost-benefit analysis",
+      "return on invested capital", "resource allocation", "systemic fragility",
+      "market efficiency", "deploying capital", "cash grab",
+      "money printing machine", "pure essence of", "mechanism", "mechanisms",
+      "mechanics", "mechanically", "under the hood", "bloodbath", "ecosystem",
+      "behind the scenes", "Central do Caos Memory", "Speaking of"
+    ],
+    "meta_talk_video_pt": [
+      "bastidores", "mecanismo", "mecanismos", "mecânica",
+      "fontes", "aspas", "ecossistema", "banho de sangue", "puro suco de"
+    ]
+  },
   "prompts_dinamicas": {
     "mega_edicao_conducao_prioritaria": "metralhadora_de_fatos",
     "mega_edicao_peso": 2,
@@ -1415,12 +1449,12 @@
         "salva_ou_queima": "Salva ou Queima (30s): APRESENTADORA lê 3 itens e APRESENTADOR diz salva ou queima (PROIBIDO numerar ou usar ordinais).",
         "trofeu_cara_de_pau": "Troféu Cara de Pau: APRESENTADOR e APRESENTADORA elegem 1 culpado do dia e já emendam no fecho.",
         "resumo_frase_toxica": "Resumo em 1 Frase Ácida: APRESENTADOR e APRESENTADORA resumem o caos do dia em 1 frase curta cada.",
-        "dilema_impossivel": "Dilema Impossível: APRESENTADORA joga 1 escolha absurda entre dois fatos reais e APRESENTADOR responde na lata.",
-        "pergunta_bomba_spotify": "Pergunta-Bomba Spotify: APRESENTADOR e APRESENTADORA jogam 1 pergunta binária rápida pros comentários."
+        "dilema_impossivel": "Dilema Impossível: APRESENTADORA joga escolha absurda entre 2 fatos reais e APRESENTADOR responde (sem morte/acidente grave/vítima/invenção).",
+        "pergunta_bomba_spotify": "Pergunta-Bomba Spotify: APRESENTADOR e APRESENTADORA jogam pergunta binária rápida pros comentários (sem morte/acidente grave/vítima/invenção)."
       },
       "fecho": {
-        "classico_da_casa": "Fecho (TRAVA VOCAL): [APRESENTADORA (VOZ FEMININA)]: \"Deixem 5 estrelas na porra do Spotify, comentem no episódio e sigam a Central do Caos! {ALVO_FECHO}, vão à merda!\" (só alvo concreto, nunca conceito abstrato) -> [APRESENTADOR (VOZ MASCULINA)]: \"Fui!\"",
-        "cta_bate_bola": "Fecho (TRAVA VOCAL): [APRESENTADORA (VOZ FEMININA)] pede 5 estrelas, comentário e seguir a Central do Caos no Spotify colando no clima do dia -> [APRESENTADOR (VOZ MASCULINA)] manda 1 alfinetada seca em {ALVO_FECHO} (alvo concreto, nunca abstrato) e fecha curto (\"Valeu!\" ou \"Até a próxima!\").",
+        "classico_da_casa": "Fecho (TRAVA VOCAL): [APRESENTADORA (VOZ FEMININA)]: \"Deixem 5 estrelas na porra do Spotify, comentem no episódio e sigam a Central do Caos! {ALVO_FECHO}, vão à merda!\" (só alvo concreto) -> [APRESENTADOR (VOZ MASCULINA)]: \"Fui!\"",
+        "cta_bate_bola": "Fecho (TRAVA VOCAL): [APRESENTADORA (VOZ FEMININA)] puxa CTA no Spotify (5 estrelas, comentário, seguir Central do Caos) -> [APRESENTADOR (VOZ MASCULINA)] dá alfinetada seca em {ALVO_FECHO} e fecha curto (\"Valeu!\").",
         "fecho_emendado": "Fecho (TRAVA VOCAL): sem pausa nem dupla despedida — [APRESENTADORA (VOZ FEMININA)] emenda a saideira direto no pedido de 5 estrelas, comentário e seguir a Central do Caos no Spotify -> [APRESENTADOR (VOZ MASCULINA)]: \"É isso, fui!\"",
         "fecho_seco_sem_vilao": "Fecho (TRAVA VOCAL): tom limpo (ideal sem vilão óbvio ou em pauta séria/luto) — [APRESENTADORA (VOZ FEMININA)] agradece quem ouviu e pede 5 estrelas e seguir a Central do Caos no Spotify sem xingamento forçado -> [APRESENTADOR (VOZ MASCULINA)]: \"Valeu, até amanhã!\""
       }
@@ -1460,12 +1494,12 @@
         "salva_ou_queima": "Save or Burn (30s): MALE HOST fires 3 items and FEMALE HOST snaps save or burn (NEVER number/ordinals).",
         "trofeu_cara_de_pau": "Shameless Award: MALE HOST and FEMALE HOST pick 1 culprit/company and carry that target into 'go to hell!'.",
         "resumo_frase_toxica": "1-Line Sharp Recap: FEMALE HOST and MALE HOST sum up today's chaos in 1 short sharp line each before sign-off.",
-        "dilema_impossivel": "Impossible Dilemma: MALE HOST drops 1 absurd choice between two real stories and FEMALE HOST answers on the spot.",
-        "pergunta_bomba_spotify": "Spotify Bomb Question: FEMALE HOST and MALE HOST throw 1 quick yes/no question for listeners in the comments."
+        "dilema_impossivel": "Impossible Dilemma: MALE HOST drops an absurd choice between two real stories and FEMALE HOST answers on the spot (no real deaths, severe accidents, victims, or invented details).",
+        "pergunta_bomba_spotify": "Spotify Bomb Question: FEMALE HOST and MALE HOST throw a quick yes/no question for comments (no real deaths, severe accidents, victims, or invented details)."
       },
       "fecho": {
-        "classico_da_casa": "Sign-off (VOCAL LOCK): [MALE HOST]: \"Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos! [concrete person/company/agency culprit in 3rd person — never abstract nouns], go to hell!\" -> [FEMALE HOST]: \"I'm out!\"",
-        "cta_bate_bola": "Sign-off (VOCAL LOCK): [MALE HOST] asks for 5 stars, a comment, and a follow for Central do Caos on Spotify tied to today's mood -> [FEMALE HOST] lands 1 dry jab at a concrete culprit and closes short (\"Catch you next time!\" or \"Later.\").",
+        "classico_da_casa": "Sign-off (VOCAL LOCK): [MALE HOST]: \"Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos! [concrete culprit — never abstract], go to hell!\" -> [FEMALE HOST]: \"I'm out!\"",
+        "cta_bate_bola": "Sign-off (VOCAL LOCK): [MALE HOST] leads Spotify CTA (5 stars, comment, follow Central do Caos) -> [FEMALE HOST] lands 1 dry jab at a concrete culprit and signs off short (\"Later.\").",
         "fecho_emendado": "Sign-off (VOCAL LOCK): zero pause or double goodbye — [MALE HOST] rolls straight from the outro bit into the 5-star, comment, and follow Central do Caos Spotify CTA -> [FEMALE HOST]: \"That's it, I'm out!\"",
         "fecho_seco_sem_vilao": "Sign-off (VOCAL LOCK): clean close (for heavy or no-villain days) — [MALE HOST] thanks listeners and asks for 5 stars and a follow for Central do Caos on Spotify with zero forced curse-out -> [FEMALE HOST]: \"Catch you tomorrow!\""
       }

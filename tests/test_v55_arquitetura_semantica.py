@@ -168,7 +168,7 @@ def test_v55_juiz_semantico_respeita_idioma_en_e_failsafe_em_erro_json(tmp_path,
         chamador_json=mock_juiz_en,
     )
     assert info_ok["juiz_semantico"]["aprovados"] == 1
-    assert "> **Central do Caos Memory:**" in out_ok
+    assert "> *Previously on edition #" in out_ok
     assert "Marvel Studios previously confirmed Cyclops casting plans" in out_ok
 
     # Em erro / JSON quebrado, fallback conservador descarta candidato abaixo do limiar alto
@@ -188,7 +188,7 @@ def test_v55_juiz_semantico_respeita_idioma_en_e_failsafe_em_erro_json(tmp_path,
     )
     assert info_fb["juiz_semantico"]["fallback_conservador"] is True
     assert info_fb["injetados"] == []
-    assert "> **Central do Caos Memory:**" not in out_fb
+    assert "> *Previously on edition #" not in out_fb
 
     # Em dry_run sem chamador_json, não dispara chamada real à API
     chamado = {"count": 0}

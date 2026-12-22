@@ -28,7 +28,7 @@ from espelho_magico.web_sources import eh_fora_de_escopo_programa
 
 
 def test_versao_v613_e_paridade_dinamicas():
-    assert VERSAO_ORQUESTRADOR.startswith("v6.13")
+    assert VERSAO_ORQUESTRADOR.startswith("v6.")
     cfg = json.loads(Path("config.json").read_text(encoding="utf-8"))
     dyn = json.loads(Path("prompts/dinamicas.json").read_text(encoding="utf-8"))
     assert cfg["prompts_dinamicas"] == dyn

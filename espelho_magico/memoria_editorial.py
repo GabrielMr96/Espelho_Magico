@@ -93,7 +93,7 @@ _RE_SECAO_ESTRUTURAL = re.compile(
 )
 
 _RE_BLOCKQUOTE_META = re.compile(
-    r"^>[ \t]*\*\*(?:Mem[óo]ria Central do Caos|Central do Caos Memory|V[íi]nculos confirmados|Confirmed affiliations)[^*]*\*\*[^\n]*$",
+    r"^>[ \t]*(?:\*\*(?:Mem[óo]ria Central do Caos|Central do Caos Memory|V[íi]nculos confirmados|Confirmed affiliations)[^*]*\*\*[^\n]*|\*(?:Contexto anterior|Previously on)\b[^\n]*)$",
     re.I | re.M,
 )
 
@@ -1693,8 +1693,22 @@ def formatar_callback_memoria(registro: dict[str, Any], idioma: str | None = Non
         else:
             texto_final = limpo.rstrip(".") + "."
     if idioma_ef == "en":
-        return f"> **Central do Caos Memory:** previously covered in {programa}{ed_str} ({dt_en}) — {texto_final}"
-    return f"> **Memória Central do Caos:** assunto já comentado no {programa}{ed_str} ({dt_br}) — {texto_final}"
+        if edicao is not None:
+            tpl_en = str(
+                getattr(config, "MEMORIA_FORMATO_CALLBACK_EN", "")
+                or "> *Previously on edition{edicao_str} ({data_en}): {texto}*"
+            )
+            return tpl_en.format(programa=programa, edicao_str=ed_str, data_en=dt_en, texto=texto_final)
+        tpl_en_sem = str(
+            getattr(config, "MEMORIA_FORMATO_CALLBACK_EN_SEM_EDICAO", "")
+            or "> *Previously on {programa} ({data_en}): {texto}*"
+        )
+        return tpl_en_sem.format(programa=programa, edicao_str="", data_en=dt_en, texto=texto_final)
+    tpl_pt = str(
+        getattr(config, "MEMORIA_FORMATO_CALLBACK_PT", "")
+        or "> *Contexto anterior ({programa}{edicao_str}, {data_br}): {texto}*"
+    )
+    return tpl_pt.format(programa=programa, edicao_str=ed_str, data_br=dt_br, texto=texto_final)
 
 
 def obter_ultimos_episodios_programa(
@@ -2620,8 +2634,12 @@ def injetar_callbacks_memoria_detalhado(
         corpo = "\n".join(corpo_linhas)
         if _secao_bloqueada_para_callback(titulo, corpo):
             continue
+        corpo_low = corpo.lower()
         if _RE_BLOCKQUOTE_META.search(corpo) and (
-            "memória central do caos" in corpo.lower() or "central do caos memory" in corpo.lower()
+            "memória central do caos" in corpo_low
+            or "central do caos memory" in corpo_low
+            or "contexto anterior (" in corpo_low
+            or "previously on " in corpo_low
         ):
             continue
         cands_sec = buscar_candidatos_callback_secao(

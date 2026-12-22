@@ -105,8 +105,8 @@ def test_memoria_busca_cross_programa_e_bloqueio_termos_genericos(tmp_path):
     injetados = info["injetados"]
     assert len(injetados) == 2
 
-    assert "> **Memória Central do Caos:** assunto já comentado no Controle Quebrado #280 (15/10/2026) — " in novo_md
-    assert "> **Memória Central do Caos:** assunto já comentado no Alucinação Sintética #195 (02/11/2026) — " in novo_md
+    assert "> *Contexto anterior (Controle Quebrado #280, 15/10/2026):" in novo_md
+    assert "> *Contexto anterior (Alucinação Sintética #195, 02/11/2026):" in novo_md
 
     # Seção apenas com termos genéricos ("Governo", "mercado", "Brasil", "IA", "jogo") NÃO pode receber callback
     secoes_inj = {item["secao"] for item in injetados}
@@ -146,7 +146,7 @@ def test_memoria_limite_maximo_callbacks_e_compatibilidade_validacao(tmp_path):
 
     # Trava global de no máximo 3 callbacks por documento e 1 por seção
     assert len(info["injetados"]) == 3
-    assert md_com_cb.count("> **Memória Central do Caos:**") == 3
+    assert md_com_cb.count("> *Contexto anterior (") == 3
 
     # Imunidade numérica em validacao.py (datas 10/11/2026, #150, 35%, 110 bilhões do callback não vazam em _numeros)
     nums_sem = _numeros(md_hoje)
@@ -214,7 +214,7 @@ def test_memoria_integracao_pipeline_sem_memoria_e_cli(tmp_path):
     res = pipe.executar([cfg])
     assert res[0].status == "ok"
     md_gravado = (pipe.pasta_saida / "Pipoca Vencida #305.md").read_text(encoding="utf-8")
-    assert "> **Memória Central do Caos:** assunto já comentado no Controle Quebrado #280 (15/10/2026)" in md_gravado
+    assert "> *Contexto anterior (Controle Quebrado #280, 15/10/2026):" in md_gravado
 
     conn = sqlite3.connect(str(db))
     try:
@@ -238,7 +238,7 @@ def test_memoria_integracao_pipeline_sem_memoria_e_cli(tmp_path):
     res_sem = pipe_sem.executar([cfg])
     assert res_sem[0].status == "ok"
     md_sem = (pipe_sem.pasta_saida / "Pipoca Vencida #305.md").read_text(encoding="utf-8")
-    assert "Memória Central do Caos" not in md_sem
+    assert "Contexto anterior (" not in md_sem
 
     # 3) CLI --indexar-memoria e --sem-memoria
     args = orquestrador.parse_args(["--indexar-memoria", str(pipe_sem.pasta_saida), "--sem-memoria"])

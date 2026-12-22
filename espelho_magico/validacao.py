@@ -77,7 +77,7 @@ _RE_HIFEN_QUEBRADO_GROUNDING = re.compile(
     re.U,
 )
 _RE_BLOCO_MEMORIA_CENTRAL = re.compile(
-    r"^>[ \t]*\*\*(?:Mem[óo]ria Central do Caos|Central do Caos Memory):\*\*[^\n]*$",
+    r"^>[ \t]*(?:\*\*(?:Mem[óo]ria Central do Caos|Central do Caos Memory):\*\*[^\n]*|\*(?:Contexto anterior|Previously on)\b[^\n]*)$",
     re.I | re.M,
 )
 _RE_GERADO_EM = re.compile(r"^\s*(?:Gerado|Generated)\s+(?:em|on|at)\b.*$", re.I | re.M)
@@ -2451,7 +2451,7 @@ _RE_SUFIXO_PT_INEQUIVOCO = re.compile(
 
 
 _RE_MEMORIA_PT_VAZADA_EN = re.compile(
-    r"(?:mem[óo]ria\s+central\s+do\s+caos|assunto\s+j[áa]\s+comentado)",
+    r"(?:mem[óo]ria\s+central\s+do\s+caos|assunto\s+j[áa]\s+comentado|contexto\s+anterior\s*\()",
     re.I,
 )
 
@@ -2480,8 +2480,13 @@ def _detectar_vazamento_portugues_en(texto):
                 vistos.add(amostra.lower())
                 achados.append(amostra)
             continue
-        if re.match(r"^>[ \t]*\*\*Central do Caos Memory:\*\*", st, re.I):
-            apos_cab = re.sub(r"^>[ \t]*\*\*Central do Caos Memory:\*\*", "", st, flags=re.I).strip()
+        if re.match(r"^>[ \t]*(?:\*\*Central do Caos Memory:\*\*|\*Previously on\b)", st, re.I):
+            apos_cab = re.sub(
+                r"^>[ \t]*(?:\*\*Central do Caos Memory:\*\*|\*Previously on\s+[^:]{1,80}:)",
+                "",
+                st,
+                flags=re.I,
+            ).strip()
             if not _RE_MEMORIA_PT_VAZADA_EN.search(apos_cab) and not re.search(r"[ãõçáéíóúâêôà]", apos_cab, re.I):
                 continue
         limpa = re.sub(r"`[^`\n]+`", " ", st)
@@ -2597,14 +2602,21 @@ _RE_INFINITIVO_PREP_FINAL_QA = re.compile(r"\b(?:a|para|de|em|por)\s+[a-z]{2,}(?
 
 
 def detectar_callbacks_memoria_truncados(texto):
-    """Detecta blockquotes `> **Memória Central do Caos:**` / `> **Central do Caos Memory:**` com final decepado."""
+    """Detecta blockquotes de callback de memória (novo ou legado) com final decepado."""
     achados = []
     for ln in (texto or "").splitlines():
         s = ln.strip()
-        low = s.lower()
-        if not s.startswith(">") or ("memória central do caos" not in low and "central do caos memory" not in low):
+        if not s.startswith(">") or not _RE_BLOCO_MEMORIA_CENTRAL.match(s):
             continue
-        trecho = s.split("—", 1)[1].strip() if "—" in s else (s.split(":**", 1)[1].strip() if ":**" in s else s)
+        if "—" in s:
+            trecho = s.split("—", 1)[1].strip()
+        elif ":**" in s:
+            trecho = s.split(":**", 1)[1].strip()
+        elif "):" in s:
+            trecho = s.split("):", 1)[1].strip()
+        else:
+            trecho = s
+        trecho = trecho.rstrip("*").strip()
         if not trecho:
             continue
         sem_pont_final = re.sub(r"(?:\.\.\.|…|[.?!])+$", "", trecho).strip()
@@ -4001,11 +4013,10 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             "msg": f"Subseção(ões) ### vazia(s): {', '.join(h3_vazios[:3])}",
         })
 
-    # 8c) Tag [Descrição da Imagem:] dentro de callbacks de Memória Central do Caos (PT ou EN)
+    # 8c) Tag [Descrição da Imagem:] dentro de callbacks de memória (PT ou EN, novo ou legado)
     imgs_mem = []
     for ln_m in linhas_doc:
-        low_m = ln_m.lower()
-        if ("memória central do caos" in low_m or "central do caos memory" in low_m) and _RE_IMG_DESC.search(ln_m):
+        if _RE_BLOCO_MEMORIA_CENTRAL.match(ln_m.strip()) and _RE_IMG_DESC.search(ln_m):
             imgs_mem.append(ln_m.strip()[:60])
     if imgs_mem:
         alertas.append({

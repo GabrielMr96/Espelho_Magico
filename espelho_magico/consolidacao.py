@@ -6400,11 +6400,12 @@ def _condensar_lista_inline_paragrafo(paragrafo, min_itens, max_preservar, eh_en
         return paragrafo, 0
     mantidos = partes[:max_preservar]
     omitidos = len(partes) - max_preservar
-    sufixo = (
-        f", among {omitidos} other names listed in the source."
+    tpl_inline = (
+        str(getattr(config, "CONSOLIDACAO_LISTA_LONGA_INLINE_EN", "") or ", along with {omitidos} other smaller items from the period.")
         if eh_en
-        else f", entre outros {omitidos} nomes listados na fonte."
+        else str(getattr(config, "CONSOLIDACAO_LISTA_LONGA_INLINE_PT", "") or ", além de outros {omitidos} itens menores do período.")
     )
+    sufixo = tpl_inline.format(omitidos=omitidos)
     return f"{prefixo.strip()}: {', '.join(mantidos)}{sufixo}", omitidos
 
 
@@ -6518,11 +6519,12 @@ def condensar_listas_longas_materia(texto, idioma="pt", min_itens=None, max_pres
                             mantidos = itens_unicos[:n_keep]
                             omitidos = len(itens_unicos) - n_keep
                             linhas_out.extend(mantidos)
-                            nota = (
-                                f"- **Other items ({omitidos}):** among others listed in the source."
+                            tpl_resumo = (
+                                str(getattr(config, "CONSOLIDACAO_LISTA_LONGA_RESUMO_EN", "") or "- **Other items ({omitidos}):** other smaller items from the period.")
                                 if eh_en
-                                else f"- **Demais itens ({omitidos}):** entre outros listados na fonte."
+                                else str(getattr(config, "CONSOLIDACAO_LISTA_LONGA_RESUMO_PT", "") or "- **Demais itens ({omitidos}):** outras movimentações menores do período.")
                             )
+                            nota = tpl_resumo.format(omitidos=omitidos)
                             linhas_out.append(nota)
                             stats["itens_omitidos"] += omitidos
                         else:
@@ -8028,14 +8030,16 @@ def converter_listas_numeradas_opinativas_em_bullets(texto):
 
 
 def sanear_mecanismo_prosa(texto):
-    """Substitui 'mecanismo(s)' na prosa não-citada conforme `config.json` (preserva títulos, código e aspas)."""
-    if not texto or "mecanism" not in str(texto).lower():
+    """Substitui termos mecânicos/jargões na prosa não-citada conforme `config.json` (preserva títulos, código e aspas)."""
+    if not texto:
         return texto
     try:
         mapa = getattr(config, "CONSOLIDACAO_SUBSTITUICOES_PROSA_NAO_CITADA", None) or {}
         if not mapa:
             return texto
         pares = sorted(((str(k), str(v)) for k, v in mapa.items() if str(k).strip()), key=lambda x: -len(x[0]))
+        if not any(orig_t.lower() in str(texto).lower() for orig_t, _ in pares):
+            return texto
         linhas_out = []
         em_codigo = False
         trocas = 0
@@ -8045,7 +8049,8 @@ def sanear_mecanismo_prosa(texto):
                 em_codigo = not em_codigo
                 linhas_out.append(ln)
                 continue
-            if em_codigo or st.startswith("#") or "mecanism" not in ln.lower():
+            ln_low = ln.lower()
+            if em_codigo or st.startswith("#") or not any(orig_t.lower() in ln_low for orig_t, _ in pares):
                 linhas_out.append(ln)
                 continue
             partes = _RE_TRECHO_PROTEGIDO_BASTIDOR.split(ln)
@@ -8061,7 +8066,7 @@ def sanear_mecanismo_prosa(texto):
             linhas_out.append("".join(partes))
         if not trocas:
             return texto
-        logger.info(f"Saneamento: substituída(s) {trocas} ocorrência(s) de 'mecanismo(s)' na prosa.")
+        logger.info(f"Saneamento: substituída(s) {trocas} ocorrência(s) de 'mecanismo(s)'/jargão na prosa.")
         return "\n".join(linhas_out)
     except Exception:
         return texto

@@ -1194,7 +1194,7 @@ def test_v47_frente5_normalizar_tts_roda_apos_callbacks_memoria(tmp_path):
     res = pipe.executar([cfg])
     assert res[0].status == "dry"
     md_final = (pipe.pasta_saida / "Hackeando o Problema #232.md").read_text(encoding="utf-8")
-    assert "Memória Central do Caos:" in md_final
+    assert "Contexto anterior (" in md_final
     assert "Lum@link" not in md_final
     assert "quad-curvas" not in md_final
     assert "Lumalink" in md_final

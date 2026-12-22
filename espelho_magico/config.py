@@ -553,6 +553,26 @@ CONSOLIDACAO_CARGOS_VIGENTES_REFERENCIA = dict(
 CONSOLIDACAO_SUBSTITUICOES_PROSA_NAO_CITADA = dict(
     CONSOLIDACAO.get("substituicoes_prosa_nao_citada") or {}
 )
+CONSOLIDACAO_LISTA_LONGA_RESUMO_PT = str(
+    CONSOLIDACAO.get("lista_longa_resumo_pt")
+    or "- **Demais itens ({omitidos}):** outras movimentações menores do período."
+)
+CONSOLIDACAO_LISTA_LONGA_RESUMO_EN = str(
+    CONSOLIDACAO.get("lista_longa_resumo_en")
+    or "- **Other items ({omitidos}):** other smaller items from the period."
+)
+CONSOLIDACAO_LISTA_LONGA_INLINE_PT = str(
+    CONSOLIDACAO.get("lista_longa_inline_pt")
+    or ", além de outros {omitidos} itens menores do período."
+)
+CONSOLIDACAO_LISTA_LONGA_INLINE_EN = str(
+    CONSOLIDACAO.get("lista_longa_inline_en")
+    or ", along with {omitidos} other smaller items from the period."
+)
+PROMPTS_HIGIENE = dict(_CONFIG.get("prompts_higiene") or {})
+PROMPTS_TERMOS_BANIDOS_PT = list(PROMPTS_HIGIENE.get("termos_banidos_pt") or [])
+PROMPTS_TERMOS_BANIDOS_EN = list(PROMPTS_HIGIENE.get("termos_banidos_en") or [])
+PROMPTS_META_TALK_VIDEO_PT = list(PROMPTS_HIGIENE.get("meta_talk_video_pt") or [])
 CONSOLIDACAO_DESTAQUE_CURTO_GIRO_ATIVO = bool(CONSOLIDACAO.get("destaque_curto_giro_ativo", True))
 CONSOLIDACAO_DESTAQUE_CURTO_GIRO_MAX_CHARS = max(
     80, int(CONSOLIDACAO.get("destaque_curto_giro_max_chars", 280))
@@ -590,6 +610,18 @@ MEMORIA_EDITORIAL_CFG = _CONFIG.get("memoria_editorial", {})
 MEMORIA_INDEXACAO_AUTOMATICA_AO_RODAR = _env_bool(
     "MEMORIA_INDEXACAO_AUTOMATICA_AO_RODAR",
     bool(MEMORIA_EDITORIAL_CFG.get("indexacao_automatica_ao_rodar", True)),
+)
+MEMORIA_FORMATO_CALLBACK_PT = str(
+    MEMORIA_EDITORIAL_CFG.get("formato_callback_pt")
+    or "> *Contexto anterior ({programa}{edicao_str}, {data_br}): {texto}*"
+)
+MEMORIA_FORMATO_CALLBACK_EN = str(
+    MEMORIA_EDITORIAL_CFG.get("formato_callback_en")
+    or "> *Previously on edition{edicao_str} ({data_en}): {texto}*"
+)
+MEMORIA_FORMATO_CALLBACK_EN_SEM_EDICAO = str(
+    MEMORIA_EDITORIAL_CFG.get("formato_callback_en_sem_edicao")
+    or "> *Previously on {programa} ({data_en}): {texto}*"
 )
 MEMORIA_MARCAS_TERMOS_AMPLOS_EXTRAS = list(MEMORIA_EDITORIAL_CFG.get("marcas_termos_amplos_extras") or [])
 MEMORIA_STOPLIST_ENTIDADES_GENERICAS = list(MEMORIA_EDITORIAL_CFG.get("stoplist_entidades_genericas") or [])

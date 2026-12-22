@@ -198,7 +198,7 @@ def test_incorporar_destaques_curtos_no_giro_e_condensar_listas_longas():
     )
     out_lista, st_lista = condensar_listas_longas_materia(md_lista, idioma="pt")
     assert st_lista["listas_condensadas"] == 1
-    assert "entre outros 12 nomes listados na fonte" in out_lista
+    assert "além de outros 12 itens menores do período" in out_lista
     # Placares em Resultados Recentes permanecem 100% intactos.
     assert "- Jogo 14 1 x 0 Rival 14" in out_lista
 
