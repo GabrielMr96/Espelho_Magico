@@ -1919,10 +1919,18 @@ _SINONIMOS_BILINGUES_ANTIREQ_PADRAO = {
 
 
 def _normalizar_bilingue_antirequentamento(texto_norm: str) -> str:
-    """Mapeia verbos/termos EN/PT equivalentes para o anti-requentamento detectar duplicatas entre fontes bilíngues."""
+    """Mapeia verbos/termos EN/PT e equivalências geográficas para o anti-requentamento (rótulo/idioma-agnóstico)."""
     if not texto_norm:
         return ""
     mapa = dict(_SINONIMOS_BILINGUES_ANTIREQ_PADRAO)
+    mapa.update({
+        "renova": "renova",
+        "renovacao": "renova",
+        "renovado": "renova",
+        "renovada": "renova",
+        "renovando": "renova",
+        "renovou": "renova",
+    })
     try:
         cfg_map = getattr(config, "MEMORIA_SINONIMOS_BILINGUES_ANTIREQUENTAMENTO", None) or {}
         if isinstance(cfg_map, dict):
@@ -1932,8 +1940,43 @@ def _normalizar_bilingue_antirequentamento(texto_norm: str) -> str:
                     mapa[kn] = vn
     except Exception:
         pass
-    toks = re.findall(r"[a-z0-9]+", texto_norm)
+    norm_geo = re.sub(r"\bestados\s+unidos(?:\s+da\s+america)?\b", "eua", texto_norm)
+    norm_geo = re.sub(r"\bunited\s+states(?:\s+of\s+america)?\b", "eua", norm_geo)
+    toks = re.findall(r"[a-z0-9]+", norm_geo)
     return " ".join(mapa.get(t, t) for t in toks)
+
+
+def _expandir_entidades_compostas_memoria(raw_str: str, tit_ant: str = "", res_ant: str = "") -> set[str]:
+    """Une entidades salvas com extração de `tit_ant: res_ant` e separa rótulos compostos (`Seleção dos EUA Roberto Martínez`)."""
+    ents: set[str] = set()
+    for e_raw in str(raw_str or "").split("|"):
+        e_limpo = e_raw.strip()
+        if not e_limpo:
+            continue
+        if _termo_especifico_valido(e_limpo):
+            ents.add(_normalizar_ascii(e_limpo))
+        # Quando o índice salvou rótulo+sujeito colados (ex.: 'Seleção dos EUA Roberto Martínez'),
+        # extrai entidades individuais de cada parte para casar quando rótulo e corpo invertem.
+        for e_sub in extrair_entidades_chave(e_limpo, e_limpo):
+            if _termo_especifico_valido(e_sub):
+                ents.add(_normalizar_ascii(e_sub))
+        partes_e = re.findall(r"\b[A-ZÀ-Ý][a-zà-ÿ]+(?:\s+[A-ZÀ-Ý][a-zà-ÿ]+)+\b", e_limpo)
+        for p_e in partes_e:
+            if _termo_especifico_valido(p_e):
+                ents.add(_normalizar_ascii(p_e))
+    # Sempre combina com re-extração direta de `tit_ant` e `res_ant`.
+    for e_re in extrair_entidades_chave(tit_ant, res_ant):
+        if _termo_especifico_valido(e_re):
+            ents.add(_normalizar_ascii(e_re))
+    normalizados: set[str] = set()
+    for e in ents:
+        if not e:
+            continue
+        normalizados.add(e)
+        e_geo = re.sub(r"\bestados\s+unidos\b", "eua", e)
+        if e_geo != e:
+            normalizados.add(e_geo)
+    return normalizados
 
 
 def eh_requentamento_memoria_recente(
@@ -2031,17 +2074,28 @@ def eh_requentamento_memoria_recente(
                 else 0.0
             )
 
-            ents_ant = {
-                _normalizar_ascii(e)
-                for e in str(ant.get("entidades_chave") or "").split("|")
-                if _termo_especifico_valido(e)
-            }
-            if not ents_ant:
-                ents_ant = {
-                    _normalizar_ascii(e)
-                    for e in extrair_entidades_chave(tit_ant, res_ant)
-                    if _termo_especifico_valido(e)
-                }
+            ents_ant = _expandir_entidades_compostas_memoria(
+                str(ant.get("entidades_chave") or ""),
+                tit_ant=tit_ant,
+                res_ant=res_ant,
+            )
+            ents_cur_expand: set[str] = set()
+            for e_c in ents_cur:
+                ents_cur_expand.add(e_c)
+                e_cg = re.sub(r"\bestados\s+unidos\b", "eua", e_c)
+                if e_cg != e_c:
+                    ents_cur_expand.add(e_cg)
+            # Detecta expressões minúsculas de seleção nacional (ex.: "seleção dos Estados Unidos")
+            # para casar com rótulos invertidos no Giro (`**Seleção dos EUA:** Roberto Martínez...`).
+            texto_cur_geo = re.sub(r"\bestados\s+unidos(?:\s+da\s+america)?\b", "eua", texto_cur_n)
+            for m_sel in re.finditer(r"\bselecao\s+d[oa]s?\s+([a-z]{3,18})\b", texto_cur_geo):
+                ents_cur_expand.add(f"selecao dos {m_sel.group(1)}")
+                ents_cur_expand.add(m_sel.group(1))
+            texto_ant_geo = re.sub(r"\bestados\s+unidos(?:\s+da\s+america)?\b", "eua", texto_ant_n)
+            for m_sel_a in re.finditer(r"\bselecao\s+d[oa]s?\s+([a-z]{3,18})\b", texto_ant_geo):
+                ents_ant.add(f"selecao dos {m_sel_a.group(1)}")
+                ents_ant.add(m_sel_a.group(1))
+            ents_cur_cmp = ents_cur_expand
             toks_ant = {t for t in _tokens_especificos([texto_ant_total]) if len(t) >= 4}
             nums_ant = {
                 m.group(0).strip()
@@ -2049,7 +2103,7 @@ def eh_requentamento_memoria_recente(
                 if not (m.group(0).isdigit() and 2020 <= int(m.group(0)) <= 2035)
             }
 
-            ents_comuns = ents_cur & ents_ant
+            ents_comuns = ents_cur_cmp & ents_ant
             # Exclui os próprios tokens das entidades em comum e fillers genéricos ao medir sobreposição do predicado:
             # evita descartar desdobramentos distintos que só compartilham clube/atleta ou vocabulário esportivo comum.
             toks_ents_comuns = {
@@ -2160,12 +2214,47 @@ def eh_requentamento_memoria_recente(
 
             # Libera continuações reais com novo ângulo editorial + entidade ou número inédito relevante,
             # ou quando há transição inédita de desfecho/status ausente no registro anterior ('título', 'punido', 'suspenso', etc.).
-            tem_sinal_upd = bool(_RE_NOVO_DESDOBRAMENTO_EP.search(texto_cur_total)) or any(
+            m_desd_cur = _RE_NOVO_DESDOBRAMENTO_EP.search(texto_cur_total)
+            tem_desd_inedito = bool(m_desd_cur) and not bool(
+                re.search(rf"\b{re.escape(m_desd_cur.group(0))}\b", texto_ant_total, re.I)
+            )
+            # Termo de atualização só conta se estiver ausente no texto anterior (evita '162 gols' reabrir renovação já coberta).
+            tem_termo_upd_inedito = any(
                 re.search(rf"\b{re.escape(tu)}\b", texto_cur_n)
+                and not re.search(rf"\b{re.escape(tu)}\b", texto_ant_n)
                 for tu in termos_upd
             )
-            ents_novas = ents_cur - ents_ant
+            tem_sinal_upd = tem_desd_inedito or tem_termo_upd_inedito
+            ents_novas = ents_cur_cmp - ents_ant
             nums_novos = nums_cur - nums_ant
+            # Núcleo de título repetido: mesmas >=2 entidades protagonistas no título + mesmo predicado
+            # + mesmos números (sem número inédito) caracteriza reenvio de d-1 mesmo que coadjuvantes surjam no fim do parágrafo.
+            ents_tit_cur = {
+                _normalizar_ascii(e)
+                for e in extrair_entidades_chave(tit_limpo, tit_limpo)
+                if _termo_especifico_valido(e)
+            }
+            ents_tit_ant = {
+                _normalizar_ascii(e)
+                for e in extrair_entidades_chave(tit_ant, tit_ant)
+                if _termo_especifico_valido(e)
+            }
+            nums_tit_cur = {
+                m.group(0).strip() for m in _RE_NUMEROS_SIGNIFICATIVOS_DEDUP.finditer(tit_limpo)
+            }
+            nums_tit_ant = {
+                m.group(0).strip() for m in _RE_NUMEROS_SIGNIFICATIVOS_DEDUP.finditer(tit_ant)
+            }
+            nucleo_titulo_identico = (
+                len(ents_tit_cur & ents_tit_ant) >= 2
+                and (
+                    (bool(nums_tit_cur) and nums_tit_cur.issubset(nums_tit_ant))
+                    or (bool(nums_cur) and len(nums_cur & nums_ant) >= 2 and not nums_novos)
+                    or sim_tit >= 0.52
+                )
+                and len(toks_pred_comuns) >= 1
+                and not nums_novos
+            )
             tem_reversao_valor = bool(nums_novos) and any(
                 rv in texto_cur_n and rv not in texto_ant_n
                 for rv in ("reverte", "revertid", "derruba", "recurso", "multa")
@@ -2194,9 +2283,11 @@ def eh_requentamento_memoria_recente(
             elif bullet_curto_requentado and not sobreposicao_factual:
                 if nums_novos or tem_sinal_upd:
                     continue
+            elif nucleo_titulo_identico:
+                pass
             elif tem_sinal_upd and (ents_novas or nums_novos):
                 continue
-            if not giro_single_entity_req:
+            if not giro_single_entity_req and not nucleo_titulo_identico:
                 tem_desfecho_inedito = any(
                     re.search(rf"\b{re.escape(td)}\b", texto_cur_n)
                     and not re.search(rf"\b{re.escape(td)}\b", texto_ant_n)
@@ -2259,6 +2350,14 @@ def deduplicar_contra_ultimos_episodios(
 
         if not candidatos_antigos:
             return md, info
+
+        # Descola bullets concatenados na mesma linha ANTES da poda para que nenhum item d-1 passe escondido.
+        try:
+            from .consolidacao import separar_bullets_colados_mesma_linha
+
+            md = separar_bullets_colados_mesma_linha(md)
+        except Exception:
+            pass
 
         info["acionado"] = True
         preambulo, secoes = dividir_secoes(md)

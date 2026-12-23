@@ -3194,16 +3194,32 @@ def detectar_requentamento_edicao_recente(texto, programa="", nome="", caminho_d
             dividir_secoes,
             eh_requentamento_memoria_recente,
             obter_itens_recentes_programa,
+            obter_ultimos_episodios_programa,
         )
 
         _, ed_md, dt_iso_md = _extrair_metadados_md(texto, nome_arquivo=nome or "", programa=programa)
-        itens_rec = obter_itens_recentes_programa(
+        dias_ef = getattr(config, "MEMORIA_ANTIREQUENTAMENTO_DIAS", 3)
+        itens_janela = obter_itens_recentes_programa(
             programa,
-            dias=getattr(config, "MEMORIA_ANTIREQUENTAMENTO_DIAS", 3),
+            dias=dias_ef,
             edicao_excluir=ed_md,
             caminho_db=caminho_db,
             data_referencia=dt_iso_md,
         )
+        secoes_antigas = obter_ultimos_episodios_programa(
+            programa,
+            limite_episodios=max(2, int(dias_ef)),
+            caminho_db=caminho_db,
+            edicao_excluir=ed_md,
+        )
+        # Mesmo conjunto combinado usado por `deduplicar_contra_ultimos_episodios`.
+        itens_rec = []
+        chaves_rec = set()
+        for reg_ant in [*itens_janela, *secoes_antigas]:
+            ch = (reg_ant.get("data_iso"), reg_ant.get("edicao"), reg_ant.get("titulo_secao"))
+            if ch not in chaves_rec:
+                chaves_rec.add(ch)
+                itens_rec.append(reg_ant)
         if not itens_rec:
             return achados
         _, secoes = dividir_secoes(texto)
@@ -4901,6 +4917,7 @@ PROMPT_REESTRUTURACAO_LISTA = {
         "(informado com o título da seção apenas como contexto) para que fique natural e fluido para leitura em podcast:\n"
         "- Quebre em subgrupos `###` curtos (NO MÁXIMO 5 bullets por subgrupo) OU converta em 2 a 3 parágrafos jornalísticos corridos.\n"
         "- PROIBIDO repetir o título `##` principal ou criar novos `##`.\n"
+        "- PROIBIDO usar sufixos artificiais como `- Parte 1`, `- Parte 2`, `(Parte 1)` nos subtítulos `###`; use categorias editoriais naturais.\n"
         "- PROIBIDO alterar, omitir, arredondar ou inventar QUALQUER número, valor, percentual, moeda, data, nome próprio ou fato.\n"
         "- PROIBIDO criar tabelas (`|`), cercas ``` ou diálogos de apresentadores. Devolva SOMENTE o trecho reorganizado."
     ),
@@ -4910,6 +4927,7 @@ PROMPT_REESTRUTURACAO_LISTA = {
         "(section heading provided purely for context) so it flows naturally for podcast audio:\n"
         "- Split into short `###` subgroups (AT MOST 5 bullets per subgroup) OR rewrite as 2 to 3 smooth journalistic paragraphs.\n"
         "- FORBIDDEN to repeat the parent `##` heading or create new `##` headings.\n"
+        "- FORBIDDEN to use artificial suffixes like `- Part 1`, `- Part 2`, `(Part 1)` in `###` subheadings; use natural editorial categories.\n"
         "- FORBIDDEN to alter, omit, round, or invent ANY number, figure, percentage, currency, date, proper name, or fact.\n"
         "- FORBIDDEN to emit tables (`|`), ``` fences, or host dialogue. Return ONLY the reorganized snippet."
     ),

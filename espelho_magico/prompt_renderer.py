@@ -148,11 +148,27 @@ _RE_GABARITO_QUIZ_MD = re.compile(
 
 
 def markdown_contem_quiz(md_texto):
-    """Detecta quiz por título explícito OU estrutura (gabarito precedido por pergunta/opções)."""
+    """Detecta quiz por título explícito OU estrutura (gabarito real precedido por pergunta/opções)."""
     if not md_texto or not str(md_texto).strip():
         return False
     try:
+        from . import config as _cfg_pr
+
         texto = str(md_texto)
+        pats_ausente = getattr(_cfg_pr, "CONSOLIDACAO_PADROES_GABARITO_AUSENTE_QUIZ", None) or (
+            r"gabarito\s+(?:oficial\s+)?n[ãa]o\s+foi\s+(?:fornecido|informado|divulgado)",
+            r"resposta\s+(?:oficial\s+)?n[ãa]o\s+foi\s+(?:fornecida|informada|divulgada)",
+            r"nesta\s+parte\s+da\s+edi[çc][ãa]o",
+        )
+        rxs_ausente = [re.compile(p, re.I) for p in pats_ausente if str(p).strip()]
+        if any(rx.search(texto) for rx in rxs_ausente):
+            # Ignora avisos de ausência de gabarito ao ativar o prompt de quiz.
+            texto = "\n".join(
+                ln for ln in texto.splitlines()
+                if not any(rx.search(ln) for rx in rxs_ausente)
+            )
+            if not _RE_GABARITO_QUIZ_MD.search(texto):
+                return False
         if _RE_SECAO_QUIZ_MD.search(texto):
             return True
         if not _RE_GABARITO_QUIZ_MD.search(texto):

@@ -2484,6 +2484,28 @@ def _eh_subsecao_analitica(titulo_h3):
     bruto = (titulo_h3 or "").strip()
     if not bruto:
         return False
+    pals = bruto.split()
+    # Títulos longos (>=4 palavras) com sujeito próprio explícito após preposição
+    # (ex.: 'Analysis of the Canadian Stock Market Performance', 'Desdobramentos envolvendo ... Hugo Motta')
+    # são pautas autônomas e não subtítulos analíticos genéricos do pai.
+    if len(pals) >= 4:
+        m_prep = re.search(
+            r"\b(?:of(?:\s+the)?|about|on|for|sobre|envolvendo|envolve|d[oa]s?|n[oa]s?)\s+(.+)$",
+            bruto,
+            re.I,
+        )
+        if m_prep:
+            cauda = m_prep.group(1)
+            caps_cauda = [
+                _sem_acento_consolidacao(w).lower()
+                for w in re.findall(r"\b[A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÀ-ÿ0-9-]{2,}\b", cauda)
+                if _sem_acento_consolidacao(w).lower() not in {
+                    "the", "and", "for", "with", "from", "case", "caso", "issue",
+                    "context", "contexto", "details", "detalhes", "impact", "impacto",
+                }
+            ]
+            if len(caps_cauda) >= 2:
+                return False
     if _RE_SUBSECAO_ANALITICA.search(bruto):
         return True
     try:
@@ -4315,9 +4337,18 @@ _FILLERS_PROMOCAO_H3 = {
     "clube", "clubes", "time", "times", "equipe", "equipes", "brasil", "sub", "planejamento",
     "inteligencia", "artificial", "tecnologia", "sistemas", "mercado", "industria",
     "mundo", "empresas", "empresa", "usuarios", "desenvolvimento",
-    # Preposições/artigos curtos de 3 letras não devem inflar interseção entre títulos independentes.
+    # Preposições/artigos curtos (PT e EN) não devem inflar interseção entre títulos independentes.
     "com", "sem", "por", "sob", "ate", "mas", "que", "dos", "das", "nos", "nas", "aos",
     "pelo", "pela", "seu", "sua", "seus", "suas", "uma", "uns", "umas", "para", "sobre",
+    "the", "and", "for", "with", "from", "this", "that", "its", "his", "her", "are",
+    "was", "were", "has", "had", "have", "will", "over", "after", "into", "who", "not",
+    "but", "can", "out", "own", "same", "more", "than", "their", "they", "been",
+    "potential", "conflict", "conflicts", "retains", "retain", "earlier", "recent",
+    "despite", "beyond", "amid", "struggle", "struggles", "splurge", "holiday",
+    "holidays", "budget", "budgets", "update", "updates", "impact", "growth",
+    "decline", "rebound", "outlook", "review", "deal", "deals", "plan", "plans",
+    "rule", "rules", "bill", "report", "survey", "former", "current", "major",
+    "global", "local", "annual",
 }
 
 
@@ -4443,10 +4474,22 @@ def promover_subsecoes_desconexas(texto):
             pai_toks = _tokens_distintivos_promocao_h3(pai_texto_base)
             tit_pai_toks = _tokens_distintivos_promocao_h3(tit_pai)
             tit_pai_sem_marca = _tokens_titulo_sem_marcas_amplas(tit_pai, marcas_amplas)
+            def _ent_somente_fillers(ent_txt):
+                ent_n = _sem_acento_consolidacao(ent_txt).lower().strip()
+                if not ent_n or ent_n in fillers:
+                    return True
+                toks_e = [
+                    w for w in re.findall(r"[a-z0-9]{2,}", ent_n)
+                    if w not in _STOPWORDS_TOPICO and w not in _STOPWORDS_GIRO_MANCHETE
+                ]
+                if not toks_e:
+                    return True
+                return all(w in fillers for w in toks_e)
+
             pai_ents = {
                 _sem_acento_consolidacao(e).lower()
                 for e in (_entidades_especificas_texto(pai_texto_base) | _ancoras_titulo_realinhar(tit_pai))
-                if _sem_acento_consolidacao(e).lower() not in fillers
+                if not _ent_somente_fillers(e)
             }
 
             subs_mantidas = []
@@ -4487,16 +4530,19 @@ def promover_subsecoes_desconexas(texto):
                     subs_mantidas.append(sub)
                     continue
 
-                if not eh_bloco_notas_bullets and (len(sub_tit_toks) < 2 or len(tit_sub.split()) < 3):
-                    subs_mantidas.append(sub)
-                    continue
-
                 sub_tit_ents = {
                     _sem_acento_consolidacao(e).lower()
                     for e in _entidades_especificas_texto(tit_sub)
-                    if _sem_acento_consolidacao(e).lower() not in fillers
+                    if not _ent_somente_fillers(e)
                 }
+                # Um subtítulo não deve ser absorvido só porque um termo amplo genérico ficou em `sub_tit_toks`.
                 if not eh_bloco_notas_bullets and not sub_tit_ents and len(tit_sub.split()) < 4:
+                    subs_mantidas.append(sub)
+                    continue
+                if not eh_bloco_notas_bullets and (
+                    len(tit_sub.split()) < 3
+                    or (len(sub_tit_toks) < 2 and len(tit_sub.split()) < 4)
+                ):
                     subs_mantidas.append(sub)
                     continue
                 sub_norm_total = _sem_acento_consolidacao(f"{tit_sub}\n{corpo_sub_txt}").lower()
@@ -4508,7 +4554,7 @@ def promover_subsecoes_desconexas(texto):
                     continue
 
                 inter_tit = sub_tit_toks & pai_toks
-                ratio_tit = len(inter_tit) / max(1, len(sub_tit_toks))
+                ratio_tit = (len(inter_tit) / len(sub_tit_toks)) if sub_tit_toks else 0.0
                 sujeitos_bullets_sem_overlap = eh_bloco_notas_bullets and not any(
                     (sb in pai_ents) or any(w in pai_toks for w in re.findall(r"[a-z0-9]{3,}", sb))
                     for sb in sujeitos_bullets_sub
@@ -5352,6 +5398,28 @@ _RE_GABARITO_QUIZ = re.compile(
 )
 
 
+_PADROES_GABARITO_AUSENTE_QUIZ_PADRAO = (
+    r"gabarito\s+(?:oficial\s+)?n[ãa]o\s+foi\s+(?:fornecido|informado|divulgado)",
+    r"resposta\s+(?:oficial\s+)?n[ãa]o\s+foi\s+(?:fornecida|informada|divulgada)",
+    r"nesta\s+parte\s+da\s+edi[çc][ãa]o",
+    r"no\s+official\s+answer\s+(?:was\s+)?provided",
+    r"answer\s+key\s+(?:was\s+)?not\s+provided",
+)
+_RE_QUIZ_INLINE_MARCADOR = re.compile(
+    r"^\s*\*{1,2}(?:curiosidade|pergunta|desafio|quiz|trivia)\s+d[oa]\s+dia\s*:\*{1,2}|"
+    r"^\s*\*{1,2}(?:question|trivia)\s+of\s+the\s+day\s*:\*{1,2}",
+    re.I,
+)
+_STOPWORDS_SPOILER_QUIZ = frozenset({
+    "para", "como", "mais", "pelo", "pela", "pelos", "pelas", "sobre", "entre", "ainda",
+    "apenas", "qual", "quais", "quando", "onde", "porque", "porqu", "isso", "esse", "essa",
+    "este", "esta", "seus", "suas", "voce", "voces", "pode", "podem", "melhor", "melhores",
+    "fazer", "escolh", "escolha", "escolho", "opcao", "opcoes", "saber", "quanto", "costuma",
+    "oferece", "resposta", "curiosidade", "pergunta", "with", "that", "this", "from", "what",
+    "when", "where", "which", "your", "have", "will", "about", "best", "option",
+})
+
+
 def _bloco_quiz_visual_ou_incompleto(titulo, corpo):
     """Identifica seção de quiz dependente de imagem ou com opções sem resposta/gabarito textual."""
     tit_norm = _sem_acento_consolidacao(str(titulo or "")).lower().strip()
@@ -5367,10 +5435,133 @@ def _bloco_quiz_visual_ou_incompleto(titulo, corpo):
     bloco_busca = f"{titulo}\n{corpo_sem_mem}"
     if any(rx.search(bloco_busca) for rx in rxs_visual):
         return True, "quiz_visual"
+    rxs_gab_ausente = _compilar_padroes_config(
+        getattr(config, "CONSOLIDACAO_PADROES_GABARITO_AUSENTE_QUIZ", None)
+        or _PADROES_GABARITO_AUSENTE_QUIZ_PADRAO
+    )
+    # Meta-aviso explícito de ausência de gabarito invalida o quiz mesmo havendo linha `**Resposta:**`.
+    if any(rx.search(corpo_sem_mem) for rx in rxs_gab_ausente):
+        return True, "quiz_sem_gabarito"
+    perguntas_num = sum(
+        1 for ln in corpo_sem_mem.splitlines()
+        if re.match(r"^\s*\d+[.)]\s+.*\?", ln)
+    )
+    respostas_reais = sum(
+        1 for ln in corpo_sem_mem.splitlines()
+        if _RE_GABARITO_QUIZ.search(ln)
+        and not any(rx.search(ln) for rx in rxs_gab_ausente)
+    )
+    if perguntas_num >= 2 and respostas_reais == 0:
+        return True, "quiz_sem_gabarito"
+    if re.search(r"(?:Demais\s+itens|Other\s+items)\s*\(\d+\)\s*:", corpo_sem_mem, re.I) and respostas_reais == 0:
+        return True, "quiz_sem_gabarito"
     opcoes = sum(1 for ln in corpo_sem_mem.splitlines() if re.match(r"^\s*[-*•]\s+\S", ln))
-    if opcoes >= 2 and not _RE_GABARITO_QUIZ.search(corpo_sem_mem):
+    if opcoes >= 2 and respostas_reais == 0:
         return True, "quiz_sem_gabarito"
     return False, ""
+
+
+def _radicais_spoiler_quiz(texto):
+    toks = re.findall(r"[a-z0-9]{4,}", _sem_acento_consolidacao(str(texto or "")).lower())
+    out = set()
+    for t in toks:
+        if t in _STOPWORDS_SPOILER_QUIZ or t.isdigit():
+            continue
+        # Remove plural simples (`euros` -> `euro`, `taxas` -> `taxa`) antes do corte em 5 chars.
+        t_norm = t[:-1] if len(t) >= 5 and t.endswith("s") and not t.endswith(("ss", "is")) else t
+        if t_norm in _STOPWORDS_SPOILER_QUIZ:
+            continue
+        stem = t_norm[:5] if len(t_norm) >= 5 else t_norm
+        if stem in _STOPWORDS_SPOILER_QUIZ:
+            continue
+        out.add(stem)
+    return out
+
+
+def remover_spoiler_antes_quiz(texto):
+    """Remove bullets/parágrafos imediatamente antes de um quiz inline quando entregam a resposta."""
+    if not texto or not str(texto).strip():
+        return texto
+    try:
+        limiar = float(getattr(config, "CONSOLIDACAO_QUIZ_SPOILER_LIMIAR", 0.45))
+        secoes = _dividir_h2(str(texto))
+        if not secoes:
+            return texto
+        blocos_saida = []
+        alterou = False
+        for s in secoes:
+            tit = (s.get("titulo") or "").strip()
+            linhas = list(s.get("linhas") or [])
+            if not tit or len(linhas) <= 2:
+                blocos_saida.append("\n".join(linhas).strip())
+                continue
+            idx_quiz = None
+            for i in range(1, len(linhas)):
+                if _RE_QUIZ_INLINE_MARCADOR.match(linhas[i]):
+                    idx_quiz = i
+                    break
+            if idx_quiz is None:
+                blocos_saida.append("\n".join(linhas).strip())
+                continue
+            # Encontra o fim do bloco do quiz inline (pergunta + opções + linha Resposta).
+            idx_fim_quiz = idx_quiz + 1
+            achou_resp = False
+            while idx_fim_quiz < len(linhas):
+                ln_q = linhas[idx_fim_quiz].strip()
+                if ln_q.startswith("#"):
+                    break
+                if _RE_GABARITO_QUIZ.search(ln_q):
+                    achou_resp = True
+                    idx_fim_quiz += 1
+                    break
+                if ln_q and not re.match(r"^[-*•]\s+", ln_q) and idx_fim_quiz > idx_quiz:
+                    break
+                idx_fim_quiz += 1
+            if not achou_resp:
+                blocos_saida.append("\n".join(linhas).strip())
+                continue
+            bloco_quiz_txt = "\n".join(linhas[idx_quiz:idx_fim_quiz])
+            stems_quiz = _radicais_spoiler_quiz(bloco_quiz_txt)
+            if len(stems_quiz) < 3:
+                blocos_saida.append("\n".join(linhas).strip())
+                continue
+            # Analisa apenas bullets/parágrafos imediatamente acima do marcador do quiz.
+            indices_remover = set()
+            j = idx_quiz - 1
+            while j >= 1:
+                st_j = linhas[j].strip()
+                if not st_j:
+                    j -= 1
+                    continue
+                if st_j.startswith("#") or st_j.startswith(">"):
+                    break
+                stems_prev = _radicais_spoiler_quiz(st_j)
+                if not stems_prev:
+                    break
+                comuns = stems_prev & stems_quiz
+                # Usa contenção (Szymkiewicz-Simpson) para detectar explicação longa que entrega quiz curto.
+                ratio = len(comuns) / max(1, min(len(stems_prev), len(stems_quiz)))
+                if len(comuns) >= 4 and ratio >= limiar:
+                    indices_remover.add(j)
+                    alterou = True
+                    logger.info(
+                        f"Saneamento: removido spoiler pré-quiz em '{tit}' "
+                        f"({len(comuns)} radicais, {ratio:.0%} overlap)."
+                    )
+                    j -= 1
+                    continue
+                break
+            if indices_remover:
+                novas_ln = [ln for idx_l, ln in enumerate(linhas) if idx_l not in indices_remover]
+                blocos_saida.append(re.sub(r"\n{3,}", "\n\n", "\n".join(novas_ln)).strip())
+            else:
+                blocos_saida.append("\n".join(linhas).strip())
+        if not alterou:
+            return texto
+        return re.sub(r"\n{3,}", "\n\n", "\n\n".join(b for b in blocos_saida if b)).strip()
+    except Exception as exc:
+        logger.debug(f"Remoção de spoiler pré-quiz ignorada (fail-open: {exc}).")
+        return texto
 
 
 def encontrar_quizzes_visuais_ou_incompletos(texto):
@@ -5682,6 +5873,127 @@ def remover_tags_entidade_vazadas(texto):
         if removidos:
             logger.info(f"Saneamento: removida(s) {removidos} tag(s) genérica(s) de entidade vazada(s).")
         return "\n".join(novas) if removidos else texto
+    except Exception:
+        return texto
+
+
+_PREFIXOS_APOSTO_REDUNDANTE_PADRAO = (
+    r"propriet[áa]ri[oa]s?\s+d[aeo]s?\b",
+    r"don[oa]s?\s+d[aeo]s?\b",
+    r"fundador(?:a|es)?\s+d[aeo]s?\b",
+    r"owner\s+of\b",
+    r"co-?owner\s+of\b",
+)
+
+
+def remover_apostos_parenteticos_redundantes(texto):
+    """Remove apostos descritivos longos e redundantes entre parênteses (preserva vínculos curtos como '(Palmeiras)')."""
+    if not texto or "(" not in str(texto):
+        return texto
+    try:
+        pats = (
+            getattr(config, "CONSOLIDACAO_PREFIXOS_APOSTO_PARENTETICO_REDUNDANTE", None)
+            or _PREFIXOS_APOSTO_REDUNDANTE_PADRAO
+        )
+        rxs_pref = _compilar_padroes_config(pats)
+        if not rxs_pref:
+            return texto
+        rx_par = re.compile(r"[ \t]*\(([^()\n]{12,110})\)")
+        removidos = 0
+        novas = []
+        em_codigo = False
+        for ln in str(texto).splitlines():
+            st = ln.strip()
+            if st.startswith("```"):
+                em_codigo = not em_codigo
+                novas.append(ln)
+                continue
+            if em_codigo or st.startswith("#") or st.startswith(">") or "(" not in ln:
+                novas.append(ln)
+                continue
+            spans_links = [
+                (m.start(), m.end())
+                for m in re.finditer(r"\[[^\]]+\]\([^)]+\)|https?://\S+|`[^`\n]+`", ln)
+            ]
+
+            def _limpar_aposto(m):
+                nonlocal removidos
+                if any(s <= m.start() < e or s < m.end() <= e for s, e in spans_links):
+                    return m.group(0)
+                conteudo = m.group(1).strip()
+                if re.match(r"^(?:ex[\s-]|former\s+)", conteudo, re.I):
+                    return m.group(0)
+                if len(conteudo.split()) < 4:
+                    return m.group(0)
+                if any(rx.match(conteudo) for rx in rxs_pref):
+                    removidos += 1
+                    return ""
+                return m.group(0)
+
+            nova_l = rx_par.sub(_limpar_aposto, ln)
+            nova_l = re.sub(r"([ \t]{2,})(?=[A-Za-zÀ-ÿ0-9])", " ", nova_l)
+            novas.append(nova_l)
+        if removidos:
+            logger.info(f"Saneamento: removido(s) {removidos} aposto(s) parentético(s) redundante(s).")
+        return "\n".join(novas) if removidos else texto
+    except Exception:
+        return texto
+
+
+def harmonizar_cargo_historico_intra_secao(texto):
+    """Converte `(presidente d[oa] ... ORG)` em `(ex-presidente d[oa] ... ORG)` quando a própria seção confirma saída."""
+    if not texto or "(" not in str(texto):
+        return texto
+    try:
+        secoes = _dividir_h2(str(texto))
+        if not secoes:
+            return texto
+        alterou = False
+        blocos = []
+        rx_saida = re.compile(
+            r"\b(?:ap[óo]s\s+(?:presidir|deixar|sair\s+d[oa]|comandar)\s+(?:o|a)?\s*"
+            r"(?:conselho(?:\s+de\s+administra[çc][ãa]o)?\s+d[oa]\s+|presid[êe]ncia\s+d[oa]\s+)?"
+            r"([A-ZÀ-Ý][A-Za-zÀ-ÿ0-9&.-]{2,35})|"
+            r"ex-presidente\s+(?:do\s+conselho(?:\s+de\s+administra[çc][ãa]o)?\s+)?d[oa]\s+"
+            r"([A-ZÀ-Ý][A-Za-zÀ-ÿ0-9&.-]{2,35}))",
+            re.I,
+        )
+        for s in secoes:
+            linhas = list(s.get("linhas") or [])
+            corpo = "\n".join(linhas[1:])
+            orgs_saida = set()
+            for m_s in rx_saida.finditer(corpo):
+                org = (m_s.group(1) or m_s.group(2) or "").strip(" .,;:")
+                if org:
+                    orgs_saida.add(_sem_acento_consolidacao(org).lower())
+            if not orgs_saida:
+                blocos.append("\n".join(linhas).strip())
+                continue
+            rx_par_pres = re.compile(
+                r"\((presidente(?:\s+do\s+conselho(?:\s+de\s+administra[çc][ãa]o)?)?\s+d[oa]\s+"
+                r"([A-ZÀ-Ý][A-Za-zÀ-ÿ0-9&.-]{2,35}))\)",
+                re.I,
+            )
+            novas_ln = [linhas[0]]
+            for ln in linhas[1:]:
+                if ln.strip().startswith(">"):
+                    novas_ln.append(ln)
+                    continue
+
+                def _sub_ex(m):
+                    nonlocal alterou
+                    org_p = _sem_acento_consolidacao((m.group(2) or "").strip(" .,;:")).lower()
+                    if org_p in orgs_saida:
+                        alterou = True
+                        return f"(ex-{m.group(1)})"
+                    return m.group(0)
+
+                novas_ln.append(rx_par_pres.sub(_sub_ex, ln))
+            blocos.append("\n".join(novas_ln).strip())
+        if not alterou:
+            return texto
+        logger.info("Saneamento: cargo histórico harmonizado intra-seção (`presidente` -> `ex-presidente`).")
+        return "\n\n".join(b for b in blocos if b).strip()
     except Exception:
         return texto
 
@@ -6575,6 +6887,13 @@ def condensar_listas_longas_materia(texto, idioma="pt", min_itens=None, max_pres
             if not tit or _titulo_em_lista_cfg(tit, protegidos) or _RE_TITULO_PREMIACAO_EXT.search(tit):
                 novas_secoes.append(s)
                 continue
+            # Nunca condensa seções de quiz ou que contenham bloco pergunta+gabarito para não mutilar alternativas.
+            corpo_sec_chk = "\n".join((s.get("linhas") or [])[1:])
+            if _RE_SECAO_QUIZ_TITULO.search(_sem_acento_consolidacao(tit).lower()) or (
+                _RE_GABARITO_QUIZ.search(corpo_sec_chk) and "?" in corpo_sec_chk
+            ):
+                novas_secoes.append(s)
+                continue
 
             linhas = list(s["linhas"])
             linhas_out = [linhas[0]]
@@ -6606,6 +6925,15 @@ def condensar_listas_longas_materia(texto, idioma="pt", min_itens=None, max_pres
                                 continue
                         break
                     itens_bloco = [x for x in linhas[i:j] if re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", x)]
+                    perguntas_num_bloco = sum(
+                        1 for x in itens_bloco if re.match(r"^\s*\d+[.)]\s+.*\?", x)
+                    )
+                    tem_sub_bullet_indent = any(re.match(r"^\s{2,}[-*•]\s+", x) for x in itens_bloco)
+                    if perguntas_num_bloco >= 2 or (perguntas_num_bloco >= 1 and tem_sub_bullet_indent):
+                        linhas_out.extend(linhas[i:j])
+                        prosa_buffer = []
+                        i = j
+                        continue
                     if len(itens_bloco) >= lim_min:
                         prosa_acima_norm = _sem_acento_consolidacao(" ".join(prosa_buffer)).lower()
                         itens_unicos = []
@@ -7882,9 +8210,10 @@ def limpar_atribuicao_portais_vetados(texto):
             re.I,
         )
         rx_segundo_ini_pt = re.compile(
-            rf"^(?:Segundo|De\s+acordo\s+com|Conforme)\s+"
+            rf"(?:^|(?<=[.!?]\s))(?:Segundo|De\s+acordo\s+com|Conforme)\s+"
             rf"(?:(?:informa[çc][õo]es|reportagem|apura[çc][aã]o)\s+d[oa]\s+)?"
-            rf"(?:[oa]\s+)?(?:{mod_tipo})?(?P<portal>{alt_portais})\s*,\s+",
+            rf"(?:[oa]\s+)?(?:{mod_tipo})?(?P<portal>{alt_portais})\s*,\s+"
+            rf"(?P<prox>[A-Za-zÀ-ÿ])",
             re.I,
         )
         rx_pelo_portal_relatou_pt = re.compile(
@@ -7902,12 +8231,14 @@ def limpar_atribuicao_portais_vetados(texto):
             re.I,
         )
         rx_portal_disse_pt = re.compile(
-            rf"^(?:O|A)\s+(?:{mod_tipo})?(?P<portal>{alt_portais})\s+"
-            rf"(?:apurou|noticiou|informou|revelou|divulgou|publicou|reportou)\s+que\s+",
+            rf"(?:^|(?<=[.!?]\s))(?:O|A)\s+(?:{mod_tipo})?(?P<portal>{alt_portais})\s+"
+            rf"(?:apurou|noticiou|informou|revelou|divulgou|publicou|reportou)\s+que\s+"
+            rf"(?P<prox>[A-Za-zÀ-ÿ])",
             re.I,
         )
         rx_according_en = re.compile(
-            rf"^(?:According\s+to|Per)\s+(?:the\s+)?(?P<portal>{alt_portais})\s*,\s+",
+            rf"(?:^|(?<=[.!?]\s))(?:According\s+to|Per)\s+(?:the\s+)?(?P<portal>{alt_portais})\s*,\s+"
+            rf"(?P<prox>[A-Za-zÀ-ÿ])",
             re.I,
         )
         rx_interview_en = re.compile(
@@ -7983,13 +8314,16 @@ def limpar_atribuicao_portais_vetados(texto):
             resto = rx_pelo_portal_relatou_pt.sub(_sub_relatos, resto)
             resto = rx_pelo_portal_simples_pt.sub(_sub_vazio, resto)
             resto = rx_segundo_meio_pt.sub(_sub_vazio, resto)
+            def _sub_ini_sent(m):
+                nonlocal removidos
+                if _portal_eh_protagonista(m.group("portal"), titulo_corrente, sujeito_bul):
+                    return m.group(0)
+                removidos += 1
+                prox = m.group("prox")
+                return prox.upper() if prox.islower() else prox
+
             for rx_ini in (rx_segundo_ini_pt, rx_portal_disse_pt, rx_according_en):
-                m_i = rx_ini.match(resto)
-                if m_i and not _portal_eh_protagonista(m_i.group("portal"), titulo_corrente, sujeito_bul):
-                    removidos += 1
-                    resto = resto[m_i.end():].lstrip()
-                    if resto and resto[0].islower():
-                        resto = resto[0].upper() + resto[1:]
+                resto = rx_ini.sub(_sub_ini_sent, resto)
 
             if resto != orig_resto:
                 linhas_out.append(f"{prefixo_bul}{resto}")
@@ -8558,6 +8892,145 @@ def descolar_e_reorganizar_giro(texto, programa="", idioma="pt", consolidar=True
         return texto
 
 
+def suavizar_manchetes_sem_lastro(texto):
+    """Troca termos acusatórios ('calote', 'golpe') em `##`/`###` quando o corpo não traz lastro lexical."""
+    if not texto or not str(texto).strip():
+        return texto
+    try:
+        regras = list(getattr(config, "CONSOLIDACAO_SUBSTITUICOES_MANCHETE_SEM_LASTRO", None) or ())
+        if not regras:
+            return texto
+        secoes = _dividir_h2(str(texto))
+        if not secoes:
+            return texto
+        alterou = False
+        blocos = []
+        for s in secoes:
+            linhas = list(s.get("linhas") or [])
+            tit = (s.get("titulo") or "").strip()
+            if not tit:
+                blocos.append("\n".join(linhas).strip())
+                continue
+            corpo_norm = _sem_acento_consolidacao("\n".join(linhas[1:])).lower()
+            novo_tit = tit
+            for regra in regras:
+                if not isinstance(regra, dict):
+                    continue
+                pat = str(regra.get("termo_titulo") or "").strip()
+                sub = str(regra.get("substituto") or "").strip()
+                lastros = [
+                    _sem_acento_consolidacao(str(t)).lower().strip()
+                    for t in (regra.get("termos_lastro_obrigatorio") or ())
+                    if str(t).strip()
+                ]
+                if not pat or not sub or not re.search(pat, novo_tit, re.I):
+                    continue
+                if any(re.search(rf"\b{re.escape(l)}\b", corpo_norm) for l in lastros):
+                    continue
+
+                def _rep_case(m, _sub=sub):
+                    orig = m.group(0)
+                    if orig.isupper():
+                        return _sub.upper()
+                    if orig[0].isupper():
+                        return _sub[0].upper() + _sub[1:]
+                    return _sub
+
+                novo_tit = re.sub(pat, _rep_case, novo_tit, flags=re.I)
+            if novo_tit != tit:
+                alterou = True
+                linhas[0] = f"## {novo_tit}"
+                logger.info(f"Saneamento: manchete suavizada sem lastro ('{tit}' -> '{novo_tit}').")
+            blocos.append("\n".join(linhas).strip())
+        if not alterou:
+            return texto
+        return "\n\n".join(b for b in blocos if b).strip()
+    except Exception as exc:
+        logger.debug(f"Suavização de manchete sem lastro ignorada (fail-open: {exc}).")
+        return texto
+
+
+_RE_SUFIXO_PARTE_1 = re.compile(r"\s*(?:[-–—]\s*|\(\s*)Parte\s+1\s*\)?\s*$", re.I)
+_RE_SUFIXO_PARTE_2 = re.compile(r"\s*(?:[-–—]\s*|\(\s*)Parte\s+2\s*\)?\s*$", re.I)
+
+
+def limpar_subtitulos_parte_orfa(texto):
+    """Elimina `### ... - Parte 1` órfão (sem `Parte 2`), fundindo irmãos da mesma modalidade quando <= 12 bullets."""
+    if not texto or "### " not in str(texto) or "parte 1" not in str(texto).lower():
+        return texto
+    try:
+        secoes = _dividir_h2(str(texto))
+        if not secoes:
+            return texto
+        alterou = False
+        blocos = []
+        for s in secoes:
+            linhas = list(s.get("linhas") or [])
+            tit_pai = (s.get("titulo") or "").strip()
+            if not tit_pai:
+                blocos.append("\n".join(linhas).strip())
+                continue
+            intro, subs = _dividir_intro_e_subsecoes(linhas)
+            if not subs:
+                blocos.append("\n".join(linhas).strip())
+                continue
+            tem_parte_2 = {
+                _sem_acento_consolidacao(_RE_SUFIXO_PARTE_2.sub("", (sb.get("titulo") or "")).strip()).lower()
+                for sb in subs
+                if _RE_SUFIXO_PARTE_2.search(sb.get("titulo") or "")
+            }
+            subs_out = []
+            alterou_sec = False
+            idx = 0
+            while idx < len(subs):
+                sb = subs[idx]
+                tit_s = (sb.get("titulo") or "").strip()
+                if _RE_SUFIXO_PARTE_1.search(tit_s):
+                    base = _RE_SUFIXO_PARTE_1.sub("", tit_s).strip()
+                    base_n = _sem_acento_consolidacao(base).lower()
+                    if base_n not in tem_parte_2:
+                        pal_prim = _sem_acento_consolidacao(base.split()[0]).lower() if base.split() else ""
+                        if idx + 1 < len(subs):
+                            prox = subs[idx + 1]
+                            tit_p = (prox.get("titulo") or "").strip()
+                            pal_prox = _sem_acento_consolidacao(tit_p.split()[0]).lower() if tit_p.split() else ""
+                            bul_1 = [ln for ln in (sb.get("linhas") or [])[1:] if re.match(r"^\s*[-*•]\s+", ln)]
+                            bul_2 = [ln for ln in (prox.get("linhas") or [])[1:] if re.match(r"^\s*[-*•]\s+", ln)]
+                            if pal_prim and pal_prim == pal_prox and len(bul_1) + len(bul_2) <= 12:
+                                tit_merged = base.split()[0]
+                                linhas_m = [f"### {tit_merged}", ""] + bul_1 + bul_2
+                                subs_out.append({"titulo": tit_merged, "linhas": linhas_m})
+                                alterou = True
+                                alterou_sec = True
+                                idx += 2
+                                logger.info(
+                                    f"Saneamento: fundidos '{tit_s}' + '{tit_p}' em '### {tit_merged}' ({len(bul_1) + len(bul_2)} itens)."
+                                )
+                                continue
+                        # Sem irmão compatível para fusão: apenas remove o sufixo artificial `- Parte 1`.
+                        novas_ln_s = [f"### {base}"] + list((sb.get("linhas") or [])[1:])
+                        subs_out.append({"titulo": base, "linhas": novas_ln_s})
+                        alterou = True
+                        alterou_sec = True
+                        idx += 1
+                        continue
+                subs_out.append(sb)
+                idx += 1
+            if not alterou_sec:
+                blocos.append("\n".join(linhas).strip())
+            else:
+                partes = ["\n".join(intro).strip()]
+                for sb_o in subs_out:
+                    partes.append("\n".join(sb_o.get("linhas") or []).strip())
+                blocos.append(re.sub(r"\n{3,}", "\n\n", "\n\n".join(p for p in partes if p)).strip())
+        if not alterou:
+            return texto
+        return re.sub(r"\n{3,}", "\n\n", "\n\n".join(b for b in blocos if b)).strip()
+    except Exception as exc:
+        logger.debug(f"Limpeza de subtítulos '- Parte 1' órfãos ignorada (fail-open: {exc}).")
+        return texto
+
+
 def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     """Higieniza o Markdown final antes de salvar e subir para o Drive."""
     m_cerca = _RE_CERCA_EXTERNA.match(texto)
@@ -8620,8 +9093,11 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     limpo = normalizar_tts(limpo, idioma=idioma)
     limpo = corrigir_titulos_gaguejados(limpo)
     limpo = remover_tags_entidade_vazadas(limpo)
+    limpo = remover_apostos_parenteticos_redundantes(limpo)
+    limpo = harmonizar_cargo_historico_intra_secao(limpo)
     limpo = limpar_atribuicao_podcasts_terceiros(limpo)
     limpo = limpar_atribuicao_portais_vetados(limpo)
+    limpo = suavizar_manchetes_sem_lastro(limpo)
     limpo = sanear_bastidores_prosa(limpo)
     limpo = sanear_mecanismo_prosa(limpo, idioma=idioma)
     limpo = limpar_despedidas_newsletter_prosa(limpo, idioma=idioma)
@@ -8638,11 +9114,13 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     limpo = remover_bullets_resumo_redundantes(limpo)
     limpo = remover_paragrafos_redundantes_secao(limpo)
     limpo = limpar_sinopses_repetidas_subsecoes(limpo)
-    limpo = condensar_premiacoes_extensas(limpo)
-    limpo, _ = condensar_listas_longas_materia(limpo, idioma=idioma)
     limpo = remover_quadros_visuais_newsletter(limpo)
     limpo = remover_secoes_enquete_audiencia(limpo)
+    # Remove quizzes visuais/sem gabarito antes da condensação para nunca mutilar quizzes válidos nem mascarar ausência de resposta.
     limpo = remover_quizzes_visuais_ou_incompletos(limpo)
+    limpo = remover_spoiler_antes_quiz(limpo)
+    limpo = condensar_premiacoes_extensas(limpo)
+    limpo, _ = condensar_listas_longas_materia(limpo, idioma=idioma)
     limpo = filtrar_bullets_ocos_sem_fato(limpo)
     limpo = deduplicar_secoes(limpo, consolidar=consolidar)
     if programa:
@@ -8658,6 +9136,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     limpo = deduplicar_fechamento_mercado(limpo)
     limpo = remover_secoes_clickbait_e_listas_vazias(limpo)
     limpo = remover_secoes_metatexto_e_vazias(limpo)
+    limpo = limpar_subtitulos_parte_orfa(limpo)
     limpo, _ = agrupar_giro_extenso_deterministico(limpo, programa=programa, idioma=idioma)
     if not bool(getattr(config, "GROUNDING_INSERIR_ANCORA_TOPO", False)):
         try:

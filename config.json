@@ -557,7 +557,36 @@
       "^\\(?se[çc][ãa]o\\s+iniciada\\s+na\\s+fonte\\b",
       "^\\(?conte[úu]do\\s+(?:em\\s+desenvolvimento|n[ãa]o\\s+detalhado|restrito\\s+ao\\s+t[íi]tulo)\\b",
       "^\\(?para\\s+an[áa]lise\\s+de\\s+tend[êe]ncias\\s+futuras\\b",
-      "^\\(?t[óo]pico\\s+(?:apenas\\s+mencionado|sem\\s+desenvolvimento\\s+na\\s+fonte)\\b"
+      "^\\(?t[óo]pico\\s+(?:apenas\\s+mencionado|sem\\s+desenvolvimento\\s+na\\s+fonte)\\b",
+      "nesta\\s+parte\\s+da\\s+edi[çc][ãa]o",
+      "gabarito\\s+(?:oficial\\s+)?n[ãa]o\\s+foi\\s+fornecido"
+    ],
+    "padroes_gabarito_ausente_quiz": [
+      "gabarito\\s+(?:oficial\\s+)?n[ãa]o\\s+foi\\s+(?:fornecido|informado|divulgado)",
+      "resposta\\s+(?:oficial\\s+)?n[ãa]o\\s+foi\\s+(?:fornecida|informada|divulgada)",
+      "nesta\\s+parte\\s+da\\s+edi[çc][ãa]o",
+      "no\\s+official\\s+answer\\s+(?:was\\s+)?provided",
+      "answer\\s+key\\s+(?:was\\s+)?not\\s+provided"
+    ],
+    "quiz_spoiler_limiar_sobreposicao": 0.40,
+    "prefixos_aposto_parentetico_redundante": [
+      "propriet[áa]ri[oa]s?\\s+d[aeo]s?\\b",
+      "don[oa]s?\\s+d[aeo]s?\\b",
+      "fundador(?:a|es)?\\s+d[aeo]s?\\b",
+      "owner\\s+of\\b",
+      "co-?owner\\s+of\\b"
+    ],
+    "substituicoes_manchete_sem_lastro": [
+      {
+        "termo_titulo": "\\bcalote\\b",
+        "substituto": "não pagamento",
+        "termos_lastro_obrigatorio": ["calote", "default", "insolvencia", "insolvência", "falencia", "falência"]
+      },
+      {
+        "termo_titulo": "\\bgolpe\\b",
+        "substituto": "irregularidade",
+        "termos_lastro_obrigatorio": ["golpe", "estelionato", "fraude", "piramide", "pirâmide", "scam"]
+      }
     ],
     "padroes_bullets_ocos": [
       "^(?:confira|veja|saiba\\s+mais|leia\\s+mais|acesse|clique\\s+aqui|mais\\s+detalhes)\\b",
@@ -598,10 +627,19 @@
       "Product", "Company", "Person", "Organization", "Organisation", "Brand",
       "Role", "Institution", "Entity", "Government Agency", "Agency",
       "Device", "Service", "Software", "Platform", "Location",
+      "NBA Player", "NFL Player", "MLB Player", "NHL Player", "MLS Player",
+      "Soccer Player", "Football Player", "Basketball Player", "Tennis Player",
+      "Athlete", "Actor", "Actress", "Filmmaker", "Director", "Singer",
+      "Musician", "Politician", "Executive", "Businessman", "Businesswoman",
+      "Billionaire", "Economist", "Lawyer", "Coach",
       "Produto", "Empresa", "Pessoa", "Organização", "Organizacao",
       "Cargo", "Instituição", "Instituicao", "Entidade",
       "Agência Governamental", "Agencia Governamental", "Agência", "Agencia",
-      "Marca", "Serviço", "Servico", "Plataforma"
+      "Marca", "Serviço", "Servico", "Plataforma",
+      "Jogador", "Jogador de Futebol", "Jogador da NBA", "Atleta",
+      "Ator", "Atriz", "Cantor", "Cantora", "Empresário", "Empresária",
+      "Executivo", "Executiva", "Político", "Política", "Economista",
+      "Advogado", "Advogada", "Treinador", "Técnico"
     ],
     "padroes_futuro_temporal": [
       "\\bprevist[ao]s?\\s+para\\b",
@@ -708,7 +746,19 @@
       "modelos", "modelo", "tecnologia", "mercado", "futebol",
       "brasil", "eua", "empresa", "empresas",
       "casos", "caso", "alta", "alerta", "aumento", "saude",
-      "ministerio", "pais", "dados", "numero", "numeros", "relatorio"
+      "ministerio", "pais", "dados", "numero", "numeros", "relatorio",
+      "pf", "policia", "federal", "stf", "supremo", "tribunal", "pgr",
+      "camara", "senado", "congresso", "deputados", "presidente", "governo",
+      "ministro", "inquerito", "investigacao", "operacao", "desdobramentos",
+      "canada", "canadian", "stock", "stocks", "market", "markets",
+      "performance", "analysis", "sector", "sectors", "index", "tsx",
+      "potential", "conflict", "conflicts", "retains", "retain", "earlier",
+      "recent", "despite", "beyond", "amid", "struggle", "struggles",
+      "splurge", "holiday", "holidays", "budget", "budgets", "update",
+      "updates", "impact", "growth", "decline", "rebound", "outlook",
+      "review", "deal", "deals", "plan", "plans", "rule", "rules",
+      "bill", "report", "survey", "former", "current", "major", "global",
+      "local", "annual"
     ],
     "marcas_amplas_promocao_h3": [
       "google", "meta", "microsoft", "apple", "openai", "amazon",
@@ -1273,6 +1323,12 @@
       "meia", "meia-atacante", "armador", "atacante", "ponta",
       "centroavante", "tecnico", "treinador", "treinadora",
       "auxiliar", "contra", "penalti", "capitao", "capita"
+    ],
+    "nomes_unicos_ambiguos": [
+      "Robert", "Arthur", "Lucas", "Dudu", "Gabriel", "Rafael", "Bruno",
+      "Fabrício", "Fabricio", "Matheus", "Mateus", "Rodrigo", "Thiago",
+      "Tiago", "Diego", "Danilo", "Felipe", "Luiz", "Luis", "João",
+      "Joao", "Pedro", "André", "Andre", "Alex", "David", "Vitinho"
     ]
   },
 

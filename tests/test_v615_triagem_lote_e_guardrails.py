@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_versao_v615():
-    assert VERSAO_ORQUESTRADOR == "v6.15"
+    assert VERSAO_ORQUESTRADOR.startswith("v6.15")
 
 
 def test_triagem_parse_valido_fence_strip_e_cache_sha256(tmp_path):

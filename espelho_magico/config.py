@@ -430,6 +430,18 @@ FUTEBOL = _CONFIG["futebol"]
 CONSOLIDACAO = _CONFIG.get("consolidacao", {})
 CONSOLIDACAO_PADROES_ENQUETE_EXTRAS = list(CONSOLIDACAO.get("padroes_enquete_audiencia_extras") or [])
 CONSOLIDACAO_PADROES_METATEXTO = list(CONSOLIDACAO.get("padroes_secao_metatexto") or [])
+CONSOLIDACAO_PADROES_GABARITO_AUSENTE_QUIZ = list(
+    CONSOLIDACAO.get("padroes_gabarito_ausente_quiz") or []
+)
+CONSOLIDACAO_QUIZ_SPOILER_LIMIAR = float(
+    CONSOLIDACAO.get("quiz_spoiler_limiar_sobreposicao", 0.45)
+)
+CONSOLIDACAO_PREFIXOS_APOSTO_PARENTETICO_REDUNDANTE = list(
+    CONSOLIDACAO.get("prefixos_aposto_parentetico_redundante") or []
+)
+CONSOLIDACAO_SUBSTITUICOES_MANCHETE_SEM_LASTRO = list(
+    CONSOLIDACAO.get("substituicoes_manchete_sem_lastro") or []
+)
 CONSOLIDACAO_PADROES_BULLETS_OCOS = list(CONSOLIDACAO.get("padroes_bullets_ocos") or [])
 CONSOLIDACAO_GIRO_DEDUP_LIMIAR_CONTENCAO = float(CONSOLIDACAO.get("giro_dedup_limiar_contencao", 0.45))
 CONSOLIDACAO_GIRO_DEDUP_MIN_TOKENS = max(1, int(CONSOLIDACAO.get("giro_dedup_min_tokens_comuns", 3)))
@@ -1036,6 +1048,9 @@ GROUNDING_CONFLITO_CONTEXTO_FUNCAO = dict(
 )
 GROUNDING_POSICOES_ESPORTIVAS_PROTEGIDAS = list(
     GROUNDING_ENTIDADES_CFG.get("posicoes_esportivas_parenteses_protegidos") or []
+)
+GROUNDING_NOMES_UNICOS_AMBIGUOS = list(
+    GROUNDING_ENTIDADES_CFG.get("nomes_unicos_ambiguos") or []
 )
 GROUNDING_INSERIR_ANCORA_TOPO = bool(
     GROUNDING_ENTIDADES_CFG.get("inserir_ancora_vinculos_topo", False)

@@ -469,10 +469,14 @@ def aplicar_triagem_lote_rss_configs(configs, *, cliente_llm=None, modo_offline=
 
     resumo_total = {
         "programas": 0,
+        "avaliados": 0,
+        "cache_hits": 0,
         "descartados_escopo": 0,
         "descartados_evergreen": 0,
         "agrupados_evento": 0,
+        "evento_keys": 0,
         "fallbacks": 0,
+        "motivo_fallback": "",
     }
     if not configs or modo_offline or cliente_llm is None:
         return resumo_total
@@ -513,11 +517,15 @@ def aplicar_triagem_lote_rss_configs(configs, *, cliente_llm=None, modo_offline=
                     max_destaques=teto_dest,
                 )
                 resumo_total["programas"] += 1
+                resumo_total["avaliados"] += len(itens_in)
+                resumo_total["cache_hits"] += int(st.get("cache_hits", 0))
                 resumo_total["descartados_escopo"] += int(st.get("descartados_escopo", 0))
                 resumo_total["descartados_evergreen"] += int(st.get("descartados_evergreen", 0))
                 resumo_total["agrupados_evento"] += int(st.get("agrupados_evento", 0))
+                resumo_total["evento_keys"] += sum(1 for f_it in filtrados if str(f_it.get("evento_key") or "").strip())
                 if st.get("fallback"):
                     resumo_total["fallbacks"] += 1
+                    resumo_total["motivo_fallback"] = str(st.get("motivo_fallback") or "erro")
                     continue
 
                 blocos_out = []
@@ -565,6 +573,77 @@ def aplicar_triagem_lote_rss_configs(configs, *, cliente_llm=None, modo_offline=
     except Exception as exc:
         logger.warning(f"[yellow]⚠ Triagem semântica em lote ignorada (fail-open): {escape(str(exc))}[/yellow]")
     return resumo_total
+
+
+def _filtrar_blocos_requentados_baseline_integridade(
+    entradas,
+    *,
+    programa="",
+    edicao_atual=None,
+    caminho_db=None,
+    dias_recentes=3,
+):
+    """Remove parágrafos/blocos de reenvio `d-1..d-2` do baseline de `Integridade (números)` (fail-open).
+
+    Evita que um e-mail de errata/reenvio da véspera faça o auto-reparo ressuscitar pautas já cobertas.
+    """
+    if not entradas or not (programa or "").strip():
+        return entradas
+    try:
+        from .memoria_editorial import (
+            eh_requentamento_memoria_recente,
+            obter_itens_recentes_programa,
+            obter_ultimos_episodios_programa,
+        )
+
+        itens_janela = obter_itens_recentes_programa(
+            programa,
+            dias=dias_recentes,
+            edicao_excluir=edicao_atual,
+            caminho_db=caminho_db,
+        )
+        secoes_ant = obter_ultimos_episodios_programa(
+            programa,
+            limite_episodios=max(2, int(dias_recentes or 3)),
+            caminho_db=caminho_db,
+            edicao_excluir=edicao_atual,
+        )
+        cands = []
+        vistos = set()
+        for r in [*itens_janela, *secoes_ant]:
+            ch = (r.get("data_iso"), r.get("edicao"), r.get("titulo_secao"))
+            if ch not in vistos:
+                vistos.add(ch)
+                cands.append(r)
+        if not cands:
+            return entradas
+
+        saida = []
+        descartados = 0
+        for ent in entradas:
+            blocos = re.split(r"\n{2,}", str(ent or ""))
+            mantidos = []
+            for blk in blocos:
+                st_b = blk.strip()
+                if len(st_b) >= 60:
+                    tit_b = st_b.splitlines()[0][:120].lstrip("#").strip()
+                    eh_req, _ = eh_requentamento_memoria_recente(tit_b, st_b, cands)
+                    if eh_req:
+                        descartados += 1
+                        continue
+                mantidos.append(blk)
+            reconst = "\n\n".join(mantidos).strip()
+            if reconst:
+                saida.append(reconst)
+        if descartados:
+            log_detalhe.info(
+                f"[cyan]🧹 Baseline de integridade ({escape(programa)}): {descartados} bloco(s) "
+                f"requentado(s) de edição anterior ignorado(s)[/cyan]"
+            )
+        return saida if saida else entradas
+    except Exception as exc:
+        logger.debug(f"[Baseline integridade] Falha ignorada (fail-open): {exc}")
+        return entradas
 
 
 def arbitrar_conflitos_rss_ptbr(configs, cfg_arbitragem=None):
@@ -1967,8 +2046,19 @@ class Pipeline:
             else None
         )
 
+        entradas_integridade = entradas
+        if self.usar_memoria_editorial and len(entradas) >= 2:
+            m_ed_int = re.search(r"#(\d+)", cfg.nome_final or "")
+            ed_int = int(m_ed_int.group(1)) if m_ed_int else None
+            entradas_integridade = _filtrar_blocos_requentados_baseline_integridade(
+                entradas,
+                programa=cfg.titulo_base,
+                edicao_atual=ed_int,
+                caminho_db=self.caminho_memoria_editorial,
+                dias_recentes=getattr(config, "MEMORIA_ANTIREQUENTAMENTO_DIAS", 3),
+            )
         final, relatorio = aplicar_dupla_verificacao(
-            final, "\n\n".join(entradas), idioma,
+            final, "\n\n".join(entradas_integridade), idioma,
             extrair_data=extrair_data_de_texto,
             reparar=reparar_com_ia if self.extrator else None,
             notificar=notificar_verificacao,
@@ -2159,6 +2249,9 @@ class Pipeline:
         final = aplicar_cabecalho_edicao(final, cfg.nome_final, idioma=idioma)
         if self.usar_memoria_editorial:
             try:
+                from .consolidacao import separar_bullets_colados_mesma_linha
+
+                final = separar_bullets_colados_mesma_linha(final)
                 m_ed_cb = re.search(r"#(\d+)", cfg.nome_final or "")
                 ed_cb = int(m_ed_cb.group(1)) if m_ed_cb else None
                 final, info_dedup_ep = deduplicar_contra_ultimos_episodios(
@@ -2748,10 +2841,24 @@ class Pipeline:
                 modo_offline=modo_offline_triagem,
             )
             if res_tl.get("programas"):
-                log_detalhe.info(
-                    f"[cyan]🧠 Triagem em lote: {res_tl['programas']} programa(s) · "
-                    f"escopo=-{res_tl['descartados_escopo']} · evergreen=-{res_tl['descartados_evergreen']} · "
-                    f"agrupados={res_tl['agrupados_evento']}[/cyan]"
+                fb_txt = (
+                    f"sim({res_tl.get('motivo_fallback') or 'erro'})"
+                    if res_tl.get("fallbacks")
+                    else "nao"
+                )
+                msg_tl = (
+                    f"🧠 Triagem em lote: {res_tl['programas']} prog · "
+                    f"avaliados={res_tl.get('avaliados', 0)} · "
+                    f"cache={res_tl.get('cache_hits', 0)} · "
+                    f"desc_escopo={res_tl['descartados_escopo']} · "
+                    f"desc_evergreen={res_tl['descartados_evergreen']} · "
+                    f"evento_keys={res_tl.get('evento_keys', 0)} · "
+                    f"fallback={fb_txt}"
+                )
+                log_detalhe.info(f"[cyan]{msg_tl}[/cyan]")
+                self.ui.mostrar_evento(
+                    msg_tl,
+                    nivel="aviso" if res_tl.get("fallbacks") else "info",
                 )
         # Arbitragem determinística de pautas RSS duplicadas entre programas PT-BR antes do pool paralelo.
         if len(configs) > 1:

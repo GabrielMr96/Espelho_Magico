@@ -385,7 +385,7 @@ def _vinculo_redundante_ou_autoreferencial(nome, vinculo):
 
 
 def _eh_vinculo_generico_bloqueado(vinculo):
-    """Bloqueia rótulos genéricos de categoria/liga (Commodity, Indicador, Company, Competição de Futebol, World Surf League...)."""
+    """Bloqueia rótulos genéricos de categoria/liga (Commodity, Indicador, Company, NBA Player, aposto longo...)."""
     try:
         v_norm = re.sub(r"[^a-z0-9]+", " ", _norm(vinculo)).strip()
         if not v_norm:
@@ -395,23 +395,44 @@ def _eh_vinculo_generico_bloqueado(vinculo):
             for x in (
                 list(getattr(config, "GROUNDING_VINCULOS_GENERICOS_EXTRAS", None) or ())
                 + list(getattr(config, "GROUNDING_VINCULOS_GENERICOS_IGNORAR", None) or ())
+                + list(getattr(config, "CONSOLIDACAO_PADROES_TAGS_ENTIDADE_VAZADAS", None) or ())
             )
             if _norm(x)
         }
         if v_norm in _VINCULOS_GENERICOS_BLOQUEADOS or v_norm in extras:
             return True
-        return bool(
-            re.match(
-                r"^(?:commodity|commodities|indicador(?:\s+econ[oô]mico|\s+macroecon[oô]mico)?|"
-                r"[ií]ndice(?:\s+econ[oô]mico|\s+financeiro|\s+de\s+\w+)?|economic\s+indicator|stock\s+index|"
-                r"youtube\s+channel|canal\s+do\s+youtube|sports?\s+team|national\s+team|"
-                r"(?:soccer|football)\s+team|labou?r\s+union|tech\s+company|media\s+company|"
-                r"competi[cç][aã]o\s+(?:de|da|do)\b|liga\s+de\s+futebol\b)",
-                v_norm,
-            )
-        )
+        if re.match(
+            r"^(?:commodity|commodities|indicador(?:\s+econ[oô]mico|\s+macroecon[oô]mico)?|"
+            r"[ií]ndice(?:\s+econ[oô]mico|\s+financeiro|\s+de\s+\w+)?|economic\s+indicator|stock\s+index|"
+            r"youtube\s+channel|canal\s+do\s+youtube|sports?\s+team|national\s+team|"
+            r"(?:soccer|football)\s+team|labou?r\s+union|tech\s+company|media\s+company|"
+            r"competi[cç][aã]o\s+(?:de|da|do)\b|liga\s+de\s+futebol\b)",
+            v_norm,
+        ):
+            return True
+        # Rejeita apostos descritivos longos (ex.: 'Proprietária da franquia da NBA em Las Vegas').
+        pats_aposto = getattr(config, "CONSOLIDACAO_PREFIXOS_APOSTO_PARENTETICO_REDUNDANTE", None) or ()
+        if len(v_norm.split()) >= 4 and not re.match(r"^(?:ex|former)\s+", v_norm):
+            for pat in pats_aposto:
+                try:
+                    if re.match(pat, str(vinculo or "").strip(), re.I):
+                        return True
+                except re.error:
+                    continue
+        return False
     except Exception:
         return False
+
+
+def _eh_nome_unico_ambiguo(nome):
+    """Identifica prenomes únicos configuráveis (ex.: 'Robert', 'Arthur', 'Dudu') sujeitos a homônimo."""
+    n_limpo = re.sub(r"\s+", " ", str(nome or "").strip())
+    if not n_limpo:
+        return False
+    lista_cfg = {
+        _norm(x) for x in (getattr(config, "GROUNDING_NOMES_UNICOS_AMBIGUOS", None) or ()) if _norm(x)
+    }
+    return _norm(n_limpo) in lista_cfg
 
 
 def remover_rotulos_genericos_entidades(markdown):
@@ -1594,12 +1615,37 @@ def podar_vinculos_fantasmas_ancora(markdown):
         return markdown, []
 
 
+_RE_PREFIXO_CARGO_HISTORICO = re.compile(r"^(?:ex[\s-]|former\s+|antig[oa]\s+)", re.I)
+_RE_PREFIXO_CARGO_ATUAL_ORG = re.compile(
+    r"^(?:ceo|cfo|cto|coo|founder|co-founder|president|chairman|chairwoman|head|director|"
+    r"chief\s+\w+\s+officer|presidente|diretor(?:a)?|fundador(?:a)?|co-fundador(?:a)?|chefe|l[íi]der)"
+    r"(?:\s+(?:do\s+conselho(?:\s+de\s+administra[çc][ãa]o)?|executivo|executiva|of\s+the\s+board))?"
+    r"\s+(?:of|at|d[oa]s?|n[oa])\s+(.+)$",
+    re.I,
+)
+
+
+def _extrair_org_nucleo_vinculo(vinculo):
+    m = _RE_PREFIXO_CARGO_ATUAL_ORG.match(str(vinculo or "").strip())
+    return m.group(1).strip() if m else str(vinculo or "").strip()
+
+
 def _vinculos_equivalentes(v1, v2):
-    """Compara dois vínculos usando normalização canônica de clubes e fallback ASCII."""
+    """Compara dois vínculos usando normalização canônica, `<Cargo> of/do <ORG>` == `<ORG>` (preservando `Ex-`)."""
     if not v1 or not v2:
         return False
     if _norm(v1) == _norm(v2):
         return True
+    hist1 = bool(_RE_PREFIXO_CARGO_HISTORICO.match(str(v1).strip()))
+    hist2 = bool(_RE_PREFIXO_CARGO_HISTORICO.match(str(v2).strip()))
+    # Se apenas um lado marca cargo histórico (`Ex-`/`Former`), mantém divergência explícita.
+    if hist1 != hist2:
+        return False
+    if not hist1 and not hist2:
+        o1 = _extrair_org_nucleo_vinculo(v1)
+        o2 = _extrair_org_nucleo_vinculo(v2)
+        if o1 and o2 and _norm(o1) == _norm(o2):
+            return True
     from .agenda_gol import normalizar_time_agenda
 
     return normalizar_time_agenda(v1) == normalizar_time_agenda(v2)
@@ -2272,6 +2318,12 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
                 eh_cargo_ex_web = bool(re.match(r"^ex[\s-]", vinculo, re.I)) and not bool(
                     re.search(r"\batual\b", atual, re.I)
                 )
+                if _eh_nome_unico_ambiguo(nome):
+                    # Prenome único (ex.: 'Robert (Chapecoense)') não deve gerar alerta ou sobrescrita por homônimo web.
+                    detalhes["ignorados_ja_explicitos"].append(nome)
+                    detalhes["confirmados_iguais"].append(f"{nome} ({vinculo_atual})")
+                    injetados_na_secao.add(chave)
+                    continue
                 if bool(getattr(config, "GROUNDING_PRESERVAR_VINCULO_TEXTO", True)) and not (
                     autoconfronto_atual and not autoconfronto_web
                 ):
@@ -2307,6 +2359,8 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
                         "trecho": atual.strip()[:180],
                     })
                     continue
+                if _eh_nome_unico_ambiguo(nome):
+                    continue
                 pos_ini = m_valido.end(1) + desloc_enfase + m_par.start()
                 pos_fim = m_valido.end(1) + desloc_enfase + m_par.end()
                 atual = f"{atual[:pos_ini]} ({vinculo}){atual[pos_fim:]}"
@@ -2331,6 +2385,10 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
                         f"({escape(vinculo_atual)}) -> ({escape(vinculo)}) — revise possível consequência narrativa "
                         f"ligada ao clube anterior.[/yellow]"
                     )
+                continue
+
+            # Não injeta vínculo da web às cegas para prenome único sem sobrenome (alto risco de homônimo).
+            if _eh_nome_unico_ambiguo(nome):
                 continue
 
             # Bloqueia autovinculação absurda (`Lucho Acosta (Botafogo) contra o Botafogo`) antes de injetar.
