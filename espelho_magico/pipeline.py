@@ -575,6 +575,63 @@ def aplicar_triagem_lote_rss_configs(configs, *, cliente_llm=None, modo_offline=
     return resumo_total
 
 
+def _filtrar_emails_errata_atrasados(emails, titulo_base="", caminho_controle_edicoes=None):
+    """Descarta e-mails atrasados de errata/reenvio (`d-1` ou anterior) quando há edição mais recente no lote ou já gerada."""
+    if not emails:
+        return [], 0
+    try:
+        pats = getattr(config, "CONSOLIDACAO_PADROES_ASSUNTO_ERRATA_REENVIO", None) or (
+            r"\berrata\b",
+            r"\breenvio\b",
+            r"\bcorre[çc][ãa]o\b",
+            r"\bcalma,\s+aqui\s+est[ãa]o\b",
+            r"\besquecemos\b",
+        )
+        rxs = [re.compile(p, re.I) for p in pats if str(p).strip()]
+        if not rxs:
+            return emails, 0
+
+        data_ultima_ed = None
+        if caminho_controle_edicoes and Path(caminho_controle_edicoes).exists() and titulo_base:
+            try:
+                dados_ed = json.loads(Path(caminho_controle_edicoes).read_text(encoding="utf-8"))
+                reg = dados_ed.get(titulo_base) if isinstance(dados_ed, dict) else None
+                dt_str = str(reg.get("data") or reg.get("ultima_data") or "").strip() if isinstance(reg, dict) else ""
+                if dt_str:
+                    data_ultima_ed = extrair_data_de_texto(dt_str)
+            except Exception:
+                data_ultima_ed = None
+
+        datas_lote = [d for d in (_extrair_data_item(e) for e in emails) if d is not None]
+        data_max_lote = max(datas_lote) if datas_lote else None
+
+        mantidos = []
+        descartados = 0
+        for e in emails:
+            if (e.get("origem") or "").lower() == "rss":
+                mantidos.append(e)
+                continue
+            dt_e = _extrair_data_item(e)
+            assunto = str(e.get("assunto") or "")
+            corpo_ini = str(e.get("conteudo_html") or "")[:600]
+            parece_errata = any(rx.search(assunto) or rx.search(corpo_ini) for rx in rxs)
+            atrasado_ed = bool(data_ultima_ed and dt_e and dt_e <= data_ultima_ed)
+            atrasado_lote = bool(data_max_lote and dt_e and dt_e < data_max_lote)
+            # Nunca descarta se for o único e-mail legítimo de uma data ainda não gerada.
+            if parece_errata and (atrasado_ed or (atrasado_lote and len(emails) >= 2)):
+                descartados += 1
+                logger.warning(
+                    f"[yellow]⚠ [{escape(titulo_base or 'email')}] Ignorado e-mail atrasado de errata/reenvio "
+                    f"({dt_e or '?'}): {escape(assunto[:80])}[/yellow]"
+                )
+                continue
+            mantidos.append(e)
+        return (mantidos if mantidos else emails), descartados
+    except Exception as exc:
+        logger.debug(f"[Errata d-1] Checagem ignorada (fail-open: {exc})")
+        return emails, 0
+
+
 def _filtrar_blocos_requentados_baseline_integridade(
     entradas,
     *,
@@ -1378,6 +1435,11 @@ class Pipeline:
                 log_detalhe.info(f"\n[bold magenta]Encontrados {len(emails_grupo)} e-mail(s) para: {escape(titulo_base)}[/bold magenta]")
                 nome_final = self._proximo_nome_edicao(titulo_base, prox_por_titulo)
 
+            emails_grupo, _n_errata = _filtrar_emails_errata_atrasados(
+                emails_grupo,
+                titulo_base=titulo_base,
+                caminho_controle_edicoes=self.caminho_controle_edicoes,
+            )
             emails_grupo.sort(key=_chave_cronologica_email)
             origem_montagem = ""
             forcar_unif_grupo = False

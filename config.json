@@ -486,6 +486,8 @@
       "giro de noticias",
       "tiros rapidos",
       "quick picks",
+      "agenda cultural",
+      "agenda cultural e curiosidades",
       "agenda do dia",
       "agenda",
       "agenda economica",
@@ -508,6 +510,8 @@
       "tiros rapidos",
       "quick picks",
       "agenda",
+      "agenda cultural",
+      "agenda cultural e curiosidades",
       "agenda do dia",
       "agenda esportiva",
       "agenda economica",
@@ -533,6 +537,8 @@
       "fechamento de mercado",
       "markets",
       "agenda",
+      "agenda cultural",
+      "agenda cultural e curiosidades",
       "agenda do dia",
       "agenda esportiva",
       "agenda economica",
@@ -864,14 +870,30 @@
       "mitigando": "reduzindo",
       "mitigado": "reduzido",
       "mitigada": "reduzida",
-      "bastidor": "detalhe interno"
+      "bastidor": "detalhe interno",
+      "tenants": "locatários",
+      "tenant": "locatário"
     },
     "aliases_titulos_ptbr": {
       "Vingadores: Doomsday": "Vingadores: Doutor Destino",
       "Avengers: Doomsday": "Vingadores: Doutor Destino",
       "Avengers: Secret Wars": "Vingadores: Guerras Secretas",
-      "Spider-Man: Brand New Day": "Homem-Aranha: Um Novo Dia"
+      "Spider-Man: Brand New Day": "Homem-Aranha: Um Novo Dia",
+      "A Lenda de Zelda": "The Legend of Zelda"
     },
+    "padroes_h3_agrupamento_geografico_auxiliar": [
+      "^pot[êe]ncias\\s+d[eo]\\s+futebol\\b",
+      "^pa[íi]ses\\s+andinos\\b",
+      "^cone\\s+sul\\s+e\\s+demais\\s+pa[íi]ses\\b",
+      "^(?:demais|outros)\\s+pa[íi]ses\\b"
+    ],
+    "padroes_assunto_errata_reenvio": [
+      "\\berrata\\b",
+      "\\breenvio\\b",
+      "\\bcorre[çc][ãa]o\\b",
+      "\\bcalma,\\s+aqui\\s+est[ãa]o\\b",
+      "\\besquecemos\\b"
+    ],
     "giro_rotulos_recap_genericos": [
       "evolucao historica", "vantagem competitiva", "capacidade computacional",
       "tendencia", "tendencias", "resumo", "resumo geral",
@@ -1329,7 +1351,16 @@
       "Fabrício", "Fabricio", "Matheus", "Mateus", "Rodrigo", "Thiago",
       "Tiago", "Diego", "Danilo", "Felipe", "Luiz", "Luis", "João",
       "Joao", "Pedro", "André", "Andre", "Alex", "David", "Vitinho"
-    ]
+    ],
+    "cargos_obsoletos_entidades": {
+      "Mark Carney": [
+        "Special Envoy",
+        "UN Special Envoy",
+        "Bank of Canada Governor",
+        "Bank of England Governor",
+        "Former Governor"
+      ]
+    }
   },
 
   "memoria_editorial": {

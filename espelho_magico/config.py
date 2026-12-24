@@ -442,6 +442,12 @@ CONSOLIDACAO_PREFIXOS_APOSTO_PARENTETICO_REDUNDANTE = list(
 CONSOLIDACAO_SUBSTITUICOES_MANCHETE_SEM_LASTRO = list(
     CONSOLIDACAO.get("substituicoes_manchete_sem_lastro") or []
 )
+CONSOLIDACAO_PADROES_H3_GEOGRAFICO_AUXILIAR = list(
+    CONSOLIDACAO.get("padroes_h3_agrupamento_geografico_auxiliar") or []
+)
+CONSOLIDACAO_PADROES_ASSUNTO_ERRATA_REENVIO = list(
+    CONSOLIDACAO.get("padroes_assunto_errata_reenvio") or []
+)
 CONSOLIDACAO_PADROES_BULLETS_OCOS = list(CONSOLIDACAO.get("padroes_bullets_ocos") or [])
 CONSOLIDACAO_GIRO_DEDUP_LIMIAR_CONTENCAO = float(CONSOLIDACAO.get("giro_dedup_limiar_contencao", 0.45))
 CONSOLIDACAO_GIRO_DEDUP_MIN_TOKENS = max(1, int(CONSOLIDACAO.get("giro_dedup_min_tokens_comuns", 3)))
@@ -1051,6 +1057,9 @@ GROUNDING_POSICOES_ESPORTIVAS_PROTEGIDAS = list(
 )
 GROUNDING_NOMES_UNICOS_AMBIGUOS = list(
     GROUNDING_ENTIDADES_CFG.get("nomes_unicos_ambiguos") or []
+)
+GROUNDING_CARGOS_OBSOLETOS_ENTIDADES = dict(
+    GROUNDING_ENTIDADES_CFG.get("cargos_obsoletos_entidades") or {}
 )
 GROUNDING_INSERIR_ANCORA_TOPO = bool(
     GROUNDING_ENTIDADES_CFG.get("inserir_ancora_vinculos_topo", False)

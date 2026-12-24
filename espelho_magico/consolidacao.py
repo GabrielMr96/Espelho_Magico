@@ -3761,6 +3761,16 @@ def _normalizar_bullets_e_dedup_bloco_giro(linhas):
                 continue
             conteudo = m_solto.group(1).strip()
             mudou = True
+        # Padroniza rótulo `- Rótulo: texto` / `- **Rótulo** — texto` para `- **Rótulo:** texto` mesmo em Giro curto (<= 2 bullets).
+        if not re.match(r"^\*\*[^*:\n]{2,45}:\*\*\s+\S", conteudo):
+            m_rot_plain = re.match(r"^([A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9 '&./-]{1,38}):\s+(.+)$", conteudo)
+            m_rot_trav = re.match(r"^\*\*([^*:\n]{2,40})\*\*\s*[—–-]\s+(.+)$", conteudo)
+            if m_rot_plain and "://" not in m_rot_plain.group(1):
+                conteudo = f"**{m_rot_plain.group(1).strip()}:** {m_rot_plain.group(2).strip()}"
+                mudou = True
+            elif m_rot_trav:
+                conteudo = f"**{m_rot_trav.group(1).strip()}:** {m_rot_trav.group(2).strip()}"
+                mudou = True
         linha_pad = f"- {conteudo}"
         norm_b = _norm_paragrafo(conteudo)
         toks_b = _toks_bullet(conteudo)
@@ -9031,6 +9041,363 @@ def limpar_subtitulos_parte_orfa(texto):
         return texto
 
 
+_PADROES_H3_GEOGRAFICO_AUX_PADRAO = (
+    r"^pot[êe]ncias\s+d[eo]\s+futebol\b",
+    r"^pa[íi]ses\s+andinos\b",
+    r"^cone\s+sul\s+e\s+demais\s+pa[íi]ses\b",
+    r"^(?:demais|outros)\s+pa[íi]ses\b",
+)
+
+
+def colapsar_h3_geograficos_auxiliares(texto):
+    """Remove subtítulos `###` geográficos artificiais em listas auxiliares de uma mesma matéria `##`."""
+    if not texto or "### " not in str(texto):
+        return texto
+    try:
+        pats = (
+            getattr(config, "CONSOLIDACAO_PADROES_H3_GEOGRAFICO_AUXILIAR", None)
+            or _PADROES_H3_GEOGRAFICO_AUX_PADRAO
+        )
+        rxs = _compilar_padroes_config(pats)
+        if not rxs:
+            return texto
+        secoes = _dividir_h2(str(texto))
+        if not secoes:
+            return texto
+        alterou = False
+        blocos = []
+        for s in secoes:
+            tit = (s.get("titulo") or "").strip()
+            linhas = list(s.get("linhas") or [])
+            if not tit or _eh_secao_estrutural_preservar_h3(tit):
+                blocos.append("\n".join(linhas).strip())
+                continue
+            novas = [linhas[0]]
+            rem_h3 = 0
+            for ln in linhas[1:]:
+                m_h3 = re.match(r"^###\s+(.+)$", ln.strip())
+                if m_h3 and any(rx.search(m_h3.group(1).strip()) for rx in rxs):
+                    rem_h3 += 1
+                    alterou = True
+                    continue
+                novas.append(ln)
+            if rem_h3:
+                logger.info(f"Saneamento: colapsado(s) {rem_h3} subtítulo(s) `###` geográfico(s) artificial(is) em '{tit}'.")
+            blocos.append(re.sub(r"\n{3,}", "\n\n", "\n".join(novas)).strip())
+        if not alterou:
+            return texto
+        return re.sub(r"\n{3,}", "\n\n", "\n\n".join(b for b in blocos if b)).strip()
+    except Exception as exc:
+        logger.debug(f"Colapso de `###` geográficos ignorado (fail-open: {exc}).")
+        return texto
+
+
+def remover_secoes_casca_vazia(texto):
+    """Remove `##` não-estruturais sem corpo próprio antes do primeiro `###`, promovendo os `###` filhos para `##`."""
+    if not texto or "### " not in str(texto):
+        return texto
+    try:
+        secoes = _dividir_h2(str(texto))
+        if not secoes:
+            return texto
+        alterou = False
+        blocos = []
+        for s in secoes:
+            tit = (s.get("titulo") or "").strip()
+            linhas = list(s.get("linhas") or [])
+            if not tit or _eh_secao_estrutural_preservar_h3(tit):
+                blocos.append("\n".join(linhas).strip())
+                continue
+            intro, subs = _dividir_intro_e_subsecoes(linhas)
+            if not subs:
+                blocos.append("\n".join(linhas).strip())
+                continue
+            corpo_intro = [
+                ln.strip() for ln in intro[1:]
+                if ln.strip() and ln.strip() not in ("---", "***", "___")
+            ]
+            if corpo_intro:
+                blocos.append("\n".join(linhas).strip())
+                continue
+            # Não remove o `##` se o filho for subtítulo analítico genérico (ex.: `### Entenda o contexto` sob `## Motores V8`),
+            # pois promover esse filho apagaria o sujeito real da matéria.
+            if any(_eh_subsecao_analitica(sb.get("titulo") or "") for sb in subs):
+                blocos.append("\n".join(linhas).strip())
+                continue
+            # Sem parágrafo nem bullet próprio antes do 1º `###` independente: é casca vazia — promove filhos para `##`.
+            alterou = True
+            logger.info(
+                f"Saneamento: removida seção casca vazia '## {tit}' e promovida(s) {len(subs)} subseção(ões) para '##'."
+            )
+            for sb in subs:
+                sb_lns = list(sb.get("linhas") or [])
+                if sb_lns and sb_lns[0].startswith("### "):
+                    sb_lns[0] = "## " + sb_lns[0][4:]
+                blocos.append("\n".join(sb_lns).strip())
+        if not alterou:
+            return texto
+        return re.sub(r"\n{3,}", "\n\n", "\n\n".join(b for b in blocos if b)).strip()
+    except Exception as exc:
+        logger.debug(f"Remoção de seção casca vazia ignorada (fail-open: {exc}).")
+        return texto
+
+
+def remover_cargos_obsoletos_entidades(texto):
+    """Remove rótulos parentéticos de cargos obsoletos configurados em `config.json` (ex.: `Mark Carney (Special Envoy)`)."""
+    if not texto or "(" not in str(texto):
+        return texto
+    try:
+        mapa = getattr(config, "GROUNDING_CARGOS_OBSOLETOS_ENTIDADES", None) or {}
+        if not isinstance(mapa, dict) or not mapa:
+            return texto
+        atual = str(texto)
+        removidos = 0
+        for nome, cargos in mapa.items():
+            nome_s = str(nome or "").strip()
+            lista_c = [str(c).strip() for c in (cargos or ()) if str(c).strip()]
+            if not nome_s or not lista_c:
+                continue
+            alt_c = "|".join(re.escape(c) for c in sorted(lista_c, key=len, reverse=True))
+            rx = re.compile(rf"({re.escape(nome_s)}(?:\*\*|\*)?)[ \t]*\((?:{alt_c})\)", re.I)
+
+            def _rep(m):
+                nonlocal removidos
+                removidos += 1
+                return m.group(1)
+
+            atual = rx.sub(_rep, atual)
+        if removidos:
+            logger.info(f"Saneamento: removido(s) {removidos} cargo(s) obsoleto(s) entre parênteses.")
+        return atual
+    except Exception as exc:
+        logger.debug(f"Remoção de cargos obsoletos ignorada (fail-open: {exc}).")
+        return texto
+
+
+def remover_tag_entidade_redundante_na_frase(texto):
+    """Remove `(Clube)`/`(Empresa)` redundante logo após nome próprio quando já citado no mesmo período ou título `##`."""
+    if not texto or "(" not in str(texto):
+        return texto
+    try:
+        secoes = _dividir_h2(str(texto))
+        if not secoes:
+            return texto
+        alterou = False
+        removidos = 0
+        rx_tag = re.compile(
+            r"(\b[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9'-]+(?:\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9'-]+){0,3})[ \t]*\(([^()\n]{3,35})\)"
+        )
+        blocos = []
+        for s in secoes:
+            linhas = list(s.get("linhas") or [])
+            tit_norm = _sem_acento_consolidacao((s.get("titulo") or "")).lower()
+            novas = [linhas[0]] if linhas else []
+            for ln in linhas[1:]:
+                st = ln.strip()
+                if not st or st.startswith(("#", ">", "```")) or "(" not in ln:
+                    novas.append(ln)
+                    continue
+
+                def _sub_red(m, _ln=ln, _tit_n=tit_norm):
+                    nonlocal alterou, removidos
+                    ent_nome, tag = m.group(1), m.group(2).strip()
+                    if re.match(r"^(?:ex[\s-]|former\s+)", tag, re.I):
+                        return m.group(0)
+                    # Ignora datas, placares, moedas e siglas curtas que não sejam clube/organização.
+                    if re.search(r"\d|[$€£%]", tag) or len(tag.split()) > 3:
+                        return m.group(0)
+                    tag_n = _sem_acento_consolidacao(tag).lower()
+                    if len(tag_n) < 4:
+                        return m.group(0)
+                    # Compara dentro da mesma frase (fora do próprio parêntese) ou no título `##`.
+                    antes_ln = _ln[:m.start()]
+                    depois_ln = _ln[m.end():]
+                    ini_f = max(antes_ln.rfind("."), antes_ln.rfind("!"), antes_ln.rfind("?")) + 1
+                    fim_rel = min([p for p in (depois_ln.find("."), depois_ln.find("!"), depois_ln.find("?")) if p >= 0] or [len(depois_ln)])
+                    frase_ctx = _sem_acento_consolidacao(f"{antes_ln[ini_f:]} {ent_nome} {depois_ln[:fim_rel]}").lower()
+                    if re.search(rf"\b{re.escape(tag_n)}\b", frase_ctx) or re.search(rf"\b{re.escape(tag_n)}\b", _tit_n):
+                        alterou = True
+                        removidos += 1
+                        return ent_nome
+                    return m.group(0)
+
+                novas.append(rx_tag.sub(_sub_red, ln))
+            blocos.append("\n".join(novas).strip())
+        if not alterou:
+            return texto
+        logger.info(f"Saneamento: removida(s) {removidos} tag(s) parentética(s) redundante(s) no mesmo período/título.")
+        return "\n\n".join(b for b in blocos if b).strip()
+    except Exception as exc:
+        logger.debug(f"Remoção de tags redundantes ignorada (fail-open: {exc}).")
+        return texto
+
+
+def remover_frase_vazada_outra_manchete(texto):
+    """Remove frase final intrusa de uma seção `##` quando antecipa pauta já dedicada em outro `##` abaixo."""
+    if not texto or not str(texto).strip():
+        return texto
+    try:
+        secoes = _dividir_h2(str(texto))
+        if len(secoes) < 3:
+            return texto
+        meta_secoes = []
+        for idx, s in enumerate(secoes):
+            tit = (s.get("titulo") or "").strip()
+            if not tit or _eh_secao_estrutural_preservar_h3(tit):
+                meta_secoes.append(None)
+                continue
+            intro_lns, _ = _dividir_intro_e_subsecoes(s.get("linhas") or [])
+            corpo_intro = "\n".join(ln for ln in intro_lns[1:] if not ln.lstrip().startswith(">")).strip()
+            abertura = corpo_intro[:420]
+            ents_tit = {
+                _sem_acento_consolidacao(e).lower()
+                for e in _entidades_especificas_texto(tit)
+                if len(e) >= 4
+            }
+            toks_alvo = {
+                t for t in _tokens_distintivos_promocao_h3(f"{tit} {abertura}")
+                if len(t) >= 4
+            }
+            meta_secoes.append((tit, ents_tit, toks_alvo))
+
+        alterou = False
+        blocos = []
+        for i, s in enumerate(secoes):
+            linhas = list(s.get("linhas") or [])
+            tit_i = (s.get("titulo") or "").strip()
+            if meta_secoes[i] is None:
+                blocos.append("\n".join(linhas).strip())
+                continue
+            # Localiza o último parágrafo da introdução (antes do 1º `###`).
+            idx_h3 = next((k for k in range(1, len(linhas)) if linhas[k].strip().startswith("### ")), len(linhas))
+            idx_ult_p = None
+            for k in range(idx_h3 - 1, 0, -1):
+                st_k = linhas[k].strip()
+                if st_k and not st_k.startswith((">", "-", "*", "•")):
+                    idx_ult_p = k
+                    break
+            if idx_ult_p is None:
+                blocos.append("\n".join(linhas).strip())
+                continue
+            paragrafo = linhas[idx_ult_p]
+            frases = _dividir_frases_paragrafo(paragrafo)
+            if len(frases) < 2:
+                blocos.append("\n".join(linhas).strip())
+                continue
+            ult_frase = frases[-1]
+            ctx_antes_n = _sem_acento_consolidacao(
+                tit_i + " " + " ".join(linhas[1:idx_ult_p]) + " " + " ".join(frases[:-1])
+            ).lower()
+            ents_ult = {
+                _sem_acento_consolidacao(e).lower()
+                for e in _entidades_especificas_texto(ult_frase)
+                if len(e) >= 4
+            }
+            toks_ult = {t for t in _tokens_distintivos_promocao_h3(ult_frase) if len(t) >= 4}
+            # Só remove se a frase citar entidade forte que é tema de outro `##` abaixo E ausente no próprio contexto anterior.
+            eh_intrusa = False
+            alvo_tit = ""
+            for j in range(len(secoes)):
+                if j == i or meta_secoes[j] is None:
+                    continue
+                tit_j, ents_tit_j, toks_j = meta_secoes[j]
+                ents_unicas_j = {
+                    e for e in (ents_ult & ents_tit_j)
+                    if " " in e and not re.search(rf"\b{re.escape(e)}\b", ctx_antes_n)
+                }
+                if not ents_unicas_j:
+                    continue
+                toks_comuns_j = toks_ult & toks_j
+                if len(toks_comuns_j) >= 3:
+                    eh_intrusa = True
+                    alvo_tit = tit_j
+                    break
+            if eh_intrusa:
+                novo_p = " ".join(frases[:-1]).strip()
+                if novo_p:
+                    linhas[idx_ult_p] = novo_p
+                    alterou = True
+                    logger.info(
+                        f"Saneamento: removida frase vazada de '## {alvo_tit}' no fim de '## {tit_i}'."
+                    )
+            blocos.append("\n".join(linhas).strip())
+        if not alterou:
+            return texto
+        return re.sub(r"\n{3,}", "\n\n", "\n\n".join(b for b in blocos if b)).strip()
+    except Exception as exc:
+        logger.debug(f"Remoção de frase vazada ignorada (fail-open: {exc}).")
+        return texto
+
+
+_DIAS_SEMANA_PT_LISTA = (
+    "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira",
+    "sexta-feira", "sábado", "domingo",
+)
+_MESES_PT_LISTA = (
+    "", "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+    "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+)
+
+
+def ancorar_referencias_temporais_dia_anterior(texto):
+    """Ancora `hoje`/`nesta <dia_d-1>` em seções herdadas da edição noturna de `d-1` (PT-BR)."""
+    if not texto or not str(texto).strip():
+        return texto
+    try:
+        linhas_all = str(texto).splitlines()
+        h1 = next((ln for ln in linhas_all if ln.startswith("# ")), "")
+        dt_h1 = extrair_data_de_texto(h1)
+        if not dt_h1:
+            return texto
+        dt_ant = dt_h1 - datetime.timedelta(days=1)
+        dia_ant = _DIAS_SEMANA_PT_LISTA[dt_ant.weekday()]
+        data_ant_ext = f"{dt_ant.day} de {_MESES_PT_LISTA[dt_ant.month]}"
+        secoes = _dividir_h2(str(texto))
+        if not secoes:
+            return texto
+        alterou = False
+        rx_nesta_ontem = re.compile(rf"\bnest[ae]\s+{re.escape(dia_ant)}\b", re.I)
+        rx_tregua_hoje = re.compile(r"\b(prevista\s+para\s+come[çc]ar\s+[àa]s\s+\d{1,2}h\s+de)\s+hoje\b", re.I)
+        rx_sancionou_hoje = re.compile(r"\b(sancionou|publicou|aprovou|assinou|anunciou|informou)\s+hoje\b", re.I)
+        rx_noite_hoje = re.compile(r"\b(a\s+noite\s+de)\s+hoje\s+(apresenta)\b", re.I)
+
+        blocos = []
+        for s in secoes:
+            linhas = list(s.get("linhas") or [])
+            tit = (s.get("titulo") or "").strip()
+            txt_sec = "\n".join(linhas)
+            eh_d1 = bool(rx_nesta_ontem.search(txt_sec))
+            mudou_sec = False
+            if eh_d1 or rx_tregua_hoje.search(txt_sec):
+                novas = []
+                for idx_l, ln in enumerate(linhas):
+                    nl = ln
+                    if idx_l == 0 and rx_nesta_ontem.search(nl):
+                        nl = re.sub(r"\batinge\b", "atingiu", nl, flags=re.I)
+                        nl = rx_nesta_ontem.sub(f"na {dia_ant}, {data_ant_ext}", nl)
+                    elif rx_nesta_ontem.search(nl):
+                        nl = rx_nesta_ontem.sub(f"na {dia_ant}, {data_ant_ext}", nl)
+                    nl = rx_tregua_hoje.sub(r"\1 ontem", nl)
+                    if eh_d1:
+                        nl = rx_sancionou_hoje.sub(r"\1 ontem", nl)
+                        nl = rx_noite_hoje.sub(r"\1 ontem apresentou", nl)
+                    if nl != ln:
+                        mudou_sec = True
+                        alterou = True
+                    novas.append(nl)
+                if mudou_sec:
+                    logger.info(f"Saneamento temporal: ancoradas referências de d-1 ({data_ant_ext}) em '{tit}'.")
+                blocos.append("\n".join(novas).strip())
+            else:
+                blocos.append(txt_sec.strip())
+        if not alterou:
+            return texto
+        return "\n\n".join(b for b in blocos if b).strip()
+    except Exception as exc:
+        logger.debug(f"Ancoragem temporal d-1 ignorada (fail-open: {exc}).")
+        return texto
+
+
 def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     """Higieniza o Markdown final antes de salvar e subir para o Drive."""
     m_cerca = _RE_CERCA_EXTERNA.match(texto)
@@ -9093,7 +9460,9 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     limpo = normalizar_tts(limpo, idioma=idioma)
     limpo = corrigir_titulos_gaguejados(limpo)
     limpo = remover_tags_entidade_vazadas(limpo)
+    limpo = remover_cargos_obsoletos_entidades(limpo)
     limpo = remover_apostos_parenteticos_redundantes(limpo)
+    limpo = remover_tag_entidade_redundante_na_frase(limpo)
     limpo = harmonizar_cargo_historico_intra_secao(limpo)
     limpo = limpar_atribuicao_podcasts_terceiros(limpo)
     limpo = limpar_atribuicao_portais_vetados(limpo)
@@ -9130,6 +9499,11 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
         limpo, _ = incorporar_destaques_curtos_no_giro(limpo, idioma=idioma, criar_giro_se_ausente=False)
     limpo, _ = remover_subsecoes_h3_vazias_ou_duplicadas(limpo)
     limpo = remover_wrappers_coluna_newsletter(limpo, programa=programa)
+    limpo = colapsar_h3_geograficos_auxiliares(limpo)
+    limpo = remover_secoes_casca_vazia(limpo)
+    limpo = remover_frase_vazada_outra_manchete(limpo)
+    if idioma != "en":
+        limpo = ancorar_referencias_temporais_dia_anterior(limpo)
     limpo = promover_subsecoes_desconexas(limpo)
     limpo = realocar_paragrafos_orfaos_clube(limpo)
     limpo = realocar_em_alta_em_baixa(limpo)

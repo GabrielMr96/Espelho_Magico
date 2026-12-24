@@ -4142,6 +4142,36 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             "msg": f"Subseção(ões) ### vazia(s): {', '.join(h3_vazios[:3])}",
         })
 
+    # 8b-2) Seções ## casca vazia (sem texto próprio antes do 1º ### em seção não-estrutural)
+    try:
+        from .consolidacao import (
+            _dividir_intro_e_subsecoes,
+            _eh_secao_estrutural_preservar_h3,
+            _eh_subsecao_analitica,
+        )
+
+        cascas_vazias = []
+        for s_cv in secoes:
+            tit_cv = (s_cv.get("titulo") or "").strip()
+            if not tit_cv or _eh_secao_estrutural_preservar_h3(tit_cv):
+                continue
+            intro_cv, subs_cv = _dividir_intro_e_subsecoes(s_cv.get("linhas") or [])
+            if not subs_cv:
+                continue
+            if any(_eh_subsecao_analitica(sb.get("titulo") or "") for sb in subs_cv):
+                continue
+            corpo_cv = [ln.strip() for ln in intro_cv[1:] if ln.strip() and ln.strip() not in ("---", "***", "___")]
+            if not corpo_cv:
+                cascas_vazias.append(tit_cv)
+        if cascas_vazias:
+            alertas.append({
+                "nivel": "aviso",
+                "codigo": "secao_casca_vazia",
+                "msg": f"Seção(ões) ## casca vazia(s) antes de ###: {', '.join(cascas_vazias[:3])}",
+            })
+    except Exception:
+        pass
+
     # 8c) Tag [Descrição da Imagem:] dentro de callbacks de memória (PT ou EN, novo ou legado)
     imgs_mem = []
     for ln_m in linhas_doc:
@@ -4918,6 +4948,7 @@ PROMPT_REESTRUTURACAO_LISTA = {
         "- Quebre em subgrupos `###` curtos (NO MÁXIMO 5 bullets por subgrupo) OU converta em 2 a 3 parágrafos jornalísticos corridos.\n"
         "- PROIBIDO repetir o título `##` principal ou criar novos `##`.\n"
         "- PROIBIDO usar sufixos artificiais como `- Parte 1`, `- Parte 2`, `(Parte 1)` nos subtítulos `###`; use categorias editoriais naturais.\n"
+        "- PROIBIDO inventar subtítulos `###` geográficos/temáticos desconexos do `##` pai (ex.: `Potências do Futebol Sul-Americano`, `Países Andinos`); em tabela/ranking auxiliar da mesma matéria, condense em parágrafo corrido ou sublista curta preservando os principais números.\n"
         "- PROIBIDO alterar, omitir, arredondar ou inventar QUALQUER número, valor, percentual, moeda, data, nome próprio ou fato.\n"
         "- PROIBIDO criar tabelas (`|`), cercas ``` ou diálogos de apresentadores. Devolva SOMENTE o trecho reorganizado."
     ),
@@ -4928,6 +4959,7 @@ PROMPT_REESTRUTURACAO_LISTA = {
         "- Split into short `###` subgroups (AT MOST 5 bullets per subgroup) OR rewrite as 2 to 3 smooth journalistic paragraphs.\n"
         "- FORBIDDEN to repeat the parent `##` heading or create new `##` headings.\n"
         "- FORBIDDEN to use artificial suffixes like `- Part 1`, `- Part 2`, `(Part 1)` in `###` subheadings; use natural editorial categories.\n"
+        "- FORBIDDEN to invent geographic/thematic `###` subheadings disconnected from the parent `##`; for auxiliary rankings/tables inside the same story, condense into smooth prose or a concise bullet list keeping the key figures.\n"
         "- FORBIDDEN to alter, omit, round, or invent ANY number, figure, percentage, currency, date, proper name, or fact.\n"
         "- FORBIDDEN to emit tables (`|`), ``` fences, or host dialogue. Return ONLY the reorganized snippet."
     ),

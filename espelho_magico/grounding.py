@@ -2142,8 +2142,29 @@ _TERMOS_CARGO_REDUNDANTE_FRASE = frozenset({
 })
 
 
-def _vinculo_redundante_na_frase(linha, inicio, fim, vinculo):
-    """Retorna True se rótulo editorial de cargo/função (ex.: 'Writer for The Peak', 'Travel Writer') já está literal na mesma frase."""
+def _eh_cargo_obsoleto_para_entidade(nome, vinculo):
+    """Bloqueia cargos/títulos obsoletos explicitamente listados em `config.json` (ex.: `Mark Carney` -> `Special Envoy`)."""
+    try:
+        mapa = getattr(config, "GROUNDING_CARGOS_OBSOLETOS_ENTIDADES", None) or {}
+        if not isinstance(mapa, dict) or not mapa:
+            return False
+        n_norm = _norm(nome)
+        v_norm = re.sub(r"[^a-z0-9]+", " ", _norm(vinculo)).strip()
+        if not n_norm or not v_norm:
+            return False
+        for k, lista in mapa.items():
+            if _norm(k) == n_norm:
+                for c in (lista or ()):
+                    c_norm = re.sub(r"[^a-z0-9]+", " ", _norm(str(c))).strip()
+                    if c_norm and c_norm in v_norm:
+                        return True
+        return False
+    except Exception:
+        return False
+
+
+def _vinculo_redundante_na_frase(linha, inicio, fim, vinculo, titulo_h2=""):
+    """Retorna True se cargo editorial já está literal na frase OU se clube/empresa já está explícito no período/título."""
     try:
         stop = {"for", "the", "and", "of", "at", "in", "on", "to", "a", "an", "de", "da", "do", "das", "dos", "para", "por", "em"}
         toks_v = [
@@ -2152,12 +2173,18 @@ def _vinculo_redundante_na_frase(linha, inicio, fim, vinculo):
         ]
         if not toks_v:
             return False
-        # Só bloqueia rótulos editoriais de profissão/função para não suprimir clubes/empresas citados na mesma frase (ex.: PSG, Grêmio, Nvidia).
-        if not any(t in _TERMOS_CARGO_REDUNDANTE_FRASE for t in toks_v):
-            return False
         janela = _norm(f"{linha[max(0, inicio - 85):inicio]} {linha[fim:min(len(linha), fim + 85)]}")
         toks_j = set(re.findall(r"[a-z0-9]{3,}", janela))
-        return all(t in toks_j for t in toks_v)
+        if any(t in _TERMOS_CARGO_REDUNDANTE_FRASE for t in toks_v):
+            return all(t in toks_j for t in toks_v)
+        # Se o próprio título `##` já fixa o vínculo de clube/empresa da seção e a frase não traz outro clube rival,
+        # evita redundância como `O Palmeiras mantém Vitor Roque (Palmeiras)`.
+        v_norm = _norm(vinculo)
+        if titulo_h2 and len(v_norm) >= 4:
+            tit_n = _norm(titulo_h2)
+            if re.search(rf"\b{re.escape(v_norm)}\b", tit_n) and re.search(rf"\b{re.escape(v_norm)}\b", janela):
+                return True
+        return False
     except Exception:
         return False
 
@@ -2239,16 +2266,19 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
     linhas = markdown.splitlines()
     novas_linhas = []
     secao_ignorada = False
+    titulo_h2_atual = ""
     injetados_na_secao = set()
 
     for linha in linhas:
         stripped = linha.strip()
         if stripped.startswith("# "):
             secao_ignorada = False
+            titulo_h2_atual = ""
             novas_linhas.append(linha)
             continue
         if stripped.startswith("## "):
-            secao_ignorada = bool(_RE_SECOES_IGNORADAS.match(stripped[3:].strip()))
+            titulo_h2_atual = stripped[3:].strip()
+            secao_ignorada = bool(_RE_SECOES_IGNORADAS.match(titulo_h2_atual))
             injetados_na_secao = set()
             novas_linhas.append(linha)
             continue
@@ -2387,6 +2417,11 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
                     )
                 continue
 
+            # Bloqueia cargos obsoletos configurados explicitamente (ex.: `Mark Carney` -> `Special Envoy`).
+            if _eh_cargo_obsoleto_para_entidade(nome, vinculo):
+                injetados_na_secao.add(chave)
+                continue
+
             # Não injeta vínculo da web às cegas para prenome único sem sobrenome (alto risco de homônimo).
             if _eh_nome_unico_ambiguo(nome):
                 continue
@@ -2414,7 +2449,7 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
                 detalhes["confirmados_iguais"].append(f"{nome} ({vinculo})")
                 injetados_na_secao.add(chave)
                 continue
-            if _vinculo_redundante_na_frase(atual, m_valido.start(1), m_valido.end(1), vinculo):
+            if _vinculo_redundante_na_frase(atual, m_valido.start(1), m_valido.end(1), vinculo, titulo_h2=titulo_h2_atual):
                 detalhes["ignorados_ja_explicitos"].append(nome)
                 injetados_na_secao.add(chave)
                 continue

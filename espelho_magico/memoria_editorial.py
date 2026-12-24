@@ -594,22 +594,35 @@ def extrair_resumo_1_linha(corpo: str, limite: int | None = None) -> str:
     return corte_limpo + "..."
 
 
+_CACHE_STOPLIST_CHAVE: tuple[str, ...] | None = None
+_CACHE_STOPLIST_VALOR: set[str] = set()
+_CACHE_BLOCKLIST_CHAVE: tuple[str, ...] | None = None
+_CACHE_BLOCKLIST_VALOR: set[str] = set()
+
+
 def _obter_stoplist_entidades_genericas() -> set[str]:
-    extras = {
-        _normalizar_ascii(x)
-        for x in (getattr(config, "MEMORIA_STOPLIST_ENTIDADES_GENERICAS", None) or ())
-        if _normalizar_ascii(x)
-    }
+    """Cacheia stoplist normalizada pela tupla crua da config para evitar milhões de `_normalizar_ascii`."""
+    global _CACHE_STOPLIST_CHAVE, _CACHE_STOPLIST_VALOR
+    raw = tuple(str(x) for x in (getattr(config, "MEMORIA_STOPLIST_ENTIDADES_GENERICAS", None) or ()))
+    if raw == _CACHE_STOPLIST_CHAVE:
+        return _CACHE_STOPLIST_VALOR
+    extras = {_normalizar_ascii(x) for x in raw if _normalizar_ascii(x)}
+    _CACHE_STOPLIST_CHAVE = raw
+    _CACHE_STOPLIST_VALOR = extras
     return extras
 
 
 def _obter_blocklist_titulos_genericos() -> set[str]:
-    extras = {
-        _normalizar_ascii(x)
-        for x in (getattr(config, "MEMORIA_BLOCKLIST_TITULOS_GENERICOS", None) or ())
-        if _normalizar_ascii(x)
-    }
-    return _BLOCKLIST_TITULOS_PADRAO | extras
+    """Cacheia blocklist de títulos pela tupla crua da config (compatível com monkeypatch em testes)."""
+    global _CACHE_BLOCKLIST_CHAVE, _CACHE_BLOCKLIST_VALOR
+    raw = tuple(str(x) for x in (getattr(config, "MEMORIA_BLOCKLIST_TITULOS_GENERICOS", None) or ()))
+    if raw == _CACHE_BLOCKLIST_CHAVE:
+        return _CACHE_BLOCKLIST_VALOR
+    extras = {_normalizar_ascii(x) for x in raw if _normalizar_ascii(x)}
+    valor = _BLOCKLIST_TITULOS_PADRAO | extras
+    _CACHE_BLOCKLIST_CHAVE = raw
+    _CACHE_BLOCKLIST_VALOR = valor
+    return valor
 
 
 def _titulo_eh_bloqueado_memoria(titulo: str) -> bool:
