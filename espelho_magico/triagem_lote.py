@@ -255,13 +255,16 @@ def _invocar_cliente_llm(
     if callable(cliente_llm):
         res = cliente_llm(payload_json, prompt_sistema)
         return str(res[0] if isinstance(res, tuple) else (res or ""))
+    modelos_cfg = cfg.get("modelos")
+    modelos_arg = list(modelos_cfg) if isinstance(modelos_cfg, (list, tuple)) and modelos_cfg else None
     gerador = getattr(cliente_llm, "gerar_json", None)
     if callable(gerador):
         texto, _modelo = gerador(
             payload_json,
             prompt_sistema,
+            modelos=modelos_arg,
             temperature=0.0,
-            timeout_override=int(cfg.get("timeout_s", 45)),
+            timeout_override=int(cfg.get("timeout_s", 20)),
             preferir_leve=bool(cfg.get("preferir_leve", True)),
             rotulo_log="TriagemLote",
         )
@@ -272,8 +275,9 @@ def _invocar_cliente_llm(
         texto, _modelo = gerador_int(
             payload_json,
             prompt_sistema,
+            modelos=modelos_arg,
             temperature=0.0,
-            timeout_override=int(cfg.get("timeout_s", 45)),
+            timeout_override=int(cfg.get("timeout_s", 20)),
             preferir_leve=bool(cfg.get("preferir_leve", True)),
             rotulo_log="TriagemLote",
         )

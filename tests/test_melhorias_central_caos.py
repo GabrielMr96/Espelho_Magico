@@ -971,7 +971,7 @@ def test_v47_frente3_broker_gerenciador_gemini_e_cache_ttl(tmp_path, monkeypatch
     assert info1["cache_hits"] == 0
     assert info1["cache_misses"] == 1
     assert info1["provedor_usado"].startswith("rss_gemini:")
-    assert chamadas_broker[0][0] == "gemini-helium"  # v6.11: grounding_entidades.modelo não é mais filtrado por 'flash'
+    assert chamadas_broker[0][0] == "gemini-3.5-flash-lite"  # v6.15.3: grounding RSS prioriza cadeia Lite-first configurada
     assert rss_calls == 1
     assert cache_path.exists()
 

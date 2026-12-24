@@ -288,6 +288,7 @@ class GerenciadorGemini:
         pausa_antes_downgrade=None,
         cooldown_429=None,
         cooldown_503=None,
+        cooldown_503_aux=None,
         thinking_level=None,
         caminho_cache_404=None,
         ttl_cache_404=None,
@@ -311,6 +312,11 @@ class GerenciadorGemini:
         self.pausa_antes_downgrade = pausa_antes_downgrade
         self.cooldown_429 = config.COOLDOWN_429_SEG if cooldown_429 is None else cooldown_429
         self.cooldown_503 = config.COOLDOWN_503_SEG if cooldown_503 is None else cooldown_503
+        self.cooldown_503_aux = (
+            getattr(config, "COOLDOWN_503_AUX_SEG", 20)
+            if cooldown_503_aux is None
+            else cooldown_503_aux
+        )
         self.thinking_level = (
             config.GEMINI_THINKING_LEVEL if thinking_level is None else (thinking_level or "").strip().upper()
         )
@@ -418,16 +424,17 @@ class GerenciadorGemini:
             self._falhas_instabilidade[modelo] = 0
             self._cooldown_modelo.pop(modelo, None)
 
-    def _registrar_instabilidade_modelo(self, modelo):
-        if self.cooldown_503 <= 0:
+    def _registrar_instabilidade_modelo(self, modelo, cooldown_override=None):
+        cd = self.cooldown_503 if cooldown_override is None else int(cooldown_override)
+        if cd <= 0:
             return
         with self._lock:
             n = self._falhas_instabilidade.get(modelo, 0) + 1
             self._falhas_instabilidade[modelo] = n
             if n >= 2:
-                self._cooldown_modelo[modelo] = self._clock() + self.cooldown_503
+                self._cooldown_modelo[modelo] = self._clock() + cd
                 log_detalhe.info(
-                    f"[dim]  ⚡ Circuit breaker: {modelo} em cooldown por {self.cooldown_503}s após {n} falhas consecutivas.[/dim]"
+                    f"[dim]  ⚡ Circuit breaker: {modelo} em cooldown por {cd}s após {n} falhas consecutivas.[/dim]"
                 )
 
     def _limpar_cooldowns_modelos(self, lista_modelos):
@@ -868,7 +875,7 @@ class GerenciadorGemini:
                 except (httpx.TimeoutException, TimeoutError) as exc_t:
                     houve_erro_anterior = True
                     registrar_evento_chave_gemini(idx + 1, "timeout", modelo=modelo)
-                    self._registrar_instabilidade_modelo(modelo)
+                    self._registrar_instabilidade_modelo(modelo, cooldown_override=self.cooldown_503_aux)
                     if stats is not None:
                         stats["fallbacks_503"] = int(stats.get("fallbacks_503", 0)) + 1
                     log_detalhe.warning(
@@ -905,7 +912,7 @@ class GerenciadorGemini:
                         if stats is not None:
                             stats["fallbacks_429"] = int(stats.get("fallbacks_429", 0)) + 1
                     elif eh_sobrecarga:
-                        self._registrar_instabilidade_modelo(modelo)
+                        self._registrar_instabilidade_modelo(modelo, cooldown_override=self.cooldown_503_aux)
                         if stats is not None:
                             stats["fallbacks_503"] = int(stats.get("fallbacks_503", 0)) + 1
                     log_detalhe.warning(

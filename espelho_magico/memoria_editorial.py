@@ -11,6 +11,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import datetime
 from difflib import SequenceMatcher
+from functools import lru_cache
 import hashlib
 import json
 import logging
@@ -192,10 +193,16 @@ _RE_IDENTIFICADOR = re.compile(
 _RE_PALAVRA_CAPITALIZADA = re.compile(r"\b[A-ZÀ-Ý][a-zà-ÿ0-9]{2,}\b")
 
 
-def _normalizar_ascii(texto: str) -> str:
-    bruto = unicodedata.normalize("NFD", str(texto or ""))
+@lru_cache(maxsize=16384)
+def _normalizar_ascii_cached(texto: str) -> str:
+    """Cacheia normalização Unicode/ASCII para zerar o gargalo de CPU em loops de memória e triagem."""
+    bruto = unicodedata.normalize("NFD", texto)
     sem_acentos = "".join(ch for ch in bruto if unicodedata.category(ch) != "Mn")
     return re.sub(r"\s+", " ", sem_acentos).strip().lower()
+
+
+def _normalizar_ascii(texto: str) -> str:
+    return _normalizar_ascii_cached(str(texto or ""))
 
 
 def _caminho_efetivo(caminho_db: Path | str | None = None) -> Path:
@@ -595,18 +602,18 @@ def extrair_resumo_1_linha(corpo: str, limite: int | None = None) -> str:
 
 
 _CACHE_STOPLIST_CHAVE: tuple[str, ...] | None = None
-_CACHE_STOPLIST_VALOR: set[str] = set()
+_CACHE_STOPLIST_VALOR: frozenset[str] = frozenset()
 _CACHE_BLOCKLIST_CHAVE: tuple[str, ...] | None = None
 _CACHE_BLOCKLIST_VALOR: set[str] = set()
 
 
-def _obter_stoplist_entidades_genericas() -> set[str]:
-    """Cacheia stoplist normalizada pela tupla crua da config para evitar milhões de `_normalizar_ascii`."""
+def _obter_stoplist_entidades_genericas() -> frozenset[str]:
+    """Cacheia stoplist normalizada (frozenset hashável) para evitar milhões de `_normalizar_ascii`."""
     global _CACHE_STOPLIST_CHAVE, _CACHE_STOPLIST_VALOR
     raw = tuple(str(x) for x in (getattr(config, "MEMORIA_STOPLIST_ENTIDADES_GENERICAS", None) or ()))
     if raw == _CACHE_STOPLIST_CHAVE:
         return _CACHE_STOPLIST_VALOR
-    extras = {_normalizar_ascii(x) for x in raw if _normalizar_ascii(x)}
+    extras = frozenset(_normalizar_ascii(x) for x in raw if _normalizar_ascii(x))
     _CACHE_STOPLIST_CHAVE = raw
     _CACHE_STOPLIST_VALOR = extras
     return extras
@@ -665,9 +672,9 @@ def _secao_bloqueada_para_callback(titulo: str, corpo: str = "") -> bool:
         return False
 
 
-def _termo_especifico_valido(termo: str) -> bool:
-    norm = _normalizar_ascii(termo)
-    stoplist_cfg = _obter_stoplist_entidades_genericas()
+@lru_cache(maxsize=8192)
+def _termo_especifico_valido_cached(norm: str, stoplist_cfg: frozenset[str]) -> bool:
+    """Valida especificidade do termo com cache por (termo_norm, stoplist) evitando re-splits repetidos."""
     if (
         not norm
         or norm in _STOPWORDS_ENTIDADE
@@ -700,6 +707,12 @@ def _termo_especifico_valido(termo: str) -> bool:
         )
     ]
     return len(significativas) >= 1
+
+
+def _termo_especifico_valido(termo: str) -> bool:
+    norm = _normalizar_ascii(termo)
+    stoplist_cfg = _obter_stoplist_entidades_genericas()
+    return _termo_especifico_valido_cached(norm, stoplist_cfg)
 
 
 def extrair_entidades_chave(titulo_secao: str, corpo: str) -> list[str]:
@@ -1992,6 +2005,75 @@ def _expandir_entidades_compostas_memoria(raw_str: str, tit_ant: str = "", res_a
     return normalizados
 
 
+@lru_cache(maxsize=4096)
+def _preparar_item_antigo_antireq(
+    tit_ant: str,
+    res_ant: str,
+    raw_ents: str,
+    stoplist_cfg: frozenset[str],
+) -> tuple[
+    str,
+    str,
+    str,
+    str,
+    frozenset[str],
+    frozenset[str],
+    frozenset[str],
+    frozenset[str],
+    frozenset[str],
+    frozenset[str],
+]:
+    """Pré-computa entidades, tokens e números de um registro histórico para evitar recomputação N×M.
+
+    Sem este cache, 97 itens RSS × ~105 registros históricos (ou todas as seções de um `.md` na
+    auditoria QA) refaziam `extrair_entidades_chave` e normalização bilíngue milhares de vezes
+    sobre exatamente os mesmos itens recentes, consumindo minutos de CPU/GIL.
+    """
+    # stoplist_cfg entra na chave do lru_cache para invalidar automaticamente se config mudar em teste.
+    _ = stoplist_cfg
+    texto_ant_total = f"{tit_ant} {res_ant}".strip()
+    texto_ant_n = _normalizar_ascii(texto_ant_total)
+    t_ant_n = _normalizar_ascii(tit_ant)
+    r_ant_n = _normalizar_ascii(res_ant)
+    ents_ant = _expandir_entidades_compostas_memoria(
+        raw_ents,
+        tit_ant=tit_ant,
+        res_ant=res_ant,
+    )
+    texto_ant_geo = re.sub(r"\bestados\s+unidos(?:\s+da\s+america)?\b", "eua", texto_ant_n)
+    for m_sel_a in re.finditer(r"\bselecao\s+d[oa]s?\s+([a-z]{3,18})\b", texto_ant_geo):
+        ents_ant.add(f"selecao dos {m_sel_a.group(1)}")
+        ents_ant.add(m_sel_a.group(1))
+    toks_ant = frozenset(t for t in _tokens_especificos([texto_ant_total]) if len(t) >= 4)
+    nums_ant = frozenset(
+        m.group(0).strip()
+        for m in _RE_NUMEROS_SIGNIFICATIVOS_DEDUP.finditer(texto_ant_total)
+        if not (m.group(0).isdigit() and 2020 <= int(m.group(0)) <= 2035)
+    )
+    toks_ant_bil = _normalizar_bilingue_antirequentamento(texto_ant_n)
+    toks_ant_bil_words = frozenset(re.findall(r"[a-z0-9]{4,}", toks_ant_bil))
+    ents_tit_ant = frozenset(
+        _normalizar_ascii(e)
+        for e in extrair_entidades_chave(tit_ant, tit_ant)
+        if _termo_especifico_valido(e)
+    )
+    nums_tit_ant = frozenset(
+        m.group(0).strip() for m in _RE_NUMEROS_SIGNIFICATIVOS_DEDUP.finditer(tit_ant)
+    )
+    return (
+        texto_ant_total,
+        texto_ant_n,
+        t_ant_n,
+        r_ant_n,
+        frozenset(ents_ant),
+        toks_ant,
+        nums_ant,
+        toks_ant_bil_words,
+        ents_tit_ant,
+        nums_tit_ant,
+    )
+
+
 def eh_requentamento_memoria_recente(
     titulo: str,
     corpo: str,
@@ -2052,6 +2134,7 @@ def eh_requentamento_memoria_recente(
         corpo_limpo = str(corpo or "").strip()
         t_cur_n = _normalizar_ascii(tit_limpo)
         res_cur_raw = extrair_resumo_1_linha(corpo_limpo) or corpo_limpo[:260]
+        res_cur_n = _normalizar_ascii(res_cur_raw) if res_cur_raw else ""
         texto_cur_total = f"{tit_limpo} {corpo_limpo[:420]}".strip()
         texto_cur_n = _normalizar_ascii(texto_cur_total)
 
@@ -2060,6 +2143,19 @@ def eh_requentamento_memoria_recente(
             for e in extrair_entidades_chave(tit_limpo, corpo_limpo)
             if _termo_especifico_valido(e)
         }
+        ents_cur_expand: set[str] = set()
+        for e_c in ents_cur:
+            ents_cur_expand.add(e_c)
+            e_cg = re.sub(r"\bestados\s+unidos\b", "eua", e_c)
+            if e_cg != e_c:
+                ents_cur_expand.add(e_cg)
+        # Detecta expressões minúsculas de seleção nacional (ex.: "seleção dos Estados Unidos")
+        # para casar com rótulos invertidos no Giro (`**Seleção dos EUA:** Roberto Martínez...`).
+        texto_cur_geo = re.sub(r"\bestados\s+unidos(?:\s+da\s+america)?\b", "eua", texto_cur_n)
+        for m_sel in re.finditer(r"\bselecao\s+d[oa]s?\s+([a-z]{3,18})\b", texto_cur_geo):
+            ents_cur_expand.add(f"selecao dos {m_sel.group(1)}")
+            ents_cur_expand.add(m_sel.group(1))
+        ents_cur_cmp = ents_cur_expand
         toks_cur = {
             t for t in _tokens_especificos([texto_cur_total])
             if len(t) >= 4
@@ -2069,6 +2165,11 @@ def eh_requentamento_memoria_recente(
             for m in _RE_NUMEROS_SIGNIFICATIVOS_DEDUP.finditer(texto_cur_total)
             if not (m.group(0).isdigit() and 2020 <= int(m.group(0)) <= 2035)
         }
+        toks_cur_bil = _normalizar_bilingue_antirequentamento(texto_cur_n)
+        toks_cur_bil_words = frozenset(re.findall(r"[a-z0-9]{4,}", toks_cur_bil))
+        ents_tit_cur: set[str] | None = None
+        nums_tit_cur: set[str] | None = None
+        stoplist_cfg = _obter_stoplist_entidades_genericas()
 
         for ant in itens_recentes:
             tit_ant = str(ant.get("titulo_secao") or "").strip()
@@ -2076,45 +2177,30 @@ def eh_requentamento_memoria_recente(
             if not tit_ant and not res_ant:
                 continue
 
-            texto_ant_total = f"{tit_ant} {res_ant}".strip()
-            texto_ant_n = _normalizar_ascii(texto_ant_total)
-            t_ant_n = _normalizar_ascii(tit_ant)
-            r_ant_n = _normalizar_ascii(res_ant)
-            sim_tit = SequenceMatcher(None, t_cur_n, t_ant_n).ratio() if (t_cur_n and t_ant_n) else 0.0
-            sim_res = (
-                SequenceMatcher(None, _normalizar_ascii(res_cur_raw), r_ant_n).ratio()
-                if (res_cur_raw and r_ant_n)
-                else 0.0
+            (
+                texto_ant_total,
+                texto_ant_n,
+                t_ant_n,
+                r_ant_n,
+                ents_ant,
+                toks_ant,
+                nums_ant,
+                toks_ant_bil_words,
+                ents_tit_ant,
+                nums_tit_ant,
+            ) = _preparar_item_antigo_antireq(
+                tit_ant,
+                res_ant,
+                str(ant.get("entidades_chave") or ""),
+                stoplist_cfg,
             )
 
-            ents_ant = _expandir_entidades_compostas_memoria(
-                str(ant.get("entidades_chave") or ""),
-                tit_ant=tit_ant,
-                res_ant=res_ant,
+            sim_tit = SequenceMatcher(None, t_cur_n, t_ant_n).ratio() if (t_cur_n and t_ant_n) else 0.0
+            sim_res = (
+                SequenceMatcher(None, res_cur_n, r_ant_n).ratio()
+                if (res_cur_n and r_ant_n)
+                else 0.0
             )
-            ents_cur_expand: set[str] = set()
-            for e_c in ents_cur:
-                ents_cur_expand.add(e_c)
-                e_cg = re.sub(r"\bestados\s+unidos\b", "eua", e_c)
-                if e_cg != e_c:
-                    ents_cur_expand.add(e_cg)
-            # Detecta expressões minúsculas de seleção nacional (ex.: "seleção dos Estados Unidos")
-            # para casar com rótulos invertidos no Giro (`**Seleção dos EUA:** Roberto Martínez...`).
-            texto_cur_geo = re.sub(r"\bestados\s+unidos(?:\s+da\s+america)?\b", "eua", texto_cur_n)
-            for m_sel in re.finditer(r"\bselecao\s+d[oa]s?\s+([a-z]{3,18})\b", texto_cur_geo):
-                ents_cur_expand.add(f"selecao dos {m_sel.group(1)}")
-                ents_cur_expand.add(m_sel.group(1))
-            texto_ant_geo = re.sub(r"\bestados\s+unidos(?:\s+da\s+america)?\b", "eua", texto_ant_n)
-            for m_sel_a in re.finditer(r"\bselecao\s+d[oa]s?\s+([a-z]{3,18})\b", texto_ant_geo):
-                ents_ant.add(f"selecao dos {m_sel_a.group(1)}")
-                ents_ant.add(m_sel_a.group(1))
-            ents_cur_cmp = ents_cur_expand
-            toks_ant = {t for t in _tokens_especificos([texto_ant_total]) if len(t) >= 4}
-            nums_ant = {
-                m.group(0).strip()
-                for m in _RE_NUMEROS_SIGNIFICATIVOS_DEDUP.finditer(texto_ant_total)
-                if not (m.group(0).isdigit() and 2020 <= int(m.group(0)) <= 2035)
-            }
 
             ents_comuns = ents_cur_cmp & ents_ant
             # Exclui os próprios tokens das entidades em comum e fillers genéricos ao medir sobreposição do predicado:
@@ -2124,14 +2210,12 @@ def eh_requentamento_memoria_recente(
                 for ec in ents_comuns
                 for w in re.findall(r"[a-z0-9]{3,}", ec)
             }
-            toks_cur_bil = _normalizar_bilingue_antirequentamento(texto_cur_n)
-            toks_ant_bil = _normalizar_bilingue_antirequentamento(texto_ant_n)
             toks_cur_limpos = {
-                t for t in re.findall(r"[a-z0-9]{4,}", toks_cur_bil)
+                t for t in toks_cur_bil_words
                 if t not in toks_ents_comuns and t not in _STOPWORDS_ENTIDADE and t not in fillers_esporte
             }
             toks_ant_limpos = {
-                t for t in re.findall(r"[a-z0-9]{4,}", toks_ant_bil)
+                t for t in toks_ant_bil_words
                 if t not in toks_ents_comuns and t not in _STOPWORDS_ENTIDADE and t not in fillers_esporte
             }
             toks_comuns = (toks_cur & toks_ant) - toks_ents_comuns
@@ -2242,22 +2326,16 @@ def eh_requentamento_memoria_recente(
             nums_novos = nums_cur - nums_ant
             # Núcleo de título repetido: mesmas >=2 entidades protagonistas no título + mesmo predicado
             # + mesmos números (sem número inédito) caracteriza reenvio de d-1 mesmo que coadjuvantes surjam no fim do parágrafo.
-            ents_tit_cur = {
-                _normalizar_ascii(e)
-                for e in extrair_entidades_chave(tit_limpo, tit_limpo)
-                if _termo_especifico_valido(e)
-            }
-            ents_tit_ant = {
-                _normalizar_ascii(e)
-                for e in extrair_entidades_chave(tit_ant, tit_ant)
-                if _termo_especifico_valido(e)
-            }
-            nums_tit_cur = {
-                m.group(0).strip() for m in _RE_NUMEROS_SIGNIFICATIVOS_DEDUP.finditer(tit_limpo)
-            }
-            nums_tit_ant = {
-                m.group(0).strip() for m in _RE_NUMEROS_SIGNIFICATIVOS_DEDUP.finditer(tit_ant)
-            }
+            if ents_tit_cur is None:
+                ents_tit_cur = {
+                    _normalizar_ascii(e)
+                    for e in extrair_entidades_chave(tit_limpo, tit_limpo)
+                    if _termo_especifico_valido(e)
+                }
+            if nums_tit_cur is None:
+                nums_tit_cur = {
+                    m.group(0).strip() for m in _RE_NUMEROS_SIGNIFICATIVOS_DEDUP.finditer(tit_limpo)
+                }
             nucleo_titulo_identico = (
                 len(ents_tit_cur & ents_tit_ant) >= 2
                 and (

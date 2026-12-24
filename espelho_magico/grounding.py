@@ -723,7 +723,7 @@ def parsear_resposta_grounding_json(texto):
 
 
 def _selecionar_modelos_grounding(modelos=None):
-    """Ordena candidatos preservando modelos configurados sem 'flash' no nome (ex.: gemini-helium).
+    """Ordena candidatos do grounding priorizando a cadeia leve configurada em `grounding_entidades.modelos`.
 
     Quando o chamador informa `modelos` explicitamente (ex.: override pontual ou teste), respeita
     a ordem solicitada em vez de forçar `GROUNDING_ENTIDADES_MODELO` na posição 0.
@@ -732,7 +732,8 @@ def _selecionar_modelos_grounding(modelos=None):
     if modelos is not None:
         validos = [m for m in modelos if m and "gemma" not in m.lower()]
         return list(dict.fromkeys(validos)) if validos else ["gemini-3-flash-preview"]
-    base = list(config.GEMINI_MODELS or [])
+    lista_cfg = list(getattr(config, "GROUNDING_ENTIDADES_MODELOS", None) or [])
+    base = lista_cfg + list(config.GEMINI_MODELS or [])
     validos = [m for m in base if m and "gemma" not in m.lower()]
     if preferido:
         validos = [preferido] + [m for m in validos if m != preferido]

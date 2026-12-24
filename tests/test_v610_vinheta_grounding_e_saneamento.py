@@ -58,10 +58,10 @@ def test_vinheta_real_pt_br_e_en_sem_placeholders():
 
 
 def test_grounding_helium_query_mes_ano_preserva_vinculo_e_remove_redundancia():
-    # 1) Prioriza modelo configurado (gemini-helium)
-    assert config.GROUNDING_ENTIDADES_MODELO == "gemini-helium"
+    # 1) Prioriza modelo leve configurado (v6.15.3: Lite-first no grounding RSS)
+    assert config.GROUNDING_ENTIDADES_MODELO == "gemini-3.5-flash-lite"
     modelos_ord = _selecionar_modelos_grounding()
-    assert modelos_ord[0] == "gemini-helium"
+    assert modelos_ord[0] == "gemini-3.5-flash-lite"
 
     # 2) Query Google News RSS inclui mês/ano atual
     urls_capturadas = []

@@ -920,6 +920,11 @@ GEMINI_TIMEOUT_AUX = _env_int("GEMINI_TIMEOUT_AUX", 35)
 # Circuit breaker: cooldown (s) ao receber 429 (por chave+modelo) ou 503/504 consecutivo (por modelo).
 COOLDOWN_429_SEG = _env_int("COOLDOWN_429_SEG", 60)
 COOLDOWN_503_SEG = _env_int("COOLDOWN_503_SEG", 90)
+# Cooldown mais curto em chamadas JSON auxiliares (triagem, grounding, juiz, auditor) para não travar a rodada.
+COOLDOWN_503_AUX_SEG = _env_int(
+    "COOLDOWN_503_AUX_SEG",
+    int(_CONFIG.get("cooldown_503_aux_segundos", 20)),
+)
 
 # Política de retentativas (pior caso fica na casa de minutos, não horas).
 # As rodadas param no que vier primeiro: MAX_RODADAS ou IA_TEMPO_MAX segundos por extração.
@@ -1032,6 +1037,7 @@ GROUNDING_ENTIDADES_MODELO = os.environ.get(
     "GROUNDING_ENTIDADES_MODELO",
     str(GROUNDING_ENTIDADES_CFG.get("modelo") or ""),
 ).strip()
+GROUNDING_ENTIDADES_MODELOS = list(GROUNDING_ENTIDADES_CFG.get("modelos") or [])
 GROUNDING_RSS_MAX_DIAS = _env_int(
     "GROUNDING_RSS_MAX_DIAS",
     int(GROUNDING_ENTIDADES_CFG.get("rss_max_dias", 90)),
