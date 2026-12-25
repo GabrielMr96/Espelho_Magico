@@ -29,7 +29,7 @@ from espelho_magico.validacao import (
 
 
 def test_versao_v613_1():
-    assert VERSAO_ORQUESTRADOR.startswith("v6.")
+    assert VERSAO_ORQUESTRADOR.startswith(("v6.", "v7."))
 
 
 # --- Bloco 1: condensar_listas_longas_materia ---

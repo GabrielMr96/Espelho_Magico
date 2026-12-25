@@ -552,6 +552,77 @@ def _vinculo_parentetico_nao_organizacao(vinculo):
     return False
 
 
+_CLUBES_OU_PARTIDOS_NAO_APELIDO = frozenset({
+    "flamengo", "palmeiras", "corinthians", "sao paulo", "santos", "botafogo",
+    "fluminense", "vasco", "gremio", "internacional", "cruzeiro", "atletico",
+    "bahia", "fortaleza", "ceara", "vitoria", "sport", "athletico", "coritiba",
+    "goias", "cuiaba", "juventude", "bragantino", "mirassol", "remo", "paysandu",
+    "avai", "figueirense", "chapecoense", "criciuma", "guarani", "nautico",
+    "barcelona", "real", "madrid", "liverpool", "arsenal", "chelsea", "city",
+    "united", "tottenham", "newcastle", "bayern", "dortmund", "psg", "juventus",
+    "milan", "inter", "napoli", "roma", "benfica", "porto", "sporting", "ajax",
+    "boca", "river", "penarol", "nacional", "racing", "estudiantes", "independiente",
+    "pt", "pl", "mdb", "psd", "psdb", "psb", "pdt", "psol", "pp", "novo", "uniao",
+    "republicanos", "podemos", "cidadania", "avante", "solidariedade", "rede",
+    "democratas", "gop", "dem", "rep",
+    "google", "apple", "meta", "amazon", "microsoft", "openai", "anthropic",
+    "nvidia", "tesla", "netflix", "disney", "sony", "oracle", "intel", "amd",
+    "samsung", "tiktok", "spotify", "uber", "twitter", "bytedance", "huawei",
+    "xiaomi", "ibm", "sap", "salesforce", "adobe", "qualcomm", "broadcom", "tsmc",
+})
+
+
+def _eh_parentese_origem_ex_ou_apelido_curto(
+    vinculo_atual: str,
+    nome: str,
+    vinculo_web: str = "",
+    contexto_secao: str = "",
+) -> bool:
+    """Silencia falso conflito web quando o parêntese no texto é origem `ex-Clube` ou apelido curto do próprio citado."""
+    v = re.sub(r"\s+", " ", (vinculo_atual or "").strip())
+    if not v:
+        return False
+    # 1) Origem de transferência com prefixo `ex-` (ex.: `Pedro Henrique (ex-Paysandu)`, `Josmar (ex-Avaí)`).
+    if bool(getattr(config, "GROUNDING_SILENCIAR_CONFLITO_EX", True)):
+        if re.match(r"^ex[\s\-]+[A-Za-zÀ-ÿ]", v, re.I):
+            return True
+    # 2) Apelido/alcunha curta na matéria do próprio clube (ex.: `Luiz Eduardo Baptista (Bap)`).
+    if bool(getattr(config, "GROUNDING_SILENCIAR_CONFLITO_APELIDO", True)):
+        v_norm = _norm(v)
+        if (
+            v_norm
+            and " " not in v_norm
+            and 2 <= len(v_norm) <= 12
+            and re.fullmatch(r"[a-z][a-z\-]{1,11}", v_norm)
+            and v_norm not in _CLUBES_OU_PARTIDOS_NAO_APELIDO
+        ):
+            palavras_nome = [
+                _norm(p)
+                for p in re.split(r"\s+", (nome or "").strip())
+                if _norm(p) and _norm(p) not in {"de", "da", "do", "dos", "das", "e", "jr", "filho", "neto"}
+            ]
+            # Prefixo direto de algum nome/sobrenome (ex.: `Bap` de `Baptista`) ou iniciais do nome completo.
+            if any(len(v_norm) >= 3 and p.startswith(v_norm) for p in palavras_nome):
+                return True
+            iniciais = "".join(p[0] for p in palavras_nome if p)
+            if len(iniciais) >= 2 and v_norm == iniciais:
+                return True
+            # Alcunha curta (<= 6 chars) em matéria esportiva quando o clube web já está explícito na seção.
+            v_web_norm = _norm(vinculo_web)
+            ctx_norm = _norm(contexto_secao)
+            if (
+                bool(getattr(config, "GROUNDING_PRESERVAR_VINCULO_TEXTO", True))
+                and len(v_norm) <= 6
+                and v_web_norm
+                and " " not in v_web_norm
+                and len(v_web_norm) >= 3
+                and ctx_norm
+                and re.search(rf"(?<![a-z0-9]){re.escape(v_web_norm)}(?![a-z0-9])", ctx_norm)
+            ):
+                return True
+    return False
+
+
 def _eh_parentese_protegido_nao_vinculo(conteudo_par, nome_entidade=""):
     """Protege parênteses com data, horário, placar, estádio/arena, cidade ou sigla da própria entidade."""
     v = re.sub(r"\s+", " ", (conteudo_par or "").strip())
@@ -2336,6 +2407,16 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
             if m_par:
                 vinculo_atual = re.sub(r"\s+", " ", m_par.group(1).strip())
                 if _eh_parentese_protegido_nao_vinculo(vinculo_atual, nome):
+                    detalhes["ignorados_parentese_protegido"].append(f"{nome} ({vinculo_atual})")
+                    injetados_na_secao.add(chave)
+                    continue
+                if _eh_parentese_origem_ex_ou_apelido_curto(
+                    vinculo_atual,
+                    nome,
+                    vinculo_web=vinculo,
+                    contexto_secao=f"{titulo_h2_atual} {atual}",
+                ):
+                    # Parêntese de origem (`ex-Clube`) ou apelido curto (`Bap`): preserva sem gerar aviso de conflito web.
                     detalhes["ignorados_parentese_protegido"].append(f"{nome} ({vinculo_atual})")
                     injetados_na_secao.add(chave)
                     continue

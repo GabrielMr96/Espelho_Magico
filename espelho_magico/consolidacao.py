@@ -8142,15 +8142,36 @@ def agrupar_giro_extenso_deterministico(texto, programa="", idioma="pt", max_bul
 
 _RE_TRECHO_PROTEGIDO_BASTIDOR = re.compile(r"(`[^`\n]+`|\[[^\]]+\]\([^)]+\)|\"[^\"\n]+\"|“[^”\n]+”|\*[^*\n]+\*)")
 
+_SUBSTITUICOES_BASTIDORES_CONTEXTUAIS_PADRAO = (
+    (r"\binforma[çc][õo]es\s+de\s+bastidores\b", "apurações reservadas"),
+    (r"\b(?:nos|pelos)\s+bastidores\s+do\b", "fora dos holofotes no"),
+    (r"\b(?:nos|pelos)\s+bastidores\s+da\b", "fora dos holofotes na"),
+    (r"\b(?:nos|pelos)\s+bastidores\s+dos\b", "fora dos holofotes nos"),
+    (r"\b(?:nos|pelos)\s+bastidores\s+das\b", "fora dos holofotes nas"),
+    (r"\b(?:nos|pelos)\s+bastidores\b", "fora dos holofotes"),
+)
+
 
 def sanear_bastidores_prosa(texto):
-    """Substitui menções soltas a 'bastidores' na prosa por termo neutro sem alterar títulos ou obras citadas."""
+    """Substitui menções soltas a 'bastidores' na prosa por mapa contextual natural (sem gerar 'de detalhes internos')."""
     if not texto or not bool(getattr(config, "CONSOLIDACAO_SUBSTITUIR_BASTIDORES_ATIVO", True)):
         return texto
     if "bastidor" not in str(texto).lower():
         return texto
     try:
-        padrao_sub = str(getattr(config, "CONSOLIDACAO_SUBSTITUICAO_BASTIDORES_PADRAO", "detalhes internos") or "detalhes internos").strip()
+        padrao_sub = str(
+            getattr(config, "CONSOLIDACAO_SUBSTITUICAO_BASTIDORES_PADRAO", "articulações internas")
+            or "articulações internas"
+        ).strip()
+        pares_cfg = list(getattr(config, "CONSOLIDACAO_SUBSTITUICOES_BASTIDORES_CONTEXTUAIS", None) or [])
+        pares_contextuais = []
+        for item in (pares_cfg or _SUBSTITUICOES_BASTIDORES_CONTEXTUAIS_PADRAO):
+            if isinstance(item, (list, tuple)) and len(item) == 2 and item[0] and item[1]:
+                try:
+                    pares_contextuais.append((re.compile(str(item[0]), re.I), str(item[1]).strip()))
+                except re.error:
+                    continue
+
         linhas_out = []
         em_codigo = False
         trocas = 0
@@ -8170,23 +8191,20 @@ def sanear_bastidores_prosa(texto):
                 if "bastidor" not in seg.lower():
                     continue
 
-                def _rep_nos(m):
+                def _aplicar_caso(m, destino):
                     nonlocal trocas
                     trocas += 1
-                    return "Internamente" if m.group(0)[0].isupper() else "internamente"
+                    return (destino[0].upper() + destino[1:]) if m.group(0)[0].isupper() else destino
 
-                def _rep_solto(m):
-                    nonlocal trocas
-                    trocas += 1
-                    return (padrao_sub[0].upper() + padrao_sub[1:]) if m.group(0)[0].isupper() else padrao_sub
+                for rx_ctx, dest_ctx in pares_contextuais:
+                    seg = rx_ctx.sub(lambda m, d=dest_ctx: _aplicar_caso(m, d), seg)
 
                 seg = re.sub(
-                    r"\bnos\s+bastidores\b(?=\s*(?:[,.;:!?)]|para\b|antes\b|ap[óo]s\b|durante\b|$))",
-                    _rep_nos,
+                    r"\bbastidores\b",
+                    lambda m: _aplicar_caso(m, padrao_sub),
                     seg,
                     flags=re.I,
                 )
-                seg = re.sub(r"\bbastidores\b", _rep_solto, seg, flags=re.I)
                 partes[idx_p] = seg
             linhas_out.append("".join(partes))
         if not trocas:
@@ -8646,12 +8664,20 @@ _RE_DEC_ZERO_3_PT = re.compile(
 )
 
 
+_RE_CVSS_VERSAO_SCORE_PT = re.compile(
+    r"(\bCVSS\s+v?\d+\.\d+\s+(?:de\s+)?)(\d+)\.(\d{1,2})(?!\.\d)(?!\d)",
+    re.I,
+)
+
+
 def _regexes_score_decimal_ptbr():
     padroes = list(getattr(config, "CONSOLIDACAO_PADROES_SCORE_DECIMAL_PTBR", None) or [])
     if not padroes:
         padroes = [
-            r"(?:pontua[çc][ãa]o|score|nota|avalia[çc][ãa]o|[íi]ndice)\s+(?:(?:de\s+)?(?:gravidade\s+)?)?(?:CVSS\s+(?:v?\d+\.\d+\s+)?)?(?:de\s+)?",
-            r"CVSS\s+de\s+",
+            r"(?:pontua[çc][ãa]o|score|nota|avalia[çc][ãa]o|[íi]ndice)\s+"
+            r"(?:(?:m[áa]xima|m[íi]nima|cr[íi]tica|alta|m[ée]dia|baixa|base|final|global)\s+)?"
+            r"(?:(?:de\s+)?(?:gravidade\s+)?)?(?:CVSS\s+(?:v?\d+(?:\.\d+)?\s+)?)?(?:de\s+)?",
+            r"CVSS\s+(?:v?\d+(?:\.\d+)?\s+)?(?:de\s+)?",
         ]
     out = []
     for p in padroes:
@@ -8667,9 +8693,18 @@ def normalizar_decimais_ptbr(texto, idioma="pt"):
     if not texto or "." not in str(texto) or str(idioma or "pt").strip().lower().startswith("en"):
         return texto
     try:
-        partes = _RE_PROTEGIDO_DECIMAL_PT.split(str(texto))
-        rxs_score = _regexes_score_decimal_ptbr()
         trocas = 0
+
+        def _rep_score(m):
+            nonlocal trocas
+            trocas += 1
+            return f"{m.group(1)}{m.group(2)},{m.group(3)}"
+
+        # Converte escores imediatamente após versão CVSS (ex.: `CVSS v3.1 de 9.8` -> `CVSS v3.1 de 9,8`)
+        # preservando o ponto da versão da especificação (`3.1`) antes da segmentação de protegidos.
+        texto_pre = _RE_CVSS_VERSAO_SCORE_PT.sub(_rep_score, str(texto))
+        partes = _RE_PROTEGIDO_DECIMAL_PT.split(texto_pre)
+        rxs_score = _regexes_score_decimal_ptbr()
 
         def _rep_moeda(m):
             nonlocal trocas
@@ -8680,11 +8715,6 @@ def normalizar_decimais_ptbr(texto, idioma="pt"):
             nonlocal trocas
             trocas += 1
             return f"{m.group(1)},{m.group(2)}"
-
-        def _rep_score(m):
-            nonlocal trocas
-            trocas += 1
-            return f"{m.group(1)}{m.group(2)},{m.group(3)}"
 
         for idx in range(0, len(partes), 2):
             seg = partes[idx]
@@ -8700,6 +8730,60 @@ def normalizar_decimais_ptbr(texto, idioma="pt"):
             return texto
         logger.info(f"Saneamento: normalizado(s) {trocas} decimal(is) EN -> PT-BR.")
         return "".join(partes)
+    except Exception:
+        return texto
+
+
+_RE_NEGRITO_NUMERO_ISOLADO = re.compile(
+    r"\*\*("
+    r"(?:(?:R|US|CA|AU)\\?\$\s*)?"
+    r"\d+(?:[.,]\d+)?"
+    r"(?:"
+    r"%"
+    r"|\s+(?:ou|a|e)\s+\d+(?:[.,]\d+)?%?"
+    r"|\s+(?:dias?|mes(?:es)?|anos?|gols?|jogos?|partidas?|pontos?|vezes|horas?|minutos?|segundos?|mil|milh(?:ão|ões)|bilh(?:ão|ões)|trilh(?:ão|ões))"
+    r")?"
+    r")\*\*(?!\s*:)",
+    re.I,
+)
+
+
+def remover_negrito_numeros_isolados(texto):
+    """Remove `**negrito**` residual em números/percentuais isolados na prosa sem tocar em rótulos (`- **1822:**`)."""
+    if not texto or "**" not in str(texto):
+        return texto
+    try:
+        linhas_out = []
+        em_codigo = False
+        trocas = 0
+        for ln in str(texto).splitlines():
+            st = ln.strip()
+            if st.startswith("```"):
+                em_codigo = not em_codigo
+                linhas_out.append(ln)
+                continue
+            if em_codigo or st.startswith("#") or "**" not in ln:
+                linhas_out.append(ln)
+                continue
+
+            # Preserva rótulo inicial de bullet (ex.: `- **1822:** ...` ou `- **22h15** — ...`).
+            m_rot = re.match(r"^(\s*-\s+\*\*[^*\n]+?\*\*[:\s—–-]+)(.*)$", ln)
+            if m_rot:
+                pref, resto = m_rot.group(1), m_rot.group(2)
+            else:
+                pref, resto = "", ln
+
+            def _desnegritar(m):
+                nonlocal trocas
+                trocas += 1
+                return m.group(1)
+
+            resto_limpo = _RE_NEGRITO_NUMERO_ISOLADO.sub(_desnegritar, resto)
+            linhas_out.append(f"{pref}{resto_limpo}")
+        if not trocas:
+            return texto
+        logger.info(f"Saneamento: removido(s) {trocas} negrito(s) residual(is) em número(s) isolado(s).")
+        return "\n".join(linhas_out)
     except Exception:
         return texto
 
@@ -9457,6 +9541,7 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
         limpo = traduzir_titulos_secao_pt(limpo)
         limpo = aplicar_aliases_titulos_ptbr(limpo, idioma=idioma)
     limpo = proteger_asteriscos_internos_markdown(limpo)
+    limpo = remover_negrito_numeros_isolados(limpo)
     limpo = normalizar_tts(limpo, idioma=idioma)
     limpo = corrigir_titulos_gaguejados(limpo)
     limpo = remover_tags_entidade_vazadas(limpo)

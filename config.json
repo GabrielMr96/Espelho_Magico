@@ -818,7 +818,15 @@
     "giro_max_bullets_sem_h3": 6,
     "giro_tamanho_bloco_agrupamento": 5,
     "substituir_bastidores_ativo": true,
-    "substituicao_bastidores_padrao": "detalhes internos",
+    "substituicao_bastidores_padrao": "articulações internas",
+    "substituicoes_bastidores_contextuais": [
+      ["\\binforma[çc][õo]es\\s+de\\s+bastidores\\b", "apurações reservadas"],
+      ["\\b(?:nos|pelos)\\s+bastidores\\s+do\\b", "fora dos holofotes no"],
+      ["\\b(?:nos|pelos)\\s+bastidores\\s+da\\b", "fora dos holofotes na"],
+      ["\\b(?:nos|pelos)\\s+bastidores\\s+dos\\b", "fora dos holofotes nos"],
+      ["\\b(?:nos|pelos)\\s+bastidores\\s+das\\b", "fora dos holofotes nas"],
+      ["\\b(?:nos|pelos)\\s+bastidores\\b", "fora dos holofotes"]
+    ],
     "prefixos_secao_guarda_chuva_nao_absorver": [
       "mercado da bola", "giro pelo mercado", "vai e vem do mercado",
       "pacotao do mercado", "resumo da rodada", "panorama da rodada",
@@ -870,7 +878,7 @@
       "mitigando": "reduzindo",
       "mitigado": "reduzido",
       "mitigada": "reduzida",
-      "bastidor": "detalhe interno",
+      "bastidor": "articulação interna",
       "tenants": "locatários",
       "tenant": "locatário"
     },
@@ -901,8 +909,8 @@
       "contexto geral", "sintese", "balanco geral"
     ],
     "padroes_score_decimal_ptbr": [
-      "(?:pontua[çc][ãa]o|score|nota|avalia[çc][ãa]o|[íi]ndice)\\s+(?:(?:de\\s+)?(?:gravidade\\s+)?)?(?:CVSS\\s+(?:v?\\d+\\.\\d+\\s+)?)?(?:de\\s+)?",
-      "CVSS\\s+de\\s+"
+      "(?:pontua[çc][ãa]o|score|nota|avalia[çc][ãa]o|[íi]ndice)\\s+(?:(?:m[áa]xima|m[íi]nima|cr[íi]tica|alta|m[ée]dia|baixa|base|final|global)\\s+)?(?:(?:de\\s+)?(?:gravidade\\s+)?)?(?:CVSS\\s+(?:v?\\d+(?:\\.\\d+)?\\s+)?)?(?:de\\s+)?",
+      "CVSS\\s+(?:v?\\d+(?:\\.\\d+)?\\s+)?(?:de\\s+)?"
     ],
     "colunas_newsletter_permitidas": {
       "*": ["Hoje eu aprendi"],
@@ -1248,6 +1256,18 @@
     "podcast_max_expandido_com_quiz": 4500
   },
 
+  "extracao_estruturada_v7": {
+    "ativo": true,
+    "programas_habilitados": [
+      "Pipoca Vencida",
+      "Controle Quebrado",
+      "Hackeando o Problema"
+    ],
+    "fallback_legado_em_erro": true,
+    "max_bullets_por_bloco": 6,
+    "timeout_s": 90
+  },
+
   "cooldown_503_aux_segundos": 20,
 
   "triagem_llm_lote": {
@@ -1328,6 +1348,8 @@
     ],
     "incluir_mes_ano_query": true,
     "preservar_vinculo_explicito_texto": true,
+    "silenciar_conflito_prefixo_ex": true,
+    "silenciar_conflito_apelido_curto": true,
     "rss_max_dias": 90,
     "cache_ttl_horas": 48,
     "nao_pessoas_extras": [],

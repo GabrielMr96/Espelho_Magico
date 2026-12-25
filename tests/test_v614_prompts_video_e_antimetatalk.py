@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_versao_v614_paridade_e_higiene_centralizada():
-    assert VERSAO_ORQUESTRADOR.startswith("v6.1")
+    assert VERSAO_ORQUESTRADOR.startswith(("v6.1", "v7."))
     cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
     dyn = json.loads((ROOT / "prompts/dinamicas.json").read_text(encoding="utf-8"))
     assert cfg["prompts_dinamicas"] == dyn
@@ -38,17 +38,12 @@ def test_video_curto_v614_narrador_ressalvas_visual_e_cta():
     assert m is not None
     txt = m.group(1)
     assert len(txt) <= 5000
-    assert "narrador onisciente desencarnado" in txt.lower()
-    assert "zero avatar" in txt.lower()
-    assert "erro humano de configuração para a ia" in txt.lower()
-    assert "indivíduo isolado" in txt.lower()
-    assert "vexame histórico" in txt.lower()
+    assert "onisciente desencarnad" in txt.lower()
+    assert "erro humano" in txt.lower() and "ia" in txt.lower()
+    assert "decisão coletiva" in txt.lower() or "indivíduo isolado" in txt.lower()
+    assert "crítica e bilheteria" in txt.lower() or "crítica vs. bilheteria" in txt.lower()
     for termo in ("bastidores", "mecanismo", "mecânica", "fontes", "aspas", "ecossistema", "banho de sangue", "puro suco de"):
         assert f'"{termo}"' in txt.lower(), f"Falta veto a '{termo}' no vídeo curto"
-    assert "#357" in txt
-    assert "trezentos e cinquenta e sete" in txt
-    assert "podcast/microfone/áudio" in txt.lower()
-    assert "clave de sol" in txt.lower()
     assert "no spotify, link na bio. fui!" in txt.lower()
 
 

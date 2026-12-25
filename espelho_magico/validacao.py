@@ -1087,9 +1087,12 @@ def _secoes_com_problema_idioma(md, idioma):
 
 def _higienizar_candidato(md, idioma):
     """Reaplica limpezas determinísticas sobre textos devolvidos por uma etapa de reparo da IA."""
+    from .consolidacao import remover_negrito_numeros_isolados
+
     md, _ = remover_links_e_imagens(md)
     md, _ = converter_tabelas_em_topicos(md, idioma)
     md, _ = remover_ruido_residual(md)
+    md = remover_negrito_numeros_isolados(md)
     return re.sub(r"\n{3,}", "\n\n", md).strip()
 
 
@@ -1423,6 +1426,7 @@ def _reparar_integridade_com_ia(md, entrada, idioma, reparar, contexto_edicao_an
         )
         regra_ruido_descartado = (
             " Output MUST be 100% English — NEVER write, translate, or inject Portuguese text. "
+            "NEVER bold standalone numbers or percentages (e.g. write 404, 70%, 2026 in plain text, NOT **404**). "
             "NEVER attach generic category labels like `(Company)`, `(Union)`, `(Team)`, or `(YouTube Channel)`. "
             "NEVER restore ads, sponsorships, discount coupons, giveaways, subscription pitches (`Peak Premium`), "
             "shopping guides, orphan links, or mailing addresses."
@@ -1478,7 +1482,8 @@ def _reparar_integridade_com_ia(md, entrada, idioma, reparar, contexto_edicao_an
             else "exclusivamente publicidade, cupom, oferta comercial, clickbait ou rodapé descartável"
         )
         regra_ruido_descartado = (
-            " NUNCA restaure anúncios, patrocínios, cupons de desconto, taxas promocionais de marcas "
+            " NUNCA coloque números ou percentuais isolados em negrito (escreva 404, 70%, 2026 em texto simples, NUNCA **404**). "
+            "NUNCA restaure anúncios, patrocínios, cupons de desconto, taxas promocionais de marcas "
             "(ex.: ARQ, investback), sorteios de iPhone, planos de assinatura (ex.: Peak Premium), promoções/guia de "
             "compras (ex.: Black Friday), links órfãos/clickbait, mídia kit ou endereços postais."
             + regra_anterior

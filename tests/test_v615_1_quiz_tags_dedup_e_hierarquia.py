@@ -40,7 +40,7 @@ from espelho_magico.validacao import (
 
 
 def test_versao_v615_1():
-    assert VERSAO_ORQUESTRADOR.startswith("v6.15")
+    assert VERSAO_ORQUESTRADOR.startswith(("v6.15", "v7."))
 
 
 def test_quiz_numerado_nao_condensado_e_quiz_sem_gabarito_removido():

@@ -551,7 +551,10 @@ CONSOLIDACAO_SUBSTITUIR_BASTIDORES_ATIVO = bool(
     CONSOLIDACAO.get("substituir_bastidores_ativo", True)
 )
 CONSOLIDACAO_SUBSTITUICAO_BASTIDORES_PADRAO = str(
-    CONSOLIDACAO.get("substituicao_bastidores_padrao") or "detalhes internos"
+    CONSOLIDACAO.get("substituicao_bastidores_padrao") or "articulações internas"
+)
+CONSOLIDACAO_SUBSTITUICOES_BASTIDORES_CONTEXTUAIS = list(
+    CONSOLIDACAO.get("substituicoes_bastidores_contextuais") or []
 )
 CONSOLIDACAO_PREFIXOS_GUARDA_CHUVA_NAO_ABSORVER = list(
     CONSOLIDACAO.get("prefixos_secao_guarda_chuva_nao_absorver") or []
@@ -1054,6 +1057,8 @@ GROUNDING_VINCULOS_GENERICOS_EXTRAS = list(GROUNDING_ENTIDADES_CFG.get("vinculos
 GROUNDING_VINCULOS_GENERICOS_IGNORAR = list(GROUNDING_ENTIDADES_CFG.get("vinculos_genericos_ignorar") or [])
 GROUNDING_INCLUIR_MES_ANO_QUERY = bool(GROUNDING_ENTIDADES_CFG.get("incluir_mes_ano_query", True))
 GROUNDING_PRESERVAR_VINCULO_TEXTO = bool(GROUNDING_ENTIDADES_CFG.get("preservar_vinculo_explicito_texto", True))
+GROUNDING_SILENCIAR_CONFLITO_EX = bool(GROUNDING_ENTIDADES_CFG.get("silenciar_conflito_prefixo_ex", True))
+GROUNDING_SILENCIAR_CONFLITO_APELIDO = bool(GROUNDING_ENTIDADES_CFG.get("silenciar_conflito_apelido_curto", True))
 GROUNDING_CARGOS_EX_NORMALIZACAO = list(GROUNDING_ENTIDADES_CFG.get("cargos_ex_normalizacao") or [])
 GROUNDING_CONFLITO_CONTEXTO_FUNCAO = dict(
     GROUNDING_ENTIDADES_CFG.get("conflito_contexto_termos_funcao") or {}
@@ -1079,3 +1084,48 @@ AGENDA_MAX_RESULTADOS_COMPLEMENTARES = _env_int(
 )
 AGENDA_TIMEOUT_SEGUNDOS = _env_int("AGENDA_TIMEOUT_SEGUNDOS", int(FUTEBOL.get("agenda_timeout_segundos", 25)))
 AGENDA_RSS_MAX_DIAS = _env_int("AGENDA_RSS_MAX_DIAS", int(FUTEBOL.get("agenda_rss_max_dias", 7)))
+
+# --- Extração Estruturada JSON v7.0-alpha (atrás de feature flag) -----------
+EXTRACAO_ESTRUTURADA_V7_CFG = dict(_CONFIG.get("extracao_estruturada_v7") or {})
+EXTRACAO_V7_ATIVO = _env_bool(
+    "EXTRACAO_V7_ATIVO",
+    bool(EXTRACAO_ESTRUTURADA_V7_CFG.get("ativo", True)),
+)
+EXTRACAO_V7_PROGRAMAS_HABILITADOS = list(
+    EXTRACAO_ESTRUTURADA_V7_CFG.get("programas_habilitados")
+    or ["Pipoca Vencida", "Controle Quebrado", "Hackeando o Problema"]
+)
+EXTRACAO_V7_FALLBACK_LEGADO = bool(
+    EXTRACAO_ESTRUTURADA_V7_CFG.get("fallback_legado_em_erro", True)
+)
+EXTRACAO_V7_MAX_BULLETS_BLOCO = max(
+    2, int(EXTRACAO_ESTRUTURADA_V7_CFG.get("max_bullets_por_bloco", 6))
+)
+EXTRACAO_V7_TIMEOUT = _env_int(
+    "EXTRACAO_V7_TIMEOUT",
+    int(EXTRACAO_ESTRUTURADA_V7_CFG.get("timeout_s", GEMINI_TIMEOUT)),
+)
+
+
+def programa_usa_extracao_v7(programa: str, forcar_v7: bool | None = None, idioma: str = "pt") -> bool:
+    """Decide se o programa entra no piloto JSON v7.0-alpha mantendo o Dispatch (EN) 100% isolado no legado."""
+    import unicodedata as _ud
+
+    def _norm(s: str) -> str:
+        return "".join(
+            ch for ch in _ud.normalize("NFKD", str(s or "").strip().lower())
+            if not _ud.combining(ch)
+        )
+
+    prog_n = _norm(programa)
+    # Isolamento bidirecional absoluto: The Out of Order Dispatch (EN) segue 100% no fluxo legado.
+    if str(idioma or "pt").strip().lower().startswith("en") or "out of order dispatch" in prog_n:
+        return False
+    if forcar_v7 is False:
+        return False
+    if forcar_v7 is True:
+        return True
+    if not EXTRACAO_V7_ATIVO:
+        return False
+    habilitados = {_norm(p) for p in (EXTRACAO_V7_PROGRAMAS_HABILITADOS or []) if str(p).strip()}
+    return prog_n in habilitados

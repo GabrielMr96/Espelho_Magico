@@ -34,6 +34,8 @@ class ItemTriagemClassificado:
     dono_sugerido: str | None = None
     destaque_score: int = 5
     complemento_util: bool = False
+    duplicata_recente: bool = False
+    continuacao_nova: bool = False
 
 
 @dataclass
@@ -114,15 +116,42 @@ def _cfg_triagem_efetiva(cfg_override: dict[str, Any] | None = None) -> dict[str
     return base
 
 
+def _normalizar_historico_recente(
+    itens_recentes: list[dict[str, Any]] | None,
+    limite: int = 25,
+) -> list[dict[str, str]]:
+    """Compacta títulos e entidades de `d-1..d-2` para dedup cross-language no prompt sem inflar tokens."""
+    if not itens_recentes:
+        return []
+    saida: list[dict[str, str]] = []
+    vistos: set[str] = set()
+    for it in itens_recentes:
+        if not isinstance(it, dict):
+            continue
+        tit = str(it.get("titulo_secao") or it.get("titulo") or it.get("titulo_ou_sujeito") or "").strip()
+        ents = str(it.get("entidades_chave") or it.get("entidades") or "").strip()
+        if not tit:
+            continue
+        chave = _norm_ascii(tit)
+        if not chave or chave in vistos:
+            continue
+        vistos.add(chave)
+        saida.append({"titulo": tit[:140], "entidades": ents[:140]})
+        if len(saida) >= limite:
+            break
+    return saida
+
+
 def _chave_cache_lote(
     versao_schema: str,
     prompt_sistema: str,
     programa: str,
     idioma: str,
     itens_norm: list[dict[str, str]],
+    historico_norm: list[dict[str, str]] | None = None,
 ) -> str:
     sha_prompt = hashlib.sha256(prompt_sistema.encode("utf-8")).hexdigest()[:16]
-    payload = {
+    payload: dict[str, Any] = {
         "v": versao_schema,
         "p": sha_prompt,
         "prog": _norm_ascii(programa),
@@ -137,6 +166,8 @@ def _chave_cache_lote(
             for it in itens_norm
         ],
     }
+    if historico_norm:
+        payload["hist"] = historico_norm
     bruto = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(bruto.encode("utf-8")).hexdigest()
 
@@ -205,6 +236,10 @@ def _parsear_e_validar_lote(
         complemento_util = obj.get("complemento_util")
         if not isinstance(escopo_ok, bool) or not isinstance(evergreen, bool) or not isinstance(complemento_util, bool):
             raise ValueError(f"Campos booleanos inválidos no item {item_id!r}.")
+        duplicata_recente = obj.get("duplicata_recente", False)
+        continuacao_nova = obj.get("continuacao_nova", False)
+        if not isinstance(duplicata_recente, bool) or not isinstance(continuacao_nova, bool):
+            raise ValueError(f"Campos duplicata_recente/continuacao_nova inválidos no item {item_id!r}.")
 
         score = obj.get("destaque_score")
         if isinstance(score, bool) or not isinstance(score, int) or not (1 <= score <= 10):
@@ -236,6 +271,8 @@ def _parsear_e_validar_lote(
             dono_sugerido=dono_limpo,
             destaque_score=score,
             complemento_util=complemento_util,
+            duplicata_recente=duplicata_recente,
+            continuacao_nova=continuacao_nova,
         )
 
     faltantes = esperados_set - vistos
@@ -293,6 +330,7 @@ def classificar_lote_triagem(
     cliente_llm: Any = None,
     cfg: dict[str, Any] | None = None,
     modo_offline: bool = False,
+    itens_recentes: list[dict[str, Any]] | None = None,
 ) -> ResultadoTriagem:
     """Classifica um lote de notícias via LLM JSON com validação estrita, cache SHA-256 e fail-open."""
     cfg_ef = _cfg_triagem_efetiva(cfg)
@@ -352,20 +390,22 @@ def classificar_lote_triagem(
     tam_bloco = max(1, int(cfg_ef.get("max_itens_por_chamada", 35)))
     programas_arb = list(cfg_ef.get("programas_ptbr_arbitraveis") or [])
 
+    historico_norm = _normalizar_historico_recente(itens_recentes)
+
     for ini in range(0, len(itens_norm), tam_bloco):
         bloco = itens_norm[ini:ini + tam_bloco]
         ids_bloco = [b["id"] for b in bloco]
-        chave = _chave_cache_lote(versao_schema, prompt_sistema, programa, lang_ef, bloco)
+        chave = _chave_cache_lote(versao_schema, prompt_sistema, programa, lang_ef, bloco, historico_norm=historico_norm)
 
         resposta_raw = _ler_cache_lote(dir_cache, chave) if usar_cache else None
         veio_cache = resposta_raw is not None
         if veio_cache:
             res.cache_hits += 1
         else:
-            payload_json = json.dumps(
-                {"programa": programa, "idioma": lang_ef, "itens": bloco},
-                ensure_ascii=False,
-            )
+            payload_obj: dict[str, Any] = {"programa": programa, "idioma": lang_ef, "itens": bloco}
+            if historico_norm:
+                payload_obj["historico_recente_d1_d2"] = historico_norm
+            payload_json = json.dumps(payload_obj, ensure_ascii=False)
             try:
                 resposta_raw = _invocar_cliente_llm(cliente_llm, payload_json, prompt_sistema, cfg_ef)
                 res.chamadas_llm += 1
@@ -437,6 +477,7 @@ def aplicar_triagem_lote_itens(
     cfg: dict[str, Any] | None = None,
     modo_offline: bool = False,
     max_destaques: int | None = None,
+    itens_recentes: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Aplica classificação em lote sobre uma lista de notícias mantendo fallback conservador."""
     cfg_ef = _cfg_triagem_efetiva(cfg)
@@ -446,6 +487,7 @@ def aplicar_triagem_lote_itens(
         "motivo_fallback": "",
         "descartados_escopo": 0,
         "descartados_evergreen": 0,
+        "descartados_duplicata_recente": 0,
         "agrupados_evento": 0,
         "chamadas_llm": 0,
         "cache_hits": 0,
@@ -468,6 +510,7 @@ def aplicar_triagem_lote_itens(
         cliente_llm=cliente_llm,
         cfg=cfg_ef,
         modo_offline=modo_offline,
+        itens_recentes=itens_recentes,
     )
     stats["chamadas_llm"] = res.chamadas_llm
     stats["cache_hits"] = res.cache_hits
@@ -508,10 +551,19 @@ def aplicar_triagem_lote_itens(
                 f"triagem_lote_descarte (evergreen) [{escape(programa)}]: '{escape(tit_log)}'"
             )
             continue
+        # Trava anti-excesso: só descarta duplicata d-1..d-2 quando NÃO for continuação nova real.
+        if cls.duplicata_recente and not cls.continuacao_nova:
+            stats["descartados_duplicata_recente"] += 1
+            logger.info(
+                f"triagem_lote_descarte (duplicata_recente) [{escape(programa)}]: '{escape(tit_log)}'"
+            )
+            continue
 
         it_id["evento_key"] = cls.evento_key
         it_id["dono_sugerido"] = None if _eh_programa_en(programa, idioma) else cls.dono_sugerido
         it_id["destaque_score"] = cls.destaque_score
+        if cls.continuacao_nova:
+            it_id["continuacao_nova"] = True
         sobreviventes.append((it_id, cls))
 
     # Nunca esvazia completamente o programa por um descarte excessivo do classificador.

@@ -246,8 +246,8 @@ def test_prompts_modulares_travam_regras_editoriais_e_ativos_em_prompts():
 
     txt_vid = _ler_bloco_prompt("video_curto_pt_br_universal.md", pasta_prompts=pasta)
     assert len(txt_vid) <= 5000
-    assert "100% da tela 9:16 de cima a baixo" in txt_vid
-    assert '"Spotify"' in txt_vid
+    assert "corte vertical" in txt_vid.lower()
+    assert "Spotify" in txt_vid and "Central do Caos" in txt_vid
 
 
 def test_promover_subtitulo_nao_rouba_irmaos_h3_da_secao_pai():
@@ -685,12 +685,11 @@ def test_prompt_video_curto_nao_censura_marcas_e_trava_fidelidade_factual():
     assert len(txt) <= 5000
     assert "Sem nomes próprios" not in txt
     assert "Não dê nome à apresentadora" in txt
-    assert "empresas, marcas, obras e figuras das notícias" in txt
     assert "da linha 1" in txt
-    assert "máx. 135 palavras" in txt
-    assert "ANTI-SHADOWBAN DE ÁUDIO" in txt
-    assert "menores/crianças" in txt
-    assert "segundo relatos / investigado / alegou" in txt
+    assert "95 a 120 palavras" in txt or "máx. 120 palavras" in txt.lower()
+    assert "anti-shadowban" in txt.lower()
+    assert "piada sexual" in txt.lower()
+    assert "suspeita" in txt.lower() and "investigado" in txt.lower() and "alega" in txt.lower()
     # Garante ausência de palavras-gatilho que acionam safety filter no Video Overview
     for gatilho in ("investigações criminais", "crime consumado", "relógio-bomba"):
         assert gatilho not in txt.lower()

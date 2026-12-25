@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_versao_v614_1():
-    assert VERSAO_ORQUESTRADOR.startswith("v6.1")
+    assert VERSAO_ORQUESTRADOR.startswith(("v6.1", "v7."))
 
 
 def test_hoje_eu_aprendi_preserva_fato_remove_despedida_e_allowlist_qa():

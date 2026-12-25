@@ -98,6 +98,11 @@ def parse_args(argv=None):
                         help="Desativa painel interativo, spinners e cores ANSI (modo texto puro).")
     parser.add_argument("--sem-memoria", action="store_true",
                         help="Desativa a injeção de callbacks da memória editorial de longo prazo nos Markdowns.")
+    grupo_v7 = parser.add_mutually_exclusive_group()
+    grupo_v7.add_argument("--extracao-json", dest="extracao_json", action="store_true", default=None,
+                          help="Força extração estruturada JSON v7.0-alpha para programas PT-BR nesta rodada.")
+    grupo_v7.add_argument("--sem-extracao-json", dest="extracao_json", action="store_false",
+                          help="Força o extrator legado v6.x em todos os programas nesta rodada.")
     return parser.parse_args(argv)
 
 
@@ -158,6 +163,7 @@ def main(argv=None):
             forcar=args.forcar,
             respeitar_grade=True,
             weekend_reader=args.weekend_reader,
+            extracao_json=args.extracao_json,
         )
         return executar(opcoes)
     except KeyboardInterrupt:

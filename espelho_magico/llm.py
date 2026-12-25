@@ -791,6 +791,8 @@ class GerenciadorGemini:
         rotulo_log="JSON",
         fail_fast_instabilidade=True,
         estatisticas_out=None,
+        response_schema=None,
+        max_output_tokens=None,
     ):
         """Executa chamada JSON enxuta usando rotação de chaves, circuit breaker e cache 404 (fail-open).
 
@@ -820,10 +822,15 @@ class GerenciadorGemini:
             "system_instruction": prompt_sistema,
             "temperature": temperature,
         }
+        if max_output_tokens is not None:
+            cfg_kwargs["max_output_tokens"] = int(max_output_tokens)
         if tools:
             cfg_kwargs["tools"] = tools
         else:
             cfg_kwargs["response_mime_type"] = "application/json"
+            # Suporta schema OpenAPI inline limpo (sem $defs/$ref/additionalProperties) na extração v7.0-alpha.
+            if response_schema is not None:
+                cfg_kwargs["response_schema"] = response_schema
         cfg_call = types.GenerateContentConfig(**cfg_kwargs)
 
         clientes = self._obter_clientes(timeout_override)

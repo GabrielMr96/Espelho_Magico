@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_versao_v615():
-    assert VERSAO_ORQUESTRADOR.startswith("v6.15")
+    assert VERSAO_ORQUESTRADOR.startswith(("v6.15", "v7."))
 
 
 def test_triagem_parse_valido_fence_strip_e_cache_sha256(tmp_path):
@@ -221,11 +221,12 @@ def test_contrato_schema_v7_e_adr():
 
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
-    for campo in ("versao_schema", "programa", "edicao", "data_iso", "idioma", "secoes", "quiz", "giro", "agenda"):
+    for campo in ("versao_schema", "data_cabecalho", "materias", "giro_rapido"):
         assert campo in schema["required"]
         assert campo in schema["properties"]
-    for def_nome in ("secao", "quiz", "item_giro", "bloco_agenda", "transferencia", "placar", "callback_ref"):
-        assert def_nome in schema["$defs"]
+    mat_props = schema["properties"]["materias"]["items"]["properties"]
+    assert "subsecoes" in mat_props
+    assert "agenda" in schema["properties"] and "quiz" in schema["properties"]
     adr_txt = adr_path.read_text(encoding="utf-8")
     assert "BLOB" in adr_txt and "sqlite-vec" in adr_txt and "Editor-Chefe" in adr_txt
 

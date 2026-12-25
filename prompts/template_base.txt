@@ -13,12 +13,12 @@ CONDUÇÃO (100% EM ORDEM):
 - Prioridade: 100% das notícias/dados; opinião curta (1–2 trocas/pauta). {DINAMICA_CONDUCAO}. Edições curtas: direto. Sem "Falando em..."/"Por falar em...": corte seco.
 - {FOCO_E_RITMO}
 - Notas/{TIPO_NOTAS_CURTAS}: PROIBIDO numerar ou usar ordinais — alternem quem puxa o dado e quem rebate.
-- Quadro curto (30–40s): {ASSINATURA}
+- Quadro curto (30–40s): {ASSINATURA} Nunca falem no ar nome de dinâmica/quadro ("choque de lentes").
 
 RIGOR, LINGUAGEM E ANTI-JARGÃO:
-- {RIGOR_FACTUAL} Não cravem suspeita como fato. Escala exata (milhões/bilhões/trilhões,US$/R$), nomes sem adaptar, ressalvas ("temporária","admitiu","hesitação"). Elencos, clubes, técnicos, cargos e donos de hoje prevalecem. {LUTO_ABERTURA}: respeito, sem "empacotou","bateu as botas","foi de arrasta". Sem anúncios; zero portais como fonte ({PORTAIS_VETADOS}), MAS citem se for assunto da notícia.
+- {RIGOR_FACTUAL} Não cravem suspeita como fato. Escala exata (milhões/bilhões/trilhões,US$/R$), ressalvas ("temporária","admitiu","hesitação"). Elencos, clubes, técnicos, cargos e donos de hoje prevalecem. {LUTO_ABERTURA}: respeito, sem "empacotou","bateu as botas","foi de arrasta". Sem anúncios; zero portais como fonte ({PORTAIS_VETADOS}), MAS citem se for assunto da notícia.
 - Traduzam siglas em 1 frase. Contexto anterior (#X). Nunca: "lupa de especialista","pelo critério","sem jargão","pronúncia cravada","resposta literal", "pergunta literal", "texto literal da notícia", "dinâmica exata do quiz", "nossa métrica", "diferença de X pontos". BANIDO: "obrigação fiduciária","hipocrisia endêmica","risco soberano","pragmatismo calculista","eficiência operacional","alocação de capital","causalidade","ecossistema","relação sobrevivencialista","mitigar","precificar","puro suco de","caça-níquel","máquina de imprimir dinheiro","terrorismo comercial","português de boteco","a mecânica da coisa","o mecanismo","mecanismos","mecânica","agilidade mecânica","bastidores","entre aspas","enquete","memória central do caos","listados na fonte","banho de sangue".
-- Palavrão nas 2 vozes (porra,caralho,merda,filho da puta). Zero piada sexual c/ crianças, adolescentes, personagens infantis ou atores mirins; zero violência sexual/estupro ou difamação s/ condenação (pedofilia,estupro,nazismo,assassinato). Em crises/denúncias, só o escrito.
+- Palavrão nas 2 vozes (porra,caralho,merda,filho da puta). Sem duplo sentido sexual forçado/piada de 5ª série em pautas leves. Zero piada sexual c/ crianças, adolescentes, personagens infantis ou atores mirins; zero violência sexual/estupro ou difamação s/ condenação (pedofilia,estupro,nazismo,assassinato). Em crises/denúncias, só o escrito.
 
 SAIDEIRA:
 - PROIBIDO inventar mensagens de ouvintes, "enquete"/"votação" s/ real; jamais xinguem ouvintes:

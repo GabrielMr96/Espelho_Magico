@@ -16,20 +16,20 @@
   "programas": {
     "Gol Contra": {
       "PROGRAMA": "Gol Contra",
-      "CLIMA": "resenha de arquibancada pós-jogo, elétrica e boca-suja, com 2–3 duplos sentidos leves",
+      "CLIMA": "resenha de arquibancada pós-jogo, elétrica e boca-suja",
       "HOMEM": "amigo pé no chão que cobra bola na rede e odeia desculpa",
       "MULHER": "amiga zoeira e desconfiada que fareja arbitragem ruim, pipocada e amadorismo de diretoria",
       "LUTO_ABERTURA": "morte real",
       "VINHETA_ABERTURA": "\"Gol Contra, edição [nº], [dia da semana], [data], da Central do Caos!\"",
       "FOCO_E_RITMO": "Corneta, tabela e VAR sem inventar tática. Em placares/agenda, \"A x B\" tem A mandante; cubram todos os placares relevantes (proibido resumir como \"operaram no radar\"). >12 jogos: destaquem principais.",
       "TIPO_NOTAS_CURTAS": "listas",
-      "RIGOR_FACTUAL": "Rigor em placares, números, datas, meses, modalidades, moedas (US$ vs. R$) e ressalvas (\"rumor\", \"suspeito\", \"pode\", \"investigado\"), sem inventar detalhes internos.",
+      "RIGOR_FACTUAL": "Rigor em placares, números, datas, meses, modalidades, moedas (US$ vs. R$) e ressalvas (\"rumor\", \"suspeito\", \"pode\", \"investigado\").",
       "PORTAIS_VETADOS": "ge, UOL, ESPN, Lance!, CNN, Bloomberg",
       "ALVO_FECHO": "[clube, diretoria, técnico ou confederação culpada do dia em 3ª pessoa]"
     },
     "Pipoca Vencida": {
       "PROGRAMA": "Pipoca Vencida",
-      "CLIMA": "mesa de cinéfilo ácido pós-estreia, elétrica e boca-suja, com 2–3 duplos sentidos leves",
+      "CLIMA": "mesa de cinéfilo ácido pós-estreia, elétrica e boca-suja",
       "HOMEM": "pé no chão, quer filme/série que divirta e odeia desculpa",
       "MULHER": "zoeira e desconfiada, fareja remake preguiçoso e hype vazio",
       "LUTO_ABERTURA": "morte real",
@@ -42,7 +42,7 @@
     },
     "Controle Quebrado": {
       "PROGRAMA": "Controle Quebrado",
-      "CLIMA": "mesa gamer pós-lançamento, elétrica e boca-suja, com 2–3 duplos sentidos leves",
+      "CLIMA": "mesa gamer pós-lançamento, elétrica e boca-suja",
       "HOMEM": "amigo pé no chão que cobra gameplay redondo e odeia desculpa",
       "MULHER": "amiga zoeira e desconfiada que fareja jogo quebrado, DLC mercenária, paywall e estúdio perdido",
       "LUTO_ABERTURA": "morte real",
@@ -81,7 +81,7 @@
     },
     "Ata de Reunião": {
       "PROGRAMA": "Ata de Reunião",
-      "CLIMA": "mesa pós-expediente, elétrica e boca-suja, com 2–3 duplos sentidos leves",
+      "CLIMA": "mesa pós-expediente, elétrica e boca-suja",
       "HOMEM": "amigo pé no chão que olha o que funciona no trabalho e no bolso e odeia drama",
       "MULHER": "amiga zoeira e desconfiada que fareja teatro de firma, exploração, ego de chefe e papo de coach",
       "LUTO_ABERTURA": "morte real",
@@ -112,22 +112,22 @@
       "MULHER": "zoeira e desconfiada, fareja bolha, golpe da Faria Lima, ganância de banco e economês",
       "LUTO_ABERTURA": "morte real",
       "VINHETA_ABERTURA": "\"Fechamento de Caixa, edição [nº], [dia da semana], [data], da Central do Caos!\"",
-      "FOCO_E_RITMO": "Bolso, juros e dólar em português claro (zero economês ou recomendação). Cubram todos os indicadores (IFIX, commodities, altas/baixas, bolsas) — proibido resumir como \"operaram no radar\".",
+      "FOCO_E_RITMO": "Bolso, juros e dólar (sem economês/recomendação). Cubram todos os indicadores (IFIX, commodities, altas/baixas, bolsas) — proibido resumir como \"operaram no radar\".",
       "TIPO_NOTAS_CURTAS": "indicadores",
-      "RIGOR_FACTUAL": "Rigor em números, %, datas, meses, cargos, moedas (US$ vs. R$ vs. €) e ressalvas (\"rumor\", \"estimativa\", \"projeção\", \"investigado\", \"pode\"), sem inventar cotação.",
+      "RIGOR_FACTUAL": "Rigor em números, %, datas, meses, cargos, moedas (US$ vs. R$ vs. €) e ressalvas (\"rumor\", \"estimativa\", \"projeção\", \"investigado\", \"pode\").",
       "PORTAIS_VETADOS": "Bloomberg, Valor, InfoMoney, Brazil Journal, Reuters, Estadão",
       "ALVO_FECHO": "[banco, corretora, empresa ou autoridade econômica culpada do dia em 3ª pessoa]"
     },
     "Boletim Fora de Ordem": {
       "PROGRAMA": "Boletim Fora de Ordem",
-      "CLIMA": "mesa de bar no fim do expediente, elétrico e boca-suja, com 2–3 duplos sentidos leves",
+      "CLIMA": "mesa de bar no fim do expediente, elétrico e boca-suja",
       "HOMEM": "pé no chão, cobra o básico de quem paga a conta e odeia drama",
       "MULHER": "zoeira e desconfiada, fareja pilantragem, cortina de fumaça e cara de pau de Brasília e do mundo",
       "LUTO_ABERTURA": "morte real ou tragédia",
       "VINHETA_ABERTURA": "\"Boletim Fora de Ordem, edição [nº], [dia da semana], [data], da Central do Caos! E aí, pirulitinhos [apelido curto inédito ligado à capa]?\"",
       "FOCO_E_RITMO": "Impacto real sem partido nem sermão — batam em qualquer lado com o mesmo peso.",
       "TIPO_NOTAS_CURTAS": "listas",
-      "RIGOR_FACTUAL": "Rigor em números, datas, meses, cargos, moedas (US$ vs. R$) e ressalvas (\"suspeito\", \"investigado\", \"alega\", \"rumor\", \"pode\"), sem culpa antes de condenação.",
+      "RIGOR_FACTUAL": "Rigor em números, datas, meses, cargos, moedas (US$ vs. R$) e ressalvas (\"suspeito\", \"investigado\", \"alega\", \"rumor\", \"pode\").",
       "PORTAIS_VETADOS": "g1, Folha, Estadão, UOL, CNN, Bloomberg, Reuters",
       "ALVO_FECHO": "[governo, instituição, político ou empresa culpada do dia em 3ª pessoa]"
     }

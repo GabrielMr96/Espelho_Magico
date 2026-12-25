@@ -27,7 +27,7 @@ from espelho_magico.web_sources import eh_fora_de_escopo_programa
 
 
 def test_versao_v613_e_paridade_dinamicas():
-    assert VERSAO_ORQUESTRADOR.startswith("v6.")
+    assert VERSAO_ORQUESTRADOR.startswith(("v6.", "v7."))
     cfg = json.loads(Path("config.json").read_text(encoding="utf-8"))
     dyn = json.loads(Path("prompts/dinamicas.json").read_text(encoding="utf-8"))
     assert cfg["prompts_dinamicas"] == dyn
@@ -195,8 +195,8 @@ def test_higiene_bastidores_portais_ancora_escopo_e_dedup():
     out_b = sanear_bastidores_prosa(md_b)
     assert "## Bastidores da rodada" in out_b
     assert "*Bastidores do Futebol*" in out_b
-    assert "detalhes internos tensos" in out_b
-    assert "internamente," in out_b
+    assert "articulações internas tensos" in out_b
+    assert "fora dos holofotes," in out_b
 
     # Portais vetados: remove atribuição quando não é protagonista; preserva quando é assunto
     md_p = (

@@ -228,6 +228,7 @@ class Opcoes:
     forcar: bool = False
     respeitar_grade: bool = False
     weekend_reader: str = "auto"
+    extracao_json: bool | None = None
 
 
 @dataclass
@@ -461,10 +462,18 @@ def _enriquecer_html_dono_arbitragem(em_dono, art_dono, art_perd):
     return True
 
 
-def aplicar_triagem_lote_rss_configs(configs, *, cliente_llm=None, modo_offline=False, cfg_triagem=None):
-    """Roda 1 chamada de triagem semântica em lote por programa com e-mail RSS (v6.15, fail-open)."""
+def aplicar_triagem_lote_rss_configs(
+    configs,
+    *,
+    cliente_llm=None,
+    modo_offline=False,
+    cfg_triagem=None,
+    caminho_memoria=None,
+):
+    """Roda 1 chamada de triagem semântica em lote por programa com e-mail RSS (v6.15/v7.0-alpha, fail-open)."""
     import html as _html
 
+    from .memoria_editorial import obter_itens_recentes_programa
     from .triagem_lote import aplicar_triagem_lote_itens
 
     resumo_total = {
@@ -473,6 +482,7 @@ def aplicar_triagem_lote_rss_configs(configs, *, cliente_llm=None, modo_offline=
         "cache_hits": 0,
         "descartados_escopo": 0,
         "descartados_evergreen": 0,
+        "descartados_duplicata_recente": 0,
         "agrupados_evento": 0,
         "evento_keys": 0,
         "fallbacks": 0,
@@ -491,6 +501,18 @@ def aplicar_triagem_lote_rss_configs(configs, *, cliente_llm=None, modo_offline=
             )
             idioma_cfg = "en" if eh_en else "pt"
             teto_dest = config.obter_config_triagem(cfg.titulo_base).get("max_destaques", 5)
+
+            # Carrega títulos/entidades d-1..d-2 do mesmo programa para dedup cross-language (EN↔PT) no prompt.
+            itens_recentes_prog = []
+            if caminho_memoria is not None:
+                try:
+                    itens_recentes_prog = obter_itens_recentes_programa(
+                        cfg.titulo_base,
+                        dias=2,
+                        caminho_db=caminho_memoria,
+                    )
+                except Exception as exc_rec:
+                    logger.debug(f"[TriagemLote] Histórico d-1..d-2 ignorado ({exc_rec}).")
 
             for em in rss_emails:
                 html_orig = em.get("conteudo_html") or ""
@@ -515,12 +537,14 @@ def aplicar_triagem_lote_rss_configs(configs, *, cliente_llm=None, modo_offline=
                     cfg=cfg_triagem,
                     modo_offline=modo_offline,
                     max_destaques=teto_dest,
+                    itens_recentes=itens_recentes_prog,
                 )
                 resumo_total["programas"] += 1
                 resumo_total["avaliados"] += len(itens_in)
                 resumo_total["cache_hits"] += int(st.get("cache_hits", 0))
                 resumo_total["descartados_escopo"] += int(st.get("descartados_escopo", 0))
                 resumo_total["descartados_evergreen"] += int(st.get("descartados_evergreen", 0))
+                resumo_total["descartados_duplicata_recente"] += int(st.get("descartados_duplicata_recente", 0))
                 resumo_total["agrupados_evento"] += int(st.get("agrupados_evento", 0))
                 resumo_total["evento_keys"] += sum(1 for f_it in filtrados if str(f_it.get("evento_key") or "").strip())
                 if st.get("fallback"):
@@ -1951,7 +1975,100 @@ class Pipeline:
         textos, emails_ok, entradas, itens_extraidos_ok, fontes_preparadas = [], [], [], [], []
         chaves_fontes = cfg.chaves_fontes or [cfg.chave]
         self._etapa(cfg, f"{len(emails_para_extrair)} edição(ões)", passo=1, etapa="Pré-limpeza HTML")
-        if cfg.unificar and len(emails_para_extrair) >= 2:
+
+        # Piloto v7.0-alpha: extração estruturada via `response_schema` + renderizador Python determinístico,
+        # com fallback automático para o fluxo legado v6.x em qualquer erro de API/JSON/validação.
+        usou_extracao_v7 = False
+        final = ""
+        relatorio = None
+        usar_v7 = (
+            config.programa_usa_extracao_v7(
+                cfg.titulo_base,
+                forcar_v7=getattr(self.opcoes, "extracao_json", None),
+                idioma=idioma,
+            )
+            and self.extrator is not None
+            and getattr(self.extrator, "gemini", None) is not None
+        )
+        if usar_v7:
+            try:
+                from .extrator_v7 import extrair_edicao_estruturada_v7
+                from .renderizador_v7 import renderizar_edicao_v7
+                from .validacao import RelatorioValidacao
+
+                prep_v7 = [
+                    self._preparar(e, idioma=idioma, envolver_documento=False)
+                    for e, _ in emails_para_extrair
+                ]
+                if len(prep_v7) >= 2:
+                    corpo_in_v7 = "\n\n".join(
+                        f"--- INÍCIO DA EDIÇÃO {idx + 1} ---\n\n{p}" for idx, p in enumerate(prep_v7)
+                    )
+                else:
+                    corpo_in_v7 = prep_v7[0] if prep_v7 else ""
+                doc_in_v7 = f"<documento_entrada>\n{corpo_in_v7}\n</documento_entrada>"
+                self._etapa(cfg, "extração estruturada v7", passo=2, etapa="Extração LLM")
+                ed_v7, meta_v7 = extrair_edicao_estruturada_v7(
+                    doc_in_v7,
+                    programa=cfg.titulo_base,
+                    gerenciador_gemini=getattr(self.extrator, "gemini", None),
+                    contexto_edicao_anterior=cfg.contexto_edicao_anterior,
+                    cfg_triagem=config.obter_config_triagem(cfg.titulo_base)
+                    if any(e.get("origem") == "rss" for e, _ in emails_para_extrair)
+                    else None,
+                    chave_fonte=cfg.chave,
+                    idioma=idioma,
+                )
+                if ed_v7 is not None and meta_v7.get("sucesso"):
+                    hoje_v7 = datetime.date.today()
+                    meses_pt_v7 = (
+                        "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+                        "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+                    )
+                    data_fb = f"{hoje_v7.day} de {meses_pt_v7[hoje_v7.month - 1]} de {hoje_v7.year}"
+                    md_v7 = renderizar_edicao_v7(
+                        ed_v7,
+                        programa=cfg.titulo_base,
+                        data_cabecalho_fallback=data_fb,
+                        idioma=idioma,
+                    )
+                    if md_v7 and not eh_extracao_vazia_ou_invalida(md_v7):
+                        usou_extracao_v7 = True
+                        entradas.append(doc_in_v7)
+                        for (e, mantidas), prep in zip(emails_para_extrair, prep_v7):
+                            emails_ok.append(e)
+                            itens_extraidos_ok.extend(mantidas)
+                            fontes_preparadas.append(prep)
+                        if resultados_futebol and "## RESULTADOS RECENTES" in resultados_futebol:
+                            resultados_futebol = consolidar_bloco_resultados_recentes(resultados_futebol)
+                            final = re.sub(r"\n{3,}", "\n\n", inserir_apos_h1(md_v7, resultados_futebol)).strip()
+                        else:
+                            final = md_v7
+                        relatorio = RelatorioValidacao()
+                        log_detalhe.info(
+                            f"[cyan]🧩 Extração v7.0-alpha ({escape(cfg.titulo_base)}, "
+                            f"{escape(meta_v7.get('modelo') or 'gemini')}): "
+                            f"{meta_v7.get('materias', 0)} matéria(s), {meta_v7.get('giro', 0)} giro(s) "
+                            "(bypass de regex estrutural ativo)[/cyan]"
+                        )
+            except Exception as exc_v7:
+                usou_extracao_v7 = False
+                logger.warning(
+                    f"[yellow]⚠ Extração v7.0-alpha falhou ({escape(cfg.titulo_base)}): "
+                    f"{escape(str(exc_v7)[:140])} — acionando fallback legado v6.x.[/yellow]"
+                )
+            if not usou_extracao_v7 and not config.EXTRACAO_V7_FALLBACK_LEGADO:
+                self._concluir_etapa(cfg, "falha na extração v7 (sem fallback)", status="erro")
+                return ResultadoGrupo(
+                    nome,
+                    "erro",
+                    f"❌ Erro na extração estruturada v7 para {cfg.nome_final}",
+                    "Falha no extrator v7 (fallback desativado)",
+                    time.time() - inicio,
+                    fontes=n_emails,
+                )
+
+        if not usou_extracao_v7 and cfg.unificar and len(emails_para_extrair) >= 2:
             def _rotulo_edicao(idx, item):
                 fk = (item.get("fonte_chave") or "").strip()
                 return f"--- INÍCIO DA EDIÇÃO {idx} ({fk}) ---" if fk and len(chaves_fontes) > 1 else f"--- INÍCIO DA EDIÇÃO {idx} ---"
@@ -1986,7 +2103,7 @@ class Pipeline:
                     emails_ok.append(e)
                     itens_extraidos_ok.extend(mantidas)
                     fontes_preparadas.append(prep)
-        else:
+        elif not usou_extracao_v7:
             prompt_grupo = self._montar_prompt(
                 cfg.chave,
                 unificar=False,
@@ -2013,203 +2130,204 @@ class Pipeline:
                 if i < n_ext - 1:
                     time.sleep(2)
 
-        if not textos:
-            logger.error(f"[bold red]✖ Falha ao gerar texto para {escape(cfg.nome_final)}[/bold red]")
-            self._concluir_etapa(cfg, "falha na extração LLM", status="erro")
-            return ResultadoGrupo(
-                nome,
-                "erro",
-                f"❌ Erro ao gerar {cfg.nome_final}",
-                "Falha na IA (e-mails continuam não lidos)",
-                time.time() - inicio,
-                fontes=n_emails,
-            )
-
-        corpo_editorial = sanitizar_markdown_final(SEPARADOR.join(textos), consolidar=False, idioma=idioma)
-        if eh_extracao_vazia_ou_invalida(corpo_editorial):
-            logger.warning(
-                f"[bold yellow]⚠ E-mail(s) sem conteúdo editorial válido ({len(corpo_editorial)} caracteres). "
-                f"Edição descartada para não gerar arquivo vazio.[/bold yellow]"
-            )
-            if not self.opcoes.dry_run:
-                registrar_fontes_processadas(emails_ok + emails_so_duplicados, cfg.chave, self.caminho_controle_fontes)
-                if self.gmail:
-                    for email_item in emails_ok + emails_so_duplicados:
-                        if email_item.get("id"):
-                            marcar_como_lido(self.gmail, email_item["id"])
-            for ck in getattr(self._tls_extracao, "chaves_cache_grupo", []):
-                _remover_cache_partes(self.pasta_cache_partes, ck)
-            self._concluir_etapa(cfg, "ignorado (sem notícias)", status="ignorado")
-            return ResultadoGrupo(
-                nome,
-                "ignorado",
-                f"⏭️ {cfg.nome_final} ignorado (e-mail promocional/administrativo ou repetido sem novidades)",
-                "Ignorado: sem notícias novas",
-                time.time() - inicio,
-                fontes=n_emails,
-            )
-
-        if resultados_futebol and "## RESULTADOS RECENTES" in resultados_futebol:
-            resultados_futebol = consolidar_bloco_resultados_recentes(resultados_futebol)
-            final = re.sub(r"\n{3,}", "\n\n", inserir_apos_h1(corpo_editorial, resultados_futebol)).strip()
-        else:
-            final = corpo_editorial
-
-        self._etapa(cfg, "agrupando e deduplicando", passo=3, etapa="Consolidação & Realinhamento")
-        final, info_consol = consolidar_secoes_mesmo_assunto_detalhado(final)
-        subsecoes_consol = len(info_consol["secoes_concatenadas"])
-        if info_consol["secoes_concatenadas"] or info_consol["bullets_absorvidos"]:
-            partes_log = []
-            if info_consol["secoes_concatenadas"]:
-                partes_log.append(f"{len(info_consol['secoes_concatenadas'])} seção(ões) concatenada(s)")
-            if info_consol["bullets_absorvidos"]:
-                partes_log.append(f"{len(info_consol['bullets_absorvidos'])} bullet(s) curto(s) absorvido(s)")
-            log_detalhe.info(f"[cyan]🔗 Consolidação de pautas: {', '.join(partes_log)} (sem perda de conteúdo)[/cyan]")
-
-        self._etapa(cfg, "integridade e cobertura", passo=5, etapa="Validação & QA")
-        self._tls_extracao.prefixo_etapa = "verificação"
-        log_detalhe.info("[cyan]🔎 Dupla verificação: conferindo estrutura, cobertura das pautas e idioma...[/cyan]")
-
-        def notificar_verificacao(evento, regra, **dados):
-            rotulo = escape(f"[{regra}]")
-            if evento == "ia_inicio":
-                etapa_msg = dados.get("etapa") or f"IA · {regra}"
-                self._tls_extracao.prefixo_etapa = etapa_msg
-                self._etapa(cfg, etapa_msg, passo=5, etapa="Validação & QA", nivel="aviso")
-                log_detalhe.info(
-                    f"[cyan]🔎 Dupla verificação {rotulo}:[/cyan] "
-                    f"encontrado {escape(dados.get('encontrado', ''))} → {escape(dados.get('acao', 'corrigindo com IA...'))}"
-                )
-            elif evento == "corrigido":
-                corr = escape(dados.get("corrigido", ""))
-                if dados.get("usou_ia"):
-                    log_detalhe.info(f"[cyan]🔧 Dupla verificação {rotulo}:[/cyan] corrigido — {corr}")
-                else:
-                    enc = escape(dados.get("encontrado", ""))
-                    log_detalhe.info(f"[cyan]🔧 Dupla verificação {rotulo}:[/cyan] encontrado {enc} → corrigido: {corr}")
-            elif evento == "aviso":
-                enc = escape(dados.get("encontrado", ""))
-                logger.warning(f"[yellow]⚠ Dupla verificação {rotulo}:[/yellow] encontrado {enc}")
-
         def reparar_com_ia(conteudo, prompt):
             return self.extrator.extrair(conteudo, prompt)
 
-        def revisar_estrutura_aux(conteudo, prompt):
-            return self._extrair_auxiliar(conteudo, prompt, apenas_tier_principal=False, preferir_leve=True)
+        if not usou_extracao_v7:
+            if not textos:
+                logger.error(f"[bold red]✖ Falha ao gerar texto para {escape(cfg.nome_final)}[/bold red]")
+                self._concluir_etapa(cfg, "falha na extração LLM", status="erro")
+                return ResultadoGrupo(
+                    nome,
+                    "erro",
+                    f"❌ Erro ao gerar {cfg.nome_final}",
+                    "Falha na IA (e-mails continuam não lidos)",
+                    time.time() - inicio,
+                    fontes=n_emails,
+                )
 
-        foi_fatiado = bool(getattr(self._tls_extracao, "foi_fatiado", False))
-        revisar_estrutura = (
-            revisar_estrutura_aux
-            if (
-                config.DUPLA_PASSAGEM_REVISAO
-                and self.extrator
-                and (foi_fatiado or (cfg.unificar and len(emails_para_extrair) >= 2))
-            )
-            else None
-        )
+            corpo_editorial = sanitizar_markdown_final(SEPARADOR.join(textos), consolidar=False, idioma=idioma)
+            if eh_extracao_vazia_ou_invalida(corpo_editorial):
+                logger.warning(
+                    f"[bold yellow]⚠ E-mail(s) sem conteúdo editorial válido ({len(corpo_editorial)} caracteres). "
+                    f"Edição descartada para não gerar arquivo vazio.[/bold yellow]"
+                )
+                if not self.opcoes.dry_run:
+                    registrar_fontes_processadas(emails_ok + emails_so_duplicados, cfg.chave, self.caminho_controle_fontes)
+                    if self.gmail:
+                        for email_item in emails_ok + emails_so_duplicados:
+                            if email_item.get("id"):
+                                marcar_como_lido(self.gmail, email_item["id"])
+                for ck in getattr(self._tls_extracao, "chaves_cache_grupo", []):
+                    _remover_cache_partes(self.pasta_cache_partes, ck)
+                self._concluir_etapa(cfg, "ignorado (sem notícias)", status="ignorado")
+                return ResultadoGrupo(
+                    nome,
+                    "ignorado",
+                    f"⏭️ {cfg.nome_final} ignorado (e-mail promocional/administrativo ou repetido sem novidades)",
+                    "Ignorado: sem notícias novas",
+                    time.time() - inicio,
+                    fontes=n_emails,
+                )
 
-        entradas_integridade = entradas
-        if self.usar_memoria_editorial and len(entradas) >= 2:
-            m_ed_int = re.search(r"#(\d+)", cfg.nome_final or "")
-            ed_int = int(m_ed_int.group(1)) if m_ed_int else None
-            entradas_integridade = _filtrar_blocos_requentados_baseline_integridade(
-                entradas,
-                programa=cfg.titulo_base,
-                edicao_atual=ed_int,
-                caminho_db=self.caminho_memoria_editorial,
-                dias_recentes=getattr(config, "MEMORIA_ANTIREQUENTAMENTO_DIAS", 3),
-            )
-        final, relatorio = aplicar_dupla_verificacao(
-            final, "\n\n".join(entradas_integridade), idioma,
-            extrair_data=extrair_data_de_texto,
-            reparar=reparar_com_ia if self.extrator else None,
-            notificar=notificar_verificacao,
-            revisar_estrutura=revisar_estrutura,
-            contexto_edicao_anterior=cfg.contexto_edicao_anterior,
-        )
-        # Pós-revisão: converte diálogos de roteiro, unifica seções ## duplicadas, realoca Em alta/Em baixa, deduplica mercado e consolida
-        final = converter_dialogos_roteiro_em_prosa(final, idioma=idioma)
-        final = deduplicar_secoes(final, consolidar=False)
-        final = realocar_em_alta_em_baixa(final)
-        final = deduplicar_fechamento_mercado(final)
-        final = remover_secoes_vazias(final)
-        final, info_consol2 = consolidar_secoes_mesmo_assunto_detalhado(
-            final,
-            titulos_protegidos=getattr(relatorio, "titulos_promovidos_revisao", None),
-        )
-        subsecoes_consol += len(info_consol2["secoes_concatenadas"])
-        final = deduplicar_giros_contra_manchetes(final)
-        final = deduplicar_paragrafos_intra_secao(final)
-        final, info_realin = realinhar_subsecoes_desalinhadas_detalhado(final)
-        if info_realin["redirecionadas"] or info_realin["promovidas"]:
-            partes_r = []
-            if info_realin["redirecionadas"]:
-                partes_r.append(f"{len(info_realin['redirecionadas'])} subseção(ões) redirecionada(s)")
-            if info_realin["promovidas"]:
-                partes_r.append(f"{len(info_realin['promovidas'])} promovida(s) para '##'")
-            log_detalhe.info(f"[cyan]🧭 Realinhamento de subseções: {', '.join(partes_r)}[/cyan]")
-        try:
-            def reconciliar_ia_aux(conteudo, prompt):
+            if resultados_futebol and "## RESULTADOS RECENTES" in resultados_futebol:
+                resultados_futebol = consolidar_bloco_resultados_recentes(resultados_futebol)
+                final = re.sub(r"\n{3,}", "\n\n", inserir_apos_h1(corpo_editorial, resultados_futebol)).strip()
+            else:
+                final = corpo_editorial
+
+            self._etapa(cfg, "agrupando e deduplicando", passo=3, etapa="Consolidação & Realinhamento")
+            final, info_consol = consolidar_secoes_mesmo_assunto_detalhado(final)
+            subsecoes_consol = len(info_consol["secoes_concatenadas"])
+            if info_consol["secoes_concatenadas"] or info_consol["bullets_absorvidos"]:
+                partes_log = []
+                if info_consol["secoes_concatenadas"]:
+                    partes_log.append(f"{len(info_consol['secoes_concatenadas'])} seção(ões) concatenada(s)")
+                if info_consol["bullets_absorvidos"]:
+                    partes_log.append(f"{len(info_consol['bullets_absorvidos'])} bullet(s) curto(s) absorvido(s)")
+                log_detalhe.info(f"[cyan]🔗 Consolidação de pautas: {', '.join(partes_log)} (sem perda de conteúdo)[/cyan]")
+
+            self._etapa(cfg, "integridade e cobertura", passo=5, etapa="Validação & QA")
+            self._tls_extracao.prefixo_etapa = "verificação"
+            log_detalhe.info("[cyan]🔎 Dupla verificação: conferindo estrutura, cobertura das pautas e idioma...[/cyan]")
+
+            def notificar_verificacao(evento, regra, **dados):
+                rotulo = escape(f"[{regra}]")
+                if evento == "ia_inicio":
+                    etapa_msg = dados.get("etapa") or f"IA · {regra}"
+                    self._tls_extracao.prefixo_etapa = etapa_msg
+                    self._etapa(cfg, etapa_msg, passo=5, etapa="Validação & QA", nivel="aviso")
+                    log_detalhe.info(
+                        f"[cyan]🔎 Dupla verificação {rotulo}:[/cyan] "
+                        f"encontrado {escape(dados.get('encontrado', ''))} → {escape(dados.get('acao', 'corrigindo com IA...'))}"
+                    )
+                elif evento == "corrigido":
+                    corr = escape(dados.get("corrigido", ""))
+                    if dados.get("usou_ia"):
+                        log_detalhe.info(f"[cyan]🔧 Dupla verificação {rotulo}:[/cyan] corrigido — {corr}")
+                    else:
+                        enc = escape(dados.get("encontrado", ""))
+                        log_detalhe.info(f"[cyan]🔧 Dupla verificação {rotulo}:[/cyan] encontrado {enc} → corrigido: {corr}")
+                elif evento == "aviso":
+                    enc = escape(dados.get("encontrado", ""))
+                    logger.warning(f"[yellow]⚠ Dupla verificação {rotulo}:[/yellow] encontrado {enc}")
+
+            def revisar_estrutura_aux(conteudo, prompt):
                 return self._extrair_auxiliar(conteudo, prompt, apenas_tier_principal=False, preferir_leve=True)
 
-            tem_resultados_externos = bool(resultados_futebol and "## RESULTADOS RECENTES" in resultados_futebol)
-            num_fontes_unificadas = len(emails_ok) if (len(emails_ok) >= 2 and (cfg.unificar or subsecoes_consol > 0)) else 1
-            titulos_concat = list(info_consol["secoes_concatenadas"]) + list(info_consol2["secoes_concatenadas"])
-            secoes_multi = (
-                identificar_secoes_multifonte(final, fontes_preparadas, titulos_concatenados=titulos_concat)
-                if num_fontes_unificadas >= 2
+            foi_fatiado = bool(getattr(self._tls_extracao, "foi_fatiado", False))
+            revisar_estrutura = (
+                revisar_estrutura_aux
+                if (
+                    config.DUPLA_PASSAGEM_REVISAO
+                    and self.extrator
+                    and (foi_fatiado or (cfg.unificar and len(emails_para_extrair) >= 2))
+                )
                 else None
             )
-            final, info_reconc = reconciliar_conflitos_factuais_detalhado(
-                final,
-                idioma=idioma,
-                reconciliar_ia=reconciliar_ia_aux if self.extrator else None,
-                num_fontes=num_fontes_unificadas,
-                secoes_multifonte=secoes_multi,
-                permitir_placar_resultados_externos=tem_resultados_externos,
-            )
-            if info_reconc["conflitos_detectados"]:
-                log_detalhe.info(
-                    f"[cyan]⚖ Reconciliação factual: {len(info_reconc['conflitos_detectados'])} divergência(s) tratada(s)[/cyan]"
-                )
-        except Exception as exc_rec:
-            logger.warning(f"[yellow]⚠ Erro ao reconciliar conflitos factuais ({escape(str(exc_rec))}).[/yellow]")
-        final, info_cat = condensar_catalogos_mensais_detalhado(
-            final,
-            max_itens_por_plataforma=config.CONDENSAR_CATALOGO_MAX_ITENS,
-        )
-        if info_cat["secoes_duplicadas_removidas"] or info_cat["blocos_condensados"]:
-            partes_cat = []
-            if info_cat["secoes_duplicadas_removidas"]:
-                partes_cat.append(f"{len(info_cat['secoes_duplicadas_removidas'])} lista(s) mensal(is) duplicada(s) removida(s)")
-            if info_cat["blocos_condensados"]:
-                partes_cat.append(f"{info_cat['blocos_condensados']} bloco(s) de catálogo condensado(s) (-{info_cat['itens_omitidos']} itens)")
-            log_detalhe.info(f"[cyan]🎬 Curadoria de catálogo mensal: {', '.join(partes_cat)}[/cyan]")
-        if (
-            config.COMPACTAR_MEGA_EDICAO
-            and self.extrator
-            and len(final.encode("utf-8")) > config.COMPACTAR_MEGA_EDICAO_BYTES
-        ):
-            def compactar_secao_aux(conteudo, prompt):
-                timeout_comp = max(config.GEMINI_TIMEOUT_AUX, 60) if len(conteudo) >= 4000 else config.GEMINI_TIMEOUT_AUX
-                return self._extrair_auxiliar(
-                    conteudo, prompt, apenas_tier_principal=False, timeout_override=timeout_comp, preferir_leve=True
-                )
 
-            final, info_comp = compactar_mega_edicao_detalhado(
-                final,
-                idioma=idioma,
-                compactar=compactar_secao_aux,
-                limite_bytes=config.COMPACTAR_MEGA_EDICAO_BYTES,
-                min_chars_secao=config.COMPACTAR_SECAO_MIN_CHARS,
-            )
-            if info_comp["acionada"]:
-                kb_a = info_comp["bytes_antes"] / 1024
-                kb_d = info_comp["bytes_depois"] / 1024
-                log_detalhe.info(
-                    f"[cyan]✂️ Compactação factual (mega-edição): {len(info_comp['secoes_compactadas'])} seção(ões) "
-                    f"enxugada(s) ({kb_a:.1f} KB → {kb_d:.1f} KB, 100% das pautas e números preservados)[/cyan]"
+            entradas_integridade = entradas
+            if self.usar_memoria_editorial and len(entradas) >= 2:
+                m_ed_int = re.search(r"#(\d+)", cfg.nome_final or "")
+                ed_int = int(m_ed_int.group(1)) if m_ed_int else None
+                entradas_integridade = _filtrar_blocos_requentados_baseline_integridade(
+                    entradas,
+                    programa=cfg.titulo_base,
+                    edicao_atual=ed_int,
+                    caminho_db=self.caminho_memoria_editorial,
+                    dias_recentes=getattr(config, "MEMORIA_ANTIREQUENTAMENTO_DIAS", 3),
                 )
+            final, relatorio = aplicar_dupla_verificacao(
+                final, "\n\n".join(entradas_integridade), idioma,
+                extrair_data=extrair_data_de_texto,
+                reparar=reparar_com_ia if self.extrator else None,
+                notificar=notificar_verificacao,
+                revisar_estrutura=revisar_estrutura,
+                contexto_edicao_anterior=cfg.contexto_edicao_anterior,
+            )
+            # Pós-revisão: converte diálogos de roteiro, unifica seções ## duplicadas, realoca Em alta/Em baixa, deduplica mercado e consolida
+            final = converter_dialogos_roteiro_em_prosa(final, idioma=idioma)
+            final = deduplicar_secoes(final, consolidar=False)
+            final = realocar_em_alta_em_baixa(final)
+            final = deduplicar_fechamento_mercado(final)
+            final = remover_secoes_vazias(final)
+            final, info_consol2 = consolidar_secoes_mesmo_assunto_detalhado(
+                final,
+                titulos_protegidos=getattr(relatorio, "titulos_promovidos_revisao", None),
+            )
+            subsecoes_consol += len(info_consol2["secoes_concatenadas"])
+            final = deduplicar_giros_contra_manchetes(final)
+            final = deduplicar_paragrafos_intra_secao(final)
+            final, info_realin = realinhar_subsecoes_desalinhadas_detalhado(final)
+            if info_realin["redirecionadas"] or info_realin["promovidas"]:
+                partes_r = []
+                if info_realin["redirecionadas"]:
+                    partes_r.append(f"{len(info_realin['redirecionadas'])} subseção(ões) redirecionada(s)")
+                if info_realin["promovidas"]:
+                    partes_r.append(f"{len(info_realin['promovidas'])} promovida(s) para '##'")
+                log_detalhe.info(f"[cyan]🧭 Realinhamento de subseções: {', '.join(partes_r)}[/cyan]")
+            try:
+                def reconciliar_ia_aux(conteudo, prompt):
+                    return self._extrair_auxiliar(conteudo, prompt, apenas_tier_principal=False, preferir_leve=True)
+
+                tem_resultados_externos = bool(resultados_futebol and "## RESULTADOS RECENTES" in resultados_futebol)
+                num_fontes_unificadas = len(emails_ok) if (len(emails_ok) >= 2 and (cfg.unificar or subsecoes_consol > 0)) else 1
+                titulos_concat = list(info_consol["secoes_concatenadas"]) + list(info_consol2["secoes_concatenadas"])
+                secoes_multi = (
+                    identificar_secoes_multifonte(final, fontes_preparadas, titulos_concatenados=titulos_concat)
+                    if num_fontes_unificadas >= 2
+                    else None
+                )
+                final, info_reconc = reconciliar_conflitos_factuais_detalhado(
+                    final,
+                    idioma=idioma,
+                    reconciliar_ia=reconciliar_ia_aux if self.extrator else None,
+                    num_fontes=num_fontes_unificadas,
+                    secoes_multifonte=secoes_multi,
+                    permitir_placar_resultados_externos=tem_resultados_externos,
+                )
+                if info_reconc["conflitos_detectados"]:
+                    log_detalhe.info(
+                        f"[cyan]⚖ Reconciliação factual: {len(info_reconc['conflitos_detectados'])} divergência(s) tratada(s)[/cyan]"
+                    )
+            except Exception as exc_rec:
+                logger.warning(f"[yellow]⚠ Erro ao reconciliar conflitos factuais ({escape(str(exc_rec))}).[/yellow]")
+            final, info_cat = condensar_catalogos_mensais_detalhado(
+                final,
+                max_itens_por_plataforma=config.CONDENSAR_CATALOGO_MAX_ITENS,
+            )
+            if info_cat["secoes_duplicadas_removidas"] or info_cat["blocos_condensados"]:
+                partes_cat = []
+                if info_cat["secoes_duplicadas_removidas"]:
+                    partes_cat.append(f"{len(info_cat['secoes_duplicadas_removidas'])} lista(s) mensal(is) duplicada(s) removida(s)")
+                if info_cat["blocos_condensados"]:
+                    partes_cat.append(f"{info_cat['blocos_condensados']} bloco(s) de catálogo condensado(s) (-{info_cat['itens_omitidos']} itens)")
+                log_detalhe.info(f"[cyan]🎬 Curadoria de catálogo mensal: {', '.join(partes_cat)}[/cyan]")
+            if (
+                config.COMPACTAR_MEGA_EDICAO
+                and self.extrator
+                and len(final.encode("utf-8")) > config.COMPACTAR_MEGA_EDICAO_BYTES
+            ):
+                def compactar_secao_aux(conteudo, prompt):
+                    timeout_comp = max(config.GEMINI_TIMEOUT_AUX, 60) if len(conteudo) >= 4000 else config.GEMINI_TIMEOUT_AUX
+                    return self._extrair_auxiliar(
+                        conteudo, prompt, apenas_tier_principal=False, timeout_override=timeout_comp, preferir_leve=True
+                    )
+
+                final, info_comp = compactar_mega_edicao_detalhado(
+                    final,
+                    idioma=idioma,
+                    compactar=compactar_secao_aux,
+                    limite_bytes=config.COMPACTAR_MEGA_EDICAO_BYTES,
+                    min_chars_secao=config.COMPACTAR_SECAO_MIN_CHARS,
+                )
+                if info_comp["acionada"]:
+                    kb_a = info_comp["bytes_antes"] / 1024
+                    kb_d = info_comp["bytes_depois"] / 1024
+                    log_detalhe.info(
+                        f"[cyan]✂️ Compactação factual (mega-edição): {len(info_comp['secoes_compactadas'])} seção(ões) "
+                        f"enxugada(s) ({kb_a:.1f} KB → {kb_d:.1f} KB, 100% das pautas e números preservados)[/cyan]"
+                    )
         # Grounding cirúrgico de vínculos de entidades (fail-open, ativado por padrão para Gol Contra)
         self._etapa(cfg, "verificando vínculos", passo=4, etapa="Grounding de Entidades")
         info_grounding = {}
@@ -2341,8 +2459,8 @@ class Pipeline:
                             f"[cyan]🧹 Arbitragem Giro PT-BR: {len(info_giro_esp['removidos'])} "
                             f"nota(s) já coberta(s) em programa especializado removida(s)[/cyan]"
                         )
-                # Reorganiza o Giro somente após todas as podas (memória + cross-programa PT-BR) para evitar subtítulos órfãos.
-                if info_dedup_ep.get("removidos") or (idioma != "en" and info_giro_esp.get("removidos")):
+                # Reorganiza o Giro somente após todas as podas (memória + cross-programa PT-BR) no fluxo legado.
+                if (not usou_extracao_v7) and (info_dedup_ep.get("removidos") or (idioma != "en" and info_giro_esp.get("removidos"))):
                     from .consolidacao import descolar_e_reorganizar_giro
 
                     final = descolar_e_reorganizar_giro(
@@ -2417,7 +2535,8 @@ class Pipeline:
                 pass
 
         final = normalizar_tts(final, idioma=idioma)
-        final = sanitizar_markdown_estrutural(final)
+        if not usou_extracao_v7:
+            final = sanitizar_markdown_estrutural(final)
 
         try:
             final, qa_pre_esc = validar_roteiro_md(
@@ -2426,8 +2545,8 @@ class Pipeline:
                 nome=nome,
                 idioma=idioma,
                 alertas_grounding=info_grounding.get("alertas_causalidade"),
-                auto_corrigir=True,
-                reparar=reparar_com_ia if self.extrator else None,
+                auto_corrigir=not usou_extracao_v7,
+                reparar=reparar_com_ia if (self.extrator and not usou_extracao_v7) else None,
             )
             if qa_pre_esc.get("correcoes_aplicadas"):
                 log_detalhe.info(
@@ -2901,6 +3020,7 @@ class Pipeline:
                 configs,
                 cliente_llm=cliente_triagem,
                 modo_offline=modo_offline_triagem,
+                caminho_memoria=self.caminho_memoria_editorial if self.usar_memoria_editorial else None,
             )
             if res_tl.get("programas"):
                 fb_txt = (
@@ -2914,6 +3034,7 @@ class Pipeline:
                     f"cache={res_tl.get('cache_hits', 0)} · "
                     f"desc_escopo={res_tl['descartados_escopo']} · "
                     f"desc_evergreen={res_tl['descartados_evergreen']} · "
+                    f"desc_dup_rec={res_tl.get('descartados_duplicata_recente', 0)} · "
                     f"evento_keys={res_tl.get('evento_keys', 0)} · "
                     f"fallback={fb_txt}"
                 )

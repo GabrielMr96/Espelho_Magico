@@ -37,7 +37,7 @@ _BULLETS_DISTINTOS = [
 
 
 def test_versao_v612_1():
-    assert VERSAO_ORQUESTRADOR.startswith("v6.1")
+    assert VERSAO_ORQUESTRADOR.startswith(("v6.1", "v7."))
 
 
 def test_descolar_e_reorganizar_giro_agrupa_e_remove_duplicata_pos_descolamento():

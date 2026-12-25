@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_versao_v615_3_e_cascata_principal_intacta():
-    assert VERSAO_ORQUESTRADOR == "v6.15.3"
+    assert VERSAO_ORQUESTRADOR.startswith(("v6.15.3", "v7."))
     cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
     # Cascata principal de extração/unificação deve permanecer intacta nesta release.
     assert cfg["gemini_models"] == [

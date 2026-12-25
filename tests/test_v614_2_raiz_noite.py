@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_versao_e_orcamento_prompt_extracao():
-    assert VERSAO_ORQUESTRADOR.startswith("v6.1")
+    assert VERSAO_ORQUESTRADOR.startswith(("v6.1", "v7."))
     txt = (ROOT / "espelho_magico" / "prompts" / "espelho_magico.md").read_text(encoding="utf-8")
     assert len(txt) <= 12000
     assert "lançamento conjunto" in txt.lower()
@@ -44,7 +44,7 @@ def test_sanear_termos_banidos_prosa_plurais_e_mitigar():
     assert "reduzir riscos" in limpo
     assert "conteve o problema" in limpo
     assert "redução nos ambientes" in limpo
-    assert "detalhe interno" in limpo
+    assert "articulação interna" in limpo
     # Citação direta permanece literal.
     assert '"preservamos as mecânicas para mitigar o erro"' in limpo
     # Isolamento EN intacto.

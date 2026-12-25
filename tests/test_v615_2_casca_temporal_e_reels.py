@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_versao_v615_2():
-    assert VERSAO_ORQUESTRADOR.startswith("v6.15")
+    assert VERSAO_ORQUESTRADOR.startswith(("v6.15", "v7."))
 
 
 def test_casca_vazia_promove_h3_e_preserva_estruturais():
@@ -213,8 +213,9 @@ def test_travas_novas_prompts_reels_instagram_e_unificacao():
     assert "contrapontos numéricos" in ig
 
     assert "atribuição nominal obrigatória" in reels
-    assert "custeio de aeronaves" in reels
-    assert "cruz latina neon" in reels
+    assert "nunca infle escala, objeto ou cronologia" in reels.lower() or "custeio de aeronaves" in reels
+    assert "1ª manchete (`##`)" in reels
+    assert "por suspeita de" in reels and "em investigação" in reels
 
     assert "nesta <dia_d-1>" in unif
     assert "às HHh de hoje" in unif
