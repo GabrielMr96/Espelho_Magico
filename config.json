@@ -1265,7 +1265,11 @@
     ],
     "fallback_legado_em_erro": true,
     "max_bullets_por_bloco": 6,
-    "timeout_s": 90
+    "timeout_s": 90,
+    "max_retries_qualidade": 1,
+    "min_paragrafos_truncados_rejeitar": 2,
+    "min_titulos_en_rejeitar_pt": 2,
+    "ratio_blocos_en_rejeitar_pt": 0.30
   },
 
   "cooldown_503_aux_segundos": 20,

@@ -1161,6 +1161,45 @@ def _resumir_reparo_idioma(md_antes, md_depois, idioma, afetadas):
     return f"reescrita com IA{onde} (eliminado: {_amostra([d for _, d in afetadas], 2, aspas=False)})"
 
 
+_RE_TOKEN_ALFANUM_TECNICO = re.compile(r"\b[A-Za-z]{1,6}-?\d{2,}(?:[A-Za-z0-9.\-]*)\b")
+
+
+def _filtrar_faltantes_identificadores_tecnicos(faltantes_num, texto_antes, texto_depois, eh_reparo_idioma=False):
+    """Remove falsos positivos de perda numérica causados por códigos alfanuméricos técnicos (ex.: `X25519`, `SHA256`).
+
+    No auto-reparo de idioma (`EN -> PT-BR`), um identificador como `X25519` pode ser preservado ou reformatado
+    (`X-25519`), ou ter seus dígitos extraídos isoladamente por `_RE_NUMERO`; isso não deve abortar a tradução.
+    """
+    if not faltantes_num:
+        return set()
+    # Coleta números que só ocorrem dentro de identificadores alfanuméricos técnicos no texto original.
+    tokens_tec_antes = _RE_TOKEN_ALFANUM_TECNICO.findall(texto_antes or "")
+    nums_em_tec = set()
+    for tok in tokens_tec_antes:
+        for d in _RE_NUMERO.findall(tok):
+            n = re.sub(r"[.,\u00a0\u202f]", "", d).lstrip("0")
+            if len(n) >= 2:
+                nums_em_tec.add(n)
+    texto_sem_tec = _RE_TOKEN_ALFANUM_TECNICO.sub(" ", texto_antes or "")
+    nums_soltos_antes = set(_numeros(texto_sem_tec))
+    norm_depois = re.sub(r"[^a-z0-9]", "", (texto_depois or "").lower())
+
+    reais = set()
+    for n in faltantes_num:
+        eh_so_tecnico = (n in nums_em_tec) and (n not in nums_soltos_antes)
+        if eh_so_tecnico:
+            if eh_reparo_idioma:
+                continue
+            # Mesmo fora de reparo de idioma, se o identificador técnico normalizado permanece no texto, não houve perda.
+            if any(
+                n in tok and re.sub(r"[^a-z0-9]", "", tok.lower()) in norm_depois
+                for tok in tokens_tec_antes
+            ):
+                continue
+        reais.add(n)
+    return reais
+
+
 def _reparar_idioma_com_ia(md, idioma, reparar):
     """Usa IA para eliminar mistura de idiomas nas seções afetadas sem perder fatos ou números."""
     pre, secoes = dividir_secoes(md)
@@ -1211,7 +1250,13 @@ def _reparar_idioma_com_ia(md, idioma, reparar):
     prob, _ = _diagnostico_idioma(cand, idioma)
     if prob or contar_noticias(cand) < contar_noticias(md):
         return md, False, ""
-    if len(_numeros(cand)) < max(0, len(_numeros(md)) - 1):
+    faltantes_id = _filtrar_faltantes_identificadores_tecnicos(
+        set(_numeros(md)) - set(_numeros(cand)),
+        md,
+        cand,
+        eh_reparo_idioma=True,
+    )
+    if len(faltantes_id) > 1:
         return md, False, ""
     return cand, True, _resumir_reparo_idioma(md, cand, idioma, afetadas_info)
 
@@ -5901,7 +5946,13 @@ def auto_reparar_qa_cirurgico(
             }
         )
         if not permite_ajuste_numerico:
-            faltantes_num = set(_numeros(atual)) - set(_numeros(cand))
+            eh_rep_idioma = bool(codigos_cur & {"mistura_idioma", "vazamento_portugues_en"})
+            faltantes_num = _filtrar_faltantes_identificadores_tecnicos(
+                set(_numeros(atual)) - set(_numeros(cand)),
+                atual,
+                cand,
+                eh_reparo_idioma=eh_rep_idioma,
+            )
             if faltantes_num:
                 logger.warning(
                     f"[yellow]⚠ Auto-reparo QA rejeitado (omitiu número(s): {', '.join(sorted(faltantes_num)[:4])}).[/yellow]"

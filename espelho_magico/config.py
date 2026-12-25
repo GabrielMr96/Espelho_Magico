@@ -1105,6 +1105,18 @@ EXTRACAO_V7_TIMEOUT = _env_int(
     "EXTRACAO_V7_TIMEOUT",
     int(EXTRACAO_ESTRUTURADA_V7_CFG.get("timeout_s", GEMINI_TIMEOUT)),
 )
+EXTRACAO_V7_MAX_RETRIES_QUALIDADE = max(
+    0, int(EXTRACAO_ESTRUTURADA_V7_CFG.get("max_retries_qualidade", 1))
+)
+EXTRACAO_V7_MIN_TRUNCADOS_REJEITAR = max(
+    1, int(EXTRACAO_ESTRUTURADA_V7_CFG.get("min_paragrafos_truncados_rejeitar", 2))
+)
+EXTRACAO_V7_MIN_TITULOS_EN_REJEITAR = max(
+    1, int(EXTRACAO_ESTRUTURADA_V7_CFG.get("min_titulos_en_rejeitar_pt", 2))
+)
+EXTRACAO_V7_RATIO_BLOCOS_EN_REJEITAR = float(
+    EXTRACAO_ESTRUTURADA_V7_CFG.get("ratio_blocos_en_rejeitar_pt", 0.30)
+)
 
 
 def programa_usa_extracao_v7(programa: str, forcar_v7: bool | None = None, idioma: str = "pt") -> bool:

@@ -359,8 +359,9 @@ def montar_prompt_extracao_v7(
         mx_d = int(cfg_triagem.get("max_destaques", 5))
         mx_g = int(cfg_triagem.get("max_giro_items", 7))
         bloco_triagem = (
-            f"\n- Limites RSS: até {mx_d} matérias em `materias[]` (apenas itens `[PRIORIDADE: DESTAQUE]`) "
-            f"e até {mx_g} itens em `giro_rapido[]` (apenas `[PRIORIDADE: GIRO RÁPIDO]`)."
+            f"\n- COBERTURA EDITORIAL: aproveite TODAS as notícias válidas da entrada "
+            f"(meta: 4–{mx_d} destaques em `materias[]` e 4–{mx_g} notas em `giro_rapido[]` quando houver "
+            "material factual suficiente — NUNCA descarte arbitrariamente metade das notícias válidas)."
         )
 
     bloco_anterior = ""
@@ -373,24 +374,126 @@ def montar_prompt_extracao_v7(
     bloco_dica = f"\n- Foco editorial do programa ({programa}): {dica_prog}" if dica_prog else ""
 
     return (
-        f"Você é o Espelho Mágico (v7.0-alpha), extrator jornalístico estruturado em PORTUGUÊS DO BRASIL para o programa '{programa}'.\n"
+        f"Você é o Espelho Mágico (v7.0-alpha), extrator jornalístico estruturado 100% em PORTUGUÊS DO BRASIL para o programa '{programa}'.\n"
         "Converta <documento_entrada> em JSON estritamente aderente ao `response_schema` fornecido.\n\n"
         "REGRAS INEGOCIÁVEIS:\n"
-        "1. FIDELIDADE TOTAL: preserve 100% dos fatos, números, percentuais, moedas (US$/R$), datas, nomes próprios, obras e ressalvas "
+        "1. 100% PORTUGUÊS DO BRASIL (OBRIGATÓRIO): redija TODOS os títulos (`materias[].titulo`, `subsecoes[].titulo`), "
+        "`paragrafos[]`, `bullets[]` e `giro_rapido[].texto` em PORTUGUÊS DO BRASIL natural. Traduza obrigatoriamente "
+        "toda notícia vinda de feed em inglês (preservando apenas nomes próprios, obras sem título oficial BR, CVEs e "
+        "siglas/termos técnicos como RCE, backdoor, X25519, zero-day). Proibido deixar frases ou manchetes em inglês.\n"
+        "2. PROIBIDO FRASES TRUNCADAS OU SNIPPETS CORTADOS: NUNCA copie trechos cortados do RSS "
+        "(ex.: 'Anacron is a Linux time-based job', 'Updating the usual' ou terminados em '...'). "
+        "TODA frase em `paragrafos[]` e `giro_rapido[].texto` DEVE ser gramaticalmente completa e terminar com pontuação final "
+        "('.', '!' ou '?'), sintetizando apenas os fatos completos presentes no texto recebido sem inventar o que foi cortado.\n"
+        "3. FIDELIDADE TOTAL: preserve 100% dos fatos, números, percentuais, moedas (US$/R$), datas, nomes próprios, obras e ressalvas "
         "(\"suspeito\", \"teria\", \"segundo relatos\", \"alega\"). Nunca invente números, vínculos de clube/cargo nem negrite números isolados (**404**).\n"
-        "2. 100% PORTUGUÊS DO BRASIL: traduza fontes em inglês naturalmente para PT-BR, sem code-switching. Use 3ª pessoa jornalística.\n"
-        "3. HIERARQUIA REAL (`materias[]` vs `subsecoes[]`): cada pauta independente vira um objeto próprio em `materias[]`. "
+        "4. HIERARQUIA REAL (`materias[]` vs `subsecoes[]`) E AGRUPAMENTO DE LISTAS: cada pauta independente vira um objeto próprio em `materias[]`. "
         "Use `subsecoes[]` SOMENTE para desdobramentos diretos subordinados àquela mesma matéria (nunca aninhe notícia de outro assunto/jogo/obra). "
-        "Nunca crie matéria ou subseção sem parágrafos/bullets concretos.\n"
-        "4. GIRO RÁPIDO (`giro_rapido[]`): cada item DEVE ter `rotulo` curto (empresa/jogo/filme/clube/pessoa) e `texto` concreto (1–2 frases), "
+        "Em listas/cronogramas extensos dentro de uma matéria (ex.: próximos lançamentos), agrupe em no máximo 4–6 parágrafos coesos "
+        "por janela/tema (ex.: 2027, 2028, sem data) em vez de empilhar 10+ parágrafos isolados de 1 frase.\n"
+        "5. GIRO RÁPIDO (`giro_rapido[]`): cada item DEVE ter `rotulo` curto (empresa/jogo/filme/clube/pessoa) e `texto` completo em PT-BR (1–2 frases), "
         f"classificado em `categoria` usando uma destas opções: [{cats_txt}]. NUNCA repita em `giro_rapido` assunto já coberto em `materias[]`.\n"
-        "5. TRAVA ANTI-TEASE OCO (CRÍTICA): OMITA qualquer nota ou item de `giro_rapido` quando a fonte apenas mencionar um levantamento, "
-        "ranking, lista ou dispersão de nomes/valores SEM informar ao menos um número concreto do resultado ou os nomes reais dos citados "
-        "(ex.: 'estima os gastos' sem dizer quanto; 'cinco jogadores evoluíram' sem nomear nenhum).\n"
-        "6. ZERO RUÍDO: descarte anúncios, cupons, ofertas, autopromoção, enquetes de audiência, quizzes visuais sem resposta objetiva e links órfãos. "
+        "6. TRAVA ANTI-TEASE OCO (PARA `materias[]` E `giro_rapido[]`): DESCARTE qualquer matéria ou bullet quando a fonte "
+        "não revelar o sujeito ou elemento central da manchete ou apenas mencionar levantamento/ranking/lista SEM informar "
+        "ao menos um número concreto do resultado ou os nomes reais dos citados (ex.: 'uma atriz' sem nomear, 'um acessório especial' "
+        "sem dizer qual é, 'estima os gastos' sem dizer quanto, 'cinco jogadores evoluíram' sem nomear nenhum).\n"
+        "7. ZERO RUÍDO: descarte anúncios, cupons, ofertas, autopromoção, enquetes de audiência, quizzes visuais sem resposta objetiva e links órfãos. "
         "Não use termos banidos na prosa (\"bastidores\", \"mecanismo\", \"ecossistema\", \"mitigar\") fora de citações literais."
         f"{bloco_triagem}{bloco_dica}{bloco_anterior}"
     )
+
+
+_STOPWORDS_EN_V7 = frozenset({
+    "the", "and", "that", "with", "from", "this", "have", "has", "had", "was", "were",
+    "are", "been", "for", "into", "about", "after", "before", "which", "their", "they",
+    "them", "says", "said", "according", "without", "through", "between", "under",
+    "over", "while", "where", "when", "what", "who", "could", "would", "should",
+    "its", "also", "still", "more", "than", "other", "new", "all", "but", "not",
+    "will", "can", "may", "out", "into", "up", "via", "his", "her", "our", "your",
+})
+_STOPWORDS_PT_V7 = frozenset({
+    "que", "para", "com", "uma", "dos", "das", "pelo", "pela", "pelos", "pelas",
+    "como", "mais", "mas", "foi", "são", "sao", "está", "esta", "estão", "estao",
+    "será", "sera", "foram", "após", "apos", "entre", "sobre", "ainda", "também",
+    "tambem", "segundo", "afirmou", "disse", "anunciou", "revelou", "contra",
+    "sem", "nos", "nas", "aos", "seu", "sua", "seus", "suas", "isso", "este",
+    "esta", "esses", "essas", "pode", "podem", "deve", "devem", "havia", "tinha",
+})
+_RE_FIM_PONTUACAO_COMPLETA = re.compile(r"[.!?][\"'”’)\]]*$")
+
+
+def _bloco_predominantemente_ingles(texto: str) -> bool:
+    """Detecta se um título ou parágrafo está predominantemente em inglês (ignorando siglas/CVEs/técnicos)."""
+    limpo = re.sub(r"\b(?:CVE-\d{4}-\d+|X\d{4,}|Ed\d{4,}|SHA-?\d+|AES-?\d+|TLS\s*\d(?:\.\d)?)\b", " ", texto or "", flags=re.I)
+    toks = re.findall(r"\b[a-zà-ÿ]{2,}\b", limpo.lower())
+    if len(toks) < 4:
+        return False
+    en_hits = sum(1 for t in toks if t in _STOPWORDS_EN_V7)
+    pt_hits = sum(1 for t in toks if t in _STOPWORDS_PT_V7)
+    tem_acento_pt = bool(re.search(r"[áàâãéêíóôõúç]", limpo.lower()))
+    # Exige sinal claro de inglês (múltiplas stopwords EN superando PT) sem confundir nomes próprios curtos.
+    if en_hits >= 3 and en_hits >= (pt_hits * 2 + 2) and not (tem_acento_pt and pt_hits >= 2):
+        return True
+    if len(toks) <= 14 and en_hits >= 2 and pt_hits == 0 and not tem_acento_pt:
+        # Manchete curta inteira em inglês (ex.: "Google Uncovers Linux Backdoor Hidden in Anacron Package").
+        if re.search(r"\b(?:the|with|from|for|and|but|still|all|has|have|that|into|after|without)\b", limpo.lower()):
+            return True
+    return False
+
+
+def _texto_parece_truncado(texto: str) -> bool:
+    """Detecta parágrafo ou nota de giro cortada no meio da frase ou terminada em reticências de excerpt RSS."""
+    s = str(texto or "").strip()
+    if len(s) < 12:
+        return False
+    if s.endswith("...") or s.endswith("…"):
+        return True
+    return not bool(_RE_FIM_PONTUACAO_COMPLETA.search(s))
+
+
+def validar_qualidade_edicao_v7(edicao: EdicaoEstruturadaV7, idioma: str = "pt") -> list[str]:
+    """Valida pós-JSON que a edição PT-BR não vazou em inglês nem trouxe frases truncadas de RSS."""
+    problemas: list[str] = []
+    eh_pt = not str(idioma or "pt").strip().lower().startswith("en")
+
+    titulos: list[str] = []
+    blocos_texto: list[str] = []
+    for mat in edicao.materias:
+        if mat.titulo:
+            titulos.append(mat.titulo)
+        blocos_texto.extend(mat.paragrafos)
+        for sub in mat.subsecoes:
+            if sub.titulo:
+                titulos.append(sub.titulo)
+            blocos_texto.extend(sub.paragrafos)
+    for it in edicao.giro_rapido:
+        if it.texto:
+            blocos_texto.append(it.texto)
+
+    # 1) Checagem de idioma EN vazado em programa PT-BR
+    if eh_pt:
+        min_tit_en = max(1, int(getattr(config, "EXTRACAO_V7_MIN_TITULOS_EN_REJEITAR", 2)))
+        ratio_en_lim = float(getattr(config, "EXTRACAO_V7_RATIO_BLOCOS_EN_REJEITAR", 0.30))
+        titulos_en = [t for t in titulos if _bloco_predominantemente_ingles(t)]
+        blocos_en = [b for b in blocos_texto if _bloco_predominantemente_ingles(b)]
+        ratio_en = (len(blocos_en) / len(blocos_texto)) if blocos_texto else 0.0
+        if (
+            len(titulos_en) >= min_tit_en
+            or (len(blocos_en) >= 2 and ratio_en >= ratio_en_lim)
+            or (len(titulos) == 1 and len(titulos_en) == 1 and len(blocos_en) >= 1)
+        ):
+            problemas.append(
+                f"idioma_en_em_programa_pt (titulos_en={len(titulos_en)}/{len(titulos)}, blocos_en={len(blocos_en)}/{len(blocos_texto)})"
+            )
+
+    # 2) Checagem de frases truncadas (sem pontuação final ou terminadas em '...')
+    min_trunc = max(1, int(getattr(config, "EXTRACAO_V7_MIN_TRUNCADOS_REJEITAR", 2)))
+    truncados = [b for b in blocos_texto if _texto_parece_truncado(b)]
+    if len(truncados) >= min_trunc or (len(blocos_texto) <= 3 and len(truncados) >= 1):
+        amostra = truncados[0][-45:] if truncados else ""
+        problemas.append(f"frases_truncadas ({len(truncados)}/{len(blocos_texto)}; ex.: '{amostra}')")
+
+    return problemas
 
 
 def _strip_fences(raw: str) -> str:
@@ -412,17 +515,14 @@ def extrair_edicao_estruturada_v7(
     timeout_override: int | None = None,
     modelos: list[str] | None = None,
 ) -> tuple[EdicaoEstruturadaV7 | None, dict[str, Any]]:
-    """Executa extração estruturada via `response_schema` e valida com Pydantic (fail-open).
-
-    Retorna `(edicao_validada, meta)`. Em qualquer falha (API, JSON, schema ou edição vazia),
-    registra log estruturado e devolve `(None, meta)` para disparo do fallback legado `v6.x`.
-    """
+    """Executa extração estruturada via `response_schema`, valida qualidade pós-JSON e faz 1 retry antes do fallback legado."""
     meta: dict[str, Any] = {
         "sucesso": False,
         "modelo": "",
         "motivo_erro": "",
         "materias": 0,
         "giro": 0,
+        "tentativas": 0,
     }
     if str(idioma or "pt").strip().lower().startswith("en"):
         meta["motivo_erro"] = "idioma_en_isolado_no_legado"
@@ -442,7 +542,7 @@ def extrair_edicao_estruturada_v7(
             )
             return None, meta
 
-        prompt_sys = montar_prompt_extracao_v7(
+        prompt_base = montar_prompt_extracao_v7(
             programa,
             categorias_giro=cats,
             contexto_edicao_anterior=contexto_edicao_anterior,
@@ -455,46 +555,75 @@ def extrair_edicao_estruturada_v7(
             else int(getattr(config, "EXTRACAO_V7_TIMEOUT", config.GEMINI_TIMEOUT))
         )
         modelos_ef = list(modelos) if modelos else list(getattr(config, "GEMINI_MODELS", None) or [])
+        max_retries = max(0, int(getattr(config, "EXTRACAO_V7_MAX_RETRIES_QUALIDADE", 1)))
 
-        texto_raw, modelo_usado = gerenciador_gemini.gerar_json(
-            conteudo,
-            prompt_sys,
-            modelos=modelos_ef,
-            temperature=0.1,
-            timeout_override=timeout_ef,
-            preferir_leve=False,
-            abortar_em_429_total=False,
-            rotulo_log=f"ExtratorV7({programa})",
-            response_schema=schema,
-            max_output_tokens=getattr(config, "GEMINI_MAX_OUTPUT_TOKENS", None),
-        )
-        meta["modelo"] = modelo_usado or ""
-        limpo = _strip_fences(texto_raw)
-        if not limpo:
-            meta["motivo_erro"] = "resposta_vazia"
+        prompt_atual = prompt_base
+        for tentativa in range(max_retries + 1):
+            meta["tentativas"] = tentativa + 1
+            texto_raw, modelo_usado = gerenciador_gemini.gerar_json(
+                conteudo,
+                prompt_atual,
+                modelos=modelos_ef,
+                temperature=0.1,
+                timeout_override=timeout_ef,
+                preferir_leve=False,
+                abortar_em_429_total=False,
+                rotulo_log=f"ExtratorV7({programa})" if tentativa == 0 else f"ExtratorV7Retry({programa})",
+                response_schema=schema,
+                max_output_tokens=getattr(config, "GEMINI_MAX_OUTPUT_TOKENS", None),
+            )
+            meta["modelo"] = modelo_usado or meta["modelo"]
+            limpo = _strip_fences(texto_raw)
+            if not limpo:
+                meta["motivo_erro"] = "resposta_vazia"
+                logger.warning(
+                    f"[yellow]⚠ extrator_v7_fallback ({escape(programa)}): resposta JSON vazia — acionando legado v6.x.[/yellow]"
+                )
+                return None, meta
+
+            dados = json.loads(limpo)
+            edicao = EdicaoEstruturadaV7.model_validate(dados)
+            # Exige conteúdo editorial real (ao menos 1 matéria com texto ou 1 item de giro).
+            materias_validas = [
+                m for m in edicao.materias
+                if m.paragrafos or m.bullets or any(s.paragrafos or s.bullets for s in m.subsecoes)
+            ]
+            if not materias_validas and not edicao.giro_rapido:
+                meta["motivo_erro"] = "edicao_vazia"
+                logger.warning(
+                    f"[yellow]⚠ extrator_v7_fallback ({escape(programa)}): JSON válido porém sem matérias/giro — acionando legado v6.x.[/yellow]"
+                )
+                return None, meta
+
+            problemas_qual = validar_qualidade_edicao_v7(edicao, idioma=idioma)
+            if not problemas_qual:
+                meta["sucesso"] = True
+                meta["materias"] = len(materias_validas)
+                meta["giro"] = len(edicao.giro_rapido)
+                return edicao, meta
+
+            motivo_q = "; ".join(problemas_qual)
+            if tentativa < max_retries:
+                logger.warning(
+                    f"[yellow]⚠ extrator_v7_retry ({escape(programa)}): resposta rejeitada na validação pós-JSON "
+                    f"({escape(motivo_q)}) — tentando novamente com diretiva corretiva.[/yellow]"
+                )
+                prompt_atual = (
+                    f"{prompt_base}\n\n"
+                    f"CORREÇÃO OBRIGATÓRIA (tentativa {tentativa + 2}): sua resposta anterior foi REJEITADA por: {motivo_q}. "
+                    "Reescreva 100% dos títulos, parágrafos e notas do giro em PORTUGUÊS DO BRASIL (mantendo apenas nomes próprios, "
+                    "CVEs e termos técnicos como RCE/backdoor/X25519) e garanta que TODA frase seja completa e termine com '.', '!' ou '?' "
+                    "(jamais copie trechos cortados do RSS)."
+                )
+                continue
+
+            meta["motivo_erro"] = f"qualidade_rejeitada:{motivo_q}"
             logger.warning(
-                f"[yellow]⚠ extrator_v7_fallback ({escape(programa)}): resposta JSON vazia — acionando legado v6.x.[/yellow]"
+                f"[yellow]⚠ extrator_v7_fallback ({escape(programa)}): qualidade rejeitada após retry "
+                f"({escape(motivo_q)}) — acionando legado v6.x.[/yellow]"
             )
             return None, meta
-
-        dados = json.loads(limpo)
-        edicao = EdicaoEstruturadaV7.model_validate(dados)
-        # Exige conteúdo editorial real (ao menos 1 matéria com texto ou 1 item de giro).
-        materias_validas = [
-            m for m in edicao.materias
-            if m.paragrafos or m.bullets or any(s.paragrafos or s.bullets for s in m.subsecoes)
-        ]
-        if not materias_validas and not edicao.giro_rapido:
-            meta["motivo_erro"] = "edicao_vazia"
-            logger.warning(
-                f"[yellow]⚠ extrator_v7_fallback ({escape(programa)}): JSON válido porém sem matérias/giro — acionando legado v6.x.[/yellow]"
-            )
-            return None, meta
-
-        meta["sucesso"] = True
-        meta["materias"] = len(materias_validas)
-        meta["giro"] = len(edicao.giro_rapido)
-        return edicao, meta
+        return None, meta
     except Exception as exc:
         meta["motivo_erro"] = f"{type(exc).__name__}: {str(exc)[:140]}"
         logger.warning(

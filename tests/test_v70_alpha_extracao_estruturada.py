@@ -20,7 +20,9 @@ from espelho_magico.extrator_v7 import (
     EdicaoEstruturadaV7,
     construir_response_schema_gemini,
     extrair_edicao_estruturada_v7,
+    montar_prompt_extracao_v7,
     obter_categorias_giro_programa,
+    validar_qualidade_edicao_v7,
     validar_schema_gemini_limpo,
 )
 from espelho_magico.grounding import aplicar_vinculos_entidades
@@ -28,7 +30,12 @@ from espelho_magico.pipeline import ConfigGrupo, Opcoes, Pipeline, aplicar_triag
 from espelho_magico.renderizador_v7 import renderizar_edicao_v7
 from espelho_magico.triagem_lote import aplicar_triagem_lote_itens
 from espelho_magico.ui_terminal import VERSAO_ORQUESTRADOR
-from espelho_magico.validacao import _higienizar_candidato, auditar_markdown_qa
+from espelho_magico.validacao import (
+    _filtrar_faltantes_identificadores_tecnicos,
+    _higienizar_candidato,
+    _reparar_idioma_com_ia,
+    auditar_markdown_qa,
+)
 from orquestrador import parse_args
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,7 +45,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_v70_schema_gemini_sem_chaves_proibidas_e_serializavel():
-    assert VERSAO_ORQUESTRADOR == "v7.0.1-alpha"
+    assert VERSAO_ORQUESTRADOR == "v7.0.2-alpha"
 
     for prog in ("Pipoca Vencida", "Controle Quebrado", "Hackeando o Problema", "Gol Contra"):
         cats = obter_categorias_giro_programa(prog)
@@ -541,4 +548,125 @@ def test_v70_1_pipeline_executar_grupo_v7_ponta_a_ponta_sem_unbound_local(tmp_pa
     assert (tmp_path / "out" / "Controle Quebrado #318.md").is_file()
     edicoes = json.loads((tmp_path / "edicoes.json").read_text(encoding="utf-8"))
     assert edicoes.get("Controle Quebrado") == 318
+
+
+# --- 8. Validação pós-JSON v7.0.2 (idioma EN, truncamento, retry e X25519) ---
+
+
+def test_v70_2_extrator_v7_rejeita_ingles_e_frases_truncadas_com_retry_e_fallback():
+    # Prompt exige PT-BR, frases completas, cobertura 4–5 + 4–7 e anti-tease oco em materias[]
+    prompt_v7 = montar_prompt_extracao_v7("Hackeando o Problema", cfg_triagem={"max_destaques": 5, "max_giro_items": 7})
+    assert "100% PORTUGUÊS DO BRASIL" in prompt_v7
+    assert "PROIBIDO FRASES TRUNCADAS" in prompt_v7
+    assert "PARA `materias[]` E `giro_rapido[]`" in prompt_v7
+    assert "4–6 parágrafos coesos" in prompt_v7
+
+    # 1) Edição com inglês + trechos truncados do RSS deve ser reprovada
+    ed_ruim = EdicaoEstruturadaV7.model_validate({
+        "data_cabecalho": "25 de dezembro de 2026",
+        "materias": [
+            {
+                "titulo": "Google Uncovers Linux Backdoor Hidden in Anacron Package",
+                "paragrafos": [
+                    "Cybersecurity researchers have disclosed details of a backdoor inserted into Debian.",
+                    "Anacron is a Linux time-based job",
+                ],
+            },
+            {
+                "titulo": "Adminer Fixes Critical Pre-Auth RCE Flaw With Docker Image",
+                "paragrafos": [
+                    "Adminer has released version 6.3.4 to close a critical flaw for visitors.",
+                    "Updating the usual",
+                ],
+            },
+        ],
+        "giro_rapido": [],
+    })
+    probs_ruim = validar_qualidade_edicao_v7(ed_ruim, idioma="pt")
+    assert any("idioma_en_em_programa_pt" in p for p in probs_ruim)
+    assert any("frases_truncadas" in p for p in probs_ruim)
+
+    # 2) Edição limpa em PT-BR com termos técnicos (RCE, backdoor, X25519, CVE) passa com 0 problemas
+    ed_boa = EdicaoEstruturadaV7.model_validate({
+        "data_cabecalho": "25 de dezembro de 2026",
+        "materias": [
+            {
+                "titulo": "Google descobre backdoor no pacote Anacron para Ubuntu e Debian",
+                "paragrafos": [
+                    "Pesquisadores do Google identificaram um backdoor inserido no pacote Anacron que permite executar cargas com privilégios de administrador.",
+                    "A falha afeta versões 2.3-46 a 2.3-53 e envolve validação de chaves X25519 e RCE crítico (CVE-2026-1234).",
+                ],
+            }
+        ],
+        "giro_rapido": [
+            {
+                "categoria": "Segurança e Privacidade",
+                "rotulo": "Adminer",
+                "texto": "A versão 6.3.4 corrige falha crítica de RCE com nota 9,8 no conector PostgreSQL.",
+            }
+        ],
+    })
+    assert validar_qualidade_edicao_v7(ed_boa, idioma="pt") == []
+
+    # 3) Retry automático: 1ª chamada devolve inglês/truncado, 2ª corrige em PT-BR -> sucesso em 2 tentativas
+    respostas = [
+        json.dumps(ed_ruim.model_dump(), ensure_ascii=False),
+        json.dumps(ed_boa.model_dump(), ensure_ascii=False),
+    ]
+    prompts_vistos = []
+
+    class FakeGeminiRetry:
+        def gerar_json(self, conteudo, prompt_sys, **_kwargs):
+            prompts_vistos.append(prompt_sys)
+            return respostas.pop(0), "gemini-3-flash-preview"
+
+    ed_ok, meta_ok = extrair_edicao_estruturada_v7(
+        "<documento_entrada>RSS em inglês</documento_entrada>",
+        programa="Hackeando o Problema",
+        gerenciador_gemini=FakeGeminiRetry(),
+    )
+    assert ed_ok is not None
+    assert meta_ok["sucesso"] is True
+    assert meta_ok["tentativas"] == 2
+    assert "CORREÇÃO OBRIGATÓRIA" in prompts_vistos[1]
+
+    # 4) Se o retry também falhar na qualidade, devolve (None, meta) para acionar fallback legado v6.x
+    class FakeGeminiSempreRuim:
+        def gerar_json(self, *_args, **_kwargs):
+            return json.dumps(ed_ruim.model_dump(), ensure_ascii=False), "gemini-3-flash-preview"
+
+    ed_fail, meta_fail = extrair_edicao_estruturada_v7(
+        "<documento_entrada>RSS em inglês</documento_entrada>",
+        programa="Hackeando o Problema",
+        gerenciador_gemini=FakeGeminiSempreRuim(),
+    )
+    assert ed_fail is None
+    assert meta_fail["sucesso"] is False
+    assert meta_fail["motivo_erro"].startswith("qualidade_rejeitada:")
+
+
+def test_v70_2_validacao_auto_reparo_idioma_nao_rejeita_x25519():
+    antes = "A biblioteca criptográfica usa X25519 e versão 6.3.4 em 2026."
+    depois = "A biblioteca criptográfica usa X-25519 e versão 6.3.4 em 2026."
+    # `25519` vem apenas do identificador técnico X25519; não deve abortar o reparo de idioma.
+    faltantes = _filtrar_faltantes_identificadores_tecnicos({"25519"}, antes, depois, eh_reparo_idioma=True)
+    assert faltantes == set()
+    # Número real perdido (ex.: 2026) continua sendo detectado.
+    faltantes_real = _filtrar_faltantes_identificadores_tecnicos({"2026"}, antes, "Texto sem ano.", eh_reparo_idioma=True)
+    assert faltantes_real == {"2026"}
+
+    md_misto = (
+        "# 25 de dezembro de 2026\n\n"
+        "## Falha crítica na biblioteca criptográfica\n\n"
+        "O patch was released para corrigir o algoritmo X25519 na versão 6.3.4.\n"
+    )
+    md_traduzido = (
+        "# 25 de dezembro de 2026\n\n"
+        "## Falha crítica na biblioteca criptográfica\n\n"
+        "A correção foi lançada para ajustar o algoritmo X-25519 na versão 6.3.4.\n"
+    )
+    out, ok, _ = _reparar_idioma_com_ia(md_misto, "pt", lambda _c, _p: md_traduzido)
+    assert ok is True
+    assert "foi lançada" in out
+
 
