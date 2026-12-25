@@ -38,7 +38,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_v70_schema_gemini_sem_chaves_proibidas_e_serializavel():
-    assert VERSAO_ORQUESTRADOR == "v7.0.0-alpha"
+    assert VERSAO_ORQUESTRADOR == "v7.0.1-alpha"
 
     for prog in ("Pipoca Vencida", "Controle Quebrado", "Hackeando o Problema", "Gol Contra"):
         cats = obter_categorias_giro_programa(prog)
@@ -435,3 +435,110 @@ def test_v70_bastidores_contextual_negrito_numeros_cvss_e_prompts():
 
     # Confirma objeto auxiliar sem erro
     assert SimpleNamespace(ok=True).ok is True
+
+
+# --- 7. Regressão ponta a ponta do caminho v7 em _executar_grupo_interno -----
+
+
+def test_v70_1_pipeline_executar_grupo_v7_ponta_a_ponta_sem_unbound_local(tmp_path):
+    """Executa `_executar_grupo_interno` no caminho v7 com dry_run=False até o retorno final."""
+    payload_v7 = {
+        "data_cabecalho": "25 de dezembro de 2026",
+        "materias": [
+            {
+                "titulo": "Estúdio anuncia expansão gratuita para 2027",
+                "paragrafos": [
+                    "A desenvolvedora confirmou uma nova expansão gratuita prevista para março de 2027, "
+                    "com 12 horas inéditas de campanha, três áreas exploráveis e trilha sonora original "
+                    "para todos os jogadores de PC e consoles.",
+                ],
+                "subsecoes": [
+                    {
+                        "titulo": "Novos chefes e modo cooperativo",
+                        "paragrafos": [
+                            "O pacote adicional traz cinco chefes inéditos e suporte a modo cooperativo local.",
+                        ],
+                    }
+                ],
+            }
+        ],
+        "giro_rapido": [
+            {
+                "categoria": "Lançamentos e Estúdios",
+                "rotulo": "Capcom",
+                "texto": "A empresa registrou lucro operacional de US$ 120 milhões no trimestre.",
+            }
+        ],
+    }
+
+    class FakeGeminiV7:
+        def gerar_json(self, *args, **kwargs):
+            return json.dumps(payload_v7, ensure_ascii=False), "gemini-3-flash-preview"
+
+    class FakeExtratorV7:
+        def __init__(self):
+            self.gemini = FakeGeminiV7()
+
+        def definir_callback_evento(self, cb):
+            pass
+
+        def resetar_modelos_usados(self):
+            pass
+
+        def obter_modelos_usados(self):
+            return ["gemini-3-flash-preview"]
+
+        def extrair(self, *_args, **_kwargs):
+            raise AssertionError("O caminho v7 bem-sucedido não deve chamar o extrator legado!")
+
+    uploads = []
+    pipe = Pipeline(
+        Opcoes(dry_run=False, interativo=False, sem_ui=True, sem_som=True, sem_memoria=True, extracao_json=True),
+        extrator=FakeExtratorV7(),
+        drive_service=object(),
+        gmail_service=None,
+    )
+    pipe.pasta_saida = tmp_path / "out"
+    pipe.pasta_cache_partes = tmp_path / "cache"
+    pipe.pasta_prompts_temp = tmp_path / "prompts"
+    pipe.caminho_controle_fontes = tmp_path / "fontes.json"
+    pipe.caminho_controle_noticias = tmp_path / "noticias.json"
+    pipe.caminho_controle_edicoes = tmp_path / "edicoes.json"
+    pipe.caminho_memoria_editorial = tmp_path / "mem.db"
+    pipe.salvar_prompt = False
+
+    def fake_upload(_svc, caminho, nome_arq, retornar_id=False):
+        uploads.append((str(caminho), nome_arq))
+        return "drive_id_fake_318" if retornar_id else True
+
+    cfg = ConfigGrupo(
+        chave="notícias de games",
+        emails=[{
+            "id": "rss_v7_1",
+            "assunto": "Controle Quebrado RSS",
+            "remetente": "rss@local",
+            "data": "25/12/2026",
+            "origem": "rss",
+            "conteudo_html": "<article><h2>Estúdio anuncia expansão gratuita</h2><p>Lançamento em março de 2027.</p></article>",
+        }],
+        titulo_base="Controle Quebrado",
+        nome_final="Controle Quebrado #318.md",
+    )
+
+    with (
+        patch("espelho_magico.pipeline.upload_para_drive", side_effect=fake_upload),
+        patch("espelho_magico.pipeline.registrar_qa_programa"),
+        patch("espelho_magico.pipeline.registrar_drive_id_edicao"),
+        patch("espelho_magico.pipeline.enriquecer_vinculos_entidades_detalhado", side_effect=lambda md, **_kw: (md, {})),
+        patch("espelho_magico.config.QA_AUDITOR_SEMANTICO_ATIVO", False),
+    ):
+        res = pipe._executar_grupo_interno(cfg, 0.0)
+
+    assert res.status in ("ok", "parcial")
+    assert res.drive_id == "drive_id_fake_318"
+    assert res.subsecoes == 1
+    assert len(uploads) == 1
+    assert (tmp_path / "out" / "Controle Quebrado #318.md").is_file()
+    edicoes = json.loads((tmp_path / "edicoes.json").read_text(encoding="utf-8"))
+    assert edicoes.get("Controle Quebrado") == 318
+

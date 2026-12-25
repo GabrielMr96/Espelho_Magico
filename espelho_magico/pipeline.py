@@ -1979,6 +1979,7 @@ class Pipeline:
         # Piloto v7.0-alpha: extração estruturada via `response_schema` + renderizador Python determinístico,
         # com fallback automático para o fluxo legado v6.x em qualquer erro de API/JSON/validação.
         usou_extracao_v7 = False
+        subsecoes_consol = 0
         final = ""
         relatorio = None
         usar_v7 = (
@@ -2034,6 +2035,10 @@ class Pipeline:
                     )
                     if md_v7 and not eh_extracao_vazia_ou_invalida(md_v7):
                         usou_extracao_v7 = True
+                        subsecoes_consol = sum(
+                            len([s for s in m.subsecoes if s.titulo and (s.paragrafos or s.bullets)])
+                            for m in ed_v7.materias
+                        )
                         entradas.append(doc_in_v7)
                         for (e, mantidas), prep in zip(emails_para_extrair, prep_v7):
                             emails_ok.append(e)
@@ -2557,6 +2562,7 @@ class Pipeline:
             logger.warning(f"[yellow]⚠ Erro em validar_roteiro_md (fail-open): {escape(str(exc_val))}[/yellow]")
 
         alertas_semanticos_residuais = []
+        executou_pos_qa = False
         if self.extrator and not self.opcoes.dry_run:
             alertas_sem = []
             if bool(getattr(config, "QA_AUDITOR_SEMANTICO_ATIVO", True)):
