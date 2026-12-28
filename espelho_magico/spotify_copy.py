@@ -92,6 +92,35 @@ _RE_VERBO_ACAO_INSTAGRAM_PT = re.compile(
     r"procure|procurem|encontra|acha|confere)\b",
     re.I,
 )
+_RE_COMENTARIO_P3_PT = re.compile(
+    r"\bcoment(?:[áa]rios?|e|em|a|ar)\b",
+    re.I,
+)
+
+_FALLBACKS_P3_PT_PADRAO = (
+    'Manda 5 estrelas no Spotify, comenta o que achou e cola no <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>.',
+    'Solta 5 estrelas no Spotify, puxa papo nos comentários e segue a firma no <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>.',
+    'Crava 5 estrelas no Spotify, manda seu palpite nos comentários e acompanha tudo no <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>.',
+    'Bate 5 estrelas no Spotify, comenta o episódio por aqui e siga <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>.',
+    'Fecha com 5 estrelas no Spotify, comenta o que ficou de fora e passa no <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>.',
+)
+
+
+def _selecionar_fallback_p3_pt(programa: str = "", numero_edicao: int | None = None) -> str:
+    """Seleciona de forma determinística e rotativa 1 CTA PT-BR seco/falado válido para o parágrafo 3."""
+    pool_cfg = list(getattr(config, "SPOTIFY_COPY_FALLBACKS_P3_PT", None) or ())
+    pool = [str(x).strip() for x in pool_cfg if str(x).strip()] or list(_FALLBACKS_P3_PT_PADRAO)
+    semente = sum(ord(ch) for ch in str(programa or "")) + int(numero_edicao or 0)
+    return pool[semente % len(pool)]
+
+
+def _substituir_p3_html(html_desc: str, novo_p3_interno: str) -> str | None:
+    """Substitui cirurgicamente apenas o 3º `<p>...</p>` preservando P1 e P2 intactos."""
+    matches = list(_RE_PARAGRAFOS_HTML.finditer(html_desc or ""))
+    if len(matches) != 3:
+        return None
+    m3 = matches[2]
+    return f"{html_desc[:m3.start()]}<p>{novo_p3_interno.strip()}</p>{html_desc[m3.end():]}"
 
 
 def desescapar_cifroes_markdown_entrada(md_texto: str) -> str:
@@ -310,10 +339,13 @@ def validar_saida_spotify(
     ):
         erros.append("lista_ou_markdown_no_html")
 
-    # Regras específicas do P3 em PT-BR (Spotify explícito, @centraldocaos.pod com verbo de ação e zero abertura clonada).
+    # Regras específicas do P3 em PT-BR (Spotify explícito, pedido de comentário, @centraldocaos.pod com verbo de ação,
+    # pontuação final e zero abertura corporativa clonada).
     if not eh_en and len(paragrafos_raw) >= 3:
         if not re.search(r"\bspotify\b", p3_txt, re.I):
             erros.append("p3_sem_mencao_spotify")
+        if not _RE_COMENTARIO_P3_PT.search(p3_txt):
+            erros.append("p3_sem_pedido_comentario")
         m_ig = _RE_LINK_INSTAGRAM_P3.search(p3_raw)
         if not m_ig:
             erros.append("p3_sem_link_instagram_oficial")
@@ -326,6 +358,8 @@ def validar_saida_spotify(
                 erros.append("p3_instagram_sem_verbo_acao")
         if _RE_P3_CORPORATIVO_BANIDO_PT.search(p3_txt):
             erros.append("p3_abertura_corporativa_banida")
+        if p3_txt and not re.search(r"[.!?]$", p3_txt.strip()):
+            erros.append("p3_sem_pontuacao_final")
 
     erros_unicos = list(dict.fromkeys(erros))
     return {
@@ -375,14 +409,23 @@ def _montar_instrucao_retry_spotify(
             f"Previous attempt:\n{amostra}\n"
             "</mandatory_correction>"
         )
+    bloco_exemplos_p3 = ""
+    if any(str(e).startswith("p3_") for e in (erros or ())):
+        bloco_exemplos_p3 = (
+            "- Exemplos VÁLIDOS de 3º `<p>` (use esse tom seco/falado, NUNCA 'Deixe suas 5 estrelas' / 'Deixe seu comentário'):\n"
+            '  1) <p>Manda 5 estrelas no Spotify, comenta o que achou e cola no <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>.</p>\n'
+            '  2) <p>Solta 5 estrelas no Spotify, puxa papo nos comentários e segue a firma no <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>.</p>\n'
+            '  3) <p>Crava 5 estrelas no Spotify, manda seu palpite nos comentários e acompanha tudo no <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>.</p>\n'
+        )
     return (
         "\n\n<correcao_obrigatoria>\n"
         f"Sua tentativa anterior REPROVOU na validação determinística pelos motivos exatos: {resumo_erros}.\n"
         "Corrija TODOS os pontos abaixo mantendo 100% dos fatos reais da fonte:\n"
         f"- Devolva EXATAMENTE 2 blocos cercados: ```text (1 linha de 1 só pauta <= {int(max_chars_titulo)} chars terminando EXATAMENTE com `{suf_txt}`, sem HTML) e ```html (exatamente 3 `<p>...</p>`).\n"
-        f"- O texto interno do 1º `<p>` DEVE ter no máximo {int(max_chars_p1)} caracteres.\n"
+        f"- O texto interno do 1º `<p>` DEVE ter no máximo {int(max_chars_p1)} caracteres e NÃO repetir literalmente a abertura do título.\n"
         "- Use SEMPRE algarismos no título, P1 e P2 (`1 morte`, `10º`, `3º`, `2 dígitos`, `5 anos` — PROIBIDO extenso/ordinais como `uma morte`, `décimo`, `terceiro`, `cinco anos`).\n"
-        "- No 3º `<p>`, cite explicitamente `Spotify`, use verbo de ação claro antes do link (`siga`, `cola em`, `acompanhe`) seguido de `<a href=\"https://www.instagram.com/centraldocaos.pod/\">@centraldocaos.pod</a>`, e NUNCA use abertura clonada `Deixe suas 5 estrelas` / `Deixe seu comentário`.\n"
+        "- No 3º `<p>`, cite explicitamente `Spotify`, peça comentário (`comenta`/`comentários`), use verbo de ação claro antes do link (`siga`, `cola em`, `acompanhe`) seguido de `<a href=\"https://www.instagram.com/centraldocaos.pod/\">@centraldocaos.pod</a>`, termine com ponto final e NUNCA use abertura clonada `Deixe suas 5 estrelas` / `Deixe seu comentário`.\n"
+        f"{bloco_exemplos_p3}"
         "- ZERO cifrão escapado (`\\$`), ZERO emojis, ZERO listas e ZERO citações (`[1]`, `(1)`).\n"
         f"Tentativa anterior:\n{amostra}\n"
         "</correcao_obrigatoria>"
@@ -416,6 +459,7 @@ def gerar_e_salvar_copy_spotify(
         "modelo": "",
         "tentativas": 0,
         "erros": [],
+        "fallback_p3_aplicado": False,
     }
     if not (md_texto or "").strip():
         return resultado
@@ -468,7 +512,32 @@ def gerar_e_salvar_copy_spotify(
 
         prompt_atual = prompt_base
         ultima_resp = ""
+        ultima_val: dict[str, Any] = {}
         ultimos_erros: list[str] = []
+
+        def _gravar_copy_validado(titulo_ok: str, html_ok: str, modelo_lbl: str, fallback_p3: bool = False) -> dict[str, Any]:
+            sufixo_ef = (sufixo if sufixo is not None else getattr(config, "SPOTIFY_SAIDA_SUFIXO", ".spotify.txt")) or ".spotify.txt"
+            pasta_p = Path(pasta_saida)
+            pasta_p.mkdir(parents=True, exist_ok=True)
+            stem_ed = Path(str(nome_arquivo_md or programa)).stem
+            arq_destino = pasta_p / f"{stem_ed}{sufixo_ef}"
+            conteudo_arq = formatar_arquivo_spotify(titulo_ok, html_ok)
+            arq_destino.write_text(conteudo_arq, encoding="utf-8")
+
+            resultado.update(
+                sucesso=True,
+                caminho=str(arq_destino),
+                titulo=titulo_ok,
+                html=html_ok,
+                erros=[],
+                fallback_p3_aplicado=fallback_p3,
+            )
+            tag_fb = " · fallback P3" if fallback_p3 else ""
+            log_detalhe.info(
+                f"[green]🎧 Copy Spotify salvo ({escape(modelo_lbl or 'gemini')}{tag_fb}):[/green] "
+                f"[bold]{escape(str(arq_destino))}[/bold]"
+            )
+            return resultado
 
         for tentativa in range(retries + 1):
             resultado["tentativas"] = tentativa + 1
@@ -507,27 +576,9 @@ def gerar_e_salvar_copy_spotify(
                 max_chars_titulo=teto_tit,
                 max_chars_p1=teto_p1,
             )
+            ultima_val = val
             if val["ok"]:
-                sufixo_ef = (sufixo if sufixo is not None else getattr(config, "SPOTIFY_SAIDA_SUFIXO", ".spotify.txt")) or ".spotify.txt"
-                pasta_p = Path(pasta_saida)
-                pasta_p.mkdir(parents=True, exist_ok=True)
-                stem_ed = Path(str(nome_arquivo_md or programa)).stem
-                arq_destino = pasta_p / f"{stem_ed}{sufixo_ef}"
-                conteudo_arq = formatar_arquivo_spotify(val["titulo"], val["html"])
-                arq_destino.write_text(conteudo_arq, encoding="utf-8")
-
-                resultado.update(
-                    sucesso=True,
-                    caminho=str(arq_destino),
-                    titulo=val["titulo"],
-                    html=val["html"],
-                    erros=[],
-                )
-                log_detalhe.info(
-                    f"[green]🎧 Copy Spotify salvo ({escape(modelo_usado or 'gemini')}):[/green] "
-                    f"[bold]{escape(str(arq_destino))}[/bold]"
-                )
-                return resultado
+                return _gravar_copy_validado(val["titulo"], val["html"], modelo_usado or resultado["modelo"])
 
             ultimos_erros = list(val["erros"])
             if tentativa < retries:
@@ -544,6 +595,39 @@ def gerar_e_salvar_copy_spotify(
                     max_chars_titulo=teto_tit,
                     max_chars_p1=teto_p1,
                 )
+
+        # Fallback determinístico cirúrgico apenas para o P3 em PT-BR: se Título, P1 e P2 passaram 100%
+        # e somente regras `p3_*` falharam após o retry, substitui só o 3º `<p>` sem descartar o copy inteiro.
+        if (
+            not eh_en
+            and ultimos_erros
+            and all(str(e).startswith("p3_") for e in ultimos_erros)
+            and ultima_val.get("titulo")
+            and ultima_val.get("html")
+        ):
+            cta_fb = _selecionar_fallback_p3_pt(programa=programa, numero_edicao=ed_num)
+            html_corrigido = _substituir_p3_html(str(ultima_val["html"]), cta_fb)
+            if html_corrigido:
+                resp_fb = f"```text\n{ultima_val['titulo']}\n```\n\n```html\n{html_corrigido}\n```"
+                val_fb = validar_saida_spotify(
+                    resp_fb,
+                    programa=programa,
+                    numero_edicao=ed_num,
+                    idioma=idioma_ef,
+                    max_chars_titulo=teto_tit,
+                    max_chars_p1=teto_p1,
+                )
+                if val_fb["ok"]:
+                    logger.info(
+                        f"[cyan]↻ Copy Spotify de '{escape(programa)}': fallback determinístico aplicado apenas no P3 "
+                        f"(erros originais: {escape(', '.join(ultimos_erros))}).[/cyan]"
+                    )
+                    return _gravar_copy_validado(
+                        val_fb["titulo"],
+                        val_fb["html"],
+                        resultado["modelo"],
+                        fallback_p3=True,
+                    )
 
         resultado["erros"] = ultimos_erros
         logger.warning(

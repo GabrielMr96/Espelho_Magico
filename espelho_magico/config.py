@@ -3,6 +3,7 @@ import datetime
 import json
 import logging
 import os
+import re
 import unicodedata
 from pathlib import Path
 
@@ -1283,3 +1284,116 @@ def titulo_agenda_programa_v7(programa: str) -> str:
         if _norm_chave_grade(nome_prog) == prog_n and str(tit or "").strip():
             return str(tit).strip()
     return str(mapa.get("padrao") or "Agenda").strip()
+
+
+# --- Controle de temporadas e virada anual (v7.3.0-alpha) --------------------
+SPOTIFY_COPY_FALLBACKS_P3_PT = list(
+    (dict(_CONFIG.get("spotify_copy") or {})).get("fallbacks_p3_pt") or []
+)
+
+TEMPORADAS_CFG = dict(_CONFIG.get("temporadas") or {})
+TEMPORADAS_ATIVO = bool(TEMPORADAS_CFG.get("ativo", True))
+TEMPORADAS_DATA_VIRADA = str(TEMPORADAS_CFG.get("data_virada") or "2027-01-01").strip()
+TEMPORADAS_PT_BR = dict(TEMPORADAS_CFG.get("pt_br") or {})
+TEMPORADAS_EN = dict(TEMPORADAS_CFG.get("en") or {})
+TEMPORADAS_PROGRAMAS_EN = list(
+    TEMPORADAS_CFG.get("programas_en") or ["The Out of Order Dispatch"]
+)
+
+_RE_NOME_ARQUIVO_EDICAO_TEMPORADA = re.compile(
+    r"^(.*?)(?:\s+([TS])(\d+))?\s+#(\d+)(?:\.[A-Za-z0-9._-]+)?$",
+    re.I,
+)
+
+
+def _programa_eh_temporada_en(programa: str) -> bool:
+    prog_n = _norm_chave_grade(programa)
+    if not prog_n:
+        return False
+    if "out of order dispatch" in prog_n:
+        return True
+    progs_en = {_norm_chave_grade(p) for p in (TEMPORADAS_PROGRAMAS_EN or []) if str(p).strip()}
+    return prog_n in progs_en
+
+
+def obter_regra_temporada_programa(
+    programa: str,
+    data_ref=None,
+) -> dict:
+    """Retorna temporada base, temporada alvo e tag interna (`T3`/`S2`) para `programa` na data `data_ref`.
+
+    Por quê: até 31/12/2026 os arquivos mantêm o formato legado sem tag (`#<N>`). A partir da data de virada
+    (`2027-01-01`), arquivos internos passam a usar `T3 #1` (PT-BR) e `S2 #1` (EN) para evitar colisão com
+    edições `#1` de temporadas anteriores, enquanto a camada do ouvinte exibe sempre `#1` limpo.
+    """
+    import datetime as _dt
+
+    eh_en = _programa_eh_temporada_en(programa)
+    bloco = TEMPORADAS_EN if eh_en else TEMPORADAS_PT_BR
+    temp_base = max(1, int(bloco.get("temporada_atual", 1 if eh_en else 2)))
+    temp_virada = max(temp_base, int(bloco.get("temporada_apos_virada", temp_base + 1)))
+    prefixo = str(bloco.get("prefixo_tag") or ("S" if eh_en else "T")).strip().upper() or ("S" if eh_en else "T")
+
+    if isinstance(data_ref, _dt.datetime):
+        dt_ref = data_ref.date()
+    elif isinstance(data_ref, _dt.date):
+        dt_ref = data_ref
+    elif isinstance(data_ref, str) and re.match(r"^\d{4}-\d{2}-\d{2}", data_ref.strip()):
+        try:
+            dt_ref = _dt.date.fromisoformat(data_ref.strip()[:10])
+        except ValueError:
+            dt_ref = _dt.date.today()
+    else:
+        dt_ref = _dt.date.today()
+
+    try:
+        dt_virada = _dt.date.fromisoformat(str(TEMPORADAS_DATA_VIRADA or "2027-01-01")[:10])
+    except ValueError:
+        dt_virada = _dt.date(2027, 1, 1)
+
+    virou = bool(TEMPORADAS_ATIVO and dt_ref >= dt_virada)
+    temp_alvo = temp_virada if virou else temp_base
+    return {
+        "eh_en": eh_en,
+        "temporada_base": temp_base,
+        "temporada_alvo": temp_alvo,
+        "virou": virou,
+        "prefixo_tag": prefixo,
+        "tag_arquivo": f"{prefixo}{temp_alvo}" if virou else "",
+        "data_virada": dt_virada.isoformat(),
+    }
+
+
+def parsear_nome_edicao_arquivo(nome: str) -> tuple[str, int | None, int | None]:
+    """Extrai `(programa, temporada_explicita, numero_edicao)` de `<Programa> #<N>` ou `<Programa> T3 #<N>` / `S2 #<N>`."""
+    bruto = str(nome or "").strip()
+    if not bruto:
+        return "", None, None
+    # Remove sufixos conhecidos de saída preservando o núcleo `<Programa> [T3] #<N>`.
+    limpo = re.sub(r"(?:\.prompt\.txt|\.spotify\.txt|\.md|\.txt)$", "", bruto, flags=re.I).strip()
+    m = _RE_NOME_ARQUIVO_EDICAO_TEMPORADA.match(limpo)
+    if not m:
+        return "", None, None
+    prog = (m.group(1) or "").strip()
+    temp = int(m.group(3)) if m.group(3) else None
+    num = int(m.group(4)) if m.group(4) else None
+    return prog, temp, num
+
+
+def formatar_nome_arquivo_edicao(
+    programa: str,
+    numero,
+    temporada: int | None = None,
+    *,
+    incluir_tag_temporada: bool = False,
+    extensao: str = ".md",
+) -> str:
+    """Monta nome interno do arquivo com tag `T<T>`/`S<T>` após virada de temporada ou legado `#<N>` antes dela."""
+    prog = str(programa or "").strip()
+    ext = str(extensao or "")
+    if incluir_tag_temporada and temporada is not None and int(temporada) > 0:
+        eh_en = _programa_eh_temporada_en(prog)
+        bloco = TEMPORADAS_EN if eh_en else TEMPORADAS_PT_BR
+        prefixo = str(bloco.get("prefixo_tag") or ("S" if eh_en else "T")).strip().upper()
+        return f"{prog} {prefixo}{int(temporada)} #{numero}{ext}"
+    return f"{prog} #{numero}{ext}"

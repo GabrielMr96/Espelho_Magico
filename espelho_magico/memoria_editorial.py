@@ -171,7 +171,7 @@ _TERMOS_GENERICOS_MEMORIA = {
 }
 
 _RE_TITULO_H1 = re.compile(r"^#\s+(.+?)\s*$", re.M)
-_RE_PROG_ED = re.compile(r"^(.*?)\s+#(\d+)\b")
+_RE_PROG_ED = re.compile(r"^(.*?)(?:\s+[TS](\d+))?\s+#(\d+)\b", re.I)
 _RE_DATA_PT = re.compile(
     r"\b(\d{1,2})\s+de\s+([a-zA-ZçÇãÃéÉêÊóÓôÔúÚ]+)\s+de\s+(\d{4})\b",
     re.I,
@@ -239,6 +239,7 @@ def inicializar_banco_memoria(conn: sqlite3.Connection) -> None:
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             chave_unica TEXT NOT NULL UNIQUE,
             programa TEXT NOT NULL,
+            temporada INTEGER NOT NULL DEFAULT 0,
             edicao INTEGER,
             data_iso TEXT NOT NULL,
             titulo_secao TEXT NOT NULL,
@@ -271,7 +272,8 @@ def inicializar_banco_memoria(conn: sqlite3.Connection) -> None:
             VALUES ('delete', old.id, old.programa, old.titulo_secao, old.entidades_chave, old.resumo_1_linha);
         END;
 
-        CREATE TRIGGER IF NOT EXISTS secoes_memoria_au AFTER UPDATE ON secoes_memoria BEGIN
+        CREATE TRIGGER IF NOT EXISTS secoes_memoria_au
+        AFTER UPDATE OF programa, titulo_secao, entidades_chave, resumo_1_linha ON secoes_memoria BEGIN
             INSERT INTO secoes_memoria_fts(secoes_memoria_fts, rowid, programa, titulo_secao, entidades_chave, resumo_1_linha)
             VALUES ('delete', old.id, old.programa, old.titulo_secao, old.entidades_chave, old.resumo_1_linha);
             INSERT INTO secoes_memoria_fts(rowid, programa, titulo_secao, entidades_chave, resumo_1_linha)
@@ -338,6 +340,7 @@ def inicializar_banco_memoria(conn: sqlite3.Connection) -> None:
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             chave_unica TEXT NOT NULL UNIQUE,
             programa TEXT NOT NULL,
+            temporada INTEGER NOT NULL DEFAULT 0,
             edicao INTEGER,
             data_iso TEXT NOT NULL,
             tipo TEXT NOT NULL,
@@ -348,6 +351,47 @@ def inicializar_banco_memoria(conn: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_itens_recentes_prog_data ON itens_recentes_memoria (programa, data_iso);
         """
+    )
+
+    # Migração automática idempotente da coluna `temporada` para bancos legados (PT-BR = 2, Dispatch = 1).
+    # Por quê: atualizações na coluna `temporada` não alteram colunas indexadas pelo FTS5, então recriamos
+    # `secoes_memoria_au` restrito às colunas textuais antes do backfill para nunca disparar delete em FTS5 legado.
+    for tabela_mig in ("secoes_memoria", "itens_recentes_memoria", "arquivos_memoria_sincronizados", "edicoes_drive"):
+        cols = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({tabela_mig})").fetchall()}
+        adicionou_col = "temporada" not in cols
+        if adicionou_col:
+            conn.execute(f"ALTER TABLE {tabela_mig} ADD COLUMN temporada INTEGER NOT NULL DEFAULT 0")
+        tem_pendente = bool(
+            conn.execute(f"SELECT 1 FROM {tabela_mig} WHERE COALESCE(temporada, 0) = 0 LIMIT 1").fetchone()
+        )
+        if tem_pendente:
+            if tabela_mig == "secoes_memoria":
+                conn.execute("DROP TRIGGER IF EXISTS secoes_memoria_au")
+            conn.execute(
+                f"""
+                UPDATE {tabela_mig}
+                SET temporada = CASE
+                    WHEN LOWER(COALESCE(programa, '')) LIKE '%out of order dispatch%' THEN 1
+                    ELSE 2
+                END
+                WHERE COALESCE(temporada, 0) = 0
+                """
+            )
+            if tabela_mig == "secoes_memoria":
+                conn.execute(
+                    """
+                    CREATE TRIGGER IF NOT EXISTS secoes_memoria_au
+                    AFTER UPDATE OF programa, titulo_secao, entidades_chave, resumo_1_linha ON secoes_memoria BEGIN
+                        INSERT INTO secoes_memoria_fts(secoes_memoria_fts, rowid, programa, titulo_secao, entidades_chave, resumo_1_linha)
+                        VALUES ('delete', old.id, old.programa, old.titulo_secao, old.entidades_chave, old.resumo_1_linha);
+                        INSERT INTO secoes_memoria_fts(rowid, programa, titulo_secao, entidades_chave, resumo_1_linha)
+                        VALUES (new.id, new.programa, new.titulo_secao, new.entidades_chave, new.resumo_1_linha);
+                    END;
+                    """
+                )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_secoes_memoria_ordem "
+        "ON secoes_memoria (data_iso DESC, temporada DESC, edicao DESC)"
     )
 
 
@@ -393,6 +437,46 @@ def extrair_data_iso(texto: str, fallback: datetime.date | str | None = None) ->
     return None
 
 
+def _extrair_metadados_md_completo(
+    md: str,
+    nome_arquivo: str = "",
+    programa: str = "",
+    edicao: int | None = None,
+    data_iso: str | None = None,
+    data_fallback: datetime.date | str | None = None,
+    temporada: int | None = None,
+) -> tuple[str, int | None, str, int]:
+    m_h1 = _RE_TITULO_H1.search(md or "")
+    h1 = m_h1.group(1).strip() if m_h1 else ""
+    stem = Path(nome_arquivo).stem.strip() if nome_arquivo else ""
+
+    prog_out = (programa or "").strip()
+    ed_out = edicao
+    temp_out = temporada
+    for fonte in (stem, h1):
+        if not fonte:
+            continue
+        m_pe = _RE_PROG_ED.match(fonte)
+        if m_pe:
+            if not prog_out:
+                prog_out = m_pe.group(1).strip()
+            if temp_out is None and m_pe.group(2):
+                temp_out = int(m_pe.group(2))
+            if ed_out is None:
+                ed_out = int(m_pe.group(3))
+            if prog_out and ed_out is not None and temp_out is not None:
+                break
+
+    data_out = data_iso or extrair_data_iso(h1) or extrair_data_iso((md or "")[:400]) or extrair_data_iso(stem, fallback=data_fallback)
+    if not data_out:
+        data_out = datetime.date.today().isoformat()
+    prog_final = prog_out or "Programa Desconhecido"
+    if temp_out is None or int(temp_out) <= 0:
+        regra_t = config.obter_regra_temporada_programa(prog_final, data_ref=data_out)
+        temp_out = int(regra_t["temporada_alvo"])
+    return prog_final, ed_out, data_out, int(temp_out)
+
+
 def _extrair_metadados_md(
     md: str,
     nome_arquivo: str = "",
@@ -401,27 +485,15 @@ def _extrair_metadados_md(
     data_iso: str | None = None,
     data_fallback: datetime.date | str | None = None,
 ) -> tuple[str, int | None, str]:
-    m_h1 = _RE_TITULO_H1.search(md or "")
-    h1 = m_h1.group(1).strip() if m_h1 else ""
-    stem = Path(nome_arquivo).stem.strip() if nome_arquivo else ""
-
-    prog_out = (programa or "").strip()
-    ed_out = edicao
-    for fonte in (h1, stem):
-        if not fonte:
-            continue
-        m_pe = _RE_PROG_ED.match(fonte)
-        if m_pe:
-            if not prog_out:
-                prog_out = m_pe.group(1).strip()
-            if ed_out is None:
-                ed_out = int(m_pe.group(2))
-            break
-
-    data_out = data_iso or extrair_data_iso(h1) or extrair_data_iso((md or "")[:400]) or extrair_data_iso(stem, fallback=data_fallback)
-    if not data_out:
-        data_out = datetime.date.today().isoformat()
-    return prog_out or "Programa Desconhecido", ed_out, data_out
+    prog, ed, dt_iso, _ = _extrair_metadados_md_completo(
+        md,
+        nome_arquivo=nome_arquivo,
+        programa=programa,
+        edicao=edicao,
+        data_iso=data_iso,
+        data_fallback=data_fallback,
+    )
+    return prog, ed, dt_iso
 
 
 def _limpar_marcadores_imagem_memoria(texto: str) -> str:
@@ -772,16 +844,20 @@ def extrair_secoes_para_memoria(
     edicao: int | None = None,
     data_iso: str | None = None,
     data_fallback: datetime.date | str | None = None,
+    temporada: int | None = None,
 ) -> list[dict[str, Any]]:
     """Extrai registros estruturados de cada seção ``##`` editorial de um Markdown."""
-    prog, ed, dt_iso = _extrair_metadados_md(
+    prog, ed, dt_iso, temp = _extrair_metadados_md_completo(
         md,
         nome_arquivo=nome_arquivo,
         programa=programa,
         edicao=edicao,
         data_iso=data_iso,
         data_fallback=data_fallback,
+        temporada=temporada,
     )
+    temp_base = int(config.obter_regra_temporada_programa(prog, data_ref="2026-12-31")["temporada_base"])
+    prefixo_temp_chave = f"t{temp}|" if temp > temp_base else ""
     _, secoes = dividir_secoes(md or "")
     registros: list[dict[str, Any]] = []
     for sec in secoes:
@@ -795,11 +871,12 @@ def extrair_secoes_para_memoria(
         entidades = extrair_entidades_chave(titulo, corpo)
         if not entidades:
             continue
-        chave_unica = f"{_normalizar_ascii(prog)}|{ed or 0}|{dt_iso}|{_normalizar_ascii(titulo)}"
+        chave_unica = f"{_normalizar_ascii(prog)}|{prefixo_temp_chave}{ed or 0}|{dt_iso}|{_normalizar_ascii(titulo)}"
         registros.append(
             {
                 "chave_unica": chave_unica,
                 "programa": prog,
+                "temporada": temp,
                 "edicao": ed,
                 "data_iso": dt_iso,
                 "titulo_secao": titulo,
@@ -818,16 +895,20 @@ def extrair_itens_recentes_para_memoria(
     edicao: int | None = None,
     data_iso: str | None = None,
     data_fallback: datetime.date | str | None = None,
+    temporada: int | None = None,
 ) -> list[dict[str, Any]]:
     """Extrai bullets individuais de Giro/Notas para compor o índice anti-requentamento sem poluir callbacks FTS5."""
-    prog, ed, dt_iso = _extrair_metadados_md(
+    prog, ed, dt_iso, temp = _extrair_metadados_md_completo(
         md,
         nome_arquivo=nome_arquivo,
         programa=programa,
         edicao=edicao,
         data_iso=data_iso,
         data_fallback=data_fallback,
+        temporada=temporada,
     )
+    temp_base = int(config.obter_regra_temporada_programa(prog, data_ref="2026-12-31")["temporada_base"])
+    prefixo_temp_chave = f"t{temp}|" if temp > temp_base else ""
     _, secoes = dividir_secoes(md or "")
     itens: list[dict[str, Any]] = []
     vistas: set[str] = set()
@@ -859,7 +940,7 @@ def extrair_itens_recentes_para_memoria(
             else:
                 suj = item_txt[:80].strip()
                 corpo_b = item_txt
-            chave_u = f"bullet::{_normalizar_ascii(prog)}|{dt_iso}|{ed or 0}|{_normalizar_ascii(suj)[:60]}|{_normalizar_ascii(corpo_b)[:60]}"
+            chave_u = f"bullet::{_normalizar_ascii(prog)}|{prefixo_temp_chave}{dt_iso}|{ed or 0}|{_normalizar_ascii(suj)[:60]}|{_normalizar_ascii(corpo_b)[:60]}"
             if chave_u in vistas:
                 continue
             vistas.add(chave_u)
@@ -867,6 +948,7 @@ def extrair_itens_recentes_para_memoria(
             itens.append({
                 "chave_unica": chave_u,
                 "programa": prog,
+                "temporada": temp,
                 "edicao": ed,
                 "data_iso": dt_iso,
                 "tipo": "bullet",
@@ -915,10 +997,11 @@ def indexar_markdown_memoria(
             conn.execute(
                 """
                 INSERT INTO secoes_memoria (
-                    chave_unica, programa, edicao, data_iso, titulo_secao,
+                    chave_unica, programa, temporada, edicao, data_iso, titulo_secao,
                     entidades_chave, resumo_1_linha, arquivo_origem, indexado_em
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(chave_unica) DO UPDATE SET
+                    temporada = excluded.temporada,
                     entidades_chave = excluded.entidades_chave,
                     resumo_1_linha = excluded.resumo_1_linha,
                     arquivo_origem = excluded.arquivo_origem,
@@ -927,6 +1010,7 @@ def indexar_markdown_memoria(
                 (
                     r["chave_unica"],
                     r["programa"],
+                    int(r.get("temporada") or 0),
                     r["edicao"],
                     r["data_iso"],
                     r["titulo_secao"],
@@ -947,10 +1031,11 @@ def indexar_markdown_memoria(
                 conn.execute(
                     """
                     INSERT INTO itens_recentes_memoria (
-                        chave_unica, programa, edicao, data_iso, tipo,
+                        chave_unica, programa, temporada, edicao, data_iso, tipo,
                         titulo_ou_sujeito, entidades_chave, texto_resumo, indexado_em
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(chave_unica) DO UPDATE SET
+                        temporada = excluded.temporada,
                         entidades_chave = excluded.entidades_chave,
                         texto_resumo = excluded.texto_resumo,
                         indexado_em = excluded.indexado_em
@@ -958,6 +1043,7 @@ def indexar_markdown_memoria(
                     (
                         b["chave_unica"],
                         b["programa"],
+                        int(b.get("temporada") or 0),
                         b["edicao"],
                         b["data_iso"],
                         b["tipo"],
@@ -1496,7 +1582,7 @@ def buscar_candidatos_callback_secao(
         try:
             linhas = conn.execute(
                 """
-                SELECT m.id, m.chave_unica, m.programa, m.edicao, m.data_iso,
+                SELECT m.id, m.chave_unica, m.programa, m.temporada, m.edicao, m.data_iso,
                        m.titulo_secao, m.entidades_chave, m.resumo_1_linha,
                        bm25(secoes_memoria_fts, 0.5, 3.0, 4.0, 1.0) AS rank
                 FROM secoes_memoria_fts
@@ -1504,7 +1590,7 @@ def buscar_candidatos_callback_secao(
                 WHERE secoes_memoria_fts MATCH ?
                   AND julianday(?) - julianday(m.data_iso) >= 1.0
                   AND julianday(?) - julianday(m.data_iso) <= ?
-                ORDER BY rank ASC, m.data_iso DESC
+                ORDER BY rank ASC, m.data_iso DESC, COALESCE(m.temporada, 0) DESC, COALESCE(m.edicao, 0) DESC
                 LIMIT 15
                 """,
                 (query_fts, data_ref, data_ref, float(max_idade_dias)),
@@ -1534,11 +1620,15 @@ def buscar_candidatos_callback_secao(
             continue
         if _titulo_eh_bloqueado_memoria(row["titulo_secao"]):
             continue
+        temp_atual_ref = int(
+            config.obter_regra_temporada_programa(programa_atual, data_ref=data_ref)["temporada_alvo"]
+        ) if programa_atual else 0
         if (
             prog_norm
             and edicao_atual is not None
             and _normalizar_ascii(row["programa"]) == prog_norm
             and row["edicao"] == edicao_atual
+            and (not temp_atual_ref or int(row["temporada"] or 0) == temp_atual_ref)
         ):
             continue
         if idioma_ef == "en":
@@ -1752,23 +1842,23 @@ def obter_ultimos_episodios_programa(
         with _abrir_conexao(alvo_db) as conn:
             rows = conn.execute(
                 """
-                SELECT programa, edicao, data_iso, titulo_secao, entidades_chave, resumo_1_linha
+                SELECT programa, temporada, edicao, data_iso, titulo_secao, entidades_chave, resumo_1_linha
                 FROM secoes_memoria
-                ORDER BY data_iso DESC, COALESCE(edicao, 0) DESC, id DESC
+                ORDER BY data_iso DESC, COALESCE(temporada, 0) DESC, COALESCE(edicao, 0) DESC, id DESC
                 """
             ).fetchall()
     except sqlite3.Error as exc:
         logger.debug(f"[Memória] Consulta últimos episódios ignorada ({exc}).")
         return []
 
-    episodios_vistos: list[tuple[str, int | None]] = []
+    episodios_vistos: list[tuple[str, int, int | None]] = []
     selecionadas: list[dict[str, Any]] = []
     for row in rows:
         if _normalizar_ascii(row["programa"]) != prog_norm:
             continue
         if edicao_excluir is not None and row["edicao"] == edicao_excluir:
             continue
-        chave_ep = (str(row["data_iso"]), row["edicao"])
+        chave_ep = (str(row["data_iso"]), int(row["temporada"] or 0), row["edicao"])
         if chave_ep not in episodios_vistos:
             if len(episodios_vistos) >= int(limite_episodios):
                 continue
@@ -1853,19 +1943,19 @@ def obter_itens_recentes_programa(
         with _abrir_conexao(alvo_db) as conn:
             sec_rows = conn.execute(
                 """
-                SELECT programa, edicao, data_iso, titulo_secao, entidades_chave, resumo_1_linha
+                SELECT programa, temporada, edicao, data_iso, titulo_secao, entidades_chave, resumo_1_linha
                 FROM secoes_memoria
                 WHERE data_iso >= ?
-                ORDER BY data_iso DESC, COALESCE(edicao, 0) DESC, id DESC
+                ORDER BY data_iso DESC, COALESCE(temporada, 0) DESC, COALESCE(edicao, 0) DESC, id DESC
                 """,
                 (data_min,),
             ).fetchall()
             bul_rows = conn.execute(
                 """
-                SELECT programa, edicao, data_iso, titulo_ou_sujeito, entidades_chave, texto_resumo
+                SELECT programa, temporada, edicao, data_iso, titulo_ou_sujeito, entidades_chave, texto_resumo
                 FROM itens_recentes_memoria
                 WHERE data_iso >= ?
-                ORDER BY data_iso DESC, COALESCE(edicao, 0) DESC, id DESC
+                ORDER BY data_iso DESC, COALESCE(temporada, 0) DESC, COALESCE(edicao, 0) DESC, id DESC
                 """,
                 (data_min,),
             ).fetchall()
@@ -2554,19 +2644,19 @@ def obter_itens_recentes_outros_programas_ptbr(
         with _abrir_conexao(alvo_db) as conn:
             sec_rows = conn.execute(
                 """
-                SELECT programa, edicao, data_iso, titulo_secao, entidades_chave, resumo_1_linha
+                SELECT programa, temporada, edicao, data_iso, titulo_secao, entidades_chave, resumo_1_linha
                 FROM secoes_memoria
                 WHERE data_iso >= ?
-                ORDER BY data_iso DESC, COALESCE(edicao, 0) DESC, id DESC
+                ORDER BY data_iso DESC, COALESCE(temporada, 0) DESC, COALESCE(edicao, 0) DESC, id DESC
                 """,
                 (data_min,),
             ).fetchall()
             bul_rows = conn.execute(
                 """
-                SELECT programa, edicao, data_iso, titulo_ou_sujeito, entidades_chave, texto_resumo
+                SELECT programa, temporada, edicao, data_iso, titulo_ou_sujeito, entidades_chave, texto_resumo
                 FROM itens_recentes_memoria
                 WHERE data_iso >= ?
-                ORDER BY data_iso DESC, COALESCE(edicao, 0) DESC, id DESC
+                ORDER BY data_iso DESC, COALESCE(temporada, 0) DESC, COALESCE(edicao, 0) DESC, id DESC
                 """,
                 (data_min,),
             ).fetchall()
@@ -3291,7 +3381,7 @@ def sincronizar_memoria_incremental(
     return stats
 
 
-_RE_EPISODIO_ARQUIVO = re.compile(r"^(.+?)\s+#(\d+)$")
+_RE_EPISODIO_ARQUIVO = re.compile(r"^(.+?)(?:\s+[TS](\d+))?\s+#(\d+)$", re.I)
 _RE_NOME_ARQUIVO_DESCARTAR = re.compile(r"(?:_dry_run|_kit(?:\.txt)?|\.prompt(?:\.txt)?|rascunho|draft)", re.I)
 
 
@@ -3299,7 +3389,7 @@ def eh_arquivo_episodio_valido(
     nome_arquivo: str,
     programas_validos: list[str] | set[str] | tuple[str, ...] | None = None,
 ) -> tuple[bool, str, int | None]:
-    """Valida se o nome no Drive segue ``<Programa> #<Edicao>[.md]`` e pertence aos programas configurados."""
+    """Valida se o nome no Drive segue ``<Programa> [T<T>|S<T>] #<Edicao>[.md]`` e pertence aos programas configurados."""
     bruto = str(nome_arquivo or "").strip()
     if not bruto or _RE_NOME_ARQUIVO_DESCARTAR.search(bruto):
         return False, "", None
@@ -3312,7 +3402,7 @@ def eh_arquivo_episodio_valido(
         return False, "", None
 
     prog_bruto = m.group(1).strip()
-    edicao = int(m.group(2))
+    edicao = int(m.group(3))
     mapa_programas = {
         _normalizar_ascii(p): str(p).strip()
         for p in (programas_validos if programas_validos is not None else config.MAPEAMENTO_PREFIXOS.values())

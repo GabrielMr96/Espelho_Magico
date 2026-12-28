@@ -1043,21 +1043,41 @@ class Pipeline:
     def _perguntar(self, mensagem):
         return input(mensagem) if self.opcoes.interativo else ""
 
-    def _proximo_nome_edicao(self, titulo_base, prox_por_titulo):
+    def _proximo_nome_edicao(self, titulo_base, prox_por_titulo, data_ref=None):
+        dt_ef = data_ref or self._hoje_ref or datetime.date.today()
+        regra_temp = config.obter_regra_temporada_programa(titulo_base, data_ref=dt_ef)
+        temp_alvo = int(regra_temp["temporada_alvo"])
+        virou = bool(regra_temp["virou"])
+
         if titulo_base in prox_por_titulo:
             numero = str(prox_por_titulo[titulo_base])
             prox_por_titulo[titulo_base] += 1
             log_detalhe.info(f"[bold green]▶ Número da edição automatizado (sequencial): {numero}[/bold green]")
-            return f"{titulo_base} #{numero}.md"
+            return config.formatar_nome_arquivo_edicao(
+                titulo_base,
+                numero,
+                temporada=temp_alvo,
+                incluir_tag_temporada=virou,
+            )
         maior = maior_edicao_existente(
             self.pasta_historico,
             titulo_base,
             caminho_controle=self.caminho_controle_edicoes,
+            temporada_alvo=temp_alvo,
         )
         if maior > 0:
             numero = str(maior + 1)
             prox_por_titulo[titulo_base] = maior + 2
             log_detalhe.info(f"[bold green]▶ Número da edição automatizado: {numero} (última encontrada: {maior})[/bold green]")
+        elif virou:
+            # Por quê: na virada de temporada (>= 2027-01-01), a primeira edição do ano novo inicia
+            # automaticamente em #1 sob a tag interna (T3/S2) sem pedir confirmação manual.
+            numero = "1"
+            prox_por_titulo[titulo_base] = 2
+            log_detalhe.info(
+                f"[bold green]▶ Virada de temporada ({regra_temp['tag_arquivo']}): "
+                f"iniciando '{escape(titulo_base)}' na edição #1[/bold green]"
+            )
         else:
             numero = self._perguntar(f"▶ Qual o número da edição para '{titulo_base}'? ").strip()
             if not numero:
@@ -1065,7 +1085,12 @@ class Pipeline:
                 logger.info(f"[yellow]▶ Sem número informado. Usando a data: {numero}[/yellow]")
             elif numero.isdigit():
                 prox_por_titulo[titulo_base] = int(numero) + 1
-        return f"{titulo_base} #{numero}.md"
+        return config.formatar_nome_arquivo_edicao(
+            titulo_base,
+            numero,
+            temporada=temp_alvo,
+            incluir_tag_temporada=virou,
+        )
 
     def _corresponde_filtro(self, chaves, titulo_base):
         if not self.opcoes.grupos:
@@ -2954,10 +2979,18 @@ class Pipeline:
         m_ed = re.search(r"#(\d+)\.md$", cfg.nome_final or "")
         if m_ed:
             try:
+                _, temp_arq, _ = config.parsear_nome_edicao_arquivo(cfg.nome_final or "")
+                dt_ctrl = self._hoje_ref or datetime.date.today()
+                temp_reg = temp_arq or config.obter_regra_temporada_programa(
+                    cfg.titulo_base,
+                    data_ref=dt_ctrl,
+                )["temporada_alvo"]
                 registrar_edicao_processada(
                     cfg.titulo_base,
                     int(m_ed.group(1)),
                     caminho=self.caminho_controle_edicoes,
+                    temporada=temp_reg,
+                    data_ref=dt_ctrl,
                 )
             except Exception as e:
                 logger.warning(f"[yellow]⚠ Erro ao salvar controle de edições: {escape(str(e))}[/yellow]")

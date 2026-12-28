@@ -120,7 +120,7 @@ def identificar_programa_e_edicao_midia(
     slug = PROGRAMAS_SLUGS_CAPAS.get(programa_encontrado)
     numero_edicao: int | None = None
 
-    # 1) Marcador explícito `#362`, `ed. 362`, `edição 362`, `ep 362`.
+    # 1) Marcador explícito `#362`, `T3 #1`, `S2 #1`, `ed. 362`, `edição 362`, `ep 362`.
     for cand_txt in ([texto_match_usado] + fontes_texto):
         m_exp = re.search(r"(?:#|\bed(?:i[çc][ãa]o|\.?)\s*|\bep(?:is[óo]dio|\.?)\s*)(\d{1,4})\b", cand_txt, flags=re.I)
         if m_exp:
@@ -129,11 +129,11 @@ def identificar_programa_e_edicao_midia(
                 numero_edicao = val
                 break
 
-    # 2) Fallback: número isolado após o nome do programa (ex.: `gol_contra_233.mp4`), ignorando anos/resoluções.
+    # 2) Fallback: número isolado após o nome do programa (ex.: `gol_contra_t3_1.mp4`), ignorando tags T<N>/S<N> e anos/resoluções.
     if numero_edicao is None:
-        norm_uso = _norm_ascii_midia(texto_match_usado)
+        sem_tag_temp = re.sub(r"\b[ts]\d{1,2}\b", " ", _norm_ascii_midia(texto_match_usado))
         nums_ignorar = {9, 16, 30, 60, 720, 1080, 1920, 264, 265}
-        for m_num in re.finditer(r"\b(\d{1,4})\b", norm_uso):
+        for m_num in re.finditer(r"\b(\d{1,4})\b", sem_tag_temp):
             val = int(m_num.group(1))
             if val in nums_ignorar or 2020 <= val <= 2035 or val == 0:
                 continue

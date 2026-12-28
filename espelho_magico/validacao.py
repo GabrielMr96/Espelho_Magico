@@ -4259,7 +4259,7 @@ def auditar_markdown_qa(md, nome="", idioma=None, alertas_grounding=None, progra
             if ("dispatch" in (nome or "").lower() or "## Daily Poll" in texto or "## Listener Feedback" in texto or _detectar_idioma_texto(texto) == "en")
             else "pt"
         )
-    prog_alvo = (programa or re.sub(r"\s+#\d+.*$", "", str(nome or "")).strip()).strip()
+    prog_alvo = (programa or re.sub(r"\s+(?:[TS]\d+\s+)?#\d+.*$", "", str(nome or ""), flags=re.I).strip()).strip()
 
     _, secoes = dividir_secoes(texto)
     noticias = sum(1 for s in secoes if _eh_secao_noticia(s))
@@ -5482,7 +5482,7 @@ def validar_roteiro_md(
     Retorna `(markdown_validado, relatorio_qa)` com `correcoes_aplicadas` e `warnings_roteiro`.
     """
     atual = (md or "").strip()
-    prog_alvo = (programa or re.sub(r"\s+#\d+.*$", "", str(nome or "")).strip()).strip()
+    prog_alvo = (programa or re.sub(r"\s+(?:[TS]\d+\s+)?#\d+.*$", "", str(nome or ""), flags=re.I).strip()).strip()
     correcoes = []
     warnings_rot = []
 
@@ -6344,12 +6344,12 @@ def _extrair_paridade_md_para_prompt(md_texto="", nome_edicao=""):
     alvo = fonte_h1 or str(nome_edicao or "").strip()
     programa = ""
     edicao = None
-    m_prog_ed = re.match(r"^([^#—–\n]+?)\s+#(\d+)", alvo)
+    m_prog_ed = re.match(r"^([^#—–\n]+?)(?:\s+[TS]\d+)?\s+#(\d+)", alvo, re.I)
     if m_prog_ed:
         programa = m_prog_ed.group(1).strip()
         edicao = int(m_prog_ed.group(2))
     elif nome_edicao:
-        m_n = re.match(r"^([^#\n]+?)\s+#(\d+)", str(nome_edicao).strip())
+        m_n = re.match(r"^([^#\n]+?)(?:\s+[TS]\d+)?\s+#(\d+)", str(nome_edicao).strip(), re.I)
         if m_n:
             programa = m_n.group(1).strip()
             edicao = int(m_n.group(2))
@@ -6400,7 +6400,7 @@ def auditar_prompt_edicao_qa(prompt_texto, nome_edicao="", md_texto="", idioma=N
 
         limpo = str(prompt_texto).strip()
         programa_md, edicao_md, data_md = _extrair_paridade_md_para_prompt(md_texto=md_texto, nome_edicao=nome_edicao)
-        prog_ref = programa_md or re.sub(r"\s+#\d+.*$", "", str(nome_edicao or "")).strip()
+        prog_ref = programa_md or re.sub(r"\s+(?:[TS]\d+\s+)?#\d+.*$", "", str(nome_edicao or ""), flags=re.I).strip()
         if idioma is not None:
             eh_en = str(idioma).strip().lower().startswith("en")
         else:

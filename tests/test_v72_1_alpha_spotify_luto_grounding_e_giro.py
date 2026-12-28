@@ -47,7 +47,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_v72_1_versao_e_modelo_titular_spotify():
-    assert VERSAO_ORQUESTRADOR == "v7.2.1-alpha"
+    assert VERSAO_ORQUESTRADOR.startswith("v7.")
     assert config.SPOTIFY_COPY_MODELOS[0] == "gemini-3-flash-preview"
     assert config.SPOTIFY_COPY_MODELOS[1] == "gemini-helium"
     assert any("flash-lite" in m for m in config.SPOTIFY_COPY_MODELOS[2:])

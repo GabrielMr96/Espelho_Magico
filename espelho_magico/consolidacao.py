@@ -5468,7 +5468,7 @@ def _titulo_eh_coluna_newsletter_proibida(titulo_raw, programa=""):
     colunas_norm = _obter_colunas_newsletter_proibidas_norm()
     if not colunas_norm:
         return False
-    tit_norm = re.sub(r"\s*#\d+\s*$", "", _sem_acento_consolidacao(str(titulo_raw or "")).lower())
+    tit_norm = re.sub(r"\s*(?:[ts]\d+\s+)?#\d+\s*$", "", _sem_acento_consolidacao(str(titulo_raw or "")).lower())
     tit_norm = re.sub(r"\s+", " ", tit_norm).strip(" .:-—?!")
     if tit_norm in _obter_colunas_newsletter_permitidas_norm(programa=programa):
         return False
@@ -8063,7 +8063,7 @@ def _fatiar_indices_equilibrados(total, max_bloco=6, tam_alvo=5):
 def _inferir_programa_do_markdown(texto):
     """Extrai o nome do programa do cabeçalho H1 (`# Programa #123 — ...`)."""
     for ln in (texto or "").splitlines()[:5]:
-        m = re.match(r"^#\s+([^#\n]+?)(?:\s+#\d+|\s+[—–\-]|$)", ln.strip())
+        m = re.match(r"^#\s+([^#\n]+?)(?:\s+[TS]\d+\s+#\d+|\s+#\d+|\s+[—–\-]|$)", ln.strip(), re.I)
         if m:
             return m.group(1).strip()
     return ""

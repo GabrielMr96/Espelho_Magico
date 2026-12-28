@@ -47,7 +47,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_v72_versao_e_cli_flag_sem_spotify():
-    assert VERSAO_ORQUESTRADOR.startswith("v7.2.")
+    assert VERSAO_ORQUESTRADOR.startswith("v7.")
     args_padrao = orquestrador.parse_args([])
     assert args_padrao.sem_spotify is False
     args_off = orquestrador.parse_args(["--sem-spotify"])

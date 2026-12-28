@@ -1369,6 +1369,30 @@
       "gemini-3.5-flash-lite",
       "gemini-3.1-flash-lite",
       "gemini-flash-lite-latest"
+    ],
+    "fallbacks_p3_pt": [
+      "Manda 5 estrelas no Spotify, comenta o que achou e cola no <a href=\"https://www.instagram.com/centraldocaos.pod/\">@centraldocaos.pod</a>.",
+      "Solta 5 estrelas no Spotify, puxa papo nos comentários e segue a firma no <a href=\"https://www.instagram.com/centraldocaos.pod/\">@centraldocaos.pod</a>.",
+      "Crava 5 estrelas no Spotify, manda seu palpite nos comentários e acompanha tudo no <a href=\"https://www.instagram.com/centraldocaos.pod/\">@centraldocaos.pod</a>.",
+      "Bate 5 estrelas no Spotify, comenta o episódio por aqui e siga <a href=\"https://www.instagram.com/centraldocaos.pod/\">@centraldocaos.pod</a>.",
+      "Fecha com 5 estrelas no Spotify, comenta o que ficou de fora e passa no <a href=\"https://www.instagram.com/centraldocaos.pod/\">@centraldocaos.pod</a>."
+    ]
+  },
+  "temporadas": {
+    "ativo": true,
+    "data_virada": "2027-01-01",
+    "pt_br": {
+      "temporada_atual": 2,
+      "temporada_apos_virada": 3,
+      "prefixo_tag": "T"
+    },
+    "en": {
+      "temporada_atual": 1,
+      "temporada_apos_virada": 2,
+      "prefixo_tag": "S"
+    },
+    "programas_en": [
+      "The Out of Order Dispatch"
     ]
   },
 

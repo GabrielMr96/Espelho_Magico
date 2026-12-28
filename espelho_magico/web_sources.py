@@ -112,30 +112,63 @@ def glob_escape(texto):
     return re.sub(r"([\[\]\*\?])", r"[\1]", texto)
 
 
-def carregar_controle_edicoes(caminho=None):
-    """Lê `controle_edicoes.json` com o maior número de edição (#N) já emitido por programa."""
+def _carregar_controle_edicoes_bruto(caminho=None):
     arq = Path(caminho) if caminho else config.CONTROLE_EDICOES_PATH
     if not arq.exists():
         return {}
     try:
         dados = json.loads(arq.read_text(encoding="utf-8"))
+        return dados if isinstance(dados, dict) else {}
     except Exception:
         return {}
-    if not isinstance(dados, dict):
-        return {}
-    limpo = {}
-    for chave, valor in dados.items():
+
+
+def carregar_controle_edicoes_detalhado(caminho=None):
+    """Lê `controle_edicoes.json` preservando `numero`, `temporada` (inferida para legados) e `ultima_data`."""
+    bruto = _carregar_controle_edicoes_bruto(caminho)
+    detalhado = {}
+    for chave, valor in bruto.items():
         titulo = str(chave or "").strip()
         if not titulo:
             continue
-        bruto_num = valor.get("numero") if isinstance(valor, dict) else valor
+        temp_padrao = config.obter_regra_temporada_programa(
+            titulo,
+            data_ref="2026-12-31",
+        )["temporada_base"]
+        if isinstance(valor, dict):
+            bruto_num = valor.get("numero")
+            bruto_temp = valor.get("temporada")
+            ultima_data = str(valor.get("ultima_data") or "").strip()
+        else:
+            bruto_num = valor
+            bruto_temp = None
+            ultima_data = ""
         try:
             num = int(bruto_num)
         except (TypeError, ValueError):
             continue
-        if num > 0:
-            limpo[titulo] = max(limpo.get(titulo, 0), num)
-    return limpo
+        if num <= 0:
+            continue
+        try:
+            temp = int(bruto_temp) if bruto_temp is not None else temp_padrao
+        except (TypeError, ValueError):
+            temp = temp_padrao
+        if temp <= 0:
+            temp = temp_padrao
+        atual = detalhado.get(titulo)
+        if atual is None or (temp, num) > (atual["temporada"], atual["numero"]):
+            detalhado[titulo] = {
+                "numero": num,
+                "temporada": temp,
+                "ultima_data": ultima_data,
+            }
+    return detalhado
+
+
+def carregar_controle_edicoes(caminho=None):
+    """Lê `controle_edicoes.json` com o maior número de edição (#N) já emitido por programa."""
+    det = carregar_controle_edicoes_detalhado(caminho)
+    return {titulo: int(info["numero"]) for titulo, info in det.items()}
 
 
 def salvar_controle_edicoes(dados, caminho=None):
@@ -147,8 +180,12 @@ def salvar_controle_edicoes(dados, caminho=None):
     tmp.replace(arq)
 
 
-def registrar_edicao_processada(titulo_base, numero, caminho=None):
-    """Atualiza o maior número de edição (#N) de `titulo_base` sem nunca retroceder."""
+def registrar_edicao_processada(titulo_base, numero, caminho=None, temporada=None, data_ref=None):
+    """Atualiza a edição (#N) e a temporada ativa de `titulo_base` sem retroceder dentro da mesma temporada.
+
+    Por quê: na virada de temporada (ex.: T2 #365 -> T3 #1), `temporada > temporada_atual` autoriza o reset
+    para `#1` gravando `{"numero": 1, "temporada": 3}` para impedir novos resets nas execuções seguintes.
+    """
     titulo = (titulo_base or "").strip()
     try:
         num = int(numero)
@@ -156,51 +193,115 @@ def registrar_edicao_processada(titulo_base, numero, caminho=None):
         return 0
     if not titulo or num <= 0:
         return 0
+    temp_informada = None
+    if temporada is not None:
+        try:
+            t_int = int(temporada)
+            if t_int > 0:
+                temp_informada = t_int
+        except (TypeError, ValueError):
+            temp_informada = None
+
+    data_iso = ""
+    if isinstance(data_ref, datetime.datetime):
+        data_iso = data_ref.date().isoformat()
+    elif isinstance(data_ref, datetime.date):
+        data_iso = data_ref.isoformat()
+    elif isinstance(data_ref, str) and re.match(r"^\d{4}-\d{2}-\d{2}", data_ref.strip()):
+        data_iso = data_ref.strip()[:10]
+
     with _LOCK_CONTROLE_EDICOES:
-        dados = carregar_controle_edicoes(caminho)
-        atual = int(dados.get(titulo, 0) or 0)
-        novo = max(atual, num)
-        if novo > atual or titulo not in dados:
-            dados[titulo] = novo
-            salvar_controle_edicoes(dados, caminho)
-        return novo
+        bruto = _carregar_controle_edicoes_bruto(caminho)
+        detalhado = carregar_controle_edicoes_detalhado(caminho)
+        atual_info = detalhado.get(titulo)
+        temp_padrao = config.obter_regra_temporada_programa(titulo, data_ref="2026-12-31")["temporada_base"]
+        atual_num = int(atual_info["numero"]) if atual_info else 0
+        atual_temp = int(atual_info["temporada"]) if atual_info else temp_padrao
+        temp_ef = temp_informada if temp_informada is not None else atual_temp
+
+        if temp_ef > atual_temp:
+            # Virada de temporada: reinicia contador para a nova temporada (ex.: T3 #1 / S2 #1).
+            novo_num = num
+            novo_temp = temp_ef
+            registro_novo = {"numero": novo_num, "temporada": novo_temp}
+            if data_iso:
+                registro_novo["ultima_data"] = data_iso
+            bruto[titulo] = registro_novo
+            salvar_controle_edicoes(bruto, caminho)
+            return novo_num
+
+        if temp_ef < atual_temp:
+            # Não retrocede para temporada anterior já superada.
+            return atual_num
+
+        novo_num = max(atual_num, num)
+        era_dict = isinstance(bruto.get(titulo), dict)
+        deve_usar_dict = era_dict or (temp_informada is not None and temp_informada > temp_padrao)
+        alterou = (novo_num > atual_num) or (titulo not in bruto) or (deve_usar_dict and not era_dict)
+        if alterou:
+            if deve_usar_dict:
+                reg = dict(bruto.get(titulo)) if era_dict else {}
+                reg["numero"] = novo_num
+                reg["temporada"] = temp_ef
+                if data_iso:
+                    reg["ultima_data"] = data_iso
+                bruto[titulo] = reg
+            else:
+                bruto[titulo] = novo_num
+            salvar_controle_edicoes(bruto, caminho)
+        return novo_num
 
 
 def sincronizar_controle_edicoes(pasta, caminho=None):
-    """Importa para `controle_edicoes.json` os maiores #N encontrados em arquivos `.md` de `pasta`."""
+    """Importa para `controle_edicoes.json` os maiores `(temporada, #N)` encontrados em `.md` de `pasta`."""
     pasta_p = Path(pasta) if pasta else None
     encontrados = {}
     if pasta_p and pasta_p.exists():
         for arq in pasta_p.glob("*.md"):
             if not arq.is_file():
                 continue
-            m = re.match(r"^(.*?)\s+#(\d+)\.md$", arq.name)
-            if not m:
+            titulo, temp_arq, num = config.parsear_nome_edicao_arquivo(arq.name)
+            if not titulo or not num or num <= 0:
                 continue
-            titulo = m.group(1).strip()
-            num = int(m.group(2))
-            if titulo and num > 0:
-                encontrados[titulo] = max(encontrados.get(titulo, 0), num)
+            temp_base = config.obter_regra_temporada_programa(titulo, data_ref="2026-12-31")["temporada_base"]
+            temp_ef = int(temp_arq) if temp_arq is not None else temp_base
+            prev = encontrados.get(titulo)
+            if prev is None or (temp_ef, num) > (prev[0], prev[1]):
+                encontrados[titulo] = (temp_ef, num, temp_arq is not None)
     with _LOCK_CONTROLE_EDICOES:
-        dados = carregar_controle_edicoes(caminho)
+        bruto = _carregar_controle_edicoes_bruto(caminho)
+        detalhado = carregar_controle_edicoes_detalhado(caminho)
         alterou = False
-        for titulo, num in encontrados.items():
-            if num > int(dados.get(titulo, 0) or 0):
-                dados[titulo] = num
+        for titulo, (temp_ef, num, tinha_tag) in encontrados.items():
+            info_cur = detalhado.get(titulo)
+            cur_par = (int(info_cur["temporada"]), int(info_cur["numero"])) if info_cur else (0, 0)
+            if (temp_ef, num) > cur_par:
+                temp_base = config.obter_regra_temporada_programa(titulo, data_ref="2026-12-31")["temporada_base"]
+                if tinha_tag or temp_ef > temp_base or isinstance(bruto.get(titulo), dict):
+                    bruto[titulo] = {"numero": num, "temporada": temp_ef}
+                else:
+                    bruto[titulo] = num
                 alterou = True
         if alterou or (encontrados and not (Path(caminho) if caminho else config.CONTROLE_EDICOES_PATH).exists()):
-            salvar_controle_edicoes(dados, caminho)
-        return dict(dados)
+            salvar_controle_edicoes(bruto, caminho)
+        return {k: int(v.get("numero") if isinstance(v, dict) else v) for k, v in bruto.items() if str(k).strip()}
 
 
-def maior_edicao_existente(pasta, titulo_base, caminho_controle=None):
+def maior_edicao_existente(pasta, titulo_base, caminho_controle=None, temporada_alvo=None):
+    """Retorna a maior edição `#N` existente para `titulo_base`, filtrando por `temporada_alvo` quando informada."""
     maior = 0
+    temp_base = config.obter_regra_temporada_programa(titulo_base, data_ref="2026-12-31")["temporada_base"]
+    alvo_low = (titulo_base or "").strip().lower()
     pasta_p = Path(pasta) if pasta else None
     if pasta_p and pasta_p.exists():
-        for arq in pasta_p.glob(f"{glob_escape(titulo_base)} #*.md"):
-            m = re.search(r"#(\d+)\.md$", arq.name)
-            if m:
-                maior = max(maior, int(m.group(1)))
+        for arq in pasta_p.glob(f"{glob_escape(titulo_base)} *#*.md"):
+            prog_arq, temp_arq, num_arq = config.parsear_nome_edicao_arquivo(arq.name)
+            if not num_arq or prog_arq.strip().lower() != alvo_low:
+                continue
+            temp_ef = int(temp_arq) if temp_arq is not None else temp_base
+            if temporada_alvo is not None and temp_ef != int(temporada_alvo):
+                continue
+            maior = max(maior, int(num_arq))
 
     arq_controle = None
     if caminho_controle is not None:
@@ -213,14 +314,16 @@ def maior_edicao_existente(pasta, titulo_base, caminho_controle=None):
             arq_controle = None
 
     if arq_controle is not None:
-        dados = carregar_controle_edicoes(arq_controle)
-        maior_ctrl = int(dados.get(titulo_base, 0) or 0)
-        if not maior_ctrl:
-            alvo_low = (titulo_base or "").strip().lower()
-            for k, v in dados.items():
+        det = carregar_controle_edicoes_detalhado(arq_controle)
+        info_ctrl = det.get(titulo_base)
+        if info_ctrl is None:
+            for k, v in det.items():
                 if k.strip().lower() == alvo_low:
-                    maior_ctrl = max(maior_ctrl, int(v or 0))
-        maior = max(maior, maior_ctrl)
+                    info_ctrl = v
+                    break
+        if info_ctrl is not None:
+            if temporada_alvo is None or int(info_ctrl["temporada"]) == int(temporada_alvo):
+                maior = max(maior, int(info_ctrl["numero"]))
     return maior
 
 
@@ -248,12 +351,15 @@ def nome_fallback(assunto, agora=None):
 
 
 def ultima_data_extraida_local(pasta, titulo_base):
-    """Lê os últimos arquivos `.md` de `titulo_base` em `pasta` e devolve a maior `datetime.date` do cabeçalho `# Data`."""
+    """Lê os últimos arquivos `.md` de `titulo_base` (legados ou com `T<T>`/`S<T>`) e devolve a maior `datetime.date`."""
+    temp_base = config.obter_regra_temporada_programa(titulo_base, data_ref="2026-12-31")["temporada_base"]
+    alvo_low = (titulo_base or "").strip().lower()
     arquivos = []
-    for arq in Path(pasta).glob(f"{glob_escape(titulo_base)} #*.md"):
-        m = re.search(r"#(\d+)\.md$", arq.name)
-        if m:
-            arquivos.append((int(m.group(1)), arq))
+    for arq in Path(pasta).glob(f"{glob_escape(titulo_base)} *#*.md"):
+        prog_arq, temp_arq, num_arq = config.parsear_nome_edicao_arquivo(arq.name)
+        if num_arq and prog_arq.strip().lower() == alvo_low:
+            temp_ef = int(temp_arq) if temp_arq is not None else temp_base
+            arquivos.append(((temp_ef, int(num_arq)), arq))
     if not arquivos:
         return None
     arquivos.sort(key=lambda par: par[0], reverse=True)
