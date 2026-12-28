@@ -82,6 +82,8 @@ def parse_args(argv=None):
                         help="Força reprocessamento: ignora trava de edição já gerada hoje na extração e reprocessa itens em --indexar-memoria/--pos-producao.")
     parser.add_argument("--turno", choices=("manha", "tarde", "todos"), default=None,
                         help="Seleciona turno da grade semanal (manha, tarde ou todos; padrão: automático <13h=manha, >=13h=tarde).")
+    parser.add_argument("--ignorar-grade", action="store_true",
+                        help="Ignora restrições de dia da semana e turno da grade_programas nesta execução.")
     parser.add_argument("--weekend-reader", choices=("auto", "sim", "nao"), default="auto",
                         help="Controla processamento da edição de sábado 'The Peak Weekend Reader' (padrão: auto/PROCESSAR_PEAK_WEEKEND_READER).")
     parser.add_argument("--pos-producao", action="store_true",
@@ -90,6 +92,8 @@ def parse_args(argv=None):
                         help="Usado com --pos-producao: lista takes novos de hoje em Downloads para seleção interativa.")
     parser.add_argument("--corte-final", type=float, default=None, metavar="SEGUNDOS",
                         help="Usado com --pos-producao: segundos cortados do final dos Reels para remover a vinheta do NotebookLM (0 desativa; padrão: REEL_CORTE_FINAL_SEGUNDOS).")
+    parser.add_argument("--sem-card-final", action="store_true",
+                        help="Usado com --pos-producao: desativa o card final fixo de 2,5s com capa nos Reels.")
     parser.add_argument("-v", "--verbose", action="store_true",
                         help="Exibe no terminal todos os logs detalhados de tentativas/modelos e tabelas completas de verificação.")
     parser.add_argument("--sem-som", action="store_true",
@@ -98,6 +102,8 @@ def parse_args(argv=None):
                         help="Desativa painel interativo, spinners e cores ANSI (modo texto puro).")
     parser.add_argument("--sem-memoria", action="store_true",
                         help="Desativa a injeção de callbacks da memória editorial de longo prazo nos Markdowns.")
+    parser.add_argument("--sem-spotify", action="store_true",
+                        help="Desativa a geração local automática de título e descrição HTML do Spotify pós-extração.")
     grupo_v7 = parser.add_mutually_exclusive_group()
     grupo_v7.add_argument("--extracao-json", dest="extracao_json", action="store_true", default=None,
                           help="Força extração estruturada JSON v7.0-alpha para programas PT-BR nesta rodada.")
@@ -136,6 +142,7 @@ def main(argv=None):
                 usar_downloads=args.downloads,
                 forcar=args.forcar,
                 corte_final_segundos=args.corte_final,
+                usar_card_final=not getattr(args, "sem_card_final", False),
                 sem_ui=args.sem_ui,
                 interativo=interativo_disponivel() and not args.sem_interacao,
             )
@@ -144,6 +151,7 @@ def main(argv=None):
             if getattr(args, "perguntar_unificacao", False)
             else (args.unificar if args.unificar is not None else "auto")
         )
+        bypass_grade = bool(getattr(args, "ignorar_grade", False) or args.grupo or args.url)
         opcoes = Opcoes(
             dry_run=args.dry_run,
             unificar=unificar_eff,
@@ -159,9 +167,11 @@ def main(argv=None):
             sem_som=args.sem_som,
             sem_ui=args.sem_ui,
             sem_memoria=args.sem_memoria,
+            sem_spotify=bool(getattr(args, "sem_spotify", False)),
             turno=args.turno or "",
             forcar=args.forcar,
-            respeitar_grade=True,
+            respeitar_grade=not bypass_grade,
+            ignorar_grade=bool(getattr(args, "ignorar_grade", False)),
             weekend_reader=args.weekend_reader,
             extracao_json=args.extracao_json,
         )

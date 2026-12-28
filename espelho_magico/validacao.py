@@ -5733,9 +5733,21 @@ def auditar_consistencia_semantica_detalhado(
             else:
                 resp_txt, modelo_usado = str(bruto or ""), "mock"
         else:
+            modelos_aud = list(
+                getattr(config, "QA_AUDITOR_SEMANTICO_MODELOS", None)
+                or getattr(config, "GEMINI_MODELOS_AUX_JSON", None)
+                or [
+                    "gemini-helium",
+                    "gemini-3.5-flash-lite",
+                    "gemini-3.1-flash-lite",
+                    "gemini-flash-lite-latest",
+                    "gemini-3-flash-preview",
+                ]
+            )
             resp_txt, modelo_usado = gerenciador_gemini.gerar_json(
                 payload,
                 prompt_sys,
+                modelos=modelos_aud,
                 temperature=0.0,
                 timeout_override=timeout,
                 preferir_leve=False,

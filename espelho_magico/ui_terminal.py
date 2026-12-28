@@ -52,7 +52,7 @@ except Exception:  # pragma: no cover
     _log_console = None
 
 
-VERSAO_ORQUESTRADOR = "v7.0.2-alpha"
+VERSAO_ORQUESTRADOR = "v7.2.0-alpha"
 
 ETAPAS_UI_NOMES = (
     "Coleta/Fontes",
@@ -680,16 +680,54 @@ class UITerminal:
         except Exception:
             return None
 
+    def construir_painel_spotify_resumo(self, resultados):
+        """Constroi painel/bloco compacto com os caminhos de copy do Spotify gerados na rodada."""
+        try:
+            itens = []
+            for r in sorted(list(resultados or []), key=lambda x: getattr(x, "nome", "")):
+                cam = str(getattr(r, "caminho_spotify", "") or "").strip()
+                if not cam:
+                    continue
+                prog_nome = str(getattr(r, "nome", "") or "Programa")
+                itens.append((prog_nome, cam))
+            if not itens:
+                return None
+
+            if not self.modo_rich or Panel is None:
+                linhas = ["=== Copy Spotify pronto (Título + HTML) ==="]
+                for prog_nome, cam in itens:
+                    linhas.append(f"- {prog_nome}: {cam}")
+                return "\n".join(linhas)
+
+            linhas_rich = [
+                f"[green]✔[/green] [bold]{_rich_escape(prog_nome)}[/bold]: [cyan]{_rich_escape(cam)}[/cyan]"
+                for prog_nome, cam in itens
+            ]
+            return Panel(
+                "\n".join(linhas_rich),
+                title="🎧 Copy Spotify pronto (Título + HTML)",
+                title_align="left",
+                border_style="green",
+                expand=False,
+            )
+        except Exception:
+            return None
+
     def mostrar_resumo_final(self, resultados, total_segundos):
         resumo = self.construir_tabela_resumo_final(resultados, total_segundos)
         det_qa = self.construir_detalhes_qa_resumo(resultados)
+        painel_sp = self.construir_painel_spotify_resumo(resultados)
         if self.modo_rich and self.console is not None:
             self.console.print()
             self.console.print(resumo)
+            if painel_sp is not None:
+                self.console.print(painel_sp)
             if det_qa is not None:
                 self.console.print(det_qa)
         else:
             self._escrever_plain(resumo)
+            if painel_sp is not None:
+                self._escrever_plain(painel_sp)
             if det_qa is not None:
                 self._escrever_plain(det_qa)
 

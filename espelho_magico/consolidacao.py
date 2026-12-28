@@ -787,6 +787,63 @@ def _rodape_sinopse_seo_repetido(bloco, nb, vistos_seo_ents, vistos_ents, sub_en
     return cobertas / len(ents_b) >= 0.80
 
 
+def _paragrafo_protegido_contra_remocao_redundancia(
+    titulo_h2: str,
+    paragrafo_candidato: str,
+    prosas_restantes: list[str],
+) -> bool:
+    """Impede remoção de parágrafo quando deixaria seção com 1 frase genérica ou apagaria números/entidades do título."""
+    if not prosas_restantes:
+        return True
+    texto_restante = " ".join(str(p or "").strip() for p in prosas_restantes if str(p or "").strip()).strip()
+    if not texto_restante:
+        return True
+
+    # (a) Nunca deixar a seção com apenas 1 frase restante curta/genérica sem dados concretos.
+    frases_restantes = [f.strip() for f in _dividir_frases_paragrafo(texto_restante) if f.strip()]
+    nums_rest = set(_numeros(texto_restante))
+    nums_cand = set(_numeros(paragrafo_candidato))
+    if len(frases_restantes) <= 1 and (len(texto_restante) < 220 or bool(nums_cand) or not nums_rest):
+        return True
+
+    # (b) Nunca remover parágrafo que traz número inédito ou número/entidade/sigla do título `##` ausente nos restantes.
+    if nums_cand - nums_rest:
+        return True
+    tit_raw = str(titulo_h2 or "").strip()
+    rest_norm = _norm_paragrafo(texto_restante)
+    cand_norm = _norm_paragrafo(paragrafo_candidato)
+    if tit_raw:
+        nums_tit = set(_numeros(tit_raw))
+        if (nums_tit & nums_cand) - nums_rest:
+            return True
+        ents_tit = {
+            _norm_paragrafo(m.group(0))
+            for m in re.finditer(r"\b[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9'.-]{1,}\b", tit_raw)
+            if len(_norm_paragrafo(m.group(0))) >= 3
+        }
+        for idx_w, m_w in enumerate(re.finditer(r"\b[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9'.-]{1,}\b", tit_raw)):
+            pal_raw = m_w.group(0)
+            pal_n = _norm_paragrafo(pal_raw)
+            # A 1ª palavra do título só é entidade garantida se não for verbo/substantivo comum (ou se estiver toda em caixa alta).
+            if idx_w == 0 and not pal_raw.isupper() and pal_n in _STOPWORDS_TOPICO:
+                ents_tit.discard(pal_n)
+        for ent_t in ents_tit:
+            if ent_t in _STOPWORDS_TOPICO:
+                continue
+            em_cand = bool(re.search(rf"(?<![a-z0-9]){re.escape(ent_t)}(?![a-z0-9])", cand_norm))
+            em_rest = bool(re.search(rf"(?<![a-z0-9]){re.escape(ent_t)}(?![a-z0-9])", rest_norm))
+            if em_cand and not em_rest:
+                return True
+
+    # Preserva siglas técnicas exclusivas em caixa alta no parágrafo candidato (ex.: CVV, PIX, CVE, CPF).
+    siglas_cand = set(re.findall(r"\b[A-Z]{3,8}\b", str(paragrafo_candidato or "")))
+    siglas_rest = set(re.findall(r"\b[A-Z]{3,8}\b", texto_restante))
+    if siglas_cand - siglas_rest:
+        return True
+
+    return False
+
+
 def deduplicar_paragrafos_intra_secao(texto, limiar=0.70):
     """Remove parágrafos de prosa repetidos (>= 70% de sobreposição) dentro da mesma seção `##` sem perder números inéditos."""
     if not texto or not texto.strip():
@@ -814,10 +871,11 @@ def deduplicar_paragrafos_intra_secao(texto, limiar=0.70):
 
         blocos = [b.strip() for b in re.split(r"\n{2,}", corpo_raw) if b.strip()]
         vistos_tok = []
+        prosas_mantidas = []
         nums_vistos = set()
         mantidos = []
 
-        for b in blocos:
+        for idx_b, b in enumerate(blocos):
             eh_prosa = (
                 not b.startswith(("#", "-", "*", "•", ">", "---"))
                 and not re.match(r"^\d+[.)]\s+", b)
@@ -827,17 +885,28 @@ def deduplicar_paragrafos_intra_secao(texto, limiar=0.70):
             toks = _tokens_paragrafo(nb)
             nums_b = set(_numeros(b))
             if eh_prosa and len(nb) >= 70 and len(toks) >= 10:
+                prosas_posteriores = [
+                    bf for bf in blocos[idx_b + 1:]
+                    if not bf.startswith(("#", "-", "*", "•", ">", "---"))
+                    and not re.match(r"^\d+[.)]\s+", bf)
+                    and "\n" not in bf.strip()
+                ]
+                restantes_se_remover = prosas_mantidas + prosas_posteriores
                 repetido = False
-                for v_tok in vistos_tok:
-                    inter = len(toks & v_tok)
-                    denom = min(len(toks), len(v_tok))
-                    if denom > 0 and (inter / denom) >= limiar and not (nums_b - nums_vistos):
-                        repetido = True
-                        break
+                if not _paragrafo_protegido_contra_remocao_redundancia(tit, b, restantes_se_remover):
+                    for v_tok in vistos_tok:
+                        inter = len(toks & v_tok)
+                        denom = min(len(toks), len(v_tok))
+                        if denom > 0 and (inter / denom) >= limiar and not (nums_b - nums_vistos):
+                            repetido = True
+                            break
                 if repetido:
                     alterou = True
                     continue
                 vistos_tok.append(toks)
+                prosas_mantidas.append(b)
+            elif eh_prosa:
+                prosas_mantidas.append(b)
             nums_vistos.update(nums_b)
             mantidos.append(b)
 
@@ -911,7 +980,11 @@ def _analisar_paragrafo_final_redundante(secao_dict):
     stems_ult = {t[:5] if len(t) >= 5 else t for t in toks_ult}
 
     blocos_prev = [b for _, b in prosas[:-1]]
-    texto_prev = f"{tit}\n" + "\n".join(blocos_prev)
+    if _paragrafo_protegido_contra_remocao_redundancia(tit, p_ult, blocos_prev):
+        return False, 0.0
+    # Compara exclusivamente contra os parágrafos anteriores (sem concatenar `tit`), evitando
+    # mutilar notas de 2 parágrafos onde o 1º é abertura genérica e o 2º traz os dados do título.
+    texto_prev = "\n".join(blocos_prev)
     toks_prev = {
         t for t in _tokens_paragrafo(_norm_paragrafo(texto_prev))
         if len(t) >= 4 and not t.isdigit() and t not in _STOPWORDS_TOPICO
@@ -4455,6 +4528,27 @@ def _tokens_titulo_sem_marcas_amplas(titulo, marcas_amplas):
         return _tokens_distintivos_promocao_h3(titulo)
 
 
+_RE_SUBTITULO_IRMAO_PREMIACAO = re.compile(
+    r"^\s*(?:winner|runner-up|honou?rable\s+mention|finalist|loser|best|worst|vencedor(?:a)?|vice(?:-campe[ãa]o)?)\s*:\s*\S",
+    re.I,
+)
+
+
+def _eh_casca_generica_sem_contexto(titulo: str) -> bool:
+    """Identifica cabeçalhos guarda-chuva puramente estruturais que não devem ser anexados como contexto `(Pai)`."""
+    tn = _sem_acento_consolidacao(str(titulo or "")).lower().strip()
+    tn = re.sub(r"\s+", " ", tn)
+    if not tn:
+        return True
+    genericos = {
+        "big picture", "the big picture", "global updates", "global and national updates",
+        "national updates", "news", "top stories", "main stories", "headlines",
+        "tour de headlines", "destaques", "principais noticias", "resumo", "resumo do dia",
+        "giro", "notas", "briefs", "global briefs", "news briefs",
+    }
+    return tn in genericos or len(tn) > 58
+
+
 def promover_subsecoes_desconexas(texto):
     """Promove subseções `###` de pautas independentes penduradas em `##` sem relação temática (0 tokens LLM)."""
     if not texto or not str(texto).strip() or "### " not in texto:
@@ -4521,6 +4615,27 @@ def promover_subsecoes_desconexas(texto):
                     )
                 ):
                     subs_mantidas.append(sub)
+                    continue
+
+                # Subtítulos irmãos de premiação/retrospectiva (ex.: '### Runner-up: Sovereignty' preso sob
+                # '## Winner: AI Backlash (Biggest Newsmaker of 2026)') devem virar '##' próprios herdando o contexto.
+                if _RE_SUBTITULO_IRMAO_PREMIACAO.match(tit_sub) and _RE_SUBTITULO_IRMAO_PREMIACAO.match(tit_pai):
+                    tit_prom_irmao = tit_sub
+                    m_ctx_pai = re.search(r"\(([^()\n]{4,55})\)\s*$", tit_pai)
+                    if m_ctx_pai and "(" not in tit_prom_irmao:
+                        tit_prom_irmao = f"{tit_prom_irmao} ({m_ctx_pai.group(1).strip()})"
+                    blocos_promovidos_objs.append({
+                        "titulo": tit_prom_irmao,
+                        "corpo_txt": corpo_sub_txt,
+                        "toks": set(),
+                        "ents": set(),
+                        "ents_tit": set(),
+                        "eh_guarda_chuva": False,
+                        "subs_filhas": [],
+                    })
+                    bloco_promovido_ativo = None
+                    alterou = True
+                    logger.info(f"Saneamento: promovida subseção irmã '### {tit_sub}' para '## {tit_prom_irmao}'.")
                     continue
 
                 sub_tit_toks = _tokens_distintivos_promocao_h3(tit_sub)
@@ -5414,6 +5529,12 @@ _PADROES_GABARITO_AUSENTE_QUIZ_PADRAO = (
     r"nesta\s+parte\s+da\s+edi[çc][ãa]o",
     r"no\s+official\s+answer\s+(?:was\s+)?provided",
     r"answer\s+key\s+(?:was\s+)?not\s+provided",
+    r"consulta\s+ao\s+link",
+    r"link\s+oficial(?:\s+do\s+(?:quiz|game|jogo|desafio))?",
+    r"dispon[íi]vel\s+(?:apenas\s+)?no\s+link",
+    r"acesse\s+o\s+link\s+para\s+(?:ver|conferir|saber|consultar)",
+    r"depende\s+de\s+(?:consulta|acesso)\s+a[o]?\s+link",
+    r"check\s+the\s+(?:official\s+)?link\s+for\s+the\s+answer",
 )
 _RE_QUIZ_INLINE_MARCADOR = re.compile(
     r"^\s*\*{1,2}(?:curiosidade|pergunta|desafio|quiz|trivia)\s+d[oa]\s+dia\s*:\*{1,2}|"
@@ -5456,11 +5577,22 @@ def _bloco_quiz_visual_ou_incompleto(titulo, corpo):
         1 for ln in corpo_sem_mem.splitlines()
         if re.match(r"^\s*\d+[.)]\s+.*\?", ln)
     )
-    respostas_reais = sum(
-        1 for ln in corpo_sem_mem.splitlines()
-        if _RE_GABARITO_QUIZ.search(ln)
-        and not any(rx.search(ln) for rx in rxs_gab_ausente)
-    )
+    respostas_reais = 0
+    for ln in corpo_sem_mem.splitlines():
+        if not _RE_GABARITO_QUIZ.search(ln):
+            continue
+        if any(rx.search(ln) for rx in rxs_gab_ausente):
+            continue
+        # Ignora linhas de resposta vazias ou corrompidas (ex.: '- - - - Resposta:**' sem texto útil após ':').
+        pos_resp = re.sub(
+            r"^.*?(?:resposta|gabarito|solu[çc][ãa]o|alternativa\s+correta|op[çc][ãa]o\s+correta|answer)\s*[:\-]\s*[\*_\-\s]*",
+            "",
+            ln,
+            count=1,
+            flags=re.I,
+        ).strip()
+        if len(re.sub(r"[^A-Za-zÀ-ÿ0-9]+", "", pos_resp)) >= 1:
+            respostas_reais += 1
     if perguntas_num >= 2 and respostas_reais == 0:
         return True, "quiz_sem_gabarito"
     if re.search(r"(?:Demais\s+itens|Other\s+items)\s*\(\d+\)\s*:", corpo_sem_mem, re.I) and respostas_reais == 0:
@@ -9208,15 +9340,33 @@ def remover_secoes_casca_vazia(texto):
             if any(_eh_subsecao_analitica(sb.get("titulo") or "") for sb in subs):
                 blocos.append("\n".join(linhas).strip())
                 continue
-            # Sem parágrafo nem bullet próprio antes do 1º `###` independente: é casca vazia — promove filhos para `##`.
+            # Sem parágrafo nem bullet próprio antes do 1º `###` independente: é casca vazia — promove filhos para `##`
+            # propagando o contexto curto do título-casca quando ele traz categoria temática real (ex.: 'Biggest Newsmaker of 2026').
             alterou = True
+            propagar_ctx = not _eh_casca_generica_sem_contexto(tit)
+            tit_pai_norm = _sem_acento_consolidacao(tit).lower()
+            toks_pai_ctx = {
+                w for w in re.findall(r"[a-z0-9]{4,}", tit_pai_norm)
+                if w not in _STOPWORDS_TOPICO
+            }
             logger.info(
                 f"Saneamento: removida seção casca vazia '## {tit}' e promovida(s) {len(subs)} subseção(ões) para '##'."
             )
             for sb in subs:
                 sb_lns = list(sb.get("linhas") or [])
                 if sb_lns and sb_lns[0].startswith("### "):
-                    sb_lns[0] = "## " + sb_lns[0][4:]
+                    tit_filho = sb_lns[0][4:].strip()
+                    if propagar_ctx and "(" not in tit_filho:
+                        filho_norm = _sem_acento_consolidacao(tit_filho).lower()
+                        toks_filho = set(re.findall(r"[a-z0-9]{4,}", filho_norm))
+                        tem_contexto_pai = tit_pai_norm in filho_norm or (
+                            bool(toks_pai_ctx) and len(toks_pai_ctx & toks_filho) >= max(1, len(toks_pai_ctx) // 2 + 1)
+                        )
+                        if not tem_contexto_pai and (
+                            _RE_SUBTITULO_IRMAO_PREMIACAO.match(tit_filho) or len(tit_filho.split()) <= 5
+                        ):
+                            tit_filho = f"{tit_filho} ({tit})"
+                    sb_lns[0] = f"## {tit_filho}"
                 blocos.append("\n".join(sb_lns).strip())
         if not alterou:
             return texto
@@ -9424,7 +9574,7 @@ _MESES_PT_LISTA = (
 
 
 def ancorar_referencias_temporais_dia_anterior(texto):
-    """Ancora `hoje`/`nesta <dia_d-1>` em seções herdadas da edição noturna de `d-1` (PT-BR)."""
+    """Ancora `hoje`/`ontem`/`nesta <dia_d-1>` e contagens `em X dias (data)` na data do cabeçalho unificado (PT-BR)."""
     if not texto or not str(texto).strip():
         return texto
     try:
@@ -9435,42 +9585,103 @@ def ancorar_referencias_temporais_dia_anterior(texto):
             return texto
         dt_ant = dt_h1 - datetime.timedelta(days=1)
         dia_ant = _DIAS_SEMANA_PT_LISTA[dt_ant.weekday()]
+        dia_ant_curto = dia_ant.split("-")[0]
+        art_ant = "no" if dia_ant in ("sábado", "domingo") else "na"
+        prep_desta = "do" if dia_ant in ("sábado", "domingo") else "da"
+        prep_para = "para o" if dia_ant in ("sábado", "domingo") else "para a"
         data_ant_ext = f"{dt_ant.day} de {_MESES_PT_LISTA[dt_ant.month]}"
+
+        mapa_meses = {m.lower(): idx for idx, m in enumerate(_MESES_PT_LISTA) if idx > 0}
+        meses_alt = "|".join(re.escape(m) for m in _MESES_PT_LISTA[1:])
+        rx_em_x_dias = re.compile(
+            rf"\bem\s+(\d{{1,3}})\s+dias\s*(\(\s*(\d{{1,2}})\s+de\s+({meses_alt})(?:\s+de\s+(20\d{{2}}))?\s*\))",
+            re.I,
+        )
+
+        def _recalcular_em_x_dias(m_cd):
+            qtd_txt, bloco_par, dia_txt, mes_txt, ano_txt = (
+                m_cd.group(1),
+                m_cd.group(2),
+                m_cd.group(3),
+                m_cd.group(4).lower(),
+                m_cd.group(5),
+            )
+            mes_num = mapa_meses.get(mes_txt)
+            if not mes_num:
+                return m_cd.group(0)
+            ano_num = int(ano_txt) if ano_txt else (dt_h1.year + 1 if mes_num < dt_h1.month else dt_h1.year)
+            try:
+                dt_alvo = datetime.date(ano_num, mes_num, int(dia_txt))
+            except ValueError:
+                return m_cd.group(0)
+            delta = (dt_alvo - dt_h1).days
+            if delta < 0 or delta == int(qtd_txt):
+                return m_cd.group(0)
+            if delta == 0:
+                return f"hoje {bloco_par}"
+            if delta == 1:
+                return f"amanhã {bloco_par}"
+            return f"em {delta} dias {bloco_par}"
+
         secoes = _dividir_h2(str(texto))
         if not secoes:
             return texto
         alterou = False
-        rx_nesta_ontem = re.compile(rf"\bnest[ae]\s+{re.escape(dia_ant)}\b", re.I)
+        padrao_dia_ant = (
+            rf"(?:{re.escape(dia_ant)}|{re.escape(dia_ant_curto)}(?!-feira))"
+            if "-" in dia_ant
+            else re.escape(dia_ant)
+        )
+        rx_nesta_ontem = re.compile(rf"\bnest[ae]\s+{padrao_dia_ant}\b", re.I)
+        rx_desta_ontem = re.compile(rf"\bdest[ae]\s+{padrao_dia_ant}\b", re.I)
+        rx_para_esta_ontem = re.compile(rf"\bpara\s+est[ae]\s+{padrao_dia_ant}\b", re.I)
         rx_tregua_hoje = re.compile(r"\b(prevista\s+para\s+come[çc]ar\s+[àa]s\s+\d{1,2}h\s+de)\s+hoje\b", re.I)
-        rx_sancionou_hoje = re.compile(r"\b(sancionou|publicou|aprovou|assinou|anunciou|informou)\s+hoje\b", re.I)
+        rx_verbo_hoje = re.compile(
+            r"\b(sancionou|publicou|aprovou|assinou|anunciou|informou|estreou|realizou|divulgou|lan[çc]ou|ocorreu|proferiu)\s+hoje\b",
+            re.I,
+        )
         rx_noite_hoje = re.compile(r"\b(a\s+noite\s+de)\s+hoje\s+(apresenta)\b", re.I)
+        rx_data_d1_explicita = re.compile(
+            rf"\b{dt_ant.day}\s+de\s+{re.escape(_MESES_PT_LISTA[dt_ant.month])}\b|\({dt_ant.day:02d}/{dt_ant.month:02d}\)",
+            re.I,
+        )
 
         blocos = []
         for s in secoes:
             linhas = list(s.get("linhas") or [])
             tit = (s.get("titulo") or "").strip()
             txt_sec = "\n".join(linhas)
-            eh_d1 = bool(rx_nesta_ontem.search(txt_sec))
+            eh_d1 = bool(
+                rx_nesta_ontem.search(txt_sec)
+                or rx_desta_ontem.search(txt_sec)
+                or rx_para_esta_ontem.search(txt_sec)
+                or rx_data_d1_explicita.search(txt_sec)
+            )
+            tem_contagem = bool(rx_em_x_dias.search(txt_sec))
             mudou_sec = False
-            if eh_d1 or rx_tregua_hoje.search(txt_sec):
+            if eh_d1 or rx_tregua_hoje.search(txt_sec) or tem_contagem:
                 novas = []
                 for idx_l, ln in enumerate(linhas):
-                    nl = ln
+                    nl = rx_em_x_dias.sub(_recalcular_em_x_dias, ln)
                     if idx_l == 0 and rx_nesta_ontem.search(nl):
                         nl = re.sub(r"\batinge\b", "atingiu", nl, flags=re.I)
-                        nl = rx_nesta_ontem.sub(f"na {dia_ant}, {data_ant_ext}", nl)
+                        nl = rx_nesta_ontem.sub(f"{art_ant} {dia_ant}, {data_ant_ext}", nl)
                     elif rx_nesta_ontem.search(nl):
-                        nl = rx_nesta_ontem.sub(f"na {dia_ant}, {data_ant_ext}", nl)
+                        nl = rx_nesta_ontem.sub(f"{art_ant} {dia_ant}, {data_ant_ext}", nl)
+                    if rx_desta_ontem.search(nl):
+                        nl = rx_desta_ontem.sub(f"{prep_desta} {dia_ant} ({dt_ant.day})", nl)
+                    if rx_para_esta_ontem.search(nl):
+                        nl = rx_para_esta_ontem.sub(f"{prep_para} {dia_ant} ({dt_ant.day})", nl)
                     nl = rx_tregua_hoje.sub(r"\1 ontem", nl)
                     if eh_d1:
-                        nl = rx_sancionou_hoje.sub(r"\1 ontem", nl)
+                        nl = rx_verbo_hoje.sub(rf"\1 ontem ({dt_ant.day})", nl)
                         nl = rx_noite_hoje.sub(r"\1 ontem apresentou", nl)
                     if nl != ln:
                         mudou_sec = True
                         alterou = True
                     novas.append(nl)
                 if mudou_sec:
-                    logger.info(f"Saneamento temporal: ancoradas referências de d-1 ({data_ant_ext}) em '{tit}'.")
+                    logger.info(f"Saneamento temporal: ancoradas referências relativas ao cabeçalho em '{tit}'.")
                 blocos.append("\n".join(novas).strip())
             else:
                 blocos.append(txt_sec.strip())

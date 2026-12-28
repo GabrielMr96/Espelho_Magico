@@ -84,16 +84,19 @@ from .pos_producao import (
     executar_lote_pos_producao,
     listar_arquivos_downloads_hoje,
     listar_arquivos_fila,
+    resolver_identidades_reels_lote,
     verificar_ffmpeg,
 )
 from .prompt_renderer import (
     ErroRenderizacaoPrompt,
+    limpar_arquivos_temporarios,
     limpar_pasta_prompts_temporarios,
     renderizar_prompt_programa,  # noqa: F401
     renderizar_todos_programas,  # noqa: F401
     salvar_prompt_edicao,
     validar_todas_combinacoes_prompts,
 )
+from .spotify_copy import gerar_e_salvar_copy_spotify
 from .saude import diagnosticar_saude, registrar_qa_programa
 from .telemetry import painel_metricas, registrar_metrica
 from .ui import (
@@ -224,9 +227,11 @@ class Opcoes:
     sem_som: bool = False
     sem_ui: bool = False
     sem_memoria: bool = False
+    sem_spotify: bool = False
     turno: str = ""
     forcar: bool = False
     respeitar_grade: bool = False
+    ignorar_grade: bool = False
     weekend_reader: str = "auto"
     extracao_json: bool | None = None
 
@@ -269,6 +274,7 @@ class ResultadoGrupo:
     drive_id: str = ""
     caminho_prompt: str = ""
     prompt_podcast: str = ""
+    caminho_spotify: str = ""
     fontes: int = 0
     grounding_injetados: int = 0
     grounding_corrigidos: int = 0
@@ -975,6 +981,10 @@ class Pipeline:
         self.caminho_historico_dinamicas = config.HISTORICO_DINAMICAS_PATH
         self.salvar_prompt = config.SALVAR_PROMPT_RENDERIZADO
         self.sufixo_prompt = config.PROMPT_SAIDA_SUFIXO
+        self.gerar_spotify = bool(
+            getattr(config, "SPOTIFY_COPY_ATIVO", True) and not getattr(opcoes, "sem_spotify", False)
+        )
+        self.sufixo_spotify = getattr(config, "SPOTIFY_SAIDA_SUFIXO", ".spotify.txt")
         self.caminho_memoria_editorial = config.MEMORIA_EDITORIAL_PATH
         self.usar_memoria_editorial = bool(
             config.MEMORIA_EDITORIAL_ATIVO and not getattr(opcoes, "sem_memoria", False)
@@ -1089,12 +1099,12 @@ class Pipeline:
 
     def _resolver_turno_efetivo(self):
         """Retorna o turno ativo ('manha'|'tarde'|'todos') ou None quando a grade não se aplica."""
+        if getattr(self.opcoes, "ignorar_grade", False) or self.opcoes.grupos or self.opcoes.urls:
+            return None
         turno_opt = (getattr(self.opcoes, "turno", "") or "").strip().lower()
         if turno_opt:
             return turno_opt
         if not getattr(self.opcoes, "respeitar_grade", False):
-            return None
-        if self.opcoes.grupos or self.opcoes.urls:
             return None
         return config.detectar_turno_atual(self._agora_ref)
 
@@ -1128,8 +1138,10 @@ class Pipeline:
     def _deve_ignorar_por_grade_ou_duplicata(self, titulo_base, chaves_fontes, turno_efetivo):
         """Retorna motivo para ignorar o programa por grade/turno ou duplicata no dia; '' se liberado."""
         hoje = self._hoje_ref or (self._agora_ref.date() if self._agora_ref else datetime.date.today())
+        filtragem_explicita = bool(self.opcoes.grupos or self.opcoes.urls)
+        ignorar_grade = bool(getattr(self.opcoes, "ignorar_grade", False))
         isenta_turno = config.fonte_isenta_de_turno(chaves_fontes)
-        if turno_efetivo is not None and not isenta_turno:
+        if turno_efetivo is not None and not isenta_turno and not filtragem_explicita and not ignorar_grade:
             elegivel, motivo_grade = config.programa_elegivel_na_grade(
                 titulo_base,
                 data=hoje,
@@ -1139,8 +1151,11 @@ class Pipeline:
             if not elegivel:
                 return motivo_grade
 
-        filtragem_explicita = bool(self.opcoes.grupos or self.opcoes.urls)
-        grade_ativa = getattr(self.opcoes, "respeitar_grade", False) or bool(getattr(self.opcoes, "turno", ""))
+        grade_ativa = (
+            getattr(self.opcoes, "respeitar_grade", False)
+            or bool(getattr(self.opcoes, "turno", ""))
+            or ignorar_grade
+        )
         if grade_ativa and not filtragem_explicita and not getattr(self.opcoes, "forcar", False):
             ja_gerado, motivo_dup = programa_ja_gerado_hoje(
                 titulo_base,
@@ -2050,8 +2065,10 @@ class Pipeline:
                         else:
                             final = md_v7
                         relatorio = RelatorioValidacao()
+                        if meta_v7.get("aviso_cobertura"):
+                            relatorio.add("Cobertura v7", AVISO, encontrado=str(meta_v7["aviso_cobertura"]))
                         log_detalhe.info(
-                            f"[cyan]🧩 Extração v7.0-alpha ({escape(cfg.titulo_base)}, "
+                            f"[cyan]🧩 Extração v7.1-alpha ({escape(cfg.titulo_base)}, "
                             f"{escape(meta_v7.get('modelo') or 'gemini')}): "
                             f"{meta_v7.get('materias', 0)} matéria(s), {meta_v7.get('giro', 0)} giro(s) "
                             "(bypass de regex estrutural ativo)[/cyan]"
@@ -2832,6 +2849,26 @@ class Pipeline:
                 erro_prompt = True
                 logger.error(f"[bold red]✖ Falha inesperada ao salvar prompt de {escape(cfg.titulo_base)}: {escape(str(exc_p))}[/bold red]")
 
+        caminho_spotify_str = ""
+        if self.gerar_spotify and self.extrator is not None:
+            try:
+                res_spot = gerar_e_salvar_copy_spotify(
+                    final,
+                    programa=cfg.titulo_base,
+                    nome_arquivo_md=cfg.nome_final,
+                    pasta_saida=self.pasta_prompts_temp,
+                    idioma=idioma,
+                    gerenciador_gemini=getattr(self.extrator, "gemini", None),
+                    sufixo=self.sufixo_spotify,
+                )
+                if res_spot.get("sucesso") and res_spot.get("caminho"):
+                    caminho_spotify_str = str(res_spot["caminho"])
+            except Exception as exc_sp:
+                logger.warning(
+                    f"[yellow]⚠ Falha inesperada no copy do Spotify de {escape(cfg.titulo_base)} "
+                    f"(fail-open): {escape(str(exc_sp))}[/yellow]"
+                )
+
         sub_txt = f" (+{subsecoes_consol} sub)" if subsecoes_consol else ""
         log_detalhe.info(
             f"[bold green]💾 Salvo:[/bold green] [bold]{escape(str(caminho))}[/bold] "
@@ -2849,6 +2886,7 @@ class Pipeline:
             drive_id="",
             caminho_prompt=caminho_prompt_str,
             prompt_podcast=prompt_podcast_txt,
+            caminho_spotify=caminho_spotify_str,
             fontes=n_emails,
             grounding_injetados=gr_inj,
             grounding_corrigidos=gr_corr,
@@ -3018,6 +3056,17 @@ class Pipeline:
                     )
                 except Exception as exc_limp:
                     logger.warning(f"[yellow]⚠ Erro ao limpar prompts temporários ({escape(str(exc_limp))}).[/yellow]")
+            if self.gerar_spotify:
+                try:
+                    limpar_arquivos_temporarios(
+                        self.pasta_prompts_temp,
+                        self.sufixo_spotify,
+                        modo_lote=modo_lote,
+                        programas_atuais=programas_atuais,
+                        rotulo="copy(s) Spotify",
+                    )
+                except Exception as exc_limp_sp:
+                    logger.warning(f"[yellow]⚠ Erro ao limpar copy(s) Spotify antigos ({escape(str(exc_limp_sp))}).[/yellow]")
         # Triagem semântica em lote (v6.15) antes da arbitragem PT-BR (pula em --dry-run / --sem-web).
         modo_offline_triagem = bool(self.opcoes.dry_run or not getattr(self.opcoes, "verificar_web", True))
         cliente_triagem = getattr(self.extrator, "gemini", None)
@@ -3241,12 +3290,15 @@ def executar_pos_producao(
     usar_downloads=False,
     forcar=False,
     corte_final_segundos=None,
+    usar_card_final=None,
     sem_ui=False,
     interativo=True,
     pasta_fila=None,
     pasta_downloads=None,
     pasta_saida=None,
     pasta_assets=None,
+    pasta_resultados=None,
+    pasta_prompts=None,
     caminho_registro=None,
     input_fn=input,
     run_fn=None,
@@ -3322,6 +3374,18 @@ def executar_pos_producao(
             )
             return 0
 
+    identidades_reels = resolver_identidades_reels_lote(
+        selecionados,
+        interativo=interativo,
+        usar_card_final=usar_card_final,
+        pasta_resultados=pasta_resultados,
+        pasta_prompts=pasta_prompts,
+        input_fn=input_fn,
+        output_fn=ui._escrever_plain,
+        ffprobe_bin=ffprobe_bin,
+        run_fn=run_eff,
+    )
+
     with ui.iniciar_progresso_simples("Processando mídias via FFmpeg", total=len(selecionados)) as avancar:
         def _cb_pos(pos, tot, nome, estado):
             avancar(atual=pos, total_itens=tot, detalhe=f"{nome} [{estado}]")
@@ -3332,6 +3396,8 @@ def executar_pos_producao(
             assets_dir=pasta_assets,
             caminho_registro=caminho_registro,
             corte_final_segundos=corte_final_segundos,
+            usar_card_final=usar_card_final,
+            identidades_confirmadas=identidades_reels,
             ffmpeg_bin=ffmpeg_bin,
             ffprobe_bin=ffprobe_bin,
             run_fn=run_eff,
@@ -3583,17 +3649,22 @@ def executar(opcoes):
             logger.error(f"[bold red]Falha na autenticação do Google: {escape(str(e))}[/bold red]")
             return 1
 
-    turno_web = (getattr(opcoes, "turno", "") or "").strip().lower() or (
-        config.detectar_turno_atual()
-        if (getattr(opcoes, "respeitar_grade", False) and not opcoes.grupos and not opcoes.urls)
-        else ""
+    bypass_grade_web = bool(
+        getattr(opcoes, "ignorar_grade", False)
+        or not getattr(opcoes, "respeitar_grade", False)
+        or opcoes.grupos
+        or opcoes.urls
+    )
+    turno_web = "" if bypass_grade_web else (
+        (getattr(opcoes, "turno", "") or "").strip().lower()
+        or config.detectar_turno_atual()
     )
     permitidos_web = (
         config.listar_programas_na_grade(
             data=datetime.datetime.now(_FUSO_BRT).date(),
             turno=turno_web,
         )
-        if (turno_web and not opcoes.grupos and not opcoes.urls)
+        if (turno_web and not bypass_grade_web)
         else None
     )
 
@@ -3614,6 +3685,7 @@ def executar(opcoes):
             config.RESULTADOS_DIR,
             opcoes.grupos,
             forcar_pares=True,
+            forcar=bool(getattr(opcoes, "forcar", False) or getattr(opcoes, "ignorar_grade", False)),
             so_rss=True,
             standby_rss=rss_standby,
             programas_permitidos=permitidos_web,
@@ -3630,7 +3702,7 @@ def executar(opcoes):
                     config.RESULTADOS_DIR,
                     opcoes.grupos,
                     forcar_pares=opcoes.forcar_pares,
-                    forcar=getattr(opcoes, "forcar", False),
+                    forcar=bool(getattr(opcoes, "forcar", False) or getattr(opcoes, "ignorar_grade", False)),
                     standby_rss=rss_standby,
                     programas_permitidos=permitidos_web,
                 )

@@ -11,7 +11,9 @@ para que o pipeline acione fallback transparente ao fluxo legado `v6.x`.
 from __future__ import annotations
 
 import json
+import math
 import re
+import unicodedata
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
@@ -204,11 +206,18 @@ def obter_categorias_giro_programa(programa: str) -> list[str]:
     return list(dict.fromkeys(cats))
 
 
-def construir_response_schema_gemini(categorias_giro: list[str] | None = None) -> dict[str, Any]:
+def construir_response_schema_gemini(
+    categorias_giro: list[str] | None = None,
+    *,
+    incluir_agenda: bool = False,
+    incluir_quiz: bool = False,
+    titulo_agenda: str = "Agenda",
+) -> dict[str, Any]:
     """Constrói `response_schema` OpenAPI inline 100% compatível com `google-genai`.
 
-    Não usa `$defs`, `$ref`, `anyOf`/`oneOf` nem `additionalProperties`, evitando
-    rejeições HTTP 400 na Gemini Developer API.
+    Omite `agenda` e `quiz` quando o programa não prevê esses quadros na configuração,
+    eliminando alucinação de quizzes inventados ou blocos de agenda fora de escopo.
+    Não usa `$defs`, `$ref`, `anyOf`/`oneOf` nem `additionalProperties` (evita HTTP 400).
     """
     cat_prop: dict[str, Any] = {
         "type": "STRING",
@@ -231,7 +240,7 @@ def construir_response_schema_gemini(categorias_giro: list[str] | None = None) -
             "bullets": {
                 "type": "ARRAY",
                 "items": {"type": "STRING"},
-                "description": "Lista curta opcional (máx. 6 itens concretos).",
+                "description": "Lista curta opcional APENAS para itens não repetidos nos parágrafos (máx. 6).",
             },
         },
         "required": ["titulo", "paragrafos"],
@@ -254,7 +263,7 @@ def construir_response_schema_gemini(categorias_giro: list[str] | None = None) -
             "bullets": {
                 "type": "ARRAY",
                 "items": {"type": "STRING"},
-                "description": "Bullets opcionais da matéria (máx. 6 itens concretos; nunca tabela).",
+                "description": "Deixe vazio (`[]`) na prosa comum; use só para elencar itens distintos que NÃO repitam os parágrafos.",
             },
             "subsecoes": {
                 "type": "ARRAY",
@@ -275,52 +284,55 @@ def construir_response_schema_gemini(categorias_giro: list[str] | None = None) -
         "required": ["rotulo", "texto"],
     }
 
-    agenda_item_schema: dict[str, Any] = {
-        "type": "OBJECT",
-        "properties": {
-            "dia_label": {"type": "STRING", "description": "Dia explícito (ex.: 'Sexta-feira (25/12) — Noite')."},
-            "itens": {"type": "ARRAY", "items": {"type": "STRING"}},
+    props: dict[str, Any] = {
+        "data_cabecalho": {
+            "type": "STRING",
+            "description": "Data por extenso da edição (ex.: '25 de dezembro de 2026').",
         },
-        "required": ["dia_label", "itens"],
+        "materias": {
+            "type": "ARRAY",
+            "items": materia_schema,
+            "description": "Matérias principais independentes ([PRIORIDADE: DESTAQUE] ou pautas centrais).",
+        },
+        "giro_rapido": {
+            "type": "ARRAY",
+            "items": giro_item_schema,
+            "description": "Notas rápidas atômicas ([PRIORIDADE: GIRO RÁPIDO]), sem repetir matérias acima.",
+        },
     }
 
-    quiz_schema: dict[str, Any] = {
-        "type": "OBJECT",
-        "nullable": True,
-        "properties": {
-            "titulo": {"type": "STRING", "nullable": True},
-            "pergunta": {"type": "STRING"},
-            "opcoes": {"type": "ARRAY", "items": {"type": "STRING"}},
-            "resposta": {"type": "STRING", "nullable": True},
-            "explicacao": {"type": "STRING", "nullable": True},
-        },
-        "required": ["pergunta", "opcoes"],
-    }
+    if incluir_agenda:
+        agenda_item_schema: dict[str, Any] = {
+            "type": "OBJECT",
+            "properties": {
+                "dia_label": {"type": "STRING", "description": "Dia explícito (ex.: 'Sexta-feira (25/12) — Noite')."},
+                "itens": {"type": "ARRAY", "items": {"type": "STRING"}},
+            },
+            "required": ["dia_label", "itens"],
+        }
+        props["agenda"] = {
+            "type": "ARRAY",
+            "items": agenda_item_schema,
+            "description": f"Bloco de '{titulo_agenda}' presente na fonte, com dia explícito por sub-bloco.",
+        }
+
+    if incluir_quiz:
+        props["quiz"] = {
+            "type": "OBJECT",
+            "nullable": True,
+            "properties": {
+                "titulo": {"type": "STRING", "nullable": True},
+                "pergunta": {"type": "STRING"},
+                "opcoes": {"type": "ARRAY", "items": {"type": "STRING"}},
+                "resposta": {"type": "STRING", "nullable": True},
+                "explicacao": {"type": "STRING", "nullable": True},
+            },
+            "required": ["pergunta", "opcoes"],
+        }
 
     return {
         "type": "OBJECT",
-        "properties": {
-            "data_cabecalho": {
-                "type": "STRING",
-                "description": "Data por extenso da edição (ex.: '25 de dezembro de 2026').",
-            },
-            "materias": {
-                "type": "ARRAY",
-                "items": materia_schema,
-                "description": "Matérias principais independentes ([PRIORIDADE: DESTAQUE] ou pautas centrais).",
-            },
-            "giro_rapido": {
-                "type": "ARRAY",
-                "items": giro_item_schema,
-                "description": "Notas rápidas atômicas ([PRIORIDADE: GIRO RÁPIDO]), sem repetir matérias acima.",
-            },
-            "agenda": {
-                "type": "ARRAY",
-                "items": agenda_item_schema,
-                "description": "Agenda opcional com dia explícito por bloco.",
-            },
-            "quiz": quiz_schema,
-        },
+        "properties": props,
         "required": ["data_cabecalho", "materias", "giro_rapido"],
     }
 
@@ -340,6 +352,137 @@ def validar_schema_gemini_limpo(schema: Any, caminho: str = "") -> list[str]:
     return problemas
 
 
+def _norm_ascii_v7(texto: str) -> str:
+    sem = "".join(
+        ch for ch in unicodedata.normalize("NFKD", str(texto or "").lower())
+        if not unicodedata.combining(ch)
+    )
+    return re.sub(r"\s+", " ", sem).strip()
+
+
+_TITULOS_ESTRUTURAIS_ENTRADA_IGNORAR = frozenset({
+    "giro rapido",
+    "giro de noticias",
+    "resultados recentes",
+    "agenda",
+    "agenda esportiva",
+    "fechamento de mercado",
+    "enquete",
+    "enquete do dia",
+    "game do dia",
+    "voz dos ouvintes",
+    "anuncie",
+    "patrocinado",
+})
+
+
+def extrair_titulos_entrada_v7(conteudo: str, programa: str = "") -> list[str]:
+    """Extrai títulos de artigos/notícias presentes em `<documento_entrada>` para auditar cobertura pós-JSON."""
+    bruto = str(conteudo or "")
+    if not bruto.strip():
+        return []
+    m_doc = re.search(r"<documento_entrada>(.*?)</documento_entrada>", bruto, flags=re.S | re.I)
+    alvo = m_doc.group(1) if m_doc else bruto
+    prog_n = _norm_ascii_v7(programa)
+
+    encontrados: list[str] = []
+    vistos: set[str] = set()
+
+    def _registrar(raw_t: str) -> None:
+        t = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", str(raw_t or ""))
+        t = re.sub(r"<[^>]+>", " ", t)
+        t = re.sub(r"\[PRIORIDADE:[^\]]+\]", " ", t, flags=re.I)
+        t = re.sub(r"\s+", " ", t).strip(" #*-–—:|\t")
+        if len(t) < 10 or len(t) > 220:
+            return
+        tn = _norm_ascii_v7(t)
+        if not tn or tn in vistos or tn == prog_n or tn in _TITULOS_ESTRUTURAIS_ENTRADA_IGNORAR:
+            return
+        if re.match(r"^(?:coletado\s+via\s+rss|inicio\s+da\s+edicao|fim\s+da\s+edicao|leia\s+tambem|veja\s+mais)\b", tn):
+            return
+        vistos.add(tn)
+        encontrados.append(t)
+
+    # 1) HTML `<article>...<h2>Título</h2>` (quando pré-limpeza não rodou).
+    for m_h2 in re.finditer(r"<h2\b[^>]*>(.*?)</h2>", alvo, flags=re.S | re.I):
+        _registrar(m_h2.group(1))
+
+    # 2) Markdown pré-limpo de RSS/newsletters (`## [Título](url)` ou `## Título`).
+    for ln in alvo.splitlines():
+        m_md = re.match(r"^\s*##\s+(.+)$", ln)
+        if m_md:
+            _registrar(m_md.group(1))
+
+    return encontrados
+
+
+_STOPWORDS_COBERTURA_V7 = frozenset({
+    "the", "and", "for", "with", "from", "that", "this", "into", "over", "after",
+    "about", "new", "how", "why", "what", "will", "its", "are", "was", "were",
+    "has", "have", "says", "said", "more", "than", "out", "all", "can", "may",
+    "para", "com", "uma", "dos", "das", "pelo", "pela", "como", "mais", "sobre",
+    "entre", "apos", "antes", "contra", "ainda", "novo", "nova", "novos", "novas",
+    "pode", "sera", "foram", "esta", "estao", "isso", "este", "seus", "suas",
+})
+
+
+def _tokens_cobertura(texto: str) -> set[str]:
+    norm = _norm_ascii_v7(texto)
+    toks = set(re.findall(r"[a-z0-9]{3,}", norm))
+    return {t for t in toks if t not in _STOPWORDS_COBERTURA_V7 and not t.isdigit()}
+
+
+def identificar_itens_descartados_v7(
+    titulos_entrada: list[str],
+    edicao: EdicaoEstruturadaV7,
+) -> list[str]:
+    """Lista quais manchetes de entrada não têm correspondência lexical/entidade na saída estruturada."""
+    if not titulos_entrada:
+        return []
+    blocos_saida: list[set[str]] = []
+    texto_total_saida_parts: list[str] = []
+    for mat in edicao.materias:
+        txt_m = " ".join([mat.titulo, *mat.paragrafos, *mat.bullets])
+        texto_total_saida_parts.append(txt_m)
+        blocos_saida.append(_tokens_cobertura(txt_m))
+        for sub in mat.subsecoes:
+            txt_s = " ".join([sub.titulo, *sub.paragrafos, *sub.bullets])
+            texto_total_saida_parts.append(txt_s)
+            blocos_saida.append(_tokens_cobertura(txt_s))
+    for it in edicao.giro_rapido:
+        txt_g = f"{it.rotulo} {it.texto}"
+        texto_total_saida_parts.append(txt_g)
+        blocos_saida.append(_tokens_cobertura(txt_g))
+
+    toks_globais = _tokens_cobertura(" ".join(texto_total_saida_parts))
+    descartados: list[str] = []
+    for tit_in in titulos_entrada:
+        toks_in = _tokens_cobertura(tit_in)
+        if not toks_in:
+            continue
+        # Considera coberto se algum bloco individual compartilha >= 2 tokens (ou >= 40% em títulos curtos / tradução EN->PT via nomes próprios).
+        coberto = False
+        for b_toks in blocos_saida:
+            comuns = toks_in & b_toks
+            if len(comuns) >= 2 or (len(toks_in) <= 3 and len(comuns) >= 1) or (len(comuns) / len(toks_in) >= 0.34):
+                coberto = True
+                break
+        if not coberto:
+            # Em tradução EN->PT (ex.: 'Monument Valley 3 Free Today' -> 'Monument Valley 3 fica gratuito'),
+            # o nome próprio/franquia permanece idêntico em `toks_globais`.
+            proprios_in = {
+                _norm_ascii_v7(m.group(0))
+                for m in re.finditer(r"\b[A-Z0-9][A-Za-z0-9'.-]{2,}\b", tit_in)
+                if _norm_ascii_v7(m.group(0)) not in _STOPWORDS_COBERTURA_V7
+            }
+            comuns_prop = {p for p in proprios_in if p in toks_globais and len(p) >= 4}
+            if len(comuns_prop) >= 2 or (len(proprios_in) == 1 and len(comuns_prop) == 1):
+                coberto = True
+        if not coberto:
+            descartados.append(tit_in)
+    return descartados
+
+
 def montar_prompt_extracao_v7(
     programa: str,
     *,
@@ -347,8 +490,11 @@ def montar_prompt_extracao_v7(
     contexto_edicao_anterior: str = "",
     cfg_triagem: dict[str, Any] | None = None,
     chave_fonte: str = "",
+    incluir_agenda: bool = False,
+    incluir_quiz: bool = False,
+    qtd_itens_entrada: int = 0,
 ) -> str:
-    """Monta prompt enxuto para extração estruturada JSON v7.0-alpha em PT-BR."""
+    """Monta prompt enxuto para extração estruturada JSON v7.1-alpha em PT-BR."""
     cats_txt = ", ".join(categorias_giro) if categorias_giro else "categoria temática do programa"
     dica_prog = ""
     if chave_fonte:
@@ -358,10 +504,29 @@ def montar_prompt_extracao_v7(
     if isinstance(cfg_triagem, dict):
         mx_d = int(cfg_triagem.get("max_destaques", 5))
         mx_g = int(cfg_triagem.get("max_giro_items", 7))
+        min_esp = f" (a entrada contém ~{qtd_itens_entrada} itens; extraia pelo menos {max(3, math.ceil(qtd_itens_entrada * 0.65))} itens válidos)" if qtd_itens_entrada >= 5 else ""
         bloco_triagem = (
-            f"\n- COBERTURA EDITORIAL: aproveite TODAS as notícias válidas da entrada "
-            f"(meta: 4–{mx_d} destaques em `materias[]` e 4–{mx_g} notas em `giro_rapido[]` quando houver "
-            "material factual suficiente — NUNCA descarte arbitrariamente metade das notícias válidas)."
+            f"\n- COBERTURA EDITORIAL OBRIGATÓRIA: aproveite TODAS as notícias factuais válidas da entrada{min_esp} "
+            f"(meta: até {mx_d} destaques em `materias[]` e até {mx_g} notas em `giro_rapido[]` — "
+            "NUNCA descarte silenciosamente metade das notícias válidas)."
+        )
+    elif qtd_itens_entrada >= 5:
+        bloco_triagem = (
+            f"\n- COBERTURA EDITORIAL OBRIGATÓRIA: percorra todas as ~{qtd_itens_entrada} seções/notícias válidas "
+            "da entrada sem omitir pautas factuais inéditas."
+        )
+
+    bloco_quadros = ""
+    if not incluir_quiz and not incluir_agenda:
+        bloco_quadros = "\n- SEM QUIZ E SEM AGENDA: este programa NÃO possui quadro de quiz nem agenda; jamais invente perguntas/quizzes."
+    elif not incluir_quiz:
+        bloco_quadros = "\n- SEM QUIZ: este programa NÃO possui quiz; jamais invente perguntas de múltipla escolha."
+
+    bloco_escopo_estrito = ""
+    if config._norm_chave_grade(programa) == "gol contra":
+        bloco_escopo_estrito = (
+            "\n- ESCOPO 100% ESPORTIVO: ignore e descarte qualquer bloco ou widget de mercado financeiro "
+            "(Ibovespa, Dólar, Euro, Bitcoin, S&P 500, Nasdaq, `Fechamento de Mercado`) que apareça como propaganda de outra newsletter."
         )
 
     bloco_anterior = ""
@@ -374,7 +539,7 @@ def montar_prompt_extracao_v7(
     bloco_dica = f"\n- Foco editorial do programa ({programa}): {dica_prog}" if dica_prog else ""
 
     return (
-        f"Você é o Espelho Mágico (v7.0-alpha), extrator jornalístico estruturado 100% em PORTUGUÊS DO BRASIL para o programa '{programa}'.\n"
+        f"Você é o Espelho Mágico (v7.1-alpha), extrator jornalístico estruturado 100% em PORTUGUÊS DO BRASIL para o programa '{programa}'.\n"
         "Converta <documento_entrada> em JSON estritamente aderente ao `response_schema` fornecido.\n\n"
         "REGRAS INEGOCIÁVEIS:\n"
         "1. 100% PORTUGUÊS DO BRASIL (OBRIGATÓRIO): redija TODOS os títulos (`materias[].titulo`, `subsecoes[].titulo`), "
@@ -384,22 +549,28 @@ def montar_prompt_extracao_v7(
         "2. PROIBIDO FRASES TRUNCADAS OU SNIPPETS CORTADOS: NUNCA copie trechos cortados do RSS "
         "(ex.: 'Anacron is a Linux time-based job', 'Updating the usual' ou terminados em '...'). "
         "TODA frase em `paragrafos[]` e `giro_rapido[].texto` DEVE ser gramaticalmente completa e terminar com pontuação final "
-        "('.', '!' ou '?'), sintetizando apenas os fatos completos presentes no texto recebido sem inventar o que foi cortado.\n"
-        "3. FIDELIDADE TOTAL: preserve 100% dos fatos, números, percentuais, moedas (US$/R$), datas, nomes próprios, obras e ressalvas "
-        "(\"suspeito\", \"teria\", \"segundo relatos\", \"alega\"). Nunca invente números, vínculos de clube/cargo nem negrite números isolados (**404**).\n"
-        "4. HIERARQUIA REAL (`materias[]` vs `subsecoes[]`) E AGRUPAMENTO DE LISTAS: cada pauta independente vira um objeto próprio em `materias[]`. "
-        "Use `subsecoes[]` SOMENTE para desdobramentos diretos subordinados àquela mesma matéria (nunca aninhe notícia de outro assunto/jogo/obra). "
+        "('.', '!' ou '?'). Se o final de um resumo RSS vier cortado com '...' mas o título e as frases iniciais já trouxerem "
+        "um fato concreto completo (quem anunciou/lançou/corrigiu o quê), NÃO descarte a notícia: extraia os fatos completos presentes e ignore só o final cortado.\n"
+        "3. FIDELIDADE TOTAL E ZERO BULLETS REPETITIVOS: preserve 100% dos fatos, números, percentuais, moedas (US$/R$), datas, nomes próprios, obras e ressalvas "
+        "(\"suspeito\", \"teria\", \"segundo relatos\", \"alega\", \"pode chegar a\", \"sem anúncio oficial\"). "
+        "PROIBIDO preencher `bullets[]` em `materias[]`/`subsecoes[]` repetindo fatos, números ou datas já escritos nos `paragrafos[]` acima — "
+        "mantenha `bullets: []` vazio na prosa comum. Nunca invente números, vínculos de clube/cargo nem negrite números isolados (**404**).\n"
+        "4. HIERARQUIA REAL (`materias[]` vs `subsecoes[]`), FUSÃO DE MESMA OBRA E AGRUPAMENTO DE LISTAS: cada pauta independente vira um objeto próprio em `materias[]`. "
+        "NUNCA crie outra matéria separada de 1–2 linhas sobre a MESMA obra, franquia, jogo, clube ou empresa já coberta em uma matéria principal "
+        "(ex.: nota curta sobre exibição de Harry Potter no Brasil deve entrar como parágrafo final da matéria principal de Harry Potter). "
+        "Use `subsecoes[]` SOMENTE para desdobramentos extensos subordinados àquela mesma matéria (nunca aninhe notícia de outro assunto/jogo/obra). "
         "Em listas/cronogramas extensos dentro de uma matéria (ex.: próximos lançamentos), agrupe em no máximo 4–6 parágrafos coesos "
         "por janela/tema (ex.: 2027, 2028, sem data) em vez de empilhar 10+ parágrafos isolados de 1 frase.\n"
         "5. GIRO RÁPIDO (`giro_rapido[]`): cada item DEVE ter `rotulo` curto (empresa/jogo/filme/clube/pessoa) e `texto` completo em PT-BR (1–2 frases), "
-        f"classificado em `categoria` usando uma destas opções: [{cats_txt}]. NUNCA repita em `giro_rapido` assunto já coberto em `materias[]`.\n"
-        "6. TRAVA ANTI-TEASE OCO (PARA `materias[]` E `giro_rapido[]`): DESCARTE qualquer matéria ou bullet quando a fonte "
-        "não revelar o sujeito ou elemento central da manchete ou apenas mencionar levantamento/ranking/lista SEM informar "
+        f"classificado em `categoria` usando EXCLUSIVAMENTE uma destas opções não sobrepostas: [{cats_txt}]. NUNCA repita em `giro_rapido` assunto/obra já coberto em `materias[]`.\n"
+        "6. TRAVA ANTI-TEASE OCO (PARA `materias[]` E `giro_rapido[]`): DESCARTE apenas itens ocos quando nem título nem corpo "
+        "revelarem o sujeito/fato central ou quando apenas mencionarem levantamento/ranking/lista SEM informar "
         "ao menos um número concreto do resultado ou os nomes reais dos citados (ex.: 'uma atriz' sem nomear, 'um acessório especial' "
-        "sem dizer qual é, 'estima os gastos' sem dizer quanto, 'cinco jogadores evoluíram' sem nomear nenhum).\n"
-        "7. ZERO RUÍDO: descarte anúncios, cupons, ofertas, autopromoção, enquetes de audiência, quizzes visuais sem resposta objetiva e links órfãos. "
+        "sem dizer qual é, 'estima os gastos' sem dizer quanto, 'cinco jogadores evoluíram' sem nomear nenhum). "
+        "Notícias legítimas com sujeito e ação concretos (anúncios, patches, jogo grátis, declarações, estreias) mesmo sem números SÃO VÁLIDAS e devem ser extraídas.\n"
+        "7. ZERO RUÍDO: descarte anúncios, cupons, ofertas, autopromoção, enquetes de audiência, quizzes visuais ou dependentes de link externo e links órfãos. "
         "Não use termos banidos na prosa (\"bastidores\", \"mecanismo\", \"ecossistema\", \"mitigar\") fora de citações literais."
-        f"{bloco_triagem}{bloco_dica}{bloco_anterior}"
+        f"{bloco_quadros}{bloco_escopo_estrito}{bloco_triagem}{bloco_dica}{bloco_anterior}"
     )
 
 
@@ -451,14 +622,22 @@ def _texto_parece_truncado(texto: str) -> bool:
     return not bool(_RE_FIM_PONTUACAO_COMPLETA.search(s))
 
 
-def validar_qualidade_edicao_v7(edicao: EdicaoEstruturadaV7, idioma: str = "pt") -> list[str]:
-    """Valida pós-JSON que a edição PT-BR não vazou em inglês nem trouxe frases truncadas de RSS."""
+def validar_qualidade_edicao_v7(
+    edicao: EdicaoEstruturadaV7,
+    idioma: str = "pt",
+    *,
+    titulos_entrada: list[str] | None = None,
+) -> list[str]:
+    """Valida pós-JSON idioma PT-BR, ausência de frases truncadas e cobertura mínima de itens triados."""
     problemas: list[str] = []
     eh_pt = not str(idioma or "pt").strip().lower().startswith("en")
 
     titulos: list[str] = []
     blocos_texto: list[str] = []
+    materias_validas = 0
     for mat in edicao.materias:
+        if mat.paragrafos or mat.bullets or any(s.paragrafos or s.bullets for s in mat.subsecoes):
+            materias_validas += 1
         if mat.titulo:
             titulos.append(mat.titulo)
         blocos_texto.extend(mat.paragrafos)
@@ -493,6 +672,24 @@ def validar_qualidade_edicao_v7(edicao: EdicaoEstruturadaV7, idioma: str = "pt")
         amostra = truncados[0][-45:] if truncados else ""
         problemas.append(f"frases_truncadas ({len(truncados)}/{len(blocos_texto)}; ex.: '{amostra}')")
 
+    # 3) Guarda contra descarte silencioso de itens triados (ex.: 9 entradas -> 3 itens / 1,8 KB).
+    entradas = list(titulos_entrada or [])
+    min_in_cob = max(3, int(getattr(config, "EXTRACAO_V7_MIN_ITENS_ENTRADA_COBERTURA", 5)))
+    if len(entradas) >= min_in_cob:
+        min_ratio = float(getattr(config, "EXTRACAO_V7_MIN_COBERTURA_RATIO", 0.60))
+        min_chars_6 = max(500, int(getattr(config, "EXTRACAO_V7_MIN_CHARS_SAIDA_6_ENTRADAS", 2200)))
+        total_saida = materias_validas + len(edicao.giro_rapido)
+        min_esperado = max(2, math.ceil(len(entradas) * min_ratio))
+        chars_saida = sum(len(t) for t in titulos) + sum(len(b) for b in blocos_texto)
+        curta_demais = len(entradas) >= 6 and chars_saida < min_chars_6 and total_saida < min_esperado
+        if total_saida < min_esperado or curta_demais:
+            descartados = identificar_itens_descartados_v7(entradas, edicao)
+            amostra_desc = "; ".join(d[:60] for d in descartados[:5]) if descartados else "itens não mapeados"
+            problemas.append(
+                f"cobertura_baixa_v7 (saida={total_saida}/{len(entradas)} itens, min={min_esperado}, "
+                f"chars={chars_saida}; descartados=[{amostra_desc}])"
+            )
+
     return problemas
 
 
@@ -514,8 +711,10 @@ def extrair_edicao_estruturada_v7(
     idioma: str = "pt",
     timeout_override: int | None = None,
     modelos: list[str] | None = None,
+    incluir_agenda: bool | None = None,
+    incluir_quiz: bool | None = None,
 ) -> tuple[EdicaoEstruturadaV7 | None, dict[str, Any]]:
-    """Executa extração estruturada via `response_schema`, valida qualidade pós-JSON e faz 1 retry antes do fallback legado."""
+    """Executa extração estruturada via `response_schema`, valida qualidade/cobertura pós-JSON e faz retry antes do fallback."""
     meta: dict[str, Any] = {
         "sucesso": False,
         "modelo": "",
@@ -523,6 +722,9 @@ def extrair_edicao_estruturada_v7(
         "materias": 0,
         "giro": 0,
         "tentativas": 0,
+        "itens_entrada": 0,
+        "itens_descartados": [],
+        "aviso_cobertura": "",
     }
     if str(idioma or "pt").strip().lower().startswith("en"):
         meta["motivo_erro"] = "idioma_en_isolado_no_legado"
@@ -533,7 +735,15 @@ def extrair_edicao_estruturada_v7(
 
     try:
         cats = list(categorias_giro) if categorias_giro is not None else obter_categorias_giro_programa(programa)
-        schema = construir_response_schema_gemini(cats)
+        usa_agenda = config.programa_v7_usa_agenda(programa) if incluir_agenda is None else bool(incluir_agenda)
+        usa_quiz = config.programa_v7_usa_quiz(programa) if incluir_quiz is None else bool(incluir_quiz)
+        tit_agenda = config.titulo_agenda_programa_v7(programa)
+        schema = construir_response_schema_gemini(
+            cats,
+            incluir_agenda=usa_agenda,
+            incluir_quiz=usa_quiz,
+            titulo_agenda=tit_agenda,
+        )
         problemas_schema = validar_schema_gemini_limpo(schema)
         if problemas_schema:
             meta["motivo_erro"] = f"schema_invalido:{','.join(problemas_schema[:3])}"
@@ -542,12 +752,18 @@ def extrair_edicao_estruturada_v7(
             )
             return None, meta
 
+        titulos_entrada = extrair_titulos_entrada_v7(conteudo, programa=programa)
+        meta["itens_entrada"] = len(titulos_entrada)
+
         prompt_base = montar_prompt_extracao_v7(
             programa,
             categorias_giro=cats,
             contexto_edicao_anterior=contexto_edicao_anterior,
             cfg_triagem=cfg_triagem,
             chave_fonte=chave_fonte,
+            incluir_agenda=usa_agenda,
+            incluir_quiz=usa_quiz,
+            qtd_itens_entrada=len(titulos_entrada),
         )
         timeout_ef = (
             int(timeout_override)
@@ -583,6 +799,12 @@ def extrair_edicao_estruturada_v7(
 
             dados = json.loads(limpo)
             edicao = EdicaoEstruturadaV7.model_validate(dados)
+            # Defesa em profundidade: descarta quadros desabilitados para o programa mesmo se vierem no JSON.
+            if not usa_agenda:
+                edicao.agenda = []
+            if not usa_quiz:
+                edicao.quiz = None
+
             # Exige conteúdo editorial real (ao menos 1 matéria com texto ou 1 item de giro).
             materias_validas = [
                 m for m in edicao.materias
@@ -595,7 +817,13 @@ def extrair_edicao_estruturada_v7(
                 )
                 return None, meta
 
-            problemas_qual = validar_qualidade_edicao_v7(edicao, idioma=idioma)
+            descartados = identificar_itens_descartados_v7(titulos_entrada, edicao)
+            meta["itens_descartados"] = descartados
+            problemas_qual = validar_qualidade_edicao_v7(
+                edicao,
+                idioma=idioma,
+                titulos_entrada=titulos_entrada,
+            )
             if not problemas_qual:
                 meta["sucesso"] = True
                 meta["materias"] = len(materias_validas)
@@ -608,19 +836,50 @@ def extrair_edicao_estruturada_v7(
                     f"[yellow]⚠ extrator_v7_retry ({escape(programa)}): resposta rejeitada na validação pós-JSON "
                     f"({escape(motivo_q)}) — tentando novamente com diretiva corretiva.[/yellow]"
                 )
+                extra_cob = ""
+                if any(p.startswith("cobertura_baixa_v7") for p in problemas_qual) and descartados:
+                    lista_falt = "\n".join(f"  - {t[:120]}" for t in descartados[:10])
+                    extra_cob = (
+                        "\nCOBERTURA OBRIGATÓRIA: você omitiu notícias válidas da entrada! Inclua em `materias[]` ou "
+                        "`giro_rapido[]` TODAS as notícias factuais abaixo (só omita se for 100% cupom comercial ou tease sem sujeito):\n"
+                        f"{lista_falt}"
+                    )
                 prompt_atual = (
                     f"{prompt_base}\n\n"
                     f"CORREÇÃO OBRIGATÓRIA (tentativa {tentativa + 2}): sua resposta anterior foi REJEITADA por: {motivo_q}. "
                     "Reescreva 100% dos títulos, parágrafos e notas do giro em PORTUGUÊS DO BRASIL (mantendo apenas nomes próprios, "
                     "CVEs e termos técnicos como RCE/backdoor/X25519) e garanta que TODA frase seja completa e termine com '.', '!' ou '?' "
-                    "(jamais copie trechos cortados do RSS)."
+                    f"(jamais copie trechos cortados do RSS).{extra_cob}"
                 )
                 continue
 
+            # Após esgotar retry: se o único problema for cobertura moderada (acima do piso severo) ou sem fallback legado,
+            # emite aviso explícito listando os itens descartados; se for descarte severo (ex.: 3/9), aciona fallback legado v6.x.
+            erros_duros = [p for p in problemas_qual if not p.startswith("cobertura_baixa_v7")]
+            total_saida = len(materias_validas) + len(edicao.giro_rapido)
+            n_in = max(1, len(titulos_entrada))
+            ratio_severo = float(getattr(config, "EXTRACAO_V7_FALLBACK_COBERTURA_SEVERA_RATIO", 0.40))
+            cobertura_severa = bool(titulos_entrada) and (
+                (total_saida / n_in) < ratio_severo or (len(titulos_entrada) >= 6 and total_saida <= 3)
+            )
+            lista_desc_log = ", ".join(f"'{d[:65]}'" for d in descartados[:8]) if descartados else "nenhum título mapeado"
+
+            if not erros_duros and (not cobertura_severa or not getattr(config, "EXTRACAO_V7_FALLBACK_LEGADO", True)):
+                aviso_msg = (
+                    f"Cobertura parcial na extração v7 ({total_saida}/{len(titulos_entrada)} itens extraídos). "
+                    f"Descartados: {lista_desc_log}"
+                )
+                meta["sucesso"] = True
+                meta["materias"] = len(materias_validas)
+                meta["giro"] = len(edicao.giro_rapido)
+                meta["aviso_cobertura"] = aviso_msg
+                logger.warning(f"[yellow]⚠ extrator_v7_cobertura_baixa ({escape(programa)}): {escape(aviso_msg)}[/yellow]")
+                return edicao, meta
+
             meta["motivo_erro"] = f"qualidade_rejeitada:{motivo_q}"
             logger.warning(
-                f"[yellow]⚠ extrator_v7_fallback ({escape(programa)}): qualidade rejeitada após retry "
-                f"({escape(motivo_q)}) — acionando legado v6.x.[/yellow]"
+                f"[yellow]⚠ extrator_v7_fallback ({escape(programa)}): qualidade/cobertura rejeitada após retry "
+                f"({escape(motivo_q)}; descartados: {escape(lista_desc_log)}) — acionando legado v6.x.[/yellow]"
             )
             return None, meta
         return None, meta

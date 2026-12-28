@@ -24,7 +24,7 @@ from .consolidacao import (
     sanear_bastidores_prosa,
     sanear_mecanismo_prosa,
 )
-from .extrator_v7 import EdicaoEstruturadaV7, ItemGiroV7, obter_categorias_giro_programa
+from .extrator_v7 import EdicaoEstruturadaV7, ItemGiroV7, MateriaV7, obter_categorias_giro_programa
 from .log import logger
 
 
@@ -39,6 +39,136 @@ def _norm_ascii(texto: str) -> str:
 def _limpar_bullet_texto(texto: str) -> str:
     s = re.sub(r"^\s*[-*•]\s+", "", str(texto or "").strip())
     return re.sub(r"\s+", " ", s).strip()
+
+
+_STOPWORDS_REDUNDANCIA_V7 = frozenset({
+    "para", "com", "uma", "dos", "das", "pelo", "pela", "pelos", "pelas", "como",
+    "mais", "sobre", "entre", "apos", "antes", "contra", "ainda", "novo", "nova",
+    "novos", "novas", "pode", "podem", "sera", "foram", "esta", "estao", "isso",
+    "este", "seus", "suas", "segundo", "afirmou", "disse", "anunciou", "revelou",
+    "filme", "serie", "jogo", "empresa", "brasil", "estados", "unidos", "milhoes",
+    "bilhoes", "durante", "tambem", "apenas", "cerca", "desde", "onde", "quando",
+})
+
+
+def _tokens_conteudo_v7(texto: str) -> set[str]:
+    norm = _norm_ascii(texto)
+    return {
+        t for t in re.findall(r"[a-z0-9]{4,}", norm)
+        if not t.isdigit() and t not in _STOPWORDS_REDUNDANCIA_V7
+    }
+
+
+def _numeros_v7(texto: str) -> set[str]:
+    return {
+        m.group(0).replace(".", "").replace(",", ".")
+        for m in re.finditer(r"\d+(?:[.,]\d+)?", str(texto or ""))
+    }
+
+
+def _filtrar_bullets_redundantes_com_prosa(paragrafos: list[str], bullets: list[str]) -> list[str]:
+    """Remove bullets que apenas repetem números e fatos já narrados nos parágrafos da mesma seção."""
+    if not bullets or not paragrafos:
+        return list(bullets or [])
+    prosa_txt = " ".join(str(p or "") for p in paragrafos)
+    toks_prosa = _tokens_conteudo_v7(prosa_txt)
+    nums_prosa = _numeros_v7(prosa_txt)
+    if not toks_prosa:
+        return list(bullets)
+
+    mantidos: list[str] = []
+    for b in bullets:
+        b_limpo = _limpar_bullet_texto(b)
+        if not b_limpo:
+            continue
+        # Remove eventual rótulo inicial '**Chave:**' para medir apenas o conteúdo factual do bullet.
+        b_corpo = re.sub(r"^\*{1,2}[^*:\n]{2,40}:\*{1,2}\s*", "", b_limpo).strip() or b_limpo
+        toks_b = _tokens_conteudo_v7(b_corpo)
+        nums_b = _numeros_v7(b_corpo)
+        nums_novos = nums_b - nums_prosa
+        if not toks_b:
+            if not nums_novos:
+                continue
+            mantidos.append(b_limpo)
+            continue
+        # Usa radicais de 5 chars para pegar paráfrases ('estreou'/'estreia', 'espectadores'/'espectador').
+        stems_prosa = {t[:5] if len(t) >= 5 else t for t in toks_prosa}
+        stems_b = {t[:5] if len(t) >= 5 else t for t in toks_b}
+        cobertos = len(stems_b & stems_prosa) / max(1, len(stems_b))
+        if not nums_novos and cobertos >= 0.60:
+            continue
+        mantidos.append(b_limpo)
+    return mantidos
+
+
+def _extrair_obras_entidades_titulo_v7(titulo: str) -> set[str]:
+    """Extrai entidades próprias/obras específicas de um título `##` (ignorando marcas guarda-chuva amplas)."""
+    ombrelas = {
+        _norm_ascii(x)
+        for x in (getattr(config, "CONSOLIDACAO", {}) or {}).get("entidades_ombrela", ())
+        if _norm_ascii(x)
+    } | {
+        "brasil", "eua", "estados unidos", "hollywood", "cinema", "series", "streaming",
+        "exibicao", "estreia", "bilheteria", "lancamento", "temporada",
+    }
+    raw = str(titulo or "").strip()
+    ents: set[str] = set()
+    # Sequências capitalizadas (2+ palavras, ex.: 'Harry Potter', 'Doutor Destino', 'Hollow Knight').
+    for m in re.finditer(
+        r"\b[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9'’-]+(?:\s+(?:(?:de|da|do|das|dos|e|of|the|and|in)\s+)?[A-ZÀ-Ý0-9][A-Za-zÀ-ÿ0-9'’-]+)+",
+        raw,
+    ):
+        cand = _norm_ascii(m.group(0))
+        if len(cand) >= 5 and cand not in ombrelas:
+            ents.add(cand)
+    # Títulos entre aspas.
+    for m_q in re.finditer(r"[\"“'‘]([^\"”'’]{4,60})[\"”'’]", raw):
+        cand = _norm_ascii(m_q.group(1))
+        if len(cand) >= 4 and cand not in ombrelas:
+            ents.add(cand)
+    return ents
+
+
+def _fundir_materias_curtas_mesma_obra(materias: list[MateriaV7]) -> list[MateriaV7]:
+    """Incorpora notas curtas (1–2 linhas) sobre a mesma obra/franquia como parágrafo final da matéria principal."""
+    if len(materias) < 2:
+        return list(materias)
+    resultado: list[MateriaV7] = []
+    ancoras_resultado: list[set[str]] = []
+
+    for mat in materias:
+        corpo_txt = " ".join(mat.paragrafos).strip()
+        qtd_frases = len([f for f in re.split(r"(?<=[.!?])\s+", corpo_txt) if f.strip()])
+        eh_nota_curta = (
+            not mat.subsecoes
+            and len(mat.paragrafos) <= 1
+            and len(mat.bullets) == 0
+            and 0 < len(corpo_txt) <= 360
+            and qtd_frases <= 2
+        )
+        ents_mat = _extrair_obras_entidades_titulo_v7(mat.titulo)
+        if eh_nota_curta and ents_mat and resultado:
+            idx_alvo = None
+            for idx_ant, ents_ant in enumerate(ancoras_resultado):
+                # Casa entidade composta idêntica ou contida (ex.: 'exibicao de harry potter' vs 'harry potter').
+                if any(
+                    ea == em or (len(ea) >= 6 and ea in em) or (len(em) >= 6 and em in ea)
+                    for ea in ents_ant
+                    for em in ents_mat
+                ):
+                    idx_alvo = idx_ant
+                    break
+            if idx_alvo is not None:
+                alvo = resultado[idx_alvo]
+                novos_pars = list(alvo.paragrafos) + [p for p in mat.paragrafos if p not in alvo.paragrafos]
+                resultado[idx_alvo] = alvo.model_copy(update={"paragrafos": novos_pars})
+                continue
+
+        resultado.append(mat)
+        corpo_anc = f"{mat.titulo} {mat.paragrafos[0][:160] if mat.paragrafos else ''}"
+        ancoras_resultado.append(_extrair_obras_entidades_titulo_v7(corpo_anc))
+
+    return resultado
 
 
 def _sanear_prosa_pura_v7(texto: str, idioma: str = "pt") -> str:
@@ -117,15 +247,38 @@ def _renderizar_bloco_giro_v7(itens: list[ItemGiroV7], programa: str) -> list[st
 
     linhas: list[str] = ["## Giro Rápido", ""]
 
-    # Com até `max_sem_h3` (6) bullets e sem categorias distintas com >= 2 itens, mantém lista plana limpa.
     grupos_por_cat: dict[str, list[ItemGiroV7]] = {}
     for it in limpos:
         cat = _resolver_categoria_item_giro(it, programa, cats_perm, fallback_neutro)
         grupos_por_cat.setdefault(cat, []).append(it)
 
+    # Colapsa categorias cujos títulos se sobrepõem no eixo temático específico
+    # (ex.: 'Séries e Streaming' + 'Cinema e Séries' -> fundidos), preservando eixos distintos ('Futebol Internacional' vs 'Futebol Brasileiro').
+    grupos_sem_sobreposicao: dict[str, list[ItemGiroV7]] = {}
+    toks_cats_ativas: list[tuple[str, set[str]]] = []
+    stop_cat = {
+        "mais", "notas", "outros", "destaques", "giro", "adicionais", "rapidas",
+        "futebol", "mercado", "gamer", "esportivos", "esporte",
+    }
+    for cat, lst in grupos_por_cat.items():
+        toks_c = {
+            w for w in re.findall(r"[a-z0-9]{4,}", _norm_ascii(cat))
+            if w not in stop_cat
+        }
+        cat_destino = None
+        for cat_prev, toks_prev in toks_cats_ativas:
+            if toks_c and toks_prev and (toks_c & toks_prev):
+                cat_destino = cat_prev
+                break
+        if cat_destino is not None:
+            grupos_sem_sobreposicao[cat_destino].extend(lst)
+        else:
+            grupos_sem_sobreposicao[cat] = list(lst)
+            toks_cats_ativas.append((cat, toks_c))
+    grupos_por_cat = grupos_sem_sobreposicao
+
     cats_com_multiplos = [c for c, lst in grupos_por_cat.items() if len(lst) >= 2]
     precisa_subsecoes = len(limpos) > max_sem_h3 or len(cats_com_multiplos) >= 2
-
     if not precisa_subsecoes:
         for it in limpos:
             linhas.append(f"- **{it.rotulo}:** {it.texto}")
@@ -194,27 +347,34 @@ def renderizar_edicao_v7(
             blocos.append(f"# {data_h1}")
 
         teto_bullets = max(2, int(getattr(config, "EXTRACAO_V7_MAX_BULLETS_BLOCO", 6)))
+        materias_preparadas = _fundir_materias_curtas_mesma_obra(edicao.materias)
 
-        # 1. Matérias principais (`##`) com `###` estritamente aninhadas ao pai.
-        for mat in edicao.materias:
-            subsecoes_validas = [
-                s for s in mat.subsecoes
-                if s.titulo and (s.paragrafos or s.bullets)
-            ]
-            tem_corpo_mat = bool(mat.paragrafos or mat.bullets)
+        # 1. Matérias principais (`##`) com `###` estritamente aninhadas ao pai e zero bullets redundantes.
+        for mat in materias_preparadas:
+            bullets_mat = _filtrar_bullets_redundantes_com_prosa(mat.paragrafos, mat.bullets)
+            subsecoes_validas = []
+            for s in mat.subsecoes:
+                b_sub = _filtrar_bullets_redundantes_com_prosa(s.paragrafos, s.bullets)
+                if s.titulo and (s.paragrafos or b_sub):
+                    subsecoes_validas.append((s, b_sub))
+            tem_corpo_mat = bool(mat.paragrafos or bullets_mat)
             # Evita casca `##` vazia por construção: se não tem prosa nem bullets nem subseções, pula.
             if not mat.titulo or (not tem_corpo_mat and not subsecoes_validas):
                 continue
 
             # Se a matéria pai veio sem texto próprio e apenas subseções, promove cada subseção
-            # com segurança já na renderização em vez de emitir casca vazia.
+            # propagando o contexto curto do título pai para não perder o assunto da seção-casca.
             if not tem_corpo_mat and subsecoes_validas:
-                for sub in subsecoes_validas:
-                    linhas_s = [f"## {sub.titulo}", ""]
+                ctx_pai = mat.titulo.strip()
+                for sub, b_sub in subsecoes_validas:
+                    tit_prom = sub.titulo
+                    if ctx_pai and len(ctx_pai) <= 55 and _norm_ascii(ctx_pai) not in _norm_ascii(tit_prom):
+                        tit_prom = f"{tit_prom} ({ctx_pai})"
+                    linhas_s = [f"## {tit_prom}", ""]
                     for p in sub.paragrafos:
                         linhas_s.extend([p, ""])
-                    if sub.bullets:
-                        for b in sub.bullets[:teto_bullets]:
+                    if b_sub:
+                        for b in b_sub[:teto_bullets]:
                             linhas_s.append(f"- {_limpar_bullet_texto(b)}")
                         linhas_s.append("")
                     blocos.append("\n".join(linhas_s).strip())
@@ -225,24 +385,30 @@ def renderizar_edicao_v7(
                 linhas_m.extend([f"> *Contexto anterior: {mat.contexto_anterior}*", ""])
             for p in mat.paragrafos:
                 linhas_m.extend([p, ""])
-            if mat.bullets:
-                for b in mat.bullets[:teto_bullets]:
+            if bullets_mat:
+                for b in bullets_mat[:teto_bullets]:
                     linhas_m.append(f"- {_limpar_bullet_texto(b)}")
                 linhas_m.append("")
 
-            for sub in subsecoes_validas:
+            for sub, b_sub in subsecoes_validas:
                 linhas_m.extend([f"### {sub.titulo}", ""])
                 for p in sub.paragrafos:
                     linhas_m.extend([p, ""])
-                if sub.bullets:
-                    for b in sub.bullets[:teto_bullets]:
+                if b_sub:
+                    for b in b_sub[:teto_bullets]:
                         linhas_m.append(f"- {_limpar_bullet_texto(b)}")
                     linhas_m.append("")
 
             blocos.append("\n".join(linhas_m).strip())
 
-        # 2. Quiz factual opcional (somente quando completo: pergunta + >=2 opções + resposta).
-        if edicao.quiz and edicao.quiz.pergunta and len(edicao.quiz.opcoes) >= 2 and edicao.quiz.resposta:
+        # 2. Quiz factual opcional — somente quando habilitado para o programa e completo (pergunta + >=2 opções + resposta).
+        if (
+            config.programa_v7_usa_quiz(programa)
+            and edicao.quiz
+            and edicao.quiz.pergunta
+            and len(edicao.quiz.opcoes) >= 2
+            and edicao.quiz.resposta
+        ):
             tit_q = (edicao.quiz.titulo or "Curiosidade do Dia").strip().rstrip("?.!:")
             linhas_q = [f"## {tit_q}", "", edicao.quiz.pergunta, ""]
             for op in edicao.quiz.opcoes[:6]:
@@ -258,10 +424,11 @@ def renderizar_edicao_v7(
         if linhas_giro:
             blocos.append("\n".join(linhas_giro).strip())
 
-        # 4. Agenda opcional com dia explícito por subseção.
+        # 4. Agenda opcional somente quando habilitada para o programa e sem hardcoding esportivo fora de Gol Contra.
         blocos_ag_validos = [a for a in edicao.agenda if a.dia_label and a.itens]
-        if blocos_ag_validos:
-            linhas_ag = ["## Agenda Esportiva", ""]
+        if config.programa_v7_usa_agenda(programa) and blocos_ag_validos:
+            tit_agenda = config.titulo_agenda_programa_v7(programa)
+            linhas_ag = [f"## {tit_agenda}", ""]
             for i_a, ag in enumerate(blocos_ag_validos):
                 if i_a > 0:
                     linhas_ag.append("")

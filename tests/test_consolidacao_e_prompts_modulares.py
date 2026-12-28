@@ -1298,10 +1298,10 @@ def test_v32_prompts_divulgacao_spotify_e_reels_padrao_anti_ia():
         sem_trava = raw.replace("nunca R\\$ ou US\\$", "").replace("never \\$ or US\\$", "")
         assert "\\$" not in sem_trava, f"{nome_arq} não deve conter escape literal \\$ fora da trava"
 
-    # Prompts de texto puro (Spotify PT, Spotify EN e Legenda IG) sem emojis dentro do bloco copiavel
+    # Prompts copiáveis (Spotify PT/EN em 2 blocos text+html e Legenda IG em texto puro) sem emojis dentro do bloco
     rx_emoji = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
     for nome_arq, raw in (("sp_pt", sp_pt), ("sp_en", sp_en), ("leg", leg)):
-        m = re.search(r"````?text\s*\n(.*?)\n````?", raw, re.S)
+        m = re.search(r"````text\s*\n(.*?)\n````" if "````text" in raw else r"```text\s*\n(.*?)\n```", raw, re.S)
         assert m is not None, f"{nome_arq} sem bloco text"
         bloco = m.group(1)
         assert not rx_emoji.search(bloco), f"{nome_arq} contém emoji proibido no bloco"

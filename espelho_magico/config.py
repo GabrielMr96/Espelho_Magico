@@ -815,6 +815,20 @@ MEMORIA_PADROES_CONFLITO_ATIVO = list(
 )
 POS_PRODUCAO_CFG = _CONFIG.get("pos_producao", {})
 POS_PRODUCAO_MAX_WORKERS = max(1, _env_int("POS_PRODUCAO_MAX_WORKERS", int(POS_PRODUCAO_CFG.get("max_workers", 2))))
+REEL_CARD_FINAL_ATIVO = _env_bool(
+    "REEL_CARD_FINAL_ATIVO",
+    bool(POS_PRODUCAO_CFG.get("card_final_ativo", True)),
+)
+REEL_CARD_FINAL_DURACAO_SEG = _env_float(
+    "REEL_CARD_FINAL_DURACAO_SEG",
+    float(POS_PRODUCAO_CFG.get("card_final_duracao_segundos", 2.5)),
+    minimo=0.5,
+)
+POS_PRODUCAO_JANELA_SUGESTAO_HORAS = _env_float(
+    "POS_PRODUCAO_JANELA_SUGESTAO_HORAS",
+    float(POS_PRODUCAO_CFG.get("janela_sugestao_episodio_horas", 18.0)),
+    minimo=1.0,
+)
 RSS_CFG = _CONFIG.get("rss_config", {})
 RSS_USER_AGENT = os.environ.get(
     "RSS_USER_AGENT",
@@ -927,6 +941,76 @@ COOLDOWN_503_SEG = _env_int("COOLDOWN_503_SEG", 90)
 COOLDOWN_503_AUX_SEG = _env_int(
     "COOLDOWN_503_AUX_SEG",
     int(_CONFIG.get("cooldown_503_aux_segundos", 20)),
+)
+# Limiar de falhas consecutivas para abrir circuit breaker em chamadas auxiliares (1 = 504/timeout já protege threads irmãs).
+CIRCUIT_BREAKER_AUX_LIMIAR_FALHAS = max(
+    1,
+    _env_int(
+        "CIRCUIT_BREAKER_AUX_LIMIAR_FALHAS",
+        int(_CONFIG.get("circuit_breaker_aux_limiar_falhas", 1)),
+    ),
+)
+# Cadeia titular para papéis auxiliares JSON leves (Juiz Memória e Auditor Semântico): helium -> flash-lite -> 3-flash.
+GEMINI_MODELOS_AUX_JSON = list(
+    dict.fromkeys(
+        _env_lista("GEMINI_MODELOS_AUX_JSON")
+        or _CONFIG.get("modelos_auxiliares_json")
+        or [
+            "gemini-helium",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-flash-lite-latest",
+            "gemini-3-flash-preview",
+        ]
+    )
+)
+MEMORIA_JUIZ_MODELOS = list(
+    MEMORIA_EDITORIAL_CFG.get("juiz_semantico_modelos") or GEMINI_MODELOS_AUX_JSON
+)
+QA_AUDITOR_SEMANTICO_MODELOS = list(
+    _CONFIG.get("qa_auditor_semantico_modelos") or GEMINI_MODELOS_AUX_JSON
+)
+
+# --- Geração local automática de Título + Descrição HTML do Spotify ----------
+SPOTIFY_COPY_CFG = dict(_CONFIG.get("spotify_copy") or {})
+SPOTIFY_COPY_ATIVO = _env_bool(
+    "SPOTIFY_COPY_ATIVO",
+    bool(SPOTIFY_COPY_CFG.get("ativo", True)),
+)
+SPOTIFY_SAIDA_SUFIXO = (
+    os.environ.get("SPOTIFY_SAIDA_SUFIXO")
+    or str(SPOTIFY_COPY_CFG.get("sufixo_saida") or ".spotify.txt")
+).strip() or ".spotify.txt"
+SPOTIFY_COPY_PROMPT_PT = str(
+    SPOTIFY_COPY_CFG.get("prompt_pt") or "prompts/spotify_pt_br_universal.md"
+).strip()
+SPOTIFY_COPY_PROMPT_EN = str(
+    SPOTIFY_COPY_CFG.get("prompt_en") or "prompts/spotify_en_the_out_of_order_dispatch.md"
+).strip()
+SPOTIFY_COPY_MAX_TITULO_PT = max(
+    30, int(SPOTIFY_COPY_CFG.get("max_chars_titulo_pt", 95))
+)
+SPOTIFY_COPY_MAX_TITULO_EN = max(
+    30, int(SPOTIFY_COPY_CFG.get("max_chars_titulo_en", 95))
+)
+SPOTIFY_COPY_MAX_RETRIES = max(
+    0, int(SPOTIFY_COPY_CFG.get("max_retries_validacao", 1))
+)
+SPOTIFY_COPY_TIMEOUT = max(
+    5, _env_int("SPOTIFY_COPY_TIMEOUT", int(SPOTIFY_COPY_CFG.get("timeout_s", 25)))
+)
+SPOTIFY_COPY_TEMPERATURE = float(SPOTIFY_COPY_CFG.get("temperature", 0.3))
+SPOTIFY_COPY_MODELOS = list(
+    dict.fromkeys(
+        _env_lista("SPOTIFY_COPY_MODELOS")
+        or SPOTIFY_COPY_CFG.get("modelos")
+        or [
+            "gemini-helium",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-flash-lite-latest",
+        ]
+    )
 )
 
 # Política de retentativas (pior caso fica na casa de minutos, não horas).
@@ -1059,6 +1143,7 @@ GROUNDING_INCLUIR_MES_ANO_QUERY = bool(GROUNDING_ENTIDADES_CFG.get("incluir_mes_
 GROUNDING_PRESERVAR_VINCULO_TEXTO = bool(GROUNDING_ENTIDADES_CFG.get("preservar_vinculo_explicito_texto", True))
 GROUNDING_SILENCIAR_CONFLITO_EX = bool(GROUNDING_ENTIDADES_CFG.get("silenciar_conflito_prefixo_ex", True))
 GROUNDING_SILENCIAR_CONFLITO_APELIDO = bool(GROUNDING_ENTIDADES_CFG.get("silenciar_conflito_apelido_curto", True))
+GROUNDING_PADROES_NEGOCIACAO_ABERTA = list(GROUNDING_ENTIDADES_CFG.get("padroes_negociacao_aberta") or [])
 GROUNDING_CARGOS_EX_NORMALIZACAO = list(GROUNDING_ENTIDADES_CFG.get("cargos_ex_normalizacao") or [])
 GROUNDING_CONFLITO_CONTEXTO_FUNCAO = dict(
     GROUNDING_ENTIDADES_CFG.get("conflito_contexto_termos_funcao") or {}
@@ -1085,7 +1170,7 @@ AGENDA_MAX_RESULTADOS_COMPLEMENTARES = _env_int(
 AGENDA_TIMEOUT_SEGUNDOS = _env_int("AGENDA_TIMEOUT_SEGUNDOS", int(FUTEBOL.get("agenda_timeout_segundos", 25)))
 AGENDA_RSS_MAX_DIAS = _env_int("AGENDA_RSS_MAX_DIAS", int(FUTEBOL.get("agenda_rss_max_dias", 7)))
 
-# --- Extração Estruturada JSON v7.0-alpha (atrás de feature flag) -----------
+# --- Extração Estruturada JSON v7.1-alpha (atrás de feature flag) -----------
 EXTRACAO_ESTRUTURADA_V7_CFG = dict(_CONFIG.get("extracao_estruturada_v7") or {})
 EXTRACAO_V7_ATIVO = _env_bool(
     "EXTRACAO_V7_ATIVO",
@@ -1093,7 +1178,25 @@ EXTRACAO_V7_ATIVO = _env_bool(
 )
 EXTRACAO_V7_PROGRAMAS_HABILITADOS = list(
     EXTRACAO_ESTRUTURADA_V7_CFG.get("programas_habilitados")
-    or ["Pipoca Vencida", "Controle Quebrado", "Hackeando o Problema"]
+    or [
+        "Pipoca Vencida",
+        "Controle Quebrado",
+        "Hackeando o Problema",
+        "Gol Contra",
+        "Ata de Reunião",
+        "Alucinação Sintética",
+        "Diagnóstico Sincero",
+    ]
+)
+EXTRACAO_V7_PROGRAMAS_COM_AGENDA = list(
+    EXTRACAO_ESTRUTURADA_V7_CFG.get("programas_com_agenda") or ["Gol Contra"]
+)
+EXTRACAO_V7_PROGRAMAS_COM_QUIZ = list(
+    EXTRACAO_ESTRUTURADA_V7_CFG.get("programas_com_quiz") or ["Boletim Fora de Ordem"]
+)
+EXTRACAO_V7_TITULOS_AGENDA = dict(
+    EXTRACAO_ESTRUTURADA_V7_CFG.get("titulos_agenda_por_programa")
+    or {"Gol Contra": "Agenda Esportiva", "padrao": "Agenda"}
 )
 EXTRACAO_V7_FALLBACK_LEGADO = bool(
     EXTRACAO_ESTRUTURADA_V7_CFG.get("fallback_legado_em_erro", True)
@@ -1117,19 +1220,23 @@ EXTRACAO_V7_MIN_TITULOS_EN_REJEITAR = max(
 EXTRACAO_V7_RATIO_BLOCOS_EN_REJEITAR = float(
     EXTRACAO_ESTRUTURADA_V7_CFG.get("ratio_blocos_en_rejeitar_pt", 0.30)
 )
+EXTRACAO_V7_MIN_COBERTURA_RATIO = float(
+    EXTRACAO_ESTRUTURADA_V7_CFG.get("min_cobertura_ratio", 0.60)
+)
+EXTRACAO_V7_MIN_ITENS_ENTRADA_COBERTURA = max(
+    3, int(EXTRACAO_ESTRUTURADA_V7_CFG.get("min_itens_entrada_cobertura", 5))
+)
+EXTRACAO_V7_MIN_CHARS_SAIDA_6_ENTRADAS = max(
+    500, int(EXTRACAO_ESTRUTURADA_V7_CFG.get("min_chars_saida_com_6_entradas", 2200))
+)
+EXTRACAO_V7_FALLBACK_COBERTURA_SEVERA_RATIO = float(
+    EXTRACAO_ESTRUTURADA_V7_CFG.get("fallback_cobertura_severa_ratio", 0.40)
+)
 
 
 def programa_usa_extracao_v7(programa: str, forcar_v7: bool | None = None, idioma: str = "pt") -> bool:
-    """Decide se o programa entra no piloto JSON v7.0-alpha mantendo o Dispatch (EN) 100% isolado no legado."""
-    import unicodedata as _ud
-
-    def _norm(s: str) -> str:
-        return "".join(
-            ch for ch in _ud.normalize("NFKD", str(s or "").strip().lower())
-            if not _ud.combining(ch)
-        )
-
-    prog_n = _norm(programa)
+    """Decide se o programa entra no motor JSON v7 mantendo o Dispatch (EN) 100% isolado no legado."""
+    prog_n = _norm_chave_grade(programa)
     # Isolamento bidirecional absoluto: The Out of Order Dispatch (EN) segue 100% no fluxo legado.
     if str(idioma or "pt").strip().lower().startswith("en") or "out of order dispatch" in prog_n:
         return False
@@ -1139,5 +1246,33 @@ def programa_usa_extracao_v7(programa: str, forcar_v7: bool | None = None, idiom
         return True
     if not EXTRACAO_V7_ATIVO:
         return False
-    habilitados = {_norm(p) for p in (EXTRACAO_V7_PROGRAMAS_HABILITADOS or []) if str(p).strip()}
+    habilitados = {_norm_chave_grade(p) for p in (EXTRACAO_V7_PROGRAMAS_HABILITADOS or []) if str(p).strip()}
     return prog_n in habilitados
+
+
+def programa_v7_usa_agenda(programa: str) -> bool:
+    """Retorna True somente se o programa prevê bloco de agenda na extração v7."""
+    prog_n = _norm_chave_grade(programa)
+    if not prog_n:
+        return False
+    habilitados = {_norm_chave_grade(p) for p in (EXTRACAO_V7_PROGRAMAS_COM_AGENDA or []) if str(p).strip()}
+    return prog_n in habilitados
+
+
+def programa_v7_usa_quiz(programa: str) -> bool:
+    """Retorna True somente se o programa prevê quadro de quiz factual na extração v7."""
+    prog_n = _norm_chave_grade(programa)
+    if not prog_n:
+        return False
+    habilitados = {_norm_chave_grade(p) for p in (EXTRACAO_V7_PROGRAMAS_COM_QUIZ or []) if str(p).strip()}
+    return prog_n in habilitados
+
+
+def titulo_agenda_programa_v7(programa: str) -> str:
+    """Resolve o título da seção `##` de agenda sem hardcoding esportivo fora de `Gol Contra`."""
+    prog_n = _norm_chave_grade(programa)
+    mapa = EXTRACAO_V7_TITULOS_AGENDA if isinstance(EXTRACAO_V7_TITULOS_AGENDA, dict) else {}
+    for nome_prog, tit in mapa.items():
+        if _norm_chave_grade(nome_prog) == prog_n and str(tit or "").strip():
+            return str(tit).strip()
+    return str(mapa.get("padrao") or "Agenda").strip()

@@ -94,6 +94,7 @@ def _cfg_triagem_efetiva(cfg_override: dict[str, Any] | None = None) -> dict[str
     base.setdefault("usar_cache", True)
     base.setdefault("diretorio_cache", ".cache_triagem_lote")
     base.setdefault("max_itens_por_chamada", 35)
+    base.setdefault("max_historico_recente_itens", 45)
     base.setdefault("tamanho_lead_chars", 240)
     base.setdefault("timeout_s", 45)
     base.setdefault("preferir_leve", True)
@@ -118,25 +119,49 @@ def _cfg_triagem_efetiva(cfg_override: dict[str, Any] | None = None) -> dict[str
 
 def _normalizar_historico_recente(
     itens_recentes: list[dict[str, Any]] | None,
-    limite: int = 25,
+    limite: int = 45,
 ) -> list[dict[str, str]]:
-    """Compacta títulos e entidades de `d-1..d-2` para dedup cross-language no prompt sem inflar tokens."""
+    """Compacta manchetes `##` e bullets do `Giro Rápido` de `d-1..d-2` para dedup cross-language sem inflar tokens."""
     if not itens_recentes:
         return []
+    # Reserva fatia mínima para bullets do Giro para que edições longas nunca expulsem notas curtas de ontem.
+    secoes_in = [it for it in itens_recentes if isinstance(it, dict) and it.get("origem") != "bullet"]
+    bullets_in = [it for it in itens_recentes if isinstance(it, dict) and it.get("origem") == "bullet"]
+    cota_bullets = min(len(bullets_in), max(12, limite // 2))
+    cota_secoes = max(0, limite - cota_bullets)
+    ordenados = secoes_in[:cota_secoes] + bullets_in[:cota_bullets]
+    if len(ordenados) < limite:
+        restantes = secoes_in[cota_secoes:] + bullets_in[cota_bullets:]
+        ordenados.extend(restantes[: limite - len(ordenados)])
+
     saida: list[dict[str, str]] = []
     vistos: set[str] = set()
-    for it in itens_recentes:
-        if not isinstance(it, dict):
-            continue
+    for it in ordenados:
         tit = str(it.get("titulo_secao") or it.get("titulo") or it.get("titulo_ou_sujeito") or "").strip()
+        resumo = str(it.get("resumo_1_linha") or it.get("texto_resumo") or it.get("resumo") or "").strip()
         ents = str(it.get("entidades_chave") or it.get("entidades") or "").strip()
-        if not tit:
+        eh_bullet = it.get("origem") == "bullet"
+        if not tit and not resumo:
             continue
-        chave = _norm_ascii(tit)
+        # Em bullets do Giro, o rótulo isolado pode ser genérico ou curto ('Cinema', 'Anything But Ghosts');
+        # inclui o resumo factual para que a triagem reconheça tanto o título da obra quanto os atores/fato.
+        if eh_bullet and resumo:
+            tit_norm = _norm_ascii(tit)
+            res_norm = _norm_ascii(resumo)
+            if tit and tit_norm not in res_norm:
+                tit_efetivo = f"[Giro] {tit}: {resumo[:120]}"
+            else:
+                tit_efetivo = f"[Giro] {resumo[:135]}"
+        else:
+            tit_efetivo = tit or resumo[:140]
+        chave = _norm_ascii(f"{tit} {resumo[:80]}" if eh_bullet else tit_efetivo)
         if not chave or chave in vistos:
             continue
         vistos.add(chave)
-        saida.append({"titulo": tit[:140], "entidades": ents[:140]})
+        registro: dict[str, str] = {"titulo": tit_efetivo[:160], "entidades": ents[:140]}
+        if resumo and not eh_bullet:
+            registro["resumo"] = resumo[:120]
+        saida.append(registro)
         if len(saida) >= limite:
             break
     return saida
@@ -390,7 +415,10 @@ def classificar_lote_triagem(
     tam_bloco = max(1, int(cfg_ef.get("max_itens_por_chamada", 35)))
     programas_arb = list(cfg_ef.get("programas_ptbr_arbitraveis") or [])
 
-    historico_norm = _normalizar_historico_recente(itens_recentes)
+    historico_norm = _normalizar_historico_recente(
+        itens_recentes,
+        limite=max(10, int(cfg_ef.get("max_historico_recente_itens", 45))),
+    )
 
     for ini in range(0, len(itens_norm), tam_bloco):
         bloco = itens_norm[ini:ini + tam_bloco]

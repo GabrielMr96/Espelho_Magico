@@ -596,13 +596,19 @@ _RE_GAMES_PAUTA_PURO = re.compile(
 )
 _RE_AUDIOVISUAL_EXCECAO = re.compile(
     r"\b(?:serie|series|filme|filmes|longa|longa-metragem|temporada|episodio|episodios|"
-    r"adaptacao|adaptacoes|live-action|live\s+action|animacao|cinema|cinemas|bilheteria|"
-    r"elenco|showrunner|hbo|netflix|prime\s+video|disney\+|disney\s+plus|apple\s+tv|"
-    r"paramount|globoplay|oscar|emmy|globo\s+de\s+ouro|ator|atriz|roteirista|"
+    r"adaptacao|adaptacoes|adaptation|live-action|live\s+action|animacao|cinema|cinemas|bilheteria|"
+    r"elenco|cast|casting|showrunner|hbo|netflix|prime\s+video|disney\+|disney\s+plus|apple\s+tv|"
+    r"paramount|globoplay|oscar|emmy|globo\s+de\s+ouro|ator|atriz|roteirista|cineasta|"
     r"movie|movies|film|films|filmmaker|actress|actor|director|screenwriter|"
     r"broadway|box\s+office|hollywood|disney|marvel|warner|universal\s+pictures|"
-    r"sony\s+pictures|lucasfilm|pixar|tv\s+show|television|streaming|biopic|sitcom)\b",
+    r"sony\s+pictures|columbia\s+pictures|illumination|a24|lionsgate|lucasfilm|pixar|"
+    r"tv\s+show|television|streaming|biopic|sitcom|theatrical|nos\s+cinemas|telonas|"
+    r"trailer\s+d[eo]\s+filme|teaser\s+d[eo]\s+filme|cartaz\s+d[eo]\s+filme|wes\s+ball)\b",
     re.I,
+)
+_URL_SUBSTRS_AUDIOVISUAL_PIPOCA = (
+    "/filmes/", "/filme/", "/film/", "/films/", "/movies/", "/movie/",
+    "/series/", "/serie/", "/tv/", "/streaming/", "/cinema/",
 )
 _RE_CIBER_EXCECAO = re.compile(
     r"\b(?:cve-\d+|cve|cvss|zero-day|vulnerabilidade|brecha|falha\s+critica|"
@@ -730,11 +736,12 @@ def _eh_guia_detonado_games(titulo, url="", corpo=""):
 
 
 def _limpar_serie_hardware_games(texto):
-    """Remove referências de linha/geração de hardware (`série 500`, `série AI Max`) antes de checar séries de TV."""
+    """Remove referências de console/linha de hardware (`Xbox Series X`, `série 500`, `série AI Max`) antes de checar séries de TV."""
+    sem_xbox = re.sub(r"\bxbox\s+series(?:\s+[xs])?\b", " xbox ", str(texto or ""), flags=re.I)
     return re.sub(
         r"\b(?:serie|series)\s+(?:\d+[a-z0-9]*|ai(?:\s+max)?|rtx|gtx|rx|ryzen|zen|core|pro|ultra|retro)\b",
         " ",
-        str(texto or ""),
+        sem_xbox,
         flags=re.I,
     )
 
@@ -916,8 +923,27 @@ def eh_fora_de_escopo_programa(titulo, url="", corpo="", programa=""):
             eh_game_puro = bool(
                 _RE_GAMES_PAUTA_PURO.search(tit_url)
                 or _RE_GAMES_CONSOLES_BLOQUEADOS.search(tit_url)
+                or _eh_guia_detonado_games(titulo, url, corpo=corpo)
             )
-            if eh_game_puro and not _RE_AUDIOVISUAL_EXCECAO.search(texto_ini):
+            url_eh_audiovisual = any(seg in u_norm for seg in _URL_SUBSTRS_AUDIOVISUAL_PIPOCA)
+            exc_av_cfg = tuple(
+                dict.fromkeys(
+                    _norm_sem_acento_rss(x)
+                    for x in (getattr(config, "TERMOS_AUDIOVISUAL_EXCECAO_PIPOCA", None) or ())
+                    if _norm_sem_acento_rss(x) and _norm_sem_acento_rss(x) not in {"trailer", "teaser"}
+                )
+            )
+            texto_sem_hw = _limpar_serie_hardware_games(texto_ini)
+            tem_adaptacao_audiovisual = (
+                bool(_RE_AUDIOVISUAL_EXCECAO.search(texto_sem_hw))
+                or any(re.search(rf"(?<!\w){re.escape(av)}(?!\w)", texto_sem_hw) for av in exc_av_cfg)
+                or (
+                    url_eh_audiovisual
+                    and not _eh_guia_detonado_games(titulo, url, corpo=corpo)
+                    and not re.search(r"\b(?:gameplay|patch\s+notes|dlc|walkthrough|detonado|ps\s+plus|game\s+pass)\b", tit_url)
+                )
+            )
+            if eh_game_puro and not tem_adaptacao_audiovisual:
                 logger.info(f"escopo_rss: barrado em '{escape(programa)}' (game puro): {escape(str(titulo)[:70])}")
                 return True, "fora_escopo_games_pipoca"
             if _eh_esporte_sem_gancho_audiovisual(titulo, url=url, corpo=corpo):

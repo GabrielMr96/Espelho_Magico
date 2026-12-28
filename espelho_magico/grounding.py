@@ -534,11 +534,18 @@ _RE_PARENTESE_DATA_HORA_PLACAR = re.compile(
 
 
 def _vinculo_parentetico_nao_organizacao(vinculo):
-    """Ignora parênteses numéricos, moedas, datas ou praças de mercado/estatística que não são cargo/empresa."""
+    """Ignora parênteses numéricos, idades, moedas, datas ou praças de mercado/estatística que não são cargo/empresa."""
     v = (vinculo or "").strip()
     if not v:
         return True
     if re.fullmatch(r"[\d.,/%+\-–\s]+", v) or re.match(r"^(?:US\$|R\$|€|£|\$|20\d{2})\b", v, re.I):
+        return True
+    # Parênteses etários ou quantitativos curtos (ex.: '(41 anos)', '(22 anos)', '(41 years old)', '(35 jogos)').
+    if re.fullmatch(
+        r"(?:aos\s+)?\d{1,3}\s*(?:anos?(?:\s+de\s+idade)?|years?(?:\s+old)?|y/?o|meses|months?|dias|days?|semanas?|weeks?|jogos?|games?|partidas?|gols?|goals?|pontos?|pts?)\.?",
+        v,
+        re.I,
+    ):
         return True
     if _RE_PARENTESE_DATA_HORA_PLACAR.match(v):
         return True
@@ -2213,6 +2220,47 @@ _TERMOS_CARGO_REDUNDANTE_FRASE = frozenset({
     "jornalista", "autor", "autora", "redator", "redatora",
 })
 
+_SUBSTANTIVOS_CARGO_PREFIXO_IMEDIATO = frozenset({
+    "ministro", "ministra", "minister", "senador", "senadora", "senator",
+    "deputado", "deputada", "governador", "governadora", "governor",
+    "prefeito", "prefeita", "mayor", "presidente", "president", "premier",
+    "juiz", "juiza", "desembargador", "desembargadora", "procurador", "procuradora",
+    "secretario", "secretaria", "secretary", "diretor", "diretora", "director",
+    "ceo", "cfo", "cto", "tecnico", "tecnica", "treinador", "treinadora", "coach",
+    "chanceler", "embaixador", "embaixadora", "relator", "relatora",
+})
+
+_PADROES_NEGOCIACAO_ABERTA_PADRAO = (
+    r"\bpr[óo]xim[oa]\s+(?:a[o]?|d[eo])\b",
+    r"\bperto\s+d[eo]\b",
+    r"\bnegocia\s+com\b",
+    r"\bem\s+negocia[çc][ãa]o\s+com\b",
+    r"\bconversas?\s+(?:avan[çc]adas?\s+)?com\b",
+    r"\bna\s+mira\s+d[eo]\b",
+    r"\balvo\s+d[eo]\b",
+    r"\binteresse\s+d[eo]\b",
+    r"\bsondad[oa]\s+pel[oa]\b",
+    r"\bcotad[oa]\s+n[oa]\b",
+    r"\bencaminhou\s+acerto\s+com\b",
+    r"\bpode\s+(?:refor[çc]ar|assinar\s+com|fechar\s+com|ir\s+para)\b",
+    r"\bprestes\s+a\s+(?:assinar|fechar)\b",
+)
+
+
+def _eh_contexto_negociacao_aberta(texto: str, vinculo_atual: str = "") -> bool:
+    """Detecta menções explícitas de transferência/negociação em aberto para silenciar falso conflito web."""
+    pats = list(getattr(config, "GROUNDING_PADROES_NEGOCIACAO_ABERTA", None) or _PADROES_NEGOCIACAO_ABERTA_PADRAO)
+    alvo = f"{vinculo_atual} {texto}".strip()
+    if not alvo:
+        return False
+    for pat in pats:
+        try:
+            if re.search(pat, alvo, re.I):
+                return True
+        except re.error:
+            continue
+    return False
+
 
 def _eh_cargo_obsoleto_para_entidade(nome, vinculo):
     """Bloqueia cargos/títulos obsoletos explicitamente listados em `config.json` (ex.: `Mark Carney` -> `Special Envoy`)."""
@@ -2236,22 +2284,42 @@ def _eh_cargo_obsoleto_para_entidade(nome, vinculo):
 
 
 def _vinculo_redundante_na_frase(linha, inicio, fim, vinculo, titulo_h2=""):
-    """Retorna True se cargo editorial já está literal na frase OU se clube/empresa já está explícito no período/título."""
+    """Retorna True se cargo já precede o nome na mesma oração, cargo editorial é literal ou clube já está explícito."""
     try:
         stop = {"for", "the", "and", "of", "at", "in", "on", "to", "a", "an", "de", "da", "do", "das", "dos", "para", "por", "em"}
+        v_norm = _norm(vinculo)
         toks_v = [
-            t for t in re.findall(r"[a-z0-9]{3,}", _norm(vinculo))
+            t for t in re.findall(r"[a-z0-9]{3,}", v_norm)
             if t not in stop
         ]
         if not toks_v:
             return False
+
+        # Não injeta tag de cargo (ex.: '(Ministro do STF)') quando o substantivo do cargo já precede IMEDIATAMENTE
+        # o nome sem vírgula apositiva (ex.: 'sob relatoria do ministro André Mendonça', 'Prime Minister Mark Carney').
+        antes_bruto = linha[max(0, inicio - 55):inicio]
+        if not antes_bruto.rstrip().endswith(","):
+            corte_oracao = max(
+                antes_bruto.rfind("."),
+                antes_bruto.rfind("!"),
+                antes_bruto.rfind("?"),
+                antes_bruto.rfind(";"),
+                antes_bruto.rfind(","),
+            )
+            prefixo_imediato = _norm(antes_bruto[corte_oracao + 1:] if corte_oracao >= 0 else antes_bruto)
+            toks_prefixo = set(re.findall(r"[a-z0-9]{2,}", prefixo_imediato))
+            cargos_vinculo = {t for t in re.findall(r"[a-z0-9]{2,}", v_norm) if t in _SUBSTANTIVOS_CARGO_PREFIXO_IMEDIATO}
+            if "prime minister" in v_norm and prefixo_imediato.endswith("prime minister"):
+                return True
+            if cargos_vinculo and (cargos_vinculo & toks_prefixo):
+                return True
+
         janela = _norm(f"{linha[max(0, inicio - 85):inicio]} {linha[fim:min(len(linha), fim + 85)]}")
         toks_j = set(re.findall(r"[a-z0-9]{3,}", janela))
         if any(t in _TERMOS_CARGO_REDUNDANTE_FRASE for t in toks_v):
             return all(t in toks_j for t in toks_v)
         # Se o próprio título `##` já fixa o vínculo de clube/empresa da seção e a frase não traz outro clube rival,
         # evita redundância como `O Palmeiras mantém Vitor Roque (Palmeiras)`.
-        v_norm = _norm(vinculo)
         if titulo_h2 and len(v_norm) >= 4:
             tit_n = _norm(titulo_h2)
             if re.search(rf"\b{re.escape(v_norm)}\b", tit_n) and re.search(rf"\b{re.escape(v_norm)}\b", janela):
@@ -2417,6 +2485,11 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
                     contexto_secao=f"{titulo_h2_atual} {atual}",
                 ):
                     # Parêntese de origem (`ex-Clube`) ou apelido curto (`Bap`): preserva sem gerar aviso de conflito web.
+                    detalhes["ignorados_parentese_protegido"].append(f"{nome} ({vinculo_atual})")
+                    injetados_na_secao.add(chave)
+                    continue
+                if _eh_contexto_negociacao_aberta(f"{titulo_h2_atual} {atual}", vinculo_atual=vinculo_atual):
+                    # Negociação/sondagem em aberto ('próximo ao Grêmio', 'negocia com'): preserva sem alarme falso de conflito web.
                     detalhes["ignorados_parentese_protegido"].append(f"{nome} ({vinculo_atual})")
                     injetados_na_secao.add(chave)
                     continue

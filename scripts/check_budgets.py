@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import ast
 import builtins
+import hashlib
 import json
 import py_compile
+import re
 import sys
 from pathlib import Path
 
@@ -20,7 +22,16 @@ ORCAMENTOS_FALLBACK: dict[str, int] = {
     "unificacao_en.md": 6000,
     "triagem_lote.md": 4500,
     "podcast_max_expandido_com_quiz": 4500,
+    "spotify_pt_br_universal.md": 1950,
+    "spotify_en_the_out_of_order_dispatch.md": 1950,
+    "video_curto_pt_br_universal.md": 4500,
+    "video_curto_pt_br_universal.md:bloco_copiar": 3800,
+    "legenda_instagram_pt_br_universal.md": 5000,
+    "legenda_instagram_pt_br_universal.md:bloco_copiar": 3800,
 }
+
+_RE_BLOCO_COPIAR_PROMPT = re.compile(r"```(?:text|markdown|md)?\s*\r?\n(.*?)\r?\n?```", re.S | re.I)
+_CACHE_AST_POR_SHA256: dict[tuple[str, str], list[tuple[int, str]]] = {}
 
 _BUILTIN_NAMES = set(dir(builtins)) | {
     "__file__",
@@ -244,6 +255,67 @@ def executar_check_budgets(root_dir: Path | str | None = None) -> tuple[int, lis
         linhas.append("  [FALHA] espelho_magico/prompts/: diretório ausente")
         falhas += 1
 
+    # 1b. Teto rígido dos prompts de chat do Spotify no NotebookLM (<= 1.950 chars).
+    pasta_prompts_op = root / "prompts"
+    if pasta_prompts_op.is_dir():
+        linhas.append("[Prompts de chat Spotify (NotebookLM)]")
+        for nome_sp in (
+            "spotify_pt_br_universal.md",
+            "spotify_en_the_out_of_order_dispatch.md",
+        ):
+            arq_sp = pasta_prompts_op / nome_sp
+            teto_sp = int(orc.get(nome_sp, ORCAMENTOS_FALLBACK[nome_sp]))
+            if not arq_sp.is_file():
+                linhas.append(f"  [FALHA] {nome_sp}: arquivo ausente")
+                falhas += 1
+                continue
+            tam_sp = len(arq_sp.read_text(encoding="utf-8"))
+            margem_sp = teto_sp - tam_sp
+            if tam_sp > teto_sp:
+                linhas.append(f"  [FALHA] {nome_sp}: {tam_sp:,}/{teto_sp:,} chars (excedeu em {abs(margem_sp):,})")
+                falhas += 1
+            else:
+                linhas.append(f"  [OK]    {nome_sp}: {tam_sp:,}/{teto_sp:,} chars ({margem_sp:,} livres)")
+
+        # 1c. Tetos preventivos dos demais prompts operacionais da UI do NotebookLM (Video Overview & Chat).
+        linhas.append("[Prompts operacionais UI (NotebookLM Video & Chat)]")
+        for nome_ui in (
+            "video_curto_pt_br_universal.md",
+            "legenda_instagram_pt_br_universal.md",
+        ):
+            arq_ui = pasta_prompts_op / nome_ui
+            teto_arq = int(orc.get(nome_ui, ORCAMENTOS_FALLBACK[nome_ui]))
+            chave_bloco = f"{nome_ui}:bloco_copiar"
+            teto_bloco = int(orc.get(chave_bloco, ORCAMENTOS_FALLBACK[chave_bloco]))
+            if not arq_ui.is_file():
+                linhas.append(f"  [FALHA] {nome_ui}: arquivo ausente")
+                falhas += 1
+                continue
+            txt_ui = arq_ui.read_text(encoding="utf-8")
+            tam_arq = len(txt_ui)
+            m_bloco = _RE_BLOCO_COPIAR_PROMPT.search(txt_ui)
+            tam_bloco = len(m_bloco.group(1).strip()) if m_bloco else tam_arq
+            if tam_arq > teto_arq:
+                linhas.append(
+                    f"  [FALHA] {nome_ui} (arquivo): {tam_arq:,}/{teto_arq:,} chars "
+                    f"(excedeu em {tam_arq - teto_arq:,})"
+                )
+                falhas += 1
+            elif tam_bloco > teto_bloco:
+                linhas.append(
+                    f"  [FALHA] {nome_ui} (bloco copiar): {tam_bloco:,}/{teto_bloco:,} chars "
+                    f"(excedeu em {tam_bloco - teto_bloco:,})"
+                )
+                falhas += 1
+            else:
+                linhas.append(
+                    f"  [OK]    {nome_ui}: bloco={tam_bloco:,}/{teto_bloco:,} chars "
+                    f"({teto_bloco - tam_bloco:,} livres) · arquivo={tam_arq:,}/{teto_arq:,}"
+                )
+    else:
+        linhas.append("  [FALHA] prompts/: diretório ausente")
+        falhas += 1
+
     # 2. Validação combinatória dos 10 prompts modulares de podcast.
     teto_pod = int(orc.get("podcast_max_expandido_com_quiz", 4500))
     tpl_path = root / "prompts" / "template_base.txt"
@@ -307,6 +379,20 @@ def executar_check_budgets(root_dir: Path | str | None = None) -> tuple[int, lis
     erros_comp = 0
     erros_ast = 0
     for arq_py in arquivos_py:
+        chave_cache_py = None
+        try:
+            sha_py = hashlib.sha256(arq_py.read_bytes()).hexdigest()
+            chave_cache_py = (str(arq_py.resolve()), sha_py)
+        except Exception:
+            chave_cache_py = None
+        if chave_cache_py is not None and chave_cache_py in _CACHE_AST_POR_SHA256:
+            indefs = _CACHE_AST_POR_SHA256[chave_cache_py]
+            if indefs:
+                amostra = ", ".join(f"L{ln}:{nm}" for ln, nm in indefs[:5])
+                linhas.append(f"  [FALHA] nome indefinido (AST) em {arq_py.name}: {amostra}")
+                erros_ast += len(indefs)
+                falhas += 1
+            continue
         try:
             py_compile.compile(str(arq_py), doraise=True)
         except py_compile.PyCompileError as exc:
@@ -316,6 +402,8 @@ def executar_check_budgets(root_dir: Path | str | None = None) -> tuple[int, lis
             continue
         try:
             indefs = verificar_nomes_indefinidos_ast(arq_py)
+            if chave_cache_py is not None:
+                _CACHE_AST_POR_SHA256[chave_cache_py] = list(indefs)
             if indefs:
                 amostra = ", ".join(f"L{ln}:{nm}" for ln, nm in indefs[:5])
                 linhas.append(f"  [FALHA] nome indefinido (AST) em {arq_py.name}: {amostra}")

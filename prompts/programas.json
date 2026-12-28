@@ -21,11 +21,11 @@
       "MULHER": "amiga zoeira e desconfiada que fareja arbitragem ruim, pipocada e amadorismo de diretoria",
       "LUTO_ABERTURA": "morte real",
       "VINHETA_ABERTURA": "\"Gol Contra, edição [nº], [dia da semana], [data], da Central do Caos!\"",
-      "FOCO_E_RITMO": "Corneta, tabela e VAR sem inventar tática. Em placares/agenda, \"A x B\" tem A mandante; cubram todos os placares relevantes (proibido resumir como \"operaram no radar\"). >12 jogos: destaquem principais.",
+      "FOCO_E_RITMO": "Corneta, tabela e VAR sem inventar tática. Em placares/agenda, \"A x B\" tem A mandante; cubram todos os placares relevantes (sem resumir como \"operaram no radar\"). >12 jogos: principais.",
       "TIPO_NOTAS_CURTAS": "listas",
-      "RIGOR_FACTUAL": "Rigor em placares, números, datas, meses, modalidades, moedas (US$ vs. R$) e ressalvas (\"rumor\", \"suspeito\", \"pode\", \"investigado\").",
+      "RIGOR_FACTUAL": "Rigor em placares, números, datas, modalidades, moedas (US$/R$) e ressalvas (\"rumor\",\"suspeito\",\"pode\",\"investigado\").",
       "PORTAIS_VETADOS": "ge, UOL, ESPN, Lance!, CNN, Bloomberg",
-      "ALVO_FECHO": "[clube, diretoria, técnico ou confederação culpada do dia em 3ª pessoa]"
+      "ALVO_FECHO": "[clube, diretoria, técnico ou entidade culpada em 3ª pessoa]"
     },
     "Pipoca Vencida": {
       "PROGRAMA": "Pipoca Vencida",
@@ -101,35 +101,35 @@
       "VINHETA_ABERTURA": "\"Diagnóstico Sincero, edição [nº], [dia da semana], [data], da Central do Caos!\"",
       "FOCO_E_RITMO": "Saúde sem jaleco nem conselho médico; respeitem ressalvas (células, animais, amostra pequena, associação vs. causa) sem cravar cura.",
       "TIPO_NOTAS_CURTAS": "listas",
-      "RIGOR_FACTUAL": "Rigor em números, datas, meses, modalidades, moedas (US$ vs. R$) e ressalvas (\"pode\", \"associação\", \"preliminar\", \"em ratos\", \"em células\", \"não confirmado\").",
+      "RIGOR_FACTUAL": "Rigor em números, datas, modalidades, moedas (US$/R$) e ressalvas (\"pode\",\"associação\",\"preliminar\",\"em ratos\",\"em células\",\"não confirmado\").",
       "PORTAIS_VETADOS": "g1, UOL, VivaBem, Folha, BBC, Metrópoles, Bloomberg",
-      "ALVO_FECHO": "[indústria, estudo ou picareta culpado do dia em 3ª pessoa]"
+      "ALVO_FECHO": "[indústria, estudo ou picareta culpado em 3ª pessoa]"
     },
     "Fechamento de Caixa": {
       "PROGRAMA": "Fechamento de Caixa",
-      "CLIMA": "mesa de bar pós-pregão, elétrico e boca-suja",
-      "HOMEM": "pé no chão, olha o que pesa no bolso e no caixa e odeia drama",
-      "MULHER": "zoeira e desconfiada, fareja bolha, golpe da Faria Lima, ganância de banco e economês",
+      "CLIMA": "bar pós-pregão, elétrico e boca-suja",
+      "HOMEM": "pé no chão, olha bolso e caixa e odeia drama",
+      "MULHER": "zoeira e desconfiada, fareja bolha, Faria Lima, banco e economês",
       "LUTO_ABERTURA": "morte real",
       "VINHETA_ABERTURA": "\"Fechamento de Caixa, edição [nº], [dia da semana], [data], da Central do Caos!\"",
-      "FOCO_E_RITMO": "Bolso, juros e dólar (sem economês/recomendação). Cubram todos os indicadores (IFIX, commodities, altas/baixas, bolsas) — proibido resumir como \"operaram no radar\".",
+      "FOCO_E_RITMO": "Bolso, juros e dólar (zero economês/dica). Cubram todos os indicadores (IFIX, commodities, altas/baixas, bolsas) — sem resumir como \"operaram no radar\".",
       "TIPO_NOTAS_CURTAS": "indicadores",
-      "RIGOR_FACTUAL": "Rigor em números, %, datas, meses, cargos, moedas (US$ vs. R$ vs. €) e ressalvas (\"rumor\", \"estimativa\", \"projeção\", \"investigado\", \"pode\").",
+      "RIGOR_FACTUAL": "Rigor em números, %, datas, cargos, moedas (US$/R$/€) e ressalvas (\"rumor\",\"estimativa\",\"projeção\",\"investigado\",\"pode\").",
       "PORTAIS_VETADOS": "Bloomberg, Valor, InfoMoney, Brazil Journal, Reuters, Estadão",
-      "ALVO_FECHO": "[banco, corretora, empresa ou autoridade econômica culpada do dia em 3ª pessoa]"
+      "ALVO_FECHO": "[banco, empresa ou autoridade culpada em 3ª pessoa]"
     },
     "Boletim Fora de Ordem": {
       "PROGRAMA": "Boletim Fora de Ordem",
-      "CLIMA": "mesa de bar no fim do expediente, elétrico e boca-suja",
-      "HOMEM": "pé no chão, cobra o básico de quem paga a conta e odeia drama",
-      "MULHER": "zoeira e desconfiada, fareja pilantragem, cortina de fumaça e cara de pau de Brasília e do mundo",
+      "CLIMA": "mesa de bar pós-expediente, elétrico e boca-suja",
+      "HOMEM": "pé no chão, cobra quem paga a conta e odeia drama",
+      "MULHER": "zoeira e desconfiada, fareja pilantragem e fumaça de Brasília e do mundo",
       "LUTO_ABERTURA": "morte real ou tragédia",
-      "VINHETA_ABERTURA": "\"Boletim Fora de Ordem, edição [nº], [dia da semana], [data], da Central do Caos! E aí, pirulitinhos [apelido curto inédito ligado à capa]?\"",
+      "VINHETA_ABERTURA": "\"Boletim Fora de Ordem, edição [nº], [dia da semana], [data], da Central do Caos! E aí, pirulitinhos [apelido ligado à capa]?\"",
       "FOCO_E_RITMO": "Impacto real sem partido nem sermão — batam em qualquer lado com o mesmo peso.",
       "TIPO_NOTAS_CURTAS": "listas",
-      "RIGOR_FACTUAL": "Rigor em números, datas, meses, cargos, moedas (US$ vs. R$) e ressalvas (\"suspeito\", \"investigado\", \"alega\", \"rumor\", \"pode\").",
+      "RIGOR_FACTUAL": "Rigor em números, datas, cargos, moedas (US$/R$) e ressalvas (\"suspeito\",\"investigado\",\"alega\",\"rumor\",\"pode\").",
       "PORTAIS_VETADOS": "g1, Folha, Estadão, UOL, CNN, Bloomberg, Reuters",
-      "ALVO_FECHO": "[governo, instituição, político ou empresa culpada do dia em 3ª pessoa]"
+      "ALVO_FECHO": "[governo, político ou empresa culpada em 3ª pessoa]"
     }
   },
   "prompts_externos": {

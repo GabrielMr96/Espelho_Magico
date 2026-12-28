@@ -1892,13 +1892,18 @@ def obter_itens_recentes_programa(
             continue
         if edicao_excluir is not None and row["edicao"] == edicao_excluir:
             continue
+        tit_b = str(row["titulo_ou_sujeito"] or "")
+        res_b = str(row["texto_resumo"] or "")
+        ents_b = str(row["entidades_chave"] or "").strip()
+        if not ents_b and (tit_b or res_b):
+            ents_b = ", ".join(extrair_entidades_chave(tit_b, res_b)[:8])
         saida.append({
             "origem": "bullet",
             "edicao": row["edicao"],
             "data_iso": str(row["data_iso"] or ""),
-            "titulo_secao": str(row["titulo_ou_sujeito"] or ""),
-            "entidades_chave": str(row["entidades_chave"] or ""),
-            "resumo_1_linha": str(row["texto_resumo"] or ""),
+            "titulo_secao": tit_b,
+            "entidades_chave": ents_b,
+            "resumo_1_linha": res_b,
         })
     return saida
 
@@ -2196,6 +2201,14 @@ def eh_requentamento_memoria_recente(
             )
 
             sim_tit = SequenceMatcher(None, t_cur_n, t_ant_n).ratio() if (t_cur_n and t_ant_n) else 0.0
+            if ant.get("origem") == "bullet" and t_cur_n and r_ant_n:
+                # Em bullets do Giro de ontem, o fato real está em `r_ant_n` enquanto `t_ant_n` é só o rótulo curto;
+                # compara a manchete candidata de hoje também contra o resumo do bullet para evitar promoção repetida.
+                sim_tit = max(
+                    sim_tit,
+                    SequenceMatcher(None, t_cur_n, r_ant_n).ratio(),
+                    SequenceMatcher(None, t_cur_n, f"{t_ant_n} {r_ant_n}".strip()).ratio(),
+                )
             sim_res = (
                 SequenceMatcher(None, res_cur_n, r_ant_n).ratio()
                 if (res_cur_n and r_ant_n)
@@ -2764,9 +2777,21 @@ def julgar_callbacks_semanticos_em_lote(
                 texto_resp = str(bruto or "")
                 modelo_usado = "mock"
         elif gerenciador_gemini is not None:
+            modelos_juiz = list(
+                getattr(config, "MEMORIA_JUIZ_MODELOS", None)
+                or getattr(config, "GEMINI_MODELOS_AUX_JSON", None)
+                or [
+                    "gemini-helium",
+                    "gemini-3.5-flash-lite",
+                    "gemini-3.1-flash-lite",
+                    "gemini-flash-lite-latest",
+                    "gemini-3-flash-preview",
+                ]
+            )
             texto_resp, modelo_usado = gerenciador_gemini.gerar_json(
                 payload,
                 prompt_sys,
+                modelos=modelos_juiz,
                 temperature=0.0,
                 timeout_override=timeout,
                 preferir_leve=False,

@@ -1,5 +1,7 @@
 """Renderizador modular e validação estrita de prompts por programa."""
+import copy
 import datetime
+import hashlib
 import json
 import random
 import re
@@ -206,7 +208,70 @@ def _injetar_bloco_quiz_condicional(prompt_texto, idioma="pt", md_texto="", incl
         return ancora_rx.sub(r"\1\n" + linha_quiz, prompt_texto, count=1)
     return prompt_texto.rstrip() + "\n" + linha_quiz
 _LOCK_HISTORICO_DINAMICAS = threading.Lock()
+_LOCK_CACHE_VALIDACAO_PROMPTS = threading.Lock()
 _CACHE_LEITURA_PROMPT = {}
+_CACHE_VALIDACAO_COMBINACOES = {}
+_CACHE_LISTAGEM_COMBINACOES = {}
+_STATS_CACHE_VALIDACAO_PROMPTS = {"hits": 0, "misses": 0}
+
+
+def limpar_cache_validacao_prompts():
+    """Limpa o cache de sessão SHA-256 de `validar_todas_combinacoes_prompts` e zera contadores."""
+    with _LOCK_CACHE_VALIDACAO_PROMPTS:
+        _CACHE_VALIDACAO_COMBINACOES.clear()
+        _CACHE_LISTAGEM_COMBINACOES.clear()
+        _STATS_CACHE_VALIDACAO_PROMPTS["hits"] = 0
+        _STATS_CACHE_VALIDACAO_PROMPTS["misses"] = 0
+
+
+def estatisticas_cache_validacao_prompts():
+    """Retorna snapshot `{hits, misses, entradas}` do cache SHA-256 de validação de prompts."""
+    with _LOCK_CACHE_VALIDACAO_PROMPTS:
+        return {
+            "hits": int(_STATS_CACHE_VALIDACAO_PROMPTS["hits"]),
+            "misses": int(_STATS_CACHE_VALIDACAO_PROMPTS["misses"]),
+            "entradas": len(_CACHE_VALIDACAO_COMBINACOES),
+        }
+
+
+def _sha256_texto(valor):
+    return hashlib.sha256(str(valor or "").encode("utf-8")).hexdigest()
+
+
+def _calcular_chave_sha256_validacao_prompts(
+    alvos,
+    caminho_template,
+    caminho_programas,
+    caminho_dinamicas,
+    base_dir,
+):
+    """Calcula chave SHA-256 imutável cobrindo template_base.txt, programas.json, dinamicas.json e externos."""
+    p_tpl = Path(caminho_template) if caminho_template else Path(config.PROMPT_TEMPLATE_BASE_PATH)
+    p_prog = Path(caminho_programas) if caminho_programas else Path(config.PROMPT_PROGRAMAS_PATH)
+    p_din = Path(caminho_dinamicas) if caminho_dinamicas else Path(config.PROMPT_DINAMICAS_PATH)
+    raiz = Path(base_dir) if base_dir else Path(config.BASE_DIR)
+    if not (p_tpl.is_file() and p_prog.is_file()):
+        return None
+    sha_tpl = hashlib.sha256(p_tpl.read_bytes()).hexdigest()
+    bytes_prog = p_prog.read_bytes()
+    sha_prog = hashlib.sha256(bytes_prog).hexdigest()
+    dados_din = carregar_dinamicas(caminho_dinamicas=p_din if caminho_dinamicas is not None else None)
+    sha_din = _sha256_texto(json.dumps(dados_din, ensure_ascii=False, sort_keys=True))
+
+    # Inclui hashes dos prompts externos (ex.: podcast_en_the_out_of_order_dispatch.md) para invalidar em edições EN.
+    sha_externos = []
+    try:
+        cfg_prog = json.loads(bytes_prog.decode("utf-8"))
+        for k_ext, rel_ext in sorted((cfg_prog.get("prompts_externos") or {}).items()):
+            if isinstance(rel_ext, str) and rel_ext.strip():
+                arq_ext = Path(rel_ext) if Path(rel_ext).is_absolute() else (raiz / rel_ext.strip())
+                h_ext = hashlib.sha256(arq_ext.read_bytes()).hexdigest() if arq_ext.is_file() else "missing"
+                sha_externos.append((k_ext, h_ext))
+    except Exception:
+        return None
+
+    alvos_key = tuple(str(a) for a in alvos) if alvos else None
+    return (sha_tpl, sha_prog, sha_din, tuple(sha_externos), alvos_key)
 
 
 def _ler_texto_cacheado(caminho):
@@ -446,11 +511,22 @@ def _filtrar_candidatos_por_programa(dados, slot, candidatos, nome_programa=None
 def listar_combinacoes_dinamicas(idioma="pt", caminho_dinamicas=None, slots=None, nome_programa=None):
     """Retorna todas as combinações válidas `[(ids_dict, textos_dict)]` das roletas ativas para `idioma`."""
     dados = carregar_dinamicas(caminho_dinamicas=caminho_dinamicas)
+    slots_ativos = tuple(slots) if slots is not None else _SLOTS_DINAMICAS
+    chave_list = None
+    try:
+        sha_d = _sha256_texto(json.dumps(dados, ensure_ascii=False, sort_keys=True))
+        chave_list = (sha_d, str(idioma), slots_ativos, _normalizar_chave_programa(nome_programa) if nome_programa else "")
+        with _LOCK_CACHE_VALIDACAO_PROMPTS:
+            cached_l = _CACHE_LISTAGEM_COMBINACOES.get(chave_list)
+        if cached_l is not None:
+            return [(dict(i_d), dict(t_d)) for i_d, t_d in cached_l]
+    except Exception:
+        chave_list = None
+
     bloco = dados.get(idioma)
     if not isinstance(bloco, dict):
         msg = f"Idioma '{idioma}' ausente na configuração de dinâmicas."
         raise ErroRenderizacaoPrompt(msg)
-    slots_ativos = tuple(slots) if slots is not None else _SLOTS_DINAMICAS
     opcoes_por_slot = []
     for slot, chave_tpl in slots_ativos:
         itens = bloco.get(slot)
@@ -469,6 +545,9 @@ def listar_combinacoes_dinamicas(idioma="pt", caminho_dinamicas=None, slots=None
         ids = {opcoes_por_slot[i][0]: prod_itens[i][0] for i in range(len(opcoes_por_slot))}
         textos = {opcoes_por_slot[i][1]: prod_itens[i][1] for i in range(len(opcoes_por_slot))}
         combinacoes.append((ids, textos))
+    if chave_list is not None:
+        with _LOCK_CACHE_VALIDACAO_PROMPTS:
+            _CACHE_LISTAGEM_COMBINACOES[chave_list] = tuple((dict(i_d), dict(t_d)) for i_d, t_d in combinacoes)
     return combinacoes
 
 
@@ -902,8 +981,28 @@ def validar_todas_combinacoes_prompts(
     caminho_programas=None,
     caminho_dinamicas=None,
     base_dir=None,
+    usar_cache_sessao=True,
 ):
-    """Valida todas as combinações das 5 roletas (respeitando `programas_permitidos` e pior caso de vinheta)."""
+    """Valida todas as combinações das 5 roletas (respeitando `programas_permitidos`, pior caso de vinheta e cache SHA-256)."""
+    chave_sha = None
+    if usar_cache_sessao:
+        try:
+            chave_sha = _calcular_chave_sha256_validacao_prompts(
+                alvos=alvos,
+                caminho_template=caminho_template,
+                caminho_programas=caminho_programas,
+                caminho_dinamicas=caminho_dinamicas,
+                base_dir=base_dir,
+            )
+        except Exception:
+            chave_sha = None
+        if chave_sha is not None:
+            with _LOCK_CACHE_VALIDACAO_PROMPTS:
+                em_cache = _CACHE_VALIDACAO_COMBINACOES.get(chave_sha)
+                if em_cache is not None:
+                    _STATS_CACHE_VALIDACAO_PROMPTS["hits"] += 1
+                    return copy.deepcopy(em_cache)
+
     cfg = carregar_config_programas(caminho_programas=caminho_programas)
     programas_ext = set((cfg.get("prompts_externos") or {}).keys())
     lista_alvos = list(alvos) if alvos else [*cfg.get("programas", {}).keys(), *programas_ext]
@@ -993,6 +1092,10 @@ def validar_todas_combinacoes_prompts(
             "combos": total_combos,
             "pior_prompt": pior_prompt,
         }
+    if usar_cache_sessao and chave_sha is not None:
+        with _LOCK_CACHE_VALIDACAO_PROMPTS:
+            _STATS_CACHE_VALIDACAO_PROMPTS["misses"] += 1
+            _CACHE_VALIDACAO_COMBINACOES[chave_sha] = copy.deepcopy(resumo)
     return resumo
 
 

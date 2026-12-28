@@ -572,7 +572,13 @@
       "resposta\\s+(?:oficial\\s+)?n[ãa]o\\s+foi\\s+(?:fornecida|informada|divulgada)",
       "nesta\\s+parte\\s+da\\s+edi[çc][ãa]o",
       "no\\s+official\\s+answer\\s+(?:was\\s+)?provided",
-      "answer\\s+key\\s+(?:was\\s+)?not\\s+provided"
+      "answer\\s+key\\s+(?:was\\s+)?not\\s+provided",
+      "consulta\\s+ao\\s+link",
+      "link\\s+oficial(?:\\s+do\\s+(?:quiz|game|jogo|desafio))?",
+      "dispon[íi]vel\\s+(?:apenas\\s+)?no\\s+link",
+      "acesse\\s+o\\s+link\\s+para\\s+(?:ver|conferir|saber|consultar)",
+      "depende\\s+de\\s+(?:consulta|acesso)\\s+a[o]?\\s+link",
+      "check\\s+the\\s+(?:official\\s+)?link\\s+for\\s+the\\s+answer"
     ],
     "quiz_spoiler_limiar_sobreposicao": 0.40,
     "prefixos_aposto_parentetico_redundante": [
@@ -600,7 +606,11 @@
       "\\b(?:confira|veja)\\s+os\\s+detalhes\\s+(?:no\\s+link|na\\s+mat[ée]ria|completa)\\b",
       "\\batualizou\\s+(?:as\\s+)?suas\\s+previs[õo]es\\b",
       "\\bpublicou\\s+(?:as\\s+)?suas\\s+previs[õo]es\\b",
-      "\\blistou\\s+(?:os|as)\\s+\\d+\\b"
+      "\\blistou\\s+(?:os|as)\\s+\\d+\\b",
+      "\\b(?:article|piece|report|guide|video|essay|feature|list|look)\\s+(?:explores|examines|breaks\\s+down|explains|looks\\s+(?:at|back\\s+at)|dives\\s+into|outlines|lists|ranks|shares|reviews|revisits)\\s+(?:how|why|what|whether|the\\s+(?:history|reasons?|best|top|evolution|secret|rise|origins?))\\b",
+      "^(?:a\\s+look\\s+(?:at|back\\s+at)|explores\\s+(?:how|why)|explains\\s+(?:how|why)|breaks\\s+down\\s+(?:how|why)|looks\\s+back\\s+at\\s+how|read\\s+more\\s+about|watch\\s+how|check\\s+out\\s+(?:the|how|why))\\b",
+      "\\b(?:explores|examines|explains)\\s+why\\s+there\\s+(?:are|is)\\s+no\\b",
+      "\\b(?:shares|offers|outlines)\\s+(?:tips|advice|ways|strategies)\\s+(?:for|on|to)\\b"
     ],
     "giro_dedup_limiar_contencao": 0.45,
     "giro_dedup_min_tokens_comuns": 3,
@@ -633,6 +643,9 @@
       "Product", "Company", "Person", "Organization", "Organisation", "Brand",
       "Role", "Institution", "Entity", "Government Agency", "Agency",
       "Device", "Service", "Software", "Platform", "Location",
+      "Co-founder", "Cofounder", "Founder", "Managing Editor", "Senior Editor",
+      "Senior Writer", "Staff Writer", "Newsletter Writer", "Contributing Writer",
+      "Columnist", "Contributor", "Author", "Editor", "Writer", "Reporter",
       "NBA Player", "NFL Player", "MLB Player", "NHL Player", "MLS Player",
       "Soccer Player", "Football Player", "Basketball Player", "Tennis Player",
       "Athlete", "Actor", "Actress", "Filmmaker", "Director", "Singer",
@@ -813,7 +826,8 @@
       "contradicao_transferencia_interna": "aviso",
       "lideranca_publica_desatualizada": "erro",
       "paragrafo_clube_trocado": "aviso",
-      "giro_teaser_vazio": "aviso"
+      "giro_teaser_vazio": "aviso",
+      "cobertura_baixa_extracao_v7": "aviso"
     },
     "giro_max_bullets_sem_h3": 6,
     "giro_tamanho_bloco_agrupamento": 5,
@@ -963,7 +977,7 @@
       "Gol Contra": ["Destaques Esportivos", "Outros Destaques Esportivos", "Mais Notas do Esporte", "Giro Esportivo"],
       "Hackeando o Problema": ["Tecnologia e Segurança", "Mais Notas de Tech", "Outros Destaques de Tech", "Notas Adicionais"],
       "Controle Quebrado": ["Destaques de Games", "Mais Notas Gamer", "Outros Destaques de Games", "Notas Adicionais"],
-      "Pipoca Vencida": ["Cinema e Séries", "Mais Notas de Cultura Pop", "Outros Destaques", "Notas Adicionais"],
+      "Pipoca Vencida": ["Cultura Pop e Indústria", "Mais Notas de Cultura Pop", "Outros Destaques", "Notas Adicionais"],
       "Fechamento de Caixa": ["Negócios e Mercado", "Mais Notas Econômicas", "Outros Destaques", "Notas Adicionais"],
       "Ata de Reunião": ["Corporativo e Estratégia", "Mais Notas de Negócios", "Outros Destaques", "Notas Adicionais"],
       "Alucinação Sintética": ["Inteligência Artificial", "Mais Notas de IA", "Outros Destaques", "Notas Adicionais"],
@@ -990,6 +1004,18 @@
       "Pipoca Vencida": {
         "Cinema e Estreias": ["filme", "cinema", "bilheteria", "estreia", "trailer", "diretor", "oscar", "longa", "ator", "atriz", "hollywood"],
         "Séries e Streaming": ["serie", "temporada", "episodio", "netflix", "hbo", "max", "prime video", "disney+", "apple tv+", "paramount+", "streaming", "emmy"]
+      },
+      "Ata de Reunião": {
+        "Estratégia e Negócios": ["empresa", "mercado", "receita", "lucro", "fusao", "aquisicao", "modelo", "cliente", "varejo", "marca", "industria"],
+        "Carreira e Gestão": ["carreira", "trabalho", "lideranca", "gestao", "demissao", "escritorio", "equipe", "rh", "produtividade", "salario"]
+      },
+      "Alucinação Sintética": {
+        "Modelos e Agentes": ["llm", "modelo", "agente", "agentes", "openai", "chatgpt", "anthropic", "claude", "gemini", "benchmark", "treinamento"],
+        "Aplicações e Mercado de IA": ["empresa", "investimento", "chip", "nvidia", "data center", "regulacao", "direitos autorais", "ferramenta", "app"]
+      },
+      "Diagnóstico Sincero": {
+        "Estudos e Ciência": ["estudo", "pesquisa", "ensaio", "cientistas", "celulas", "camundongos", "universidade", "revista", "amostra"],
+        "Saúde Pública e Clínica": ["vacina", "medicamento", "anvisa", "fda", "oms", "hospital", "tratamento", "doenca", "sintoma", "paciente"]
       },
       "Fechamento de Caixa": {
         "Mercados e Empresas": ["acoes", "bolsa", "ibovespa", "nasdaq", "s&p", "lucro", "receita", "balanco", "fusao", "aquisicao", "ipo", "bilhao", "bilhoes"],
@@ -1253,7 +1279,41 @@
     "unificacao.md": 10000,
     "unificacao_en.md": 6000,
     "triagem_lote.md": 4500,
-    "podcast_max_expandido_com_quiz": 4500
+    "podcast_max_expandido_com_quiz": 4500,
+    "spotify_pt_br_universal.md": 1950,
+    "spotify_en_the_out_of_order_dispatch.md": 1950,
+    "video_curto_pt_br_universal.md": 4500,
+    "video_curto_pt_br_universal.md:bloco_copiar": 3800,
+    "legenda_instagram_pt_br_universal.md": 5000,
+    "legenda_instagram_pt_br_universal.md:bloco_copiar": 3800
+  },
+
+  "modelos_auxiliares_json": [
+    "gemini-helium",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3-flash-preview"
+  ],
+
+  "circuit_breaker_aux_limiar_falhas": 1,
+
+  "spotify_copy": {
+    "ativo": true,
+    "sufixo_saida": ".spotify.txt",
+    "prompt_pt": "prompts/spotify_pt_br_universal.md",
+    "prompt_en": "prompts/spotify_en_the_out_of_order_dispatch.md",
+    "max_chars_titulo_pt": 95,
+    "max_chars_titulo_en": 95,
+    "max_retries_validacao": 1,
+    "timeout_s": 25,
+    "temperature": 0.3,
+    "modelos": [
+      "gemini-helium",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite",
+      "gemini-flash-lite-latest"
+    ]
   },
 
   "extracao_estruturada_v7": {
@@ -1261,15 +1321,33 @@
     "programas_habilitados": [
       "Pipoca Vencida",
       "Controle Quebrado",
-      "Hackeando o Problema"
+      "Hackeando o Problema",
+      "Gol Contra",
+      "Ata de Reunião",
+      "Alucinação Sintética",
+      "Diagnóstico Sincero"
     ],
+    "programas_com_agenda": [
+      "Gol Contra"
+    ],
+    "programas_com_quiz": [
+      "Boletim Fora de Ordem"
+    ],
+    "titulos_agenda_por_programa": {
+      "Gol Contra": "Agenda Esportiva",
+      "padrao": "Agenda"
+    },
     "fallback_legado_em_erro": true,
     "max_bullets_por_bloco": 6,
     "timeout_s": 90,
     "max_retries_qualidade": 1,
     "min_paragrafos_truncados_rejeitar": 2,
     "min_titulos_en_rejeitar_pt": 2,
-    "ratio_blocos_en_rejeitar_pt": 0.30
+    "ratio_blocos_en_rejeitar_pt": 0.30,
+    "min_cobertura_ratio": 0.60,
+    "min_itens_entrada_cobertura": 5,
+    "min_chars_saida_com_6_entradas": 2200,
+    "fallback_cobertura_severa_ratio": 0.40
   },
 
   "cooldown_503_aux_segundos": 20,
@@ -1281,6 +1359,7 @@
     "usar_cache": true,
     "diretorio_cache": ".cache_triagem_lote",
     "max_itens_por_chamada": 35,
+    "max_historico_recente_itens": 45,
     "tamanho_lead_chars": 240,
     "timeout_s": 20,
     "preferir_leve": true,
@@ -1362,7 +1441,25 @@
     "vinculos_genericos_bloqueados_extras": [
       "product", "device", "produto", "pessoa", "organizacao",
       "organization", "role", "company", "person", "institution",
-      "entity", "government agency", "agency", "cargo", "instituicao", "entidade"
+      "entity", "government agency", "agency", "cargo", "instituicao", "entidade",
+      "co-founder", "cofounder", "founder", "managing editor", "senior editor",
+      "senior writer", "staff writer", "newsletter writer", "contributing writer",
+      "columnist", "contributor", "author", "editor", "writer", "reporter"
+    ],
+    "padroes_negociacao_aberta": [
+      "\\bpr[óo]xim[oa]\\s+(?:a[o]?|d[eo])\\b",
+      "\\bperto\\s+d[eo]\\b",
+      "\\bnegocia\\s+com\\b",
+      "\\bem\\s+negocia[çc][ãa]o\\s+com\\b",
+      "\\bconversas?\\s+(?:avan[çc]adas?\\s+)?com\\b",
+      "\\bna\\s+mira\\s+d[eo]\\b",
+      "\\balvo\\s+d[eo]\\b",
+      "\\binteresse\\s+d[eo]\\b",
+      "\\bsondad[oa]\\s+pel[oa]\\b",
+      "\\bcotad[oa]\\s+n[oa]\\b",
+      "\\bencaminhou\\s+acerto\\s+com\\b",
+      "\\bpode\\s+(?:refor[çc]ar|assinar\\s+com|fechar\\s+com|ir\\s+para)\\b",
+      "\\bprestes\\s+a\\s+(?:assinar|fechar)\\b"
     ],
     "vinculos_genericos_ignorar": [
       "Competição de Futebol",
@@ -1559,7 +1656,10 @@
   },
 
   "pos_producao": {
-    "max_workers": 2
+    "max_workers": 2,
+    "card_final_ativo": true,
+    "card_final_duracao_segundos": 2.5,
+    "janela_sugestao_episodio_horas": 18
   },
 
   "rss_config": {
@@ -1585,7 +1685,7 @@
       {
         "pares": ["Controle Quebrado", "Pipoca Vencida"],
         "dono_se_termos": {
-          "Pipoca Vencida": ["filme", "filmes", "movie", "movie trailer", "serie", "series", "cinema", "adaptacao", "live-action", "live action", "temporada", "netflix", "hbo", "prime video", "disney+", "animacao", "elenco", "diretor", "bilheteria", "trailer do filme"],
+          "Pipoca Vencida": ["filme", "filmes", "movie", "movie trailer", "filme live-action", "adaptacao cinematografica", "adaptacao para o cinema", "serie", "series", "cinema", "cinemas", "adaptacao", "live-action", "live action", "temporada", "netflix", "hbo", "prime video", "disney+", "sony pictures", "universal pictures", "warner", "animacao", "elenco", "ator", "atriz", "diretor", "bilheteria", "trailer do filme"],
           "Controle Quebrado": ["gameplay", "console", "ps5", "xbox", "switch", "steam", "dlc", "patch", "fps", "gpu", "rtx", "hardware", "jogo", "videogame", "outros jogos", "easter eggs", "inimigos", "remake", "remaster", "nintendo", "playstation"]
         },
         "dono_padrao": "Controle Quebrado"

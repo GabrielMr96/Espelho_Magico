@@ -45,7 +45,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_v70_schema_gemini_sem_chaves_proibidas_e_serializavel():
-    assert VERSAO_ORQUESTRADOR == "v7.0.2-alpha"
+    assert VERSAO_ORQUESTRADOR.startswith("v7.")
 
     for prog in ("Pipoca Vencida", "Controle Quebrado", "Hackeando o Problema", "Gol Contra"):
         cats = obter_categorias_giro_programa(prog)
@@ -227,18 +227,22 @@ def test_v70_fallback_automatico_para_legado_em_erro_api_ou_json(tmp_path):
 
 
 def test_v70_roteamento_por_flag_e_isolamento_dispatch():
-    # Piloto padrão: apenas os 3 RSS entram na v7.
-    for prog in ("Pipoca Vencida", "Controle Quebrado", "Hackeando o Problema"):
-        assert config.programa_usa_extracao_v7(prog) is True
-
-    # Outros 7 ficam no legado por padrão.
+    # Onda 1 + Onda 2 (7 programas PT-BR) entram na v7 por padrão.
     for prog in (
-        "Boletim Fora de Ordem",
-        "Fechamento de Caixa",
+        "Pipoca Vencida",
+        "Controle Quebrado",
+        "Hackeando o Problema",
         "Gol Contra",
         "Ata de Reunião",
         "Alucinação Sintética",
         "Diagnóstico Sincero",
+    ):
+        assert config.programa_usa_extracao_v7(prog) is True
+
+    # Outros 3 (multi-newsletter complexas + EN isolado) ficam no legado por padrão.
+    for prog in (
+        "Boletim Fora de Ordem",
+        "Fechamento de Caixa",
         "The Out of Order Dispatch",
     ):
         assert config.programa_usa_extracao_v7(prog) is False

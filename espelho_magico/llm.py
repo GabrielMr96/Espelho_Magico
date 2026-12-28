@@ -275,6 +275,41 @@ def _salvar_cache_modelos_404(caminho, mapa, ttl_seg, agora_epoch=None):
         pass
 
 
+class EstadoCircuitBreakerGemini:
+    """Estado thread-safe compartilhável entre workers paralelos para cooldowns 429/5xx e 404."""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.cooldown_chave_modelo = {}  # (indice_chave, modelo) -> timestamp monotonic
+        self.cooldown_modelo = {}        # modelo -> timestamp monotonic
+        self.falhas_instabilidade = {}   # modelo -> contagem consecutiva de 503/504/timeout
+        self.modelos_404_ts = {}         # modelo -> timestamp epoch
+        self.modelos_404 = set()
+        self.modelos_sem_thinking = set()
+
+    def limpar(self):
+        with self.lock:
+            self.cooldown_chave_modelo.clear()
+            self.cooldown_modelo.clear()
+            self.falhas_instabilidade.clear()
+            self.modelos_404_ts.clear()
+            self.modelos_404.clear()
+            self.modelos_sem_thinking.clear()
+
+
+_CIRCUIT_BREAKER_COMPARTILHADO = EstadoCircuitBreakerGemini()
+
+
+def obter_circuit_breaker_compartilhado():
+    """Retorna o estado global thread-safe compartilhado entre workers em produção."""
+    return _CIRCUIT_BREAKER_COMPARTILHADO
+
+
+def resetar_circuit_breaker_compartilhado():
+    """Limpa o estado global compartilhado do circuit breaker (útil para isolamento em testes)."""
+    _CIRCUIT_BREAKER_COMPARTILHADO.limpar()
+
+
 class GerenciadorGemini:
     def __init__(
         self,
@@ -289,10 +324,13 @@ class GerenciadorGemini:
         cooldown_429=None,
         cooldown_503=None,
         cooldown_503_aux=None,
+        limiar_cb_aux=None,
         thinking_level=None,
         caminho_cache_404=None,
         ttl_cache_404=None,
         epoch_clock=None,
+        estado_cb=None,
+        compartilhar_circuit_breaker=None,
     ):
         if not api_keys:
             raise ValueError("Nenhuma GEMINI_API_KEY configurada.")
@@ -317,11 +355,33 @@ class GerenciadorGemini:
             if cooldown_503_aux is None
             else cooldown_503_aux
         )
+        self.limiar_cb_aux = max(
+            1,
+            int(
+                getattr(config, "CIRCUIT_BREAKER_AUX_LIMIAR_FALHAS", 1)
+                if limiar_cb_aux is None
+                else limiar_cb_aux
+            ),
+        )
         self.thinking_level = (
             config.GEMINI_THINKING_LEVEL if thinking_level is None else (thinking_level or "").strip().upper()
         )
         self._indice = 0
-        self._lock = threading.Lock()
+        # Por quê: em produção todos os workers compartilham o mesmo circuit breaker global
+        # para que um 504/429 numa thread proteja imediatamente as demais; em testes unitários
+        # com relógio sintético injetado, isola por instância salvo se `compartilhar_circuit_breaker=True`.
+        usar_global = (
+            bool(compartilhar_circuit_breaker)
+            if compartilhar_circuit_breaker is not None
+            else (self._usa_client_padrao and clock is time.monotonic)
+        )
+        self._estado_cb = (
+            estado_cb
+            if isinstance(estado_cb, EstadoCircuitBreakerGemini)
+            else (_CIRCUIT_BREAKER_COMPARTILHADO if usar_global else EstadoCircuitBreakerGemini())
+        )
+        self._lock = self._estado_cb.lock
+        self._lock_local = threading.RLock()
         self._ttl_cache_404 = (
             config.CACHE_MODELOS_404_TTL_SEG if ttl_cache_404 is None else int(ttl_cache_404)
         )
@@ -330,17 +390,43 @@ class GerenciadorGemini:
             if caminho_cache_404 is not None
             else (config.CACHE_MODELOS_404_PATH if self._usa_client_padrao else None)
         )
-        self._modelos_404_ts = _carregar_cache_modelos_404(
+        carregados_404 = _carregar_cache_modelos_404(
             self._caminho_cache_404,
             self._ttl_cache_404,
             agora_epoch=self._epoch_clock(),
         )
-        self._modelos_404 = set(self._modelos_404_ts.keys())
-        self._modelos_sem_thinking = set()
-        self._cooldown_chave_modelo = {}  # (indice_chave, modelo) -> timestamp monotonic
-        self._cooldown_modelo = {}        # modelo -> timestamp monotonic
-        self._falhas_instabilidade = {}   # modelo -> contagem consecutiva de 503/504/timeout
+        with self._lock:
+            self._estado_cb.modelos_404_ts.update(carregados_404)
+            self._estado_cb.modelos_404.update(carregados_404.keys())
+        self._modelos_404_ts = self._estado_cb.modelos_404_ts
+        self._modelos_404 = self._estado_cb.modelos_404
+        self._modelos_sem_thinking = self._estado_cb.modelos_sem_thinking
+        self._cooldown_chave_modelo = self._estado_cb.cooldown_chave_modelo
+        self._cooldown_modelo = self._estado_cb.cooldown_modelo
+        self._falhas_instabilidade = self._estado_cb.falhas_instabilidade
         self._tls = threading.local()
+
+    @property
+    def _ultimo_indice_chave(self):
+        return getattr(self._tls, "ultimo_indice_chave", 1)
+
+    @_ultimo_indice_chave.setter
+    def _ultimo_indice_chave(self, valor):
+        self._tls.ultimo_indice_chave = int(valor)
+
+    def _modelo_eh_404(self, modelo):
+        with self._lock:
+            return modelo in self._modelos_404
+
+    def _modelo_suporta_thinking(self, modelo):
+        if not self.thinking_level or modelo.lower().startswith("gemma"):
+            return False
+        with self._lock:
+            return modelo not in self._modelos_sem_thinking
+
+    def _marcar_modelo_sem_thinking(self, modelo):
+        with self._lock:
+            self._modelos_sem_thinking.add(modelo)
 
     def _registrar_modelo_404(self, modelo):
         agora = float(self._epoch_clock())
@@ -379,7 +465,7 @@ class GerenciadorGemini:
         """Retorna clientes com timeout específico (reutiliza `self.clientes` quando fábrica é injetada)."""
         if not timeout_override or timeout_override == self.timeout or not self._usa_client_padrao:
             return self.clientes
-        with self._lock:
+        with self._lock_local:
             pool = self._clientes_por_timeout.get(timeout_override)
             if pool is None:
                 http_options = types.HttpOptions(timeout=int(timeout_override * 1000))
@@ -407,7 +493,7 @@ class GerenciadorGemini:
             self._cooldown_chave_modelo[(indice, modelo)] = self._clock() + self.cooldown_429
 
     def _modelo_em_cooldown(self, modelo, agora=None):
-        if self.cooldown_503 <= 0:
+        if self.cooldown_503 <= 0 and self.cooldown_503_aux <= 0:
             return False
         agora = self._clock() if agora is None else agora
         with self._lock:
@@ -424,17 +510,18 @@ class GerenciadorGemini:
             self._falhas_instabilidade[modelo] = 0
             self._cooldown_modelo.pop(modelo, None)
 
-    def _registrar_instabilidade_modelo(self, modelo, cooldown_override=None):
+    def _registrar_instabilidade_modelo(self, modelo, cooldown_override=None, limiar_falhas=2):
         cd = self.cooldown_503 if cooldown_override is None else int(cooldown_override)
         if cd <= 0:
             return
+        limiar = max(1, int(limiar_falhas or 1))
         with self._lock:
             n = self._falhas_instabilidade.get(modelo, 0) + 1
             self._falhas_instabilidade[modelo] = n
-            if n >= 2:
+            if n >= limiar:
                 self._cooldown_modelo[modelo] = self._clock() + cd
                 log_detalhe.info(
-                    f"[dim]  ⚡ Circuit breaker: {modelo} em cooldown por {cd}s após {n} falhas consecutivas.[/dim]"
+                    f"[dim]  ⚡ Circuit breaker: {modelo} em cooldown por {cd}s após {n} falha(s) consecutiva(s).[/dim]"
                 )
 
     def _limpar_cooldowns_modelos(self, lista_modelos):
@@ -448,7 +535,7 @@ class GerenciadorGemini:
 
     def _todos_em_cooldown(self, lista_modelos):
         agora = self._clock()
-        candidatos = [m for m in lista_modelos if m not in self._modelos_404]
+        candidatos = [m for m in lista_modelos if not self._modelo_eh_404(m)]
         if not candidatos:
             return False
         for m in candidatos:
@@ -460,7 +547,7 @@ class GerenciadorGemini:
 
     # -- rotação de chaves (thread-safe) --
     def _proxima_chave(self):
-        with self._lock:
+        with self._lock_local:
             self._indice = (self._indice + 1) % len(self.clientes)
             return self._indice
 
@@ -490,7 +577,7 @@ class GerenciadorGemini:
 
     def gerar(self, conteudo, prompt, modelo, timeout_override=None):
         """Uma tentativa com o modelo dado, passando pelas chaves livres em caso de 429."""
-        if modelo in self._modelos_404:
+        if self._modelo_eh_404(modelo):
             raise ModeloIndisponivel(modelo)
         if self._modelo_em_cooldown(modelo):
             raise ErroTransitorio(f"{modelo} em cooldown temporário (circuit breaker).", "503")
@@ -498,11 +585,7 @@ class GerenciadorGemini:
         cfg = {"system_instruction": prompt, "temperature": 0.2}
         if self.max_output_tokens:
             cfg["max_output_tokens"] = self.max_output_tokens
-        usa_thinking = (
-            bool(self.thinking_level)
-            and modelo not in self._modelos_sem_thinking
-            and not modelo.lower().startswith("gemma")
-        )
+        usa_thinking = self._modelo_suporta_thinking(modelo)
         if usa_thinking:
             cfg["thinking_config"] = types.ThinkingConfig(thinking_level=self.thinking_level)
 
@@ -528,7 +611,7 @@ class GerenciadorGemini:
             except APIError as e:
                 codigo = self._codigo(e)
                 if codigo == 400 and usa_thinking and "thinking" in (getattr(e, "message", "") or str(e)).lower():
-                    self._modelos_sem_thinking.add(modelo)
+                    self._marcar_modelo_sem_thinking(modelo)
                     cfg.pop("thinking_config", None)
                     usa_thinking = False
                     log_detalhe.info(f"[dim]  ℹ {modelo} não suporta thinking_level={self.thinking_level}; retentando sem thinking_config...[/dim]")
@@ -754,7 +837,7 @@ class GerenciadorGemini:
             if melhor_truncado is not None:
                 logger.warning("[yellow]⚠ Usando a resposta mais longa disponível, que está incompleta.[/yellow]")
                 return melhor_truncado
-            if all(m in self._modelos_404 for m in modelos_ativos):
+            if all(self._modelo_eh_404(m) for m in modelos_ativos):
                 break
             if rodada < max_rodadas - 1:
                 espera = min(backoff_base * (2 ** rodada), backoff_max) + random.uniform(0, 5)
@@ -842,7 +925,7 @@ class GerenciadorGemini:
         ultimo_idx_chave = 1
 
         for modelo in candidatos:
-            if modelo in self._modelos_404 or self._modelo_em_cooldown(modelo):
+            if self._modelo_eh_404(modelo) or self._modelo_em_cooldown(modelo):
                 continue
 
             inicio_idx = self._proxima_chave()
@@ -882,7 +965,11 @@ class GerenciadorGemini:
                 except (httpx.TimeoutException, TimeoutError) as exc_t:
                     houve_erro_anterior = True
                     registrar_evento_chave_gemini(idx + 1, "timeout", modelo=modelo)
-                    self._registrar_instabilidade_modelo(modelo, cooldown_override=self.cooldown_503_aux)
+                    self._registrar_instabilidade_modelo(
+                        modelo,
+                        cooldown_override=self.cooldown_503_aux,
+                        limiar_falhas=self.limiar_cb_aux,
+                    )
                     if stats is not None:
                         stats["fallbacks_503"] = int(stats.get("fallbacks_503", 0)) + 1
                     log_detalhe.warning(
@@ -919,7 +1006,11 @@ class GerenciadorGemini:
                         if stats is not None:
                             stats["fallbacks_429"] = int(stats.get("fallbacks_429", 0)) + 1
                     elif eh_sobrecarga:
-                        self._registrar_instabilidade_modelo(modelo, cooldown_override=self.cooldown_503_aux)
+                        self._registrar_instabilidade_modelo(
+                            modelo,
+                            cooldown_override=self.cooldown_503_aux,
+                            limiar_falhas=self.limiar_cb_aux,
+                        )
                         if stats is not None:
                             stats["fallbacks_503"] = int(stats.get("fallbacks_503", 0)) + 1
                     log_detalhe.warning(
@@ -941,6 +1032,121 @@ class GerenciadorGemini:
                 abortar_loop = True
             if abortar_loop:
                 break
+
+        return "", ""
+
+    def gerar_texto_leve(
+        self,
+        conteudo,
+        prompt_sistema,
+        modelos=None,
+        temperature=0.3,
+        timeout_override=None,
+        rotulo_log="Texto Aux",
+        fail_fast_instabilidade=True,
+    ):
+        """Executa chamada textual auxiliar leve (ex.: Copy Spotify) respeitando a ordem exata de `modelos`.
+
+        Compartilha o mesmo circuit breaker thread-safe de `gerar_json`, alternando chaves em `429`
+        e pulando imediatamente para o próximo modelo (`gemini-helium` -> `flash-lite`) em `504`/timeout.
+        """
+        base = list(modelos if modelos is not None else (self.modelos or []))
+        candidatos = list(dict.fromkeys(m for m in base if m))
+        if not candidatos:
+            candidatos = ["gemini-helium", "gemini-3.5-flash-lite"]
+
+        clientes = self._obter_clientes(timeout_override)
+        n_chaves = len(clientes)
+        if not n_chaves or not candidatos:
+            return "", ""
+
+        cfg_call = types.GenerateContentConfig(
+            system_instruction=prompt_sistema,
+            temperature=temperature,
+        )
+        houve_erro_anterior = False
+        ultimo_idx_chave = 1
+
+        for modelo in candidatos:
+            if self._modelo_eh_404(modelo) or self._modelo_em_cooldown(modelo):
+                continue
+
+            inicio_idx = self._proxima_chave()
+            chaves_ordenadas = [(inicio_idx + off) % n_chaves for off in range(n_chaves)]
+            chaves_disponiveis = [idx for idx in chaves_ordenadas if not self._chave_em_cooldown(idx, modelo)]
+            if not chaves_disponiveis:
+                log_detalhe.info(
+                    f"[dim]  ⚡ Circuit breaker: todas as chaves em cooldown 429 para {modelo} ({escape(rotulo_log)}).[/dim]"
+                )
+                continue
+
+            if houve_erro_anterior:
+                registrar_evento_chave_gemini(ultimo_idx_chave, "fallback", modelo=modelo)
+
+            for idx in chaves_disponiveis:
+                ultimo_idx_chave = idx + 1
+                cliente = clientes[idx]
+                try:
+                    resp = cliente.models.generate_content(
+                        model=modelo,
+                        contents=[conteudo],
+                        config=cfg_call,
+                    )
+                    texto = getattr(resp, "text", "") or ""
+                    if texto.strip():
+                        self._registrar_sucesso_modelo(modelo)
+                        registrar_evento_chave_gemini(idx + 1, "sucesso", modelo=modelo)
+                        return texto, modelo
+                    houve_erro_anterior = True
+                except (httpx.TimeoutException, TimeoutError) as exc_t:
+                    houve_erro_anterior = True
+                    registrar_evento_chave_gemini(idx + 1, "timeout", modelo=modelo)
+                    self._registrar_instabilidade_modelo(
+                        modelo,
+                        cooldown_override=self.cooldown_503_aux,
+                        limiar_falhas=self.limiar_cb_aux,
+                    )
+                    log_detalhe.warning(
+                        f"[yellow]  ⚠ {escape(rotulo_log)} ({escape(modelo)}) falhou (timeout): {escape(str(exc_t)[:120])}[/yellow]"
+                    )
+                    if fail_fast_instabilidade:
+                        break
+                except Exception as exc:
+                    houve_erro_anterior = True
+                    msg_err = str(exc)
+                    msg_low = msg_err.lower()
+                    codigo = self._codigo(exc)
+                    eh_429 = codigo == 429 or (
+                        "429" in msg_err
+                        and ("resource_exhausted" in msg_low or "quota" in msg_low or "limit: 0" in msg_low)
+                    )
+                    eh_sobrecarga = codigo in (500, 502, 503, 504) or any(
+                        tok in msg_low
+                        for tok in ("unavailable", "deadline_exceeded", "high demand", "overloaded", "timed out")
+                    )
+                    if codigo == 404:
+                        self._registrar_modelo_404(modelo)
+                        break
+                    if eh_429:
+                        self._registrar_cooldown_chave(idx, modelo)
+                        registrar_evento_chave_gemini(idx + 1, "429", modelo=modelo)
+                        continue
+                    if eh_sobrecarga:
+                        self._registrar_instabilidade_modelo(
+                            modelo,
+                            cooldown_override=self.cooldown_503_aux,
+                            limiar_falhas=self.limiar_cb_aux,
+                        )
+                        log_detalhe.warning(
+                            f"[yellow]  ⚠ {escape(rotulo_log)} ({escape(modelo)}) falhou: {escape(msg_err[:120])}[/yellow]"
+                        )
+                        if fail_fast_instabilidade:
+                            break
+                    else:
+                        log_detalhe.warning(
+                            f"[yellow]  ⚠ {escape(rotulo_log)} ({escape(modelo)}) erro: {escape(msg_err[:120])}[/yellow]"
+                        )
+                        break
 
         return "", ""
 
