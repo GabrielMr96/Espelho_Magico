@@ -3117,8 +3117,26 @@ def filtrar_paragrafos_enquete_audiencia(texto):
     return "\n\n".join(mantidos).strip()
 
 
+def _eh_linha_autopromocao_newsletter(linha):
+    """Detecta bullets ou parágrafos de autopromoção da própria newsletter (ex.: '200,000 readers across our daily business newsletters')."""
+    if not linha or not str(linha).strip():
+        return False
+    alvo = str(linha).strip()
+    if alvo.startswith("#"):
+        return False
+    padroes = _compilar_padroes_config(getattr(config, "CONSOLIDACAO_PADROES_AUTOPROMOCAO_NEWSLETTER", None))
+    return bool(padroes and any(rx.search(alvo) for rx in padroes))
+
+
+def _filtrar_linhas_autopromocao_bloco(texto_bloco):
+    if not texto_bloco:
+        return texto_bloco
+    mantidas = [ln for ln in str(texto_bloco).splitlines() if not _eh_linha_autopromocao_newsletter(ln)]
+    return "\n".join(mantidas).strip()
+
+
 def remover_enquetes_e_feedback_newsletter(texto):
-    """Remove seções `##`/`###` e parágrafos isolados de enquetes internas, consultas ao público e leitores."""
+    """Remove seções `##`/`###`, parágrafos de enquetes/leitores e linhas de autopromoção de alcance da newsletter."""
     if not texto or not texto.strip():
         return texto
 
@@ -3129,7 +3147,7 @@ def remover_enquetes_e_feedback_newsletter(texto):
         if not bloco_limpo:
             continue
         if not bloco_limpo.startswith("## "):
-            bloco_f = filtrar_paragrafos_enquete_audiencia(bloco_limpo)
+            bloco_f = _filtrar_linhas_autopromocao_bloco(filtrar_paragrafos_enquete_audiencia(bloco_limpo))
             if bloco_f:
                 blocos_saida.append(bloco_f)
             continue
@@ -3153,12 +3171,12 @@ def remover_enquetes_e_feedback_newsletter(texto):
                 corpo_s = "\n".join(linhas_s[1:]).strip()
                 if _bloco_eh_audiencia_newsletter(tit_h3, corpo_s):
                     continue
-                corpo_s_limpo = filtrar_paragrafos_enquete_audiencia(corpo_s)
+                corpo_s_limpo = _filtrar_linhas_autopromocao_bloco(filtrar_paragrafos_enquete_audiencia(corpo_s))
                 if not corpo_s_limpo:
                     continue
                 sub_mantidas.append(f"### {tit_h3}\n\n{corpo_s_limpo}")
             else:
-                intro_limpa = filtrar_paragrafos_enquete_audiencia(sub_str)
+                intro_limpa = _filtrar_linhas_autopromocao_bloco(filtrar_paragrafos_enquete_audiencia(sub_str))
                 if intro_limpa:
                     sub_mantidas.append(intro_limpa)
 
@@ -4574,10 +4592,13 @@ def promover_subsecoes_desconexas(texto):
                 continue
 
             intro_corpo = "\n".join(intro_linhas[1:]).strip()
-            pai_texto_base = f"{tit_pai}\n{intro_corpo}".strip()
+            # Remove contexto parentético compartilhado no fim do título (ex.: '(Retrospectiva 2026: Destaques do Primeiro Trimestre)')
+            # antes de medir interseção de assunto, evitando que seções irmãs ('Geopolítica...' vs 'Judiciário e Economia...') fiquem presas como ###.
+            tit_pai_nucleo = re.sub(r"\s*\([^()\n]{4,80}\)\s*$", "", tit_pai).strip() or tit_pai
+            pai_texto_base = f"{tit_pai_nucleo}\n{intro_corpo}".strip()
             pai_toks = _tokens_distintivos_promocao_h3(pai_texto_base)
-            tit_pai_toks = _tokens_distintivos_promocao_h3(tit_pai)
-            tit_pai_sem_marca = _tokens_titulo_sem_marcas_amplas(tit_pai, marcas_amplas)
+            tit_pai_toks = _tokens_distintivos_promocao_h3(tit_pai_nucleo)
+            tit_pai_sem_marca = _tokens_titulo_sem_marcas_amplas(tit_pai_nucleo, marcas_amplas)
             def _ent_somente_fillers(ent_txt):
                 ent_n = _sem_acento_consolidacao(ent_txt).lower().strip()
                 if not ent_n or ent_n in fillers:
@@ -4618,8 +4639,11 @@ def promover_subsecoes_desconexas(texto):
                     continue
 
                 # Subtítulos irmãos de premiação/retrospectiva (ex.: '### Runner-up: Sovereignty' preso sob
-                # '## Winner: AI Backlash (Biggest Newsmaker of 2026)') devem virar '##' próprios herdando o contexto.
-                if _RE_SUBTITULO_IRMAO_PREMIACAO.match(tit_sub) and _RE_SUBTITULO_IRMAO_PREMIACAO.match(tit_pai):
+                # '## Winner: AI Backlash' ou seção cujo parágrafo inicial abre com '**Winner:** ...') devem virar '##' próprios.
+                pai_tem_winner_corpo = bool(re.search(r"(?:^|\n|\*\*)\s*Winner\s*:", intro_corpo, re.I))
+                if _RE_SUBTITULO_IRMAO_PREMIACAO.match(tit_sub) and (
+                    _RE_SUBTITULO_IRMAO_PREMIACAO.match(tit_pai) or pai_tem_winner_corpo
+                ):
                     tit_prom_irmao = tit_sub
                     m_ctx_pai = re.search(r"\(([^()\n]{4,55})\)\s*$", tit_pai)
                     if m_ctx_pai and "(" not in tit_prom_irmao:
@@ -4638,17 +4662,24 @@ def promover_subsecoes_desconexas(texto):
                     logger.info(f"Saneamento: promovida subseção irmã '### {tit_sub}' para '## {tit_prom_irmao}'.")
                     continue
 
-                sub_tit_toks = _tokens_distintivos_promocao_h3(tit_sub)
-                # Identifica blocos temáticos de notas soltas (`### Tecnologia e Windows` com >=2 bullets `- **Entidade:** fato`).
+                tit_sub_nucleo = re.sub(r"\s*\([^()\n]{4,80}\)\s*$", "", tit_sub).strip() or tit_sub
+                sub_tit_toks = _tokens_distintivos_promocao_h3(tit_sub_nucleo)
+                # Identifica blocos temáticos de notas soltas (`### Tecnologia e Windows` ou `### A Year in Numbers` com >=2 bullets `- **Rótulo:** fato`).
                 sujeitos_bullets_sub = []
                 bullets_puros_sem_desc = 0
                 for ln_b in corpo_sub_linhas:
-                    m_sb = re.match(r"^\s*[-*•]\s+\*\*([^:*\n]{2,45}):\*\*\s+\S", ln_b)
+                    m_sb = re.match(r"^\s*[-*•]\s+\*\*([^:*\n]{1,55}):\*\*\s+\S", ln_b)
                     if m_sb:
                         sujeitos_bullets_sub.append(_sem_acento_consolidacao(m_sb.group(1)).lower())
                     elif re.match(r"^\s*[-*•]\s+\*\*[^*\n]{2,60}\*\*\s*$", ln_b):
                         bullets_puros_sem_desc += 1
                 eh_bloco_notas_bullets = len(sujeitos_bullets_sub) >= 2
+                eh_quadro_numeros_independente = eh_bloco_notas_bullets and bool(
+                    re.match(
+                        r"^(?:(?:a\s+)?year\s+in\s+numbers|by\s+the\s+numbers|(?:o\s+)?ano\s+em\s+n[uú]meros)\b",
+                        _sem_acento_consolidacao(tit_sub_nucleo).lower(),
+                    )
+                )
 
                 # Preserva sublistas puras de nomes/jogos/itens (ex.: Top 10 da Steam) que pertencem ao ranking pai.
                 if bullets_puros_sem_desc >= 2 and not eh_bloco_notas_bullets:
@@ -4657,7 +4688,7 @@ def promover_subsecoes_desconexas(texto):
 
                 sub_tit_ents = {
                     _sem_acento_consolidacao(e).lower()
-                    for e in _entidades_especificas_texto(tit_sub)
+                    for e in _entidades_especificas_texto(tit_sub_nucleo)
                     if not _ent_somente_fillers(e)
                 }
                 # Um subtítulo não deve ser absorvido só porque um termo amplo genérico ficou em `sub_tit_toks`.
@@ -4780,9 +4811,9 @@ def promover_subsecoes_desconexas(texto):
                     len(paragrafos_sub) >= 2 or len(corpo_sub_txt) >= 350
                 )
                 inter_titulos_bruta = sub_tit_toks & tit_pai_toks
-                sub_tit_sem_marca = _tokens_titulo_sem_marcas_amplas(tit_sub, marcas_amplas)
+                sub_tit_sem_marca = _tokens_titulo_sem_marcas_amplas(tit_sub_nucleo, marcas_amplas)
                 inter_assunto_real = sub_tit_sem_marca & tit_pai_sem_marca
-                tit_sub_norm = _sem_acento_consolidacao(tit_sub).lower()
+                tit_sub_norm = _sem_acento_consolidacao(tit_sub_nucleo).lower()
                 ents_cruzadas = ents_pai_no_filho | ents_filho_no_pai
                 vinculo_so_marca_ampla = bool(inter_titulos_bruta) or (
                     bool(ents_cruzadas) and all(e in marcas_amplas for e in ents_cruzadas)
@@ -4796,9 +4827,10 @@ def promover_subsecoes_desconexas(texto):
 
                 # Promove ### guarda-chuva/panorama (ex.: Mercado da Premier League) preso sob sujeito específico (ex.: Richarlison).
                 promover_guarda_chuva = sub_eh_guarda_chuva and not pai_eh_guarda_chuva
-                # Promove tanto ### narrativo desconexo quanto ### de bloco de notas em bullets solto dentro de matéria ##, ou ### de pauta própria ligada só por marca ampla.
+                # Promove tanto ### narrativo desconexo quanto ### de bloco de notas em bullets solto dentro de matéria ##, quadro anual em números ou pauta própria ligada só por marca ampla.
                 deve_promover = (
                     promover_guarda_chuva
+                    or eh_quadro_numeros_independente
                     or (ratio_tit < limiar and not tem_entidade_filho_no_pai and not tem_entidade_pai_no_filho)
                     or (eh_bloco_notas_bullets and ratio_tit < limiar and sujeitos_bullets_sem_overlap and not tem_entidade_filho_no_pai)
                     or promover_por_marca_ampla
@@ -5098,7 +5130,7 @@ def eh_bullet_oco_sem_fato(linha):
         alvo_num = re.sub(r"\b(?:19|20)\d{2}\b", " ", alvo_num)
         if re.search(r"\d", alvo_num):
             return False
-        return len(alvo) <= 170
+        return len(alvo) <= 240
     except Exception:
         return False
 
@@ -5213,7 +5245,7 @@ def remover_secoes_clickbait_e_listas_vazias(texto):
 
 
 def filtrar_bullets_ocos_sem_fato(texto):
-    """Remove bullets ocos de link/chamada que não agregam fatos ao áudio."""
+    """Remove bullets ocos de link/chamada que não agregam fatos ao áudio e limpa seções esvaziadas."""
     if not texto or not str(texto).strip():
         return texto
     try:
@@ -5224,9 +5256,12 @@ def filtrar_bullets_ocos_sem_fato(texto):
                 removidos += 1
                 continue
             linhas_out.append(ln)
+        saida = re.sub(r"\n{3,}", "\n\n", "\n".join(linhas_out)).strip()
         if removidos:
             logger.info(f"Saneamento: removido(s) {removidos} bullet(s) oco(s) sem fato concreto.")
-        return re.sub(r"\n{3,}", "\n\n", "\n".join(linhas_out)).strip()
+            saida, _ = remover_subsecoes_h3_vazias_ou_duplicadas(saida)
+            saida = remover_secoes_vazias(saida)
+        return re.sub(r"\n{3,}", "\n\n", saida).strip()
     except Exception as exc:
         logger.warning(f"Erro ao filtrar bullets ocos (fail-open): {exc}")
         return texto
@@ -9099,8 +9134,100 @@ def realocar_paragrafos_orfaos_clube(texto):
         return texto
 
 
+_RE_H3_GIRO_GENERICO_NEUTRO = re.compile(
+    r"^(?:(?:outros?\s+|mais\s+)?destaques?(?:\s+(?:do\s+giro|esportivos?|da\s+rodada|de\s+ia|tech|do\s+mercado|corporativos?|de\s+sa[úu]de))?|"
+    r"mais\s+notas?(?:\s+(?:r[áa]pidas?|esportivas?|curtas?|tech|de\s+mercado|de\s+neg[óo]cios))?|"
+    r"notas?\s+(?:adicionais?|r[áa]pidas?|curtas?|da\s+rodada)|"
+    r"giro\s+(?:complementar|adicional|extra)|"
+    r"(?:top|more|additional)\s+(?:quick\s+picks?|briefs?|highlights?)|around\s+the\s+world)(?:\s*\(\d+\))?$",
+    re.I,
+)
+
+
+def remover_subtitulos_genericos_redundantes_giro(texto, programa="", idioma="pt", max_bullets_sem_h3=9):
+    """Remove subtítulos `###` genéricos redundantes em `## Giro Rápido` (ex.: `Destaques Esportivos` + `Outros Destaques Esportivos`).
+
+    Por quê: quando o Giro tem <= 9 bullets e não possui ao menos 2 categorias temáticas reais distintas,
+    subtítulos neutros artificiais quebram a leitura contínua; já a partir de 10 bullets o fatiamento protege contra `lista_longa`.
+    """
+    if not texto or not str(texto).strip():
+        return texto, 0
+    try:
+        prog_eff = (programa or "").strip() or _inferir_programa_do_markdown(texto)
+        eh_en = str(idioma or "pt").strip().lower().startswith("en")
+        neutros, _ = _resolver_config_giro_programa(prog_eff, idioma=("en" if eh_en else "pt"))
+        neutros_norm = {_norm_titulo_chave(n) for n in (neutros or []) if str(n).strip()}
+
+        def _eh_h3_neutro(tit_h3):
+            t_limpo = re.sub(r"\s*\(\d+\)\s*$", "", (tit_h3 or "").strip()).strip()
+            if not t_limpo:
+                return True
+            if _norm_titulo_chave(t_limpo) in neutros_norm:
+                return True
+            return bool(_RE_H3_GIRO_GENERICO_NEUTRO.match(_sem_acento_consolidacao(t_limpo)))
+
+        secoes = _dividir_h2(str(texto))
+        removidos_total = 0
+        novas_secoes = []
+        for s in secoes:
+            tit = (s.get("titulo") or "").strip()
+            if not tit or not _RE_SECAO_GIRO_MANCHETES.match(tit):
+                novas_secoes.append(s)
+                continue
+            conteudo, rabo = _separar_rabo(s["linhas"][1:])
+            intro_txt, subs = _dividir_blocos_com_h3("\n".join(conteudo))
+            if not subs:
+                novas_secoes.append(s)
+                continue
+            total_bullets = sum(
+                1 for ln in conteudo if re.match(r"^\s*[-*•]\s+", ln)
+            )
+            if total_bullets > int(max_bullets_sem_h3 or 12):
+                novas_secoes.append(s)
+                continue
+            cats_tematicas = [
+                sub["titulo"] for sub in subs
+                if (sub.get("titulo") or "").strip() and not _eh_h3_neutro(sub["titulo"])
+            ]
+            # Se há < 2 categorias temáticas reais (ex.: 0 temáticas e 2 genéricas, ou apenas 1 ### solitário), achata para lista direta!
+            if len(cats_tematicas) >= 2 or (len(cats_tematicas) == 1 and len(subs) > 1):
+                # Caso misto (1 categoria temática real + 1 genérica como 'Outros Destaques Esportivos') com <= 12 bullets:
+                # se o único outro grupo for neutro genérico e tudo couber em <= 12 bullets, mantém apenas se forem temas distintos;
+                # caso haja 0 categorias temáticas ou apenas 1 ### único no Giro inteiro, achata completamente.
+                if len(cats_tematicas) >= 2:
+                    novas_secoes.append(s)
+                    continue
+            if len(cats_tematicas) == 1 and len(subs) > 1:
+                novas_secoes.append(s)
+                continue
+
+            linhas_planas = [f"## {tit}", ""]
+            if intro_txt and intro_txt.strip():
+                linhas_planas.extend(intro_txt.strip().splitlines())
+            for sub in subs:
+                for ln in (sub.get("linhas") or []):
+                    if ln.strip():
+                        linhas_planas.append(ln)
+            linhas_planas.extend(rabo)
+            novas_secoes.append({"titulo": tit, "linhas": linhas_planas})
+            removidos_total += len(subs)
+
+        if not removidos_total:
+            return texto, 0
+        logger.info(f"Saneamento: removido(s) {removidos_total} subtítulo(s) ### genérico(s)/redundante(s) no Giro.")
+        reconstruido = "\n\n".join(
+            re.sub(r"\n{3,}", "\n\n", "\n".join(s["linhas"]).strip())
+            for s in novas_secoes
+            if any(l.strip() for l in s["linhas"])
+        )
+        return re.sub(r"\n{3,}", "\n\n", reconstruido).strip(), removidos_total
+    except Exception as exc:
+        logger.debug(f"[Consolidação] Limpeza de ### redundantes no Giro ignorada (fail-open): {exc}")
+        return texto, 0
+
+
 def descolar_e_reorganizar_giro(texto, programa="", idioma="pt", consolidar=True):
-    """Separa bullets, achata subtítulos artificiais, deduplica e só então reagrupa o Giro (sem sufixos `(5)`/`(6)`)."""
+    """Separa bullets, achata subtítulos artificiais, deduplica e só então reagrupa o Giro (sem `###` genéricos redundantes)."""
     if not texto or not str(texto).strip():
         return texto
     try:
@@ -9112,6 +9239,7 @@ def descolar_e_reorganizar_giro(texto, programa="", idioma="pt", consolidar=True
         if consolidar:
             atual = deduplicar_giros_contra_manchetes(atual)
         atual, _ = agrupar_giro_extenso_deterministico(atual, programa=programa, idioma=idioma)
+        atual, _ = remover_subtitulos_genericos_redundantes_giro(atual, programa=programa, idioma=idioma)
         return re.sub(r"\n{3,}", "\n\n", atual).strip()
     except Exception as exc:
         logger.warning(f"Erro ao descolar e reorganizar Giro (fail-open): {exc}")
@@ -9437,19 +9565,38 @@ def remover_tag_entidade_redundante_na_frase(texto):
                     ent_nome, tag = m.group(1), m.group(2).strip()
                     if re.match(r"^(?:ex[\s-]|former\s+)", tag, re.I):
                         return m.group(0)
-                    # Ignora datas, placares, moedas e siglas curtas que não sejam clube/organização.
-                    if re.search(r"\d|[$€£%]", tag) or len(tag.split()) > 3:
+                    # Ignora datas, placares e moedas; permite até 4 palavras ('Presidente do STF') e siglas >= 2 letras ('BC', 'STF').
+                    if re.search(r"\d|[$€£%]", tag) or len(tag.split()) > 4:
                         return m.group(0)
-                    tag_n = _sem_acento_consolidacao(tag).lower()
-                    if len(tag_n) < 4:
+                    tag_n = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(tag).lower()).strip()
+                    if len(tag_n) < 2:
                         return m.group(0)
-                    # Compara dentro da mesma frase (fora do próprio parêntese) ou no título `##`.
+                    # Compara dentro da mesma frase (fora do próprio parêntese), aposto anterior com cargo+órgão ou título `##`.
                     antes_ln = _ln[:m.start()]
                     depois_ln = _ln[m.end():]
                     ini_f = max(antes_ln.rfind("."), antes_ln.rfind("!"), antes_ln.rfind("?")) + 1
                     fim_rel = min([p for p in (depois_ln.find("."), depois_ln.find("!"), depois_ln.find("?")) if p >= 0] or [len(depois_ln)])
-                    frase_ctx = _sem_acento_consolidacao(f"{antes_ln[ini_f:]} {ent_nome} {depois_ln[:fim_rel]}").lower()
-                    if re.search(rf"\b{re.escape(tag_n)}\b", frase_ctx) or re.search(rf"\b{re.escape(tag_n)}\b", _tit_n):
+                    antes_frase_n = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(antes_ln[ini_f:]).lower()).strip()
+                    frase_ctx = re.sub(
+                        r"[^a-z0-9]+",
+                        " ",
+                        _sem_acento_consolidacao(f"{antes_ln[ini_f:]} {ent_nome} {depois_ln[:fim_rel]}").lower(),
+                    ).strip()
+                    stop_tag = {"de", "da", "do", "das", "dos", "no", "na", "em", "of", "for", "the"}
+                    toks_tag = [t for t in tag_n.split() if t not in stop_tag]
+                    toks_antes = set(antes_frase_n.split()[-10:])
+                    aposto_redundante = bool(toks_tag) and (
+                        all(t in toks_antes for t in toks_tag)
+                        or (
+                            tag_n in {"stf", "stj", "tse", "tcu", "bc", "bcb", "pgr"}
+                            and bool(toks_antes & {"ministro", "ministra", "presidente", "relator", "relatora", "procurador", "procuradora"})
+                        )
+                    )
+                    if (
+                        aposto_redundante
+                        or (len(tag_n) >= 4 and re.search(rf"\b{re.escape(tag_n)}\b", frase_ctx))
+                        or (len(tag_n) >= 4 and re.search(rf"\b{re.escape(tag_n)}\b", _tit_n))
+                    ):
                         alterou = True
                         removidos += 1
                         return ent_nome
@@ -9808,6 +9955,8 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     limpo = remover_secoes_metatexto_e_vazias(limpo)
     limpo = limpar_subtitulos_parte_orfa(limpo)
     limpo, _ = agrupar_giro_extenso_deterministico(limpo, programa=programa, idioma=idioma)
+    limpo, _ = remover_subtitulos_genericos_redundantes_giro(limpo, programa=programa, idioma=idioma)
+    limpo = remover_secoes_vazias(limpo)
     if not bool(getattr(config, "GROUNDING_INSERIR_ANCORA_TOPO", False)):
         try:
             from .grounding import remover_ancora_vinculos_topo

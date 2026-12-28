@@ -406,7 +406,11 @@ def _eh_vinculo_generico_bloqueado(vinculo):
             r"[ií]ndice(?:\s+econ[oô]mico|\s+financeiro|\s+de\s+\w+)?|economic\s+indicator|stock\s+index|"
             r"youtube\s+channel|canal\s+do\s+youtube|sports?\s+team|national\s+team|"
             r"(?:soccer|football)\s+team|labou?r\s+union|tech\s+company|media\s+company|"
-            r"competi[cç][aã]o\s+(?:de|da|do)\b|liga\s+de\s+futebol\b)",
+            r"competi[cç][aã]o\s+(?:de|da|do)\b|liga\s+de\s+futebol\b|"
+            r"(?:dardos|darts|tenis|tennis|boxe|boxing|surfe|surf|golfe|golf|skate|xadrez|chess|"
+            r"atletismo|natacao|ciclismo|esgrima|judo|ginastica|sinuca|snooker)(?:\s+profissional|\s+professional)?$|"
+            r"(?:atleta|jogador|jogadora|tenista|piloto|lutador|lutadora|esportista)\s+profissional$|"
+            r"professional\s+(?:darts|tennis|boxer|player|athlete|golfer|surfer)\b)",
             v_norm,
         ):
             return True
@@ -859,11 +863,32 @@ def _expandir_tokens_vinculo_com_aliases(vinculo):
     return tokens
 
 
+_SIGLAS_CONHECIDAS_EVIDENCIA_UNICA = frozenset({
+    "psg", "stf", "stj", "tse", "tcu", "pgr", "agu", "cpi", "cpmi", "bc", "bcb", "cvm", "bndes",
+    "ibge", "anatel", "aneel", "anvisa", "pf", "prf", "mpf", "oab", "onu", "oms", "otan", "nato",
+    "fmi", "imf", "fed", "bce", "ecb", "nasa", "fda", "fcc", "ftc", "sec", "doj", "fbi", "cia",
+    "nba", "nfl", "nhl", "mlb", "mls", "ufc", "f1", "fia", "atp", "wta", "pdc", "wsl", "nbb",
+    "cbf", "fifa", "uefa", "conmebol", "cob", "coi", "ioc", "psv", "cska", "lask", "rb",
+    "pt", "pl", "mdb", "psd", "psdb", "psol", "pdt", "pp", "pcb", "novo", "gop", "ndp",
+    "ceo", "cfo", "cto", "coo", "bbc", "cnn", "cbs", "nbc", "abc", "hbo", "espn", "tsn", "cbc",
+    "ibm", "amd", "arm", "sap", "byd", "bmw", "vw", "gm", "ubs", "itau", "btg", "xp",
+})
+
+
+def _eh_sigla_desconhecida_curta(vinculo):
+    """Detecta siglas puras em caixa alta (`ATMA`, `XYZW`) fora do repertório institucional/esportivo conhecido."""
+    limpo = str(vinculo or "").strip()
+    if not re.match(r"^[A-Z]{3,6}$", limpo):
+        return False
+    return limpo.lower() not in _SIGLAS_CONHECIDAS_EVIDENCIA_UNICA
+
+
 def tem_evidencia_vinculo_nas_manchetes(vinculo, manchetes_entidade):
     """Exige que ao menos 1 token distintivo do vínculo apareça nas manchetes RSS da própria entidade.
 
     Bloqueia contaminação cruzada em lotes JSON (ex.: atribuir 'Barcelona' a 'Gabriel Jesus'
-    quando 'Barcelona' veio das manchetes de outro atleta do mesmo lote).
+    quando 'Barcelona' veio das manchetes de outro atleta do mesmo lote) e exige >= 2 manchetes
+    independentes para siglas desconhecidas em caixa alta (ex.: `Novak Djokovic (ATMA)`).
     """
     try:
         if not vinculo or not manchetes_entidade:
@@ -871,6 +896,16 @@ def tem_evidencia_vinculo_nas_manchetes(vinculo, manchetes_entidade):
         tokens_v = _expandir_tokens_vinculo_com_aliases(vinculo)
         if not tokens_v:
             return False
+        # Por quê: siglas obscuras de 1 manchete isolada (ex.: 'ATMA') costumam ser evento/associação lateral, não clube/cargo.
+        if _eh_sigla_desconhecida_curta(vinculo):
+            sig_low = str(vinculo).strip().lower()
+            hits_manchetes = 0
+            for m_item in manchetes_entidade:
+                toks_item = set(re.findall(r"[a-z0-9]{2,}", re.sub(r"[-/]+", " ", _norm(str(m_item or "")))))
+                if sig_low in toks_item:
+                    hits_manchetes += 1
+            return hits_manchetes >= 2
+
         texto_m = " ".join(str(m or "") for m in manchetes_entidade)
         norm_m = re.sub(r"[-/]+", " ", _norm(texto_m))
         tokens_m = set(re.findall(r"[a-z0-9]{2,}", norm_m))
@@ -2100,10 +2135,16 @@ def _clubes_conhecidos_contexto():
 
 
 def _extrair_clube_canonico_vinculo(vinculo, mapa_clubes):
-    """Identifica o clube canônico citado no vínculo retornado (ex.: 'Flamengo', 'Atacante — Flamengo' -> 'flamengo')."""
+    """Identifica o clube ou seleção canônica citada no vínculo retornado (ex.: 'Flamengo', 'Seleção da Argélia')."""
     v_norm = re.sub(r"[^a-z0-9]+", " ", _norm(vinculo)).strip()
     if not v_norm:
         return ""
+    m_sel_pt = re.search(r"\bselecao\s+(?:d[aeo]s?\s+)?([a-z]{3,}(?:\s+[a-z]{3,}){0,2})\b", v_norm)
+    if m_sel_pt:
+        return f"selecao {m_sel_pt.group(1).strip()}"
+    m_sel_en = re.search(r"\b([a-z]{3,}(?:\s+[a-z]{3,}){0,1})\s+national\s+team\b", v_norm)
+    if m_sel_en:
+        return f"selecao {m_sel_en.group(1).strip()}"
     for cl_nome in sorted(mapa_clubes.keys(), key=len, reverse=True):
         if re.search(rf"\b{re.escape(cl_nome)}\b", v_norm):
             return mapa_clubes[cl_nome]
@@ -2196,12 +2237,38 @@ def validar_coerencia_contextual_vinculo(markdown, nome, vinculo, papel_item="")
                     if (ctx_tec and item_eh_jog) or (ctx_jog and item_eh_tec):
                         return False, f"papel conflitante ({func_hint or 'contexto'} vs '{vinculo}')", hint
 
-                    # Só invalida por clube distinto quando a própria frase (ou seção de clube único) liga a pessoa ao clube explícito.
+                    # Em modalidades individuais explícitas (tênis, dardos, surfe, boxe), bloqueia siglas obscuras sem sentido de clube.
+                    if _eh_sigla_desconhecida_curta(vinculo) and re.search(
+                        r"\b(?:tenis|tennis|roland\s+garros|wimbledon|us\s+open|australian\s+open|grand\s+slam|"
+                        r"masters\s+1000|atp|wta|dardos|darts|pdc|boxe|surfe|wsl|golfe)\b",
+                        f"{sec_norm} {fr_norm}",
+                    ):
+                        return False, f"sigla sem lastro '{vinculo}' em esporte individual", hint
+
+                    # Só invalida por clube/seleção distinta quando a própria frase/seção liga a pessoa ao clube explícito
+                    # (incluindo verbos de cargo/passagem como 'substituído por', 'estreou', 'assumiu', 'gestão', 'demissão')
+                    # e não se trata de negociação aberta.
+                    menciona_selecao_v = bool(
+                        clube_v.startswith("selecao ")
+                        and re.search(rf"\b{re.escape(clube_v.replace('selecao ', ''))}\b", sec_norm)
+                    )
                     if (
                         clube_v
                         and clube_v not in clubes_sec
+                        and not menciona_selecao_v
                         and clubes_frase
-                        and (ctx_tec or ctx_jog or bool(re.search(r"\b(?:equipe|time|clube|selecao|elenco|comando)\b", fr_norm)))
+                        and not _eh_contexto_negociacao_aberta(frase, vinculo_atual=vinculo)
+                        and (
+                            ctx_tec
+                            or ctx_jog
+                            or bool(
+                                re.search(
+                                    r"\b(?:equipe|time|clube|selecao|elenco|comando|gestao|substituido\s+por|"
+                                    r"assumiu|comandou|estreou|demissao|contratado|titulo|treinou|dirigiu)\b",
+                                    fr_norm,
+                                )
+                            )
+                        )
                     ):
                         clube_fr_txt = clubes_frase[0]
                         return (
@@ -2283,43 +2350,73 @@ def _eh_cargo_obsoleto_para_entidade(nome, vinculo):
         return False
 
 
+_ORGAOS_VINCULADOS_A_CARGO_PREFIXO = {
+    "ministro": frozenset({"stf", "supremo", "stj", "tse", "tcu", "fazenda", "justica", "defesa", "saude", "educacao"}),
+    "ministra": frozenset({"stf", "supremo", "stj", "tse", "tcu", "fazenda", "justica", "defesa", "saude", "educacao"}),
+    "presidente": frozenset({"stf", "supremo", "stj", "tse", "tcu", "bc", "bcb", "banco", "senado", "camara", "congresso", "petrobras", "bndes"}),
+    "relator": frozenset({"stf", "supremo", "stj", "tse", "tcu", "senado", "camara", "cpmi", "cpi"}),
+    "relatora": frozenset({"stf", "supremo", "stj", "tse", "tcu", "senado", "camara", "cpmi", "cpi"}),
+    "procurador": frozenset({"pgr", "mpf"}),
+    "procuradora": frozenset({"pgr", "mpf"}),
+}
+
+
 def _vinculo_redundante_na_frase(linha, inicio, fim, vinculo, titulo_h2=""):
-    """Retorna True se cargo já precede o nome na mesma oração, cargo editorial é literal ou clube já está explícito."""
+    """Retorna True se cargo/órgão já precede o nome (mesmo com vírgula apositiva), cargo editorial é literal ou clube já está explícito."""
     try:
-        stop = {"for", "the", "and", "of", "at", "in", "on", "to", "a", "an", "de", "da", "do", "das", "dos", "para", "por", "em"}
+        stop = {"for", "the", "and", "of", "at", "in", "on", "to", "a", "an", "de", "da", "do", "das", "dos", "para", "por", "em", "no", "na", "nos", "nas"}
         v_norm = _norm(vinculo)
-        toks_v = [
-            t for t in re.findall(r"[a-z0-9]{3,}", v_norm)
+        toks_v_curtos = [
+            t for t in re.findall(r"[a-z0-9]{2,}", v_norm)
             if t not in stop
         ]
-        if not toks_v:
+        if not toks_v_curtos:
             return False
 
-        # Não injeta tag de cargo (ex.: '(Ministro do STF)') quando o substantivo do cargo já precede IMEDIATAMENTE
-        # o nome sem vírgula apositiva (ex.: 'sob relatoria do ministro André Mendonça', 'Prime Minister Mark Carney').
-        antes_bruto = linha[max(0, inicio - 55):inicio]
-        if not antes_bruto.rstrip().endswith(","):
-            corte_oracao = max(
-                antes_bruto.rfind("."),
-                antes_bruto.rfind("!"),
-                antes_bruto.rfind("?"),
-                antes_bruto.rfind(";"),
-                antes_bruto.rfind(","),
-            )
-            prefixo_imediato = _norm(antes_bruto[corte_oracao + 1:] if corte_oracao >= 0 else antes_bruto)
-            toks_prefixo = set(re.findall(r"[a-z0-9]{2,}", prefixo_imediato))
-            cargos_vinculo = {t for t in re.findall(r"[a-z0-9]{2,}", v_norm) if t in _SUBSTANTIVOS_CARGO_PREFIXO_IMEDIATO}
-            if "prime minister" in v_norm and prefixo_imediato.endswith("prime minister"):
+        # Por quê: bloqueia injeção redundante tanto sem vírgula ('O ministro Flávio Dino' + 'STF'/'Ministro do STF')
+        # quanto com vírgula apositiva ('O presidente do STF, Edson Fachin,' + 'Presidente do STF').
+        antes_bruto = linha[max(0, inicio - 70):inicio]
+        corte_frase = max(
+            antes_bruto.rfind("."),
+            antes_bruto.rfind("!"),
+            antes_bruto.rfind("?"),
+            antes_bruto.rfind(";"),
+        )
+        oracao_anterior = antes_bruto[corte_frase + 1:] if corte_frase >= 0 else antes_bruto
+        # Remove no máximo uma vírgula apositiva final ('O presidente do STF, ') preservando fronteiras anteriores (', e o presidente...').
+        oracao_sem_virg_aposto = re.sub(r",\s*$", "", oracao_anterior)
+        corte_suboracao = oracao_sem_virg_aposto.rfind(",")
+        prefixo_aposto = _norm(
+            oracao_sem_virg_aposto[corte_suboracao + 1:] if corte_suboracao >= 0 else oracao_sem_virg_aposto
+        ).strip()
+        toks_prefixo = set(re.findall(r"[a-z0-9]{2,}", prefixo_aposto))
+        cargos_no_prefixo = toks_prefixo & _SUBSTANTIVOS_CARGO_PREFIXO_IMEDIATO
+        cargos_vinculo = {t for t in toks_v_curtos if t in _SUBSTANTIVOS_CARGO_PREFIXO_IMEDIATO}
+
+        if "prime minister" in v_norm and prefixo_aposto.endswith("prime minister"):
+            return True
+        # Todos os tokens significativos do vínculo já estão no aposto que antecede o nome ('o presidente do STF, Edson Fachin').
+        if toks_v_curtos and all(t in toks_prefixo for t in toks_v_curtos):
+            return True
+        # O mesmo substantivo de cargo já antecede o nome ('ministro André Mendonça' / 'o presidente do BC, Gabriel Galípolo,').
+        if cargos_vinculo and (cargos_vinculo & cargos_no_prefixo):
+            # Se o prefixo traz outro órgão explícito conflitante, só bloqueia quando não há conflito; aqui ambos descrevem o mesmo cargo.
+            resto_v = set(toks_v_curtos) - cargos_vinculo
+            if not resto_v or (resto_v & toks_prefixo) or not antes_bruto.rstrip().endswith(","):
                 return True
-            if cargos_vinculo and (cargos_vinculo & toks_prefixo):
+        # Substantivo de cargo antecede o nome e o vínculo é apenas a sigla/órgão correspondente ('O ministro Flávio Dino' + 'STF').
+        for cg in cargos_no_prefixo:
+            orgaos_cg = _ORGAOS_VINCULADOS_A_CARGO_PREFIXO.get(cg)
+            if orgaos_cg and set(toks_v_curtos) <= orgaos_cg:
                 return True
 
+        toks_v = [t for t in toks_v_curtos if len(t) >= 3]
         janela = _norm(f"{linha[max(0, inicio - 85):inicio]} {linha[fim:min(len(linha), fim + 85)]}")
-        toks_j = set(re.findall(r"[a-z0-9]{3,}", janela))
-        if any(t in _TERMOS_CARGO_REDUNDANTE_FRASE for t in toks_v):
+        toks_j = set(re.findall(r"[a-z0-9]{2,}", janela))
+        if toks_v and any(t in _TERMOS_CARGO_REDUNDANTE_FRASE for t in toks_v):
             return all(t in toks_j for t in toks_v)
-        # Se o próprio título `##` já fixa o vínculo de clube/empresa da seção e a frase não traz outro clube rival,
-        # evita redundância como `O Palmeiras mantém Vitor Roque (Palmeiras)`.
+        # Se o próprio título `##` já fixa o vínculo de clube/empresa da seção e a frase também o cita,
+        # evita redundância como `O Palmeiras mantém Vitor Roque (Palmeiras)` preservando siglas curtas de desambiguação (`PSG`).
         if titulo_h2 and len(v_norm) >= 4:
             tit_n = _norm(titulo_h2)
             if re.search(rf"\b{re.escape(v_norm)}\b", tit_n) and re.search(rf"\b{re.escape(v_norm)}\b", janela):
@@ -2606,6 +2703,7 @@ def aplicar_vinculos_entidades(markdown, entidades_confirmadas):
                 continue
             if _vinculo_redundante_na_frase(atual, m_valido.start(1), m_valido.end(1), vinculo, titulo_h2=titulo_h2_atual):
                 detalhes["ignorados_ja_explicitos"].append(nome)
+                detalhes["confirmados_iguais"].append(f"{nome} ({vinculo})")
                 injetados_na_secao.add(chave)
                 continue
             # Evita deixar ponto órfão de abreviação (`Neymar Jr (Santos). até`) antes de continuação em minúscula.

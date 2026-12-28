@@ -576,6 +576,47 @@ _RE_CARD_CUPOM_FONTE = re.compile(
 )
 
 
+_PADROES_AUTOPROMOCAO_NEWSLETTER_FALLBACK = (
+    r"\b(?:our|across\s+our)\s+(?:daily\s+)?(?:business\s+)?newsletters?\b",
+    r"\b(?:subscribers?|readers?)\s+across\s+our\b",
+    r"\breaching\s+(?:over|more\s+than)\s+[\d,.]+\s*(?:k|m|million|thousand)?\s*(?:readers?|subscribers?|canadians?)?\b",
+    r"\bnossas?\s+newsletters?\s+(?:di[áa]rias?\s+)?(?:alcan[çc]am|somam|re[úu]nem)\b",
+    r"\bmais\s+de\s+[\d.]+\s*(?:mil|milh[õo]es)?\s+(?:de\s+)?(?:leitores|assinantes)\s+d[ae]\s+nossa\s+newsletter\b",
+)
+
+
+def _eh_trecho_autopromocao_newsletter(texto):
+    """Identifica linhas/parágrafos de autopromoção de alcance/audiência da newsletter original.
+
+    Por quê: métricas de vaidade da própria fonte (ex.: '200,000 readers across our daily business newsletters')
+    não são números editoriais e não podem acionar nem ser restauradas pelo auto-resgate de integridade.
+    """
+    if not texto or not str(texto).strip():
+        return False
+    alvo = str(texto).strip()
+    pats = list(getattr(config, "CONSOLIDACAO_PADROES_AUTOPROMOCAO_NEWSLETTER", None) or ()) + list(
+        _PADROES_AUTOPROMOCAO_NEWSLETTER_FALLBACK
+    )
+    for pat in pats:
+        try:
+            if re.search(pat, alvo, re.I):
+                return True
+        except re.error:
+            continue
+    return False
+
+
+def _remover_linhas_autopromocao_newsletter(texto):
+    if not texto:
+        return texto
+    linhas_out = []
+    for ln in str(texto).splitlines():
+        if ln.strip() and not ln.lstrip().startswith("#") and _eh_trecho_autopromocao_newsletter(ln):
+            continue
+        linhas_out.append(ln)
+    return "\n".join(linhas_out)
+
+
 def _filtrar_para_integridade(texto, eh_entrada=False):
     """Remove metadados de e-mail, URLs, timestamps, caixas 'Leia também' e enquetes internas antes de contar números."""
     texto = _RE_META_BLOCO.sub(" ", texto or "")
@@ -591,6 +632,7 @@ def _filtrar_para_integridade(texto, eh_entrada=False):
         texto, _ = remover_ruido_residual(texto)
         texto = remover_enquetes_e_feedback_newsletter(texto)
         texto = filtrar_paragrafos_enquete_audiencia(texto)
+        texto = _remover_linhas_autopromocao_newsletter(texto)
     texto = _RE_BLOCO_MEMORIA_CENTRAL.sub(" ", texto)
     texto = _RE_GERADO_EM.sub(" ", texto)
     texto = _RE_TEMPO_LEITURA.sub(" ", texto)
@@ -1092,6 +1134,9 @@ def _higienizar_candidato(md, idioma):
     md, _ = remover_links_e_imagens(md)
     md, _ = converter_tabelas_em_topicos(md, idioma)
     md, _ = remover_ruido_residual(md)
+    md_sem_promo = _remover_linhas_autopromocao_newsletter(md)
+    if md_sem_promo != md:
+        md = sanitizar_markdown_estrutural(md_sem_promo)
     md = remover_negrito_numeros_isolados(md)
     return re.sub(r"\n{3,}", "\n\n", md).strip()
 
@@ -1272,7 +1317,7 @@ def _trechos_para_integridade(entrada_limpa, faltantes, limite=7500, pautas_omit
     escolhidos, vistos, tamanho = [], set(), 0
 
     for bloco in ([p["texto"].strip() for p in (pautas_omitidas or []) if p.get("texto")]):
-        if bloco not in vistos:
+        if bloco not in vistos and not _eh_trecho_autopromocao_newsletter(bloco):
             if tamanho + len(bloco) > limite and escolhidos:
                 break
             vistos.add(bloco)
@@ -1281,13 +1326,158 @@ def _trechos_para_integridade(entrada_limpa, faltantes, limite=7500, pautas_omit
 
     if chaves:
         for bloco in blocos:
-            if bloco not in vistos and any(n in chaves for n in _numeros(bloco)):
+            if (
+                bloco not in vistos
+                and not _eh_trecho_autopromocao_newsletter(bloco)
+                and any(n in chaves for n in _numeros(bloco))
+            ):
                 if tamanho + len(bloco) > limite and escolhidos:
                     break
                 vistos.add(bloco)
                 escolhidos.append(bloco)
                 tamanho += len(bloco) + 2
     return "\n\n".join(escolhidos)
+
+
+_INICIOS_FRASE_NAO_ENTIDADE = frozenset({
+    "looking", "meanwhile", "however", "according", "further", "beyond", "overall", "still",
+    "despite", "although", "while", "after", "before", "during", "within", "across", "around",
+    "another", "several", "nearly", "almost", "first", "second", "third", "today", "yesterday",
+    "segundo", "enquanto", "apesar", "durante", "além", "alem", "ainda", "outro", "outra",
+    "outros", "outras", "nesta", "neste", "nessa", "nesse", "após", "apos", "antes", "agora",
+})
+_STOPWORDS_ADERENCIA_MERGE = frozenset({
+    "looking", "further", "ahead", "expected", "defined", "specific", "ranging", "years",
+    "months", "weeks", "first", "second", "third", "other", "their", "about", "which", "would",
+    "could", "should", "after", "before", "during", "across", "under", "between", "through",
+    "number", "numbers", "million", "billion", "percent", "durante", "sobre", "entre", "ainda",
+    "segundo", "outros", "outras", "apenas", "contra", "foram", "sendo", "mesmo", "mesma",
+    "milhoes", "bilhoes", "esperado", "previsto", "proximos", "proximas",
+})
+_RE_SECAO_CONTAINER_LIVRE_MERGE = re.compile(
+    r"^(?:giro|quick\s+(?:picks|takes|hits)|highlights|tour\s+de\s+manchetes|notas\s+(?:curtas|r[áa]pidas)|"
+    r"fechamento\s+de\s+mercado|markets|big\s+picture|panorama|a\s+year\s+in\s+numbers|by\s+the\s+numbers|"
+    r"em\s+n[úu]meros|agenda|resultados)\b",
+    re.I,
+)
+
+
+_DOMINIOS_TEMATICOS_MERGE = {
+    "cyber_tech": frozenset({
+        "smartphone", "smartphones", "dispositivo", "dispositivos", "aparelho", "aparelhos",
+        "vulnerabilidade", "vulnerabilidades", "patch", "patches", "alerta", "alertas",
+        "seguranca", "cibernetica", "malware", "ransomware", "software", "sistema", "sistemas",
+        "servidor", "servidores", "codigo", "hacker", "hackers", "cyber", "device", "devices",
+    }),
+    "politica_governo": frozenset({
+        "government", "minister", "parliament", "ottawa", "tariff", "tariffs", "diplomatic",
+        "allies", "senate", "congress", "federal", "governo", "ministro", "congresso",
+        "senado", "camara", "supremo", "orcamento", "emendas", "presidente", "eleicao",
+    }),
+    "economia_mercado": frozenset({
+        "inflacao", "juros", "selic", "mercado", "acoes", "bolsa", "receita", "lucro",
+        "divida", "fiscal", "banco", "rates", "inflation", "stocks", "revenue", "treasury",
+    }),
+    "lifestyle_turismo": frozenset({
+        "wellness", "travel", "tourism", "retreats", "longevity", "nocturnal", "vacation",
+        "hospitality", "turismo", "viagem", "viagens", "retiro", "hotelaria", "gastronomia",
+    }),
+}
+
+
+def _extrair_assinatura_tematica_merge(texto):
+    """Extrai entidades nomeadas, radicais substantivos e clusters de domínio para validar aderência de parágrafo."""
+    from .consolidacao import _sem_acento_consolidacao
+
+    bruto = re.sub(r"[*_`\"'“”‘’]", " ", str(texto or ""))
+    # Ignora a primeira palavra de cada frase ao detectar nomes próprios simples para não capturar inícios comuns ('Um', 'O', 'A').
+    sem_inicios = re.sub(r"(?:^|(?<=[.!?]\s)|(?<=\n))[A-ZÀ-Ý][a-zà-ÿ]+\b", " ", bruto)
+    entidades = set()
+    for m in re.finditer(r"\b([A-ZÀ-Ý][a-zà-ÿ]{2,}(?:\s+[A-ZÀ-Ý][a-zà-ÿ]{2,})*)\b", sem_inicios):
+        cand = _sem_acento_consolidacao(m.group(1)).lower().strip()
+        prim = cand.split()[0] if cand else ""
+        if len(cand) >= 4 and prim not in _INICIOS_FRASE_NAO_ENTIDADE:
+            entidades.add(cand)
+    norm = _sem_acento_consolidacao(bruto).lower()
+    palavras = [w for w in re.findall(r"[a-z]{5,}", norm) if w not in _STOPWORDS_ADERENCIA_MERGE]
+    stems = {w[:5] for w in palavras}
+    pals_set = set(re.findall(r"[a-z]{4,}", norm))
+    dominios = {dom for dom, vocab in _DOMINIOS_TEMATICOS_MERGE.items() if pals_set & vocab}
+    return entidades, stems, dominios
+
+
+def _bloco_aderente_a_secao_existente(titulo_secao, linhas_secao_orig, bloco_novo):
+    """Bloqueia colagem de parágrafos órfãos sem relação temática (ex.: 'wellness travel trends' sob 'Mark Carney')."""
+    try:
+        b_limpo = (bloco_novo or "").strip()
+        if not b_limpo:
+            return False
+        if _eh_trecho_autopromocao_newsletter(b_limpo):
+            return False
+        if _RE_SECAO_CONTAINER_LIVRE_MERGE.match((titulo_secao or "").strip()):
+            return True
+        if b_limpo.startswith("#") or re.match(r"^\s*(?:[-*•]|\d+[.)]|>)\s+", b_limpo):
+            return True
+        corpo_orig = "\n".join(
+            ln for ln in (linhas_secao_orig or [])[1:]
+            if ln.strip() and not ln.lstrip().startswith(">")
+        )
+        base_sec = f"{titulo_secao or ''}\n{corpo_orig}".strip()
+        ents_sec, stems_sec, doms_sec = _extrair_assinatura_tematica_merge(base_sec)
+        ents_blk, stems_blk, doms_blk = _extrair_assinatura_tematica_merge(b_limpo)
+        if not stems_sec and not ents_sec:
+            return True
+        if (ents_sec & ents_blk) or (stems_sec & stems_blk) or (doms_sec & doms_blk):
+            return True
+        # Se nem a seção nem o parágrafo citam entidades próprias conflitantes e não pertencem a domínios opostos, preserva.
+        if not ents_sec and not ents_blk and not (doms_sec and doms_blk and not (doms_sec & doms_blk)):
+            return True
+        logger.info(
+            f"[Integridade] Parágrafo sem aderência temática bloqueado em '## {titulo_secao}': "
+            f"{b_limpo[:95]}..."
+        )
+        return False
+    except Exception:
+        return True
+
+
+def _filtrar_paragrafos_intrusos_secao_recuperada(secao_orig, secao_rec):
+    """Remove de `secao_rec` parágrafos novos sem aderência temática à seção original nem na própria resposta `full_doc`."""
+    tit_orig = secao_orig.get("titulo") or ""
+    if _RE_SECAO_CONTAINER_LIVRE_MERGE.match(tit_orig.strip()):
+        return secao_rec
+    corpo_orig = "\n".join(_sem_rabo(secao_orig["linhas"][1:])).strip()
+    paras_orig = [p.strip() for p in re.split(r"\n{2,}", corpo_orig) if p.strip()]
+    toks_orig_por_p = [_tokens_simples_merge(p) for p in paras_orig if p]
+
+    cab_rec = secao_rec["linhas"][0]
+    corpo_rec_lns = _sem_rabo(secao_rec["linhas"][1:])
+    rabo_rec = secao_rec["linhas"][1 + len(corpo_rec_lns):]
+    paras_rec = [p.strip() for p in re.split(r"\n{2,}", "\n".join(corpo_rec_lns).strip()) if p.strip()]
+    mantidos = []
+    alterou = False
+    for p in paras_rec:
+        if _eh_trecho_autopromocao_newsletter(p):
+            alterou = True
+            continue
+        eh_prosa = not p.startswith("#") and not re.match(r"^\s*(?:[-*•]|\d+[.)]|>)\s+", p)
+        if not eh_prosa:
+            mantidos.append(p)
+            continue
+        toks_p = _tokens_simples_merge(p)
+        ja_existia = any(
+            (len(toks_p & t_old) / max(1, min(len(toks_p), len(t_old)))) >= 0.35
+            for t_old in toks_orig_por_p
+            if t_old and toks_p
+        )
+        if ja_existia or _bloco_aderente_a_secao_existente(tit_orig, secao_orig["linhas"], p):
+            mantidos.append(p)
+        else:
+            alterou = True
+    if not alterou or not mantidos:
+        return secao_rec
+    novas_linhas = [cab_rec, ""] + "\n\n".join(mantidos).split("\n") + rabo_rec
+    return {"titulo": secao_rec["titulo"], "linhas": novas_linhas}
 
 
 def _tokens_simples_merge(texto):
@@ -1351,32 +1541,42 @@ def _mesclar_secoes_recuperadas(md, recuperado, full_doc):
     finais = [s for s in secs_orig if not _eh_secao_noticia(s)]
 
     pre_rec, secs_rec = dividir_secoes(recuperado)
+    indice_corpos = {_norm_titulo(s["titulo"]): i for i, s in enumerate(corpos)}
     if full_doc and pre_rec and pre_rec[0].strip().startswith("# "):
         pre = pre_rec
-        corpos_rec = [s for s in secs_rec if _eh_secao_noticia(s)]
+        corpos_rec = []
+        for s_r in secs_rec:
+            if not _eh_secao_noticia(s_r):
+                continue
+            idx_o = _indice_secao_correspondente(s_r["titulo"], corpos, indice_corpos)
+            if idx_o is not None:
+                s_r = _filtrar_paragrafos_intrusos_secao_recuperada(corpos[idx_o], s_r)
+            corpos_rec.append(s_r)
         finais_rec = [s for s in secs_rec if not _eh_secao_noticia(s)]
         return juntar_secoes(pre, (corpos_rec or corpos) + (finais_rec or finais))
 
-    indice_corpos = {_norm_titulo(s["titulo"]): i for i, s in enumerate(corpos)}
     for s_rec in secs_rec:
         if not _eh_secao_noticia(s_rec):
             continue
         chave = _norm_titulo(s_rec["titulo"])
         idx = _indice_secao_correspondente(s_rec["titulo"], corpos, indice_corpos)
         if idx is not None:
-            txt_rec = "\n".join(s_rec["linhas"])
+            s_rec_filtrado = _filtrar_paragrafos_intrusos_secao_recuperada(corpos[idx], s_rec)
+            txt_rec = "\n".join(s_rec_filtrado["linhas"])
             txt_old = "\n".join(corpos[idx]["linhas"])
             nums_rec = _numeros(txt_rec)
             nums_old = _numeros(txt_old)
             if set(nums_old) <= set(nums_rec) and len(txt_rec) >= len(txt_old) * 0.85:
-                corpos[idx] = s_rec
+                corpos[idx] = s_rec_filtrado
             elif set(nums_rec) - set(nums_old):
                 # Em documentos longos (>8,5 KB), a IA costuma devolver apenas o trecho/parágrafo omitido da seção.
                 corpo_old_norm = " ".join(txt_old.lower().split())
                 blocos_novos = [
                     b.strip()
-                    for b in re.split(r"\n{2,}", "\n".join(s_rec["linhas"][1:]).strip())
-                    if b.strip() and " ".join(b.lower().split()) not in corpo_old_norm
+                    for b in re.split(r"\n{2,}", "\n".join(s_rec_filtrado["linhas"][1:]).strip())
+                    if b.strip()
+                    and " ".join(b.lower().split()) not in corpo_old_norm
+                    and _bloco_aderente_a_secao_existente(corpos[idx]["titulo"], corpos[idx]["linhas"], b)
                 ]
                 if blocos_novos:
                     corpos[idx]["linhas"] = _mesclar_blocos_sem_duplicar_paragrafo(corpos[idx]["linhas"], blocos_novos)
@@ -3625,6 +3825,98 @@ def _tokens_distintivos_clube_placar(nome):
     return set(dist)
 
 
+_APELIDOS_CLUBES_PLACAR_FALLBACK = {
+    "citizens": ["Manchester City"],
+    "cityzens": ["Manchester City"],
+    "sky blues": ["Manchester City"],
+    "red devils": ["Manchester United"],
+    "diabos vermelhos": ["Manchester United"],
+    "gunners": ["Arsenal"],
+    "reds": ["Liverpool"],
+    "blues": ["Chelsea"],
+    "spurs": ["Tottenham"],
+    "magpies": ["Newcastle"],
+    "merengues": ["Real Madrid"],
+    "blancos": ["Real Madrid"],
+    "blaugrana": ["Barcelona"],
+    "cules": ["Barcelona"],
+    "colchoneros": ["Atletico de Madrid"],
+    "nerazzurri": ["Inter de Milao", "Internazionale"],
+    "rossoneri": ["Milan"],
+    "bianconeri": ["Juventus"],
+    "bavaros": ["Bayern de Munique", "Bayern"],
+    "parisienses": ["Paris Saint-Germain", "PSG"],
+    "rubro negro": ["Flamengo", "Athletico-PR", "Sport", "Vitoria"],
+    "mengao": ["Flamengo"],
+    "fla": ["Flamengo"],
+    "verdao": ["Palmeiras"],
+    "alviverde": ["Palmeiras", "Juventude", "Coritiba", "Goias"],
+    "timao": ["Corinthians"],
+    "alvinegro": ["Corinthians", "Botafogo", "Santos", "Atletico-MG", "Ceara"],
+    "glorioso": ["Botafogo"],
+    "fogao": ["Botafogo"],
+    "peixe": ["Santos"],
+    "tricolor": ["Sao Paulo", "Fluminense", "Gremio", "Bahia", "Fortaleza"],
+    "soberano": ["Sao Paulo"],
+    "imortal": ["Gremio"],
+    "colorado": ["Internacional"],
+    "galo": ["Atletico-MG"],
+    "raposa": ["Cruzeiro"],
+    "celeste": ["Cruzeiro"],
+    "cruz maltino": ["Vasco"],
+    "cruzmaltino": ["Vasco"],
+    "gigante da colina": ["Vasco"],
+    "furacao": ["Athletico-PR"],
+    "leao": ["Fortaleza", "Sport", "Mirassol", "Vitoria"],
+    "esquadrao": ["Bahia"],
+}
+
+
+def _construir_mapa_apelidos_placar(_sem_acento_fn):
+    """Mapeia apelidos esportivos normalizados (`citizens`, `verdao`) para conjuntos de tokens dos clubes oficiais."""
+    fut_cfg = getattr(config, "FUTEBOL", None) or {}
+    bruto = dict(_APELIDOS_CLUBES_PLACAR_FALLBACK)
+    cfg_ap = fut_cfg.get("apelidos_clubes_placar")
+    if isinstance(cfg_ap, dict):
+        for k, v in cfg_ap.items():
+            if isinstance(v, (list, tuple)):
+                bruto[str(k)] = list(v)
+            elif str(v).strip():
+                bruto[str(k)] = [str(v)]
+    cfg_al = fut_cfg.get("aliases_placares")
+    if isinstance(cfg_al, dict):
+        for k, v in cfg_al.items():
+            if str(k).strip() and str(v).strip():
+                bruto.setdefault(str(k), []).append(str(v))
+
+    mapa = {}
+    for ap, destinos in bruto.items():
+        ap_norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_fn(str(ap)).lower()).strip()
+        if not ap_norm:
+            continue
+        conjuntos = []
+        for dest in (destinos or ()):
+            tk = _tokens_distintivos_clube_placar(str(dest))
+            if tk:
+                conjuntos.append(tk)
+        if conjuntos:
+            mapa.setdefault(ap_norm, []).extend(conjuntos)
+    return mapa
+
+
+def _apelidos_casam_com_time_espn(trecho_norm, toks_time, mapa_apelidos):
+    """Retorna True se `trecho_norm` contém um apelido conhecido cujo clube canônico bate com `toks_time`."""
+    if not trecho_norm or not toks_time or not mapa_apelidos:
+        return False
+    for ap_norm, lista_toks_dest in mapa_apelidos.items():
+        if not re.search(rf"\b{re.escape(ap_norm)}\b", trecho_norm):
+            continue
+        for tk_dest in lista_toks_dest:
+            if tk_dest <= toks_time or bool(tk_dest & toks_time):
+                return True
+    return False
+
+
 def detectar_conflito_placar_clube(texto):
     """Detecta conflito quando o corpo cita placar e 1 time da ESPN atribuindo o resultado a clube ausente do placar oficial."""
     if not texto or not str(texto).strip():
@@ -3653,6 +3945,8 @@ def detectar_conflito_placar_clube(texto):
         if not jogos_espn:
             return []
 
+        mapa_apelidos = _construir_mapa_apelidos_placar(_sem_acento_consolidacao)
+
         rx_clubes_ctx = (
             re.compile(
                 r"\b(?:vit[óo]ria|triunfo|derrota|rev[ée]s|empate)\s+d[eo]s?\s+"
@@ -3666,7 +3960,7 @@ def detectar_conflito_placar_clube(texto):
             ),
             re.compile(
                 r"\b([A-ZÀ-Ý][A-Za-zÀ-ÿ0-9\-]+(?:\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9\-]+){0,2})\s+"
-                r"(?:venceu|derrotou|superou|bateu|perdeu)\b",
+                r"(?:venceu|derrotou|superou|bateu|perdeu|venceram|derrotaram|superaram|bateram|perderam)\b",
                 re.U,
             ),
         )
@@ -3683,7 +3977,7 @@ def detectar_conflito_placar_clube(texto):
                 if not st or st.startswith((">", "#")):
                     continue
                 for frase in (_dividir_frases_paragrafo(st) or [st]):
-                    fr_norm = _sem_acento_consolidacao(frase).lower()
+                    fr_norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(frase).lower()).strip()
                     toks_fr = set(re.findall(r"[a-z0-9]{2,}", fr_norm))
                     for t_a, p1, p2, t_b, toks_a, toks_b in jogos_espn:
                         if not re.search(
@@ -3691,19 +3985,25 @@ def detectar_conflito_placar_clube(texto):
                             fr_norm,
                         ):
                             continue
-                        tem_a = bool(toks_a & toks_fr)
-                        tem_b = bool(toks_b & toks_fr)
+                        tem_a = bool(toks_a & toks_fr) or _apelidos_casam_com_time_espn(fr_norm, toks_a, mapa_apelidos)
+                        tem_b = bool(toks_b & toks_fr) or _apelidos_casam_com_time_espn(fr_norm, toks_b, mapa_apelidos)
                         if not (tem_a ^ tem_b):
                             continue
                         time_presente = t_a if tem_a else t_b
-                        # Por quê: só acusa quando outro clube nomeado substitui o segundo time registrado pela ESPN no mesmo placar.
+                        # Por quê: só acusa quando outro clube nomeado (que não é apelido de nenhum dos 2 times) substitui o adversário da ESPN.
                         for rx_c in rx_clubes_ctx:
                             for m_c in rx_c.finditer(frase):
                                 cand = m_c.group(1).strip()
                                 toks_cand = _tokens_distintivos_clube_placar(cand)
                                 if not toks_cand or (toks_cand <= _TOKENS_GENERICOS_CLUBE_PLACAR):
                                     continue
-                                if (toks_cand & toks_a) or (toks_cand & toks_b):
+                                cand_norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(cand).lower()).strip()
+                                if (
+                                    (toks_cand & toks_a)
+                                    or (toks_cand & toks_b)
+                                    or _apelidos_casam_com_time_espn(cand_norm, toks_a, mapa_apelidos)
+                                    or _apelidos_casam_com_time_espn(cand_norm, toks_b, mapa_apelidos)
+                                ):
                                     continue
                                 msg = (
                                     f"Placar {p1}x{p2}: corpo cita '{cand}' com '{time_presente}', "
@@ -5245,15 +5545,19 @@ def validar_roteiro_md(
     try:
         from .consolidacao import (
             deduplicar_giros_contra_manchetes,
+            filtrar_bullets_ocos_sem_fato,
             limitar_itens_giro_markdown,
             normalizar_e_deduplicar_giro,
+            remover_subtitulos_genericos_redundantes_giro,
             unificar_secoes_giro_duplicadas,
         )
 
         giro_unif, info_unif_g = unificar_secoes_giro_duplicadas(atual)
-        giro_norm, st_g = normalizar_e_deduplicar_giro(giro_unif)
+        giro_sem_ocos = filtrar_bullets_ocos_sem_fato(giro_unif)
+        giro_norm, st_g = normalizar_e_deduplicar_giro(giro_sem_ocos)
         giro_dedup = deduplicar_giros_contra_manchetes(giro_norm)
-        giro_final, remov_teto_giro = limitar_itens_giro_markdown(giro_dedup, programa=programa)
+        giro_lim, remov_teto_giro = limitar_itens_giro_markdown(giro_dedup, programa=programa)
+        giro_final, _ = remover_subtitulos_genericos_redundantes_giro(giro_lim, programa=programa, idioma=idioma)
         if giro_final != atual:
             if auto_corrigir:
                 atual = sanitizar_markdown_estrutural(giro_final)

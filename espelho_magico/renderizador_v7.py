@@ -221,13 +221,17 @@ def _resolver_categoria_item_giro(
 
 
 def _renderizar_bloco_giro_v7(itens: list[ItemGiroV7], programa: str) -> list[str]:
-    """Renderiza `## Giro Rápido` com bullets atômicos `- **Rótulo:** texto` e grupos de no máximo 5–6 itens."""
+    """Renderiza `## Giro Rápido` com bullets atômicos `- **Rótulo:** texto` sem subtítulos `###` genéricos redundantes."""
+    from .consolidacao import eh_bullet_oco_sem_fato
+
     limpos: list[ItemGiroV7] = []
     vistos: set[str] = set()
     for it in itens:
         rot = str(it.rotulo or "").strip()
         txt = _limpar_bullet_texto(it.texto)
         if not rot or not txt:
+            continue
+        if eh_bullet_oco_sem_fato(f"- **{rot}:** {txt}"):
             continue
         chave = _norm_ascii(f"{rot} {txt[:90]}")
         if chave in vistos:
@@ -277,8 +281,12 @@ def _renderizar_bloco_giro_v7(itens: list[ItemGiroV7], programa: str) -> list[st
             toks_cats_ativas.append((cat, toks_c))
     grupos_por_cat = grupos_sem_sobreposicao
 
+    neutros_norm_set = {_norm_ascii(n) for n in neutros_prog if str(n).strip()}
     cats_com_multiplos = [c for c, lst in grupos_por_cat.items() if len(lst) >= 2]
-    precisa_subsecoes = len(limpos) > max_sem_h3 or len(cats_com_multiplos) >= 2
+    cats_tematicas_reais = [c for c in cats_com_multiplos if _norm_ascii(c) not in neutros_norm_set]
+    # Por quê: quando não há >= 2 categorias temáticas distintas (ex.: 7 itens caindo em 'Destaques Esportivos' +
+    # 'Outros Destaques Esportivos') e o total é <= 9 bullets, consolida em lista direta sem ### artificiais.
+    precisa_subsecoes = len(limpos) > 9 or len(cats_tematicas_reais) >= 2
     if not precisa_subsecoes:
         for it in limpos:
             linhas.append(f"- **{it.rotulo}:** {it.texto}")

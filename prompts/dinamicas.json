@@ -2,6 +2,22 @@
   "mega_edicao_conducao_prioritaria": "metralhadora_de_fatos",
   "mega_edicao_peso": 2,
   "janela_anti_repeticao_episodios": 3,
+  "gatilhos_luto_abertura_pt": [
+    "óbito", "óbitos", "obito", "obitos", "morte", "mortes", "morreu", "morreram",
+    "faleceu", "faleceram", "homicídio", "homicídios", "homicidio", "homicidios",
+    "tragédia", "tragédias", "tragedia", "tragedias", "vítima fatal", "vítimas fatais",
+    "vitima fatal", "vitimas fatais", "acidente fatal", "chacina"
+  ],
+  "gatilhos_luto_abertura_en": [
+    "death", "deaths", "died", "fatality", "fatalities", "homicide", "homicides",
+    "tragedy", "tragedies", "fatal crash", "fatal accident", "fatal Victims", "fatal victims"
+  ],
+  "aberturas_bloqueadas_luto": [
+    "velorio_ironico", "fofoca_de_firma", "gancho_choque", "choque_de_numeros"
+  ],
+  "aberturas_preferidas_luto": [
+    "manchete_seca", "vinheta_seca_na_lata", "gancho_na_capa"
+  ],
   "programas_permitidos": {
     "abertura.fofoca_de_firma": ["Boletim Fora de Ordem", "Ata de Reunião", "Fechamento de Caixa"],
     "conducao.efeito_domino": ["Boletim Fora de Ordem", "Ata de Reunião", "Fechamento de Caixa"],
@@ -33,7 +49,7 @@
       "ritmo_cadenciado": "Ritmo Cadenciado: APRESENTADOR e APRESENTADORA cobrem tudo com 2–3 trocas de respiro na capa e notas enxutas sem correria",
       "metralhadora_de_fatos": "Metralhadora de Fatos: APRESENTADOR e APRESENTADORA cobrem todas as pautas/números com 1 comentário ácido curto por bloco",
       "efeito_domino": "Efeito Dominó: APRESENTADOR dá o fato e APRESENTADORA crava em 1 frase o impacto no bolso ou no trabalho",
-      "foco_no_dominio": "Olhar Prático: APRESENTADOR dá o fato e APRESENTADORA cobra impacto real na prática (campo, tela, gameplay ou código)"
+      "foco_no_dominio": "Olhar Prático: APRESENTADOR dá o fato e APRESENTADORA cobra impacto real na prática ({DOMINIO_PRATICO})"
     },
     "assinatura": {
       "selo_detector_bullshit": "Sem anunciar rótulo, APRESENTADOR e APRESENTADORA dão nota (0–10) por ângulos distintos (dados vs. cara de pau) a 1 desculpa do dia.",

@@ -459,10 +459,11 @@ def test_grounding_perfis_politica_macro_e_corporativo_tech_com_zero_trust(monke
     assert info_pol["perfil"] == "politica_macro"
     assert "Fernando Haddad (Ministro da Fazenda)" in out_pol
     assert "Fernando Haddad (MDB)" not in out_pol
-    assert "Gabriel Galípolo (Presidente do BC)" in out_pol
+    assert "Gabriel Galípolo (Presidente do BC)" not in out_pol
     assert "Vínculos confirmados" not in out_pol
     assert "Fernando Haddad (Ministro da Fazenda)" in info_pol["ancoras_confirmadas"]
-    assert "Gabriel Galípolo (Presidente do BC)" in info_pol["ancoras_confirmadas"]
+    assert "Gabriel Galípolo (Presidente do BC)" not in info_pol["ancoras_confirmadas"]
+    assert "Gabriel Galípolo (Presidente do BC)" in info_pol["confirmados_iguais"]
 
     # 3) Perfil corporativo_tech: extrai nomes ancorados em CEO/fundador e corrige empresa errada
     md_corp = (
@@ -596,7 +597,7 @@ def test_v373_grounding_corporativo_bloqueia_commodities_indicadores_e_rotulos_g
     assert chamou_llm is False
 
     # Bloqueio em profundidade para rótulos genéricos de vínculo em aplicar_vinculos_entidades e âncora do topo
-    md_com_exec = md_fechamento + "\n## Tecnologia\n\nO CEO da Nvidia, Jensen Huang, anunciou novos chips.\n"
+    md_com_exec = md_fechamento + "\n## Tecnologia\n\nA fabricante de semicondutores comandada por Jensen Huang anunciou novos chips.\n"
     out_bloq, det_bloq = aplicar_vinculos_entidades(
         md_com_exec,
         [

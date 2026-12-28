@@ -449,6 +449,9 @@ CONSOLIDACAO_PADROES_ASSUNTO_ERRATA_REENVIO = list(
     CONSOLIDACAO.get("padroes_assunto_errata_reenvio") or []
 )
 CONSOLIDACAO_PADROES_BULLETS_OCOS = list(CONSOLIDACAO.get("padroes_bullets_ocos") or [])
+CONSOLIDACAO_PADROES_AUTOPROMOCAO_NEWSLETTER = list(
+    CONSOLIDACAO.get("padroes_autopromocao_newsletter") or []
+)
 CONSOLIDACAO_GIRO_DEDUP_LIMIAR_CONTENCAO = float(CONSOLIDACAO.get("giro_dedup_limiar_contencao", 0.45))
 CONSOLIDACAO_GIRO_DEDUP_MIN_TOKENS = max(1, int(CONSOLIDACAO.get("giro_dedup_min_tokens_comuns", 3)))
 CONSOLIDACAO_PARAGRAFO_REDUNDANTE_LIMIAR = float(
@@ -993,6 +996,9 @@ SPOTIFY_COPY_MAX_TITULO_PT = max(
 SPOTIFY_COPY_MAX_TITULO_EN = max(
     30, int(SPOTIFY_COPY_CFG.get("max_chars_titulo_en", 95))
 )
+SPOTIFY_COPY_MAX_CHARS_P1 = max(
+    40, int(SPOTIFY_COPY_CFG.get("max_chars_p1", 120))
+)
 SPOTIFY_COPY_MAX_RETRIES = max(
     0, int(SPOTIFY_COPY_CFG.get("max_retries_validacao", 1))
 )
@@ -1005,6 +1011,7 @@ SPOTIFY_COPY_MODELOS = list(
         _env_lista("SPOTIFY_COPY_MODELOS")
         or SPOTIFY_COPY_CFG.get("modelos")
         or [
+            "gemini-3-flash-preview",
             "gemini-helium",
             "gemini-3.5-flash-lite",
             "gemini-3.1-flash-lite",

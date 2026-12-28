@@ -25,6 +25,7 @@
       "TIPO_NOTAS_CURTAS": "listas",
       "RIGOR_FACTUAL": "Rigor em placares, números, datas, modalidades, moedas (US$/R$) e ressalvas (\"rumor\",\"suspeito\",\"pode\",\"investigado\").",
       "PORTAIS_VETADOS": "ge, UOL, ESPN, Lance!, CNN, Bloomberg",
+      "DOMINIO_PRATICO": "campo, tabela e vestiário",
       "ALVO_FECHO": "[clube, diretoria, técnico ou entidade culpada em 3ª pessoa]"
     },
     "Pipoca Vencida": {
@@ -38,6 +39,7 @@
       "TIPO_NOTAS_CURTAS": "listas",
       "RIGOR_FACTUAL": "Rigor em números, datas, meses, cargos, moedas (US$ vs. R$) e ressalvas (\"rumor\", \"suspeito\", \"pode\", \"não confirmado\").",
       "PORTAIS_VETADOS": "The Wrap, Variety, Deadline, The Direct, Omelete, IGN, O Vício, Bloomberg",
+      "DOMINIO_PRATICO": "tela, roteiro e bilheteria",
       "ALVO_FECHO": "[estúdio ou streaming culpado do dia em 3ª pessoa]"
     },
     "Controle Quebrado": {
@@ -51,6 +53,7 @@
       "TIPO_NOTAS_CURTAS": "listas",
       "RIGOR_FACTUAL": "Rigor em números, datas, meses, cargos, moedas (US$ vs. R$) e ressalvas (\"rumor\", \"suspeito\", \"pode\", \"não confirmado\").",
       "PORTAIS_VETADOS": "IGN, Bloomberg, Kotaku, Eurogamer, Voxel, The Enemy, Canaltech",
+      "DOMINIO_PRATICO": "gameplay, desempenho e bolso gamer",
       "ALVO_FECHO": "[estúdio ou publisher culpada do dia em 3ª pessoa]"
     },
     "Hackeando o Problema": {
@@ -64,6 +67,7 @@
       "TIPO_NOTAS_CURTAS": "listas",
       "RIGOR_FACTUAL": "Rigor em números, datas, meses, cargos, moedas (US$ vs. R$) e ressalvas (\"rumor\", \"suspeito\", \"pode\", \"sem ameaça imediata\").",
       "PORTAIS_VETADOS": "Tecnoblog, Canaltech, Olhar Digital, Bloomberg, The Verge, TechCrunch",
+      "DOMINIO_PRATICO": "segurança, sistema e usuário",
       "ALVO_FECHO": "[big tech ou diretoria culpada do dia em 3ª pessoa]"
     },
     "Alucinação Sintética": {
@@ -77,6 +81,7 @@
       "TIPO_NOTAS_CURTAS": "listas",
       "RIGOR_FACTUAL": "Rigor em números, datas, meses, cargos, moedas (US$ vs. R$) e ressalvas (\"rumor\", \"suspeito\", \"pode\", \"sem ameaça imediata\").",
       "PORTAIS_VETADOS": "Tecnoblog, Canaltech, Bloomberg, The Verge, TechCrunch, The Information",
+      "DOMINIO_PRATICO": "uso real, custo e produto",
       "ALVO_FECHO": "[empresa de IA ou CEO culpado do dia em 3ª pessoa]"
     },
     "Ata de Reunião": {
@@ -90,6 +95,7 @@
       "TIPO_NOTAS_CURTAS": "listas",
       "RIGOR_FACTUAL": "Rigor em números, datas, meses, cargos, moedas (US$ vs. R$) e ressalvas (\"rumor\", \"suspeito\", \"pode\", \"sem ameaça imediata\").",
       "PORTAIS_VETADOS": "Bloomberg, Valor, Exame, InfoMoney, Wall Street Journal, TechCrunch",
+      "DOMINIO_PRATICO": "rotina da firma, carreira e caixa",
       "ALVO_FECHO": "[empresa ou chefia culpada do dia em 3ª pessoa]"
     },
     "Diagnóstico Sincero": {
@@ -103,6 +109,7 @@
       "TIPO_NOTAS_CURTAS": "listas",
       "RIGOR_FACTUAL": "Rigor em números, datas, modalidades, moedas (US$/R$) e ressalvas (\"pode\",\"associação\",\"preliminar\",\"em ratos\",\"em células\",\"não confirmado\").",
       "PORTAIS_VETADOS": "g1, UOL, VivaBem, Folha, BBC, Metrópoles, Bloomberg",
+      "DOMINIO_PRATICO": "saúde real, paciente e consultório",
       "ALVO_FECHO": "[indústria, estudo ou picareta culpado em 3ª pessoa]"
     },
     "Fechamento de Caixa": {
@@ -116,6 +123,7 @@
       "TIPO_NOTAS_CURTAS": "indicadores",
       "RIGOR_FACTUAL": "Rigor em números, %, datas, cargos, moedas (US$/R$/€) e ressalvas (\"rumor\",\"estimativa\",\"projeção\",\"investigado\",\"pode\").",
       "PORTAIS_VETADOS": "Bloomberg, Valor, InfoMoney, Brazil Journal, Reuters, Estadão",
+      "DOMINIO_PRATICO": "bolso, juros e caixa",
       "ALVO_FECHO": "[banco, empresa ou autoridade culpada em 3ª pessoa]"
     },
     "Boletim Fora de Ordem": {
@@ -129,6 +137,7 @@
       "TIPO_NOTAS_CURTAS": "listas",
       "RIGOR_FACTUAL": "Rigor em números, datas, cargos, moedas (US$/R$) e ressalvas (\"suspeito\",\"investigado\",\"alega\",\"rumor\",\"pode\").",
       "PORTAIS_VETADOS": "g1, Folha, Estadão, UOL, CNN, Bloomberg, Reuters",
+      "DOMINIO_PRATICO": "bolso, rua e vida real",
       "ALVO_FECHO": "[governo, político ou empresa culpada em 3ª pessoa]"
     }
   },

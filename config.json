@@ -385,6 +385,41 @@
       "rb leipzig": "leipzig",
       "red bull bragantino": "bragantino"
     },
+    "apelidos_clubes_placar": {
+      "citizens": ["manchester city"],
+      "city": ["manchester city"],
+      "red devils": ["manchester united"],
+      "gunners": ["arsenal"],
+      "spurs": ["tottenham", "spurs"],
+      "tottenham": ["tottenham", "spurs"],
+      "blues": ["chelsea"],
+      "reds": ["liverpool"],
+      "magpies": ["newcastle"],
+      "verdao": ["palmeiras"],
+      "alviverde": ["palmeiras", "coritiba", "juventude", "goias"],
+      "rubro negro": ["flamengo", "athletico pr", "sport", "vitoria"],
+      "timao": ["corinthians"],
+      "tricolor": ["sao paulo", "gremio", "fluminense", "bahia", "fortaleza"],
+      "alvinegro": ["corinthians", "botafogo", "atletico mg", "santos", "ceara"],
+      "peixe": ["santos"],
+      "galo": ["atletico mg"],
+      "raposa": ["cruzeiro"],
+      "celeste": ["cruzeiro"],
+      "colorado": ["internacional"],
+      "imortal": ["gremio"],
+      "fogao": ["botafogo"],
+      "glorioso": ["botafogo"],
+      "gigante da colina": ["vasco"],
+      "cruz maltino": ["vasco"],
+      "cruzmaltino": ["vasco"],
+      "leao": ["fortaleza", "sport", "vitoria", "remo"],
+      "merengues": ["real madrid"],
+      "blancos": ["real madrid"],
+      "cules": ["barcelona"],
+      "blaugrana": ["barcelona"],
+      "bavaros": ["bayern munich", "bayern"],
+      "parisienses": ["paris saint germain", "psg"]
+    },
     "dias_janela_segunda": 3,
     "garantir_janela_segunda": true,
     "dias_max_pendentes": 5,
@@ -610,7 +645,26 @@
       "\\b(?:article|piece|report|guide|video|essay|feature|list|look)\\s+(?:explores|examines|breaks\\s+down|explains|looks\\s+(?:at|back\\s+at)|dives\\s+into|outlines|lists|ranks|shares|reviews|revisits)\\s+(?:how|why|what|whether|the\\s+(?:history|reasons?|best|top|evolution|secret|rise|origins?))\\b",
       "^(?:a\\s+look\\s+(?:at|back\\s+at)|explores\\s+(?:how|why)|explains\\s+(?:how|why)|breaks\\s+down\\s+(?:how|why)|looks\\s+back\\s+at\\s+how|read\\s+more\\s+about|watch\\s+how|check\\s+out\\s+(?:the|how|why))\\b",
       "\\b(?:explores|examines|explains)\\s+why\\s+there\\s+(?:are|is)\\s+no\\b",
-      "\\b(?:shares|offers|outlines)\\s+(?:tips|advice|ways|strategies)\\s+(?:for|on|to)\\b"
+      "\\b(?:shares|offers|outlines)\\s+(?:tips|advice|ways|strategies)\\s+(?:for|on|to)\\b",
+      "\\bespecialistas\\s+(?:analisam|explicam|apontam|avaliam)\\s+(?:por\\s+que|como)\\b",
+      "\\bespecialistas\\s+alertam\\s+para\\s+a\\s+import[âa]ncia\\s+de\\s+identificar\\b",
+      "\\bestudos\\s+explicam\\s+(?:a\\s+composi[çc][ãa]o|como\\s+funcionam?|por\\s+que)\\b",
+      "\\bferramentas\\s+interativas\\s+(?:agora\\s+)?permitem\\s+que\\s+usu[áa]rios\\s+testem\\b",
+      "\\btentando\\s+adivinhar\\s+o\\s+ano\\s+e\\s+(?:o\\s+)?local\\b",
+      "\\bexigindo\\s+medidas\\s+de\\s+prote[çc][ãa]o\\s+e\\s+aten[çc][ãa]o\\s+aos\\s+sinais\\s+de\\s+alerta\\b",
+      "\\brecent\\s+inquiries\\s+into\\s+.+?\\s+have\\s+clarified\\s+its\\s+role\\b",
+      "\\bnutritionists\\s+are\\s+highlighting\\s+.+?\\s+as\\s+the\\s+season'?s\\s+essential\\b",
+      "\\b(?:overview|roundup|summary|look)\\s+(?:exploring|examining|looking\\s+at)\\s+(?:how|why|what)\\b"
+    ],
+    "padroes_autopromocao_newsletter": [
+      "\\bmilestone\\s+reach\\s+of\\s+smart\\b",
+      "\\bengaging\\s+with\\s+leading\\s+national\\s+business\\s+newsletters?\\b",
+      "\\b(?:our|across\\s+our)\\s+(?:daily\\s+)?(?:business\\s+)?newsletters?\\b",
+      "\\bcanadian\\s+young\\s+professionals\\s+and\\s+policy\\s+influencers\\b",
+      "\\badvertise\\s+with\\s+(?:the\\s+peak|us)\\b",
+      "\\breach(?:ing)?\\s+(?:over\\s+|more\\s+than\\s+)?[\\d,.]+\\+?\\s*(?:k|m|million|thousand)?\\s*(?:smart|canadian|ambitious|readers?|subscribers?|professionals|leaders)\\b",
+      "\\bnossas?\\s+newsletters?\\s+(?:di[áa]rias?\\s+)?(?:alcan[çc]am|somam|re[úu]nem)\\b",
+      "\\b\\+?[\\d,.]+\\s*(?:mil|k)?\\s*(?:leitores|assinantes|l[íi]deres)\\s+(?:que\\s+(?:acompanham|leem|abrem)|engajados\\s+com\\s+a\\s+newsletter)\\b"
     ],
     "giro_dedup_limiar_contencao": 0.45,
     "giro_dedup_min_tokens_comuns": 3,
@@ -1305,10 +1359,12 @@
     "prompt_en": "prompts/spotify_en_the_out_of_order_dispatch.md",
     "max_chars_titulo_pt": 95,
     "max_chars_titulo_en": 95,
+    "max_chars_p1": 120,
     "max_retries_validacao": 1,
     "timeout_s": 25,
     "temperature": 0.3,
     "modelos": [
+      "gemini-3-flash-preview",
       "gemini-helium",
       "gemini-3.5-flash-lite",
       "gemini-3.1-flash-lite",
@@ -1748,6 +1804,22 @@
     "mega_edicao_conducao_prioritaria": "metralhadora_de_fatos",
     "mega_edicao_peso": 2,
     "janela_anti_repeticao_episodios": 3,
+    "gatilhos_luto_abertura_pt": [
+      "óbito", "óbitos", "obito", "obitos", "morte", "mortes", "morreu", "morreram",
+      "faleceu", "faleceram", "homicídio", "homicídios", "homicidio", "homicidios",
+      "tragédia", "tragédias", "tragedia", "tragedias", "vítima fatal", "vítimas fatais",
+      "vitima fatal", "vitimas fatais", "acidente fatal", "chacina"
+    ],
+    "gatilhos_luto_abertura_en": [
+      "death", "deaths", "died", "fatality", "fatalities", "homicide", "homicides",
+      "tragedy", "tragedies", "fatal crash", "fatal accident", "fatal Victims", "fatal victims"
+    ],
+    "aberturas_bloqueadas_luto": [
+      "velorio_ironico", "fofoca_de_firma", "gancho_choque", "choque_de_numeros"
+    ],
+    "aberturas_preferidas_luto": [
+      "manchete_seca", "vinheta_seca_na_lata", "gancho_na_capa"
+    ],
     "programas_permitidos": {
       "abertura.fofoca_de_firma": ["Boletim Fora de Ordem", "Ata de Reunião", "Fechamento de Caixa"],
       "conducao.efeito_domino": ["Boletim Fora de Ordem", "Ata de Reunião", "Fechamento de Caixa"],
@@ -1779,7 +1851,7 @@
         "ritmo_cadenciado": "Ritmo Cadenciado: APRESENTADOR e APRESENTADORA cobrem tudo com 2–3 trocas de respiro na capa e notas enxutas sem correria",
         "metralhadora_de_fatos": "Metralhadora de Fatos: APRESENTADOR e APRESENTADORA cobrem todas as pautas/números com 1 comentário ácido curto por bloco",
         "efeito_domino": "Efeito Dominó: APRESENTADOR dá o fato e APRESENTADORA crava em 1 frase o impacto no bolso ou no trabalho",
-        "foco_no_dominio": "Olhar Prático: APRESENTADOR dá o fato e APRESENTADORA cobra impacto real na prática (campo, tela, gameplay ou código)"
+        "foco_no_dominio": "Olhar Prático: APRESENTADOR dá o fato e APRESENTADORA cobra impacto real na prática ({DOMINIO_PRATICO})"
       },
       "assinatura": {
         "selo_detector_bullshit": "Sem anunciar rótulo, APRESENTADOR e APRESENTADORA dão nota (0–10) por ângulos distintos (dados vs. cara de pau) a 1 desculpa do dia.",

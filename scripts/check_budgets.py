@@ -8,7 +8,6 @@ import ast
 import builtins
 import hashlib
 import json
-import py_compile
 import re
 import sys
 from pathlib import Path
@@ -80,10 +79,11 @@ def _diferencas_dict(a, b, prefixo: str = "") -> list[str]:
     return diffs
 
 
-def verificar_nomes_indefinidos_ast(path: Path) -> list[tuple[int, str]]:
+def verificar_nomes_indefinidos_ast(path: Path, tree: ast.AST | None = None) -> list[tuple[int, str]]:
     """Verificação AST leve equivalente a F821 para evitar bugs de import/nome ausente mesmo sem ruff."""
-    src = path.read_text(encoding="utf-8")
-    tree = ast.parse(src, filename=str(path))
+    if tree is None:
+        src = path.read_text(encoding="utf-8")
+        tree = ast.parse(src, filename=str(path))
     issues: list[tuple[int, str]] = []
 
     def collect_targets(target: ast.AST, out: set[str]) -> None:
@@ -373,15 +373,17 @@ def executar_check_budgets(root_dir: Path | str | None = None) -> tuple[int, lis
         linhas.append("  [FALHA] config.json ou prompts/dinamicas.json ausente")
         falhas += 1
 
-    # 4. py_compile e verificação AST F821-like nos módulos principais.
+    # 4. Compilação em memória (sem gravar .pyc no OneDrive) e verificação AST F821-like em passe único.
     arquivos_py = _coletar_arquivos_python(root)
     linhas.append(f"[Integridade Python ({len(arquivos_py)} arquivo(s))]")
     erros_comp = 0
     erros_ast = 0
     for arq_py in arquivos_py:
         chave_cache_py = None
+        raw_bytes: bytes | None = None
         try:
-            sha_py = hashlib.sha256(arq_py.read_bytes()).hexdigest()
+            raw_bytes = arq_py.read_bytes()
+            sha_py = hashlib.sha256(raw_bytes).hexdigest()
             chave_cache_py = (str(arq_py.resolve()), sha_py)
         except Exception:
             chave_cache_py = None
@@ -394,24 +396,26 @@ def executar_check_budgets(root_dir: Path | str | None = None) -> tuple[int, lis
                 falhas += 1
             continue
         try:
-            py_compile.compile(str(arq_py), doraise=True)
-        except py_compile.PyCompileError as exc:
+            src_py = (raw_bytes.decode("utf-8") if raw_bytes is not None else arq_py.read_text(encoding="utf-8"))
+            tree_py = ast.parse(src_py, filename=str(arq_py))
+            compile(tree_py, str(arq_py), "exec")
+        except SyntaxError as exc:
+            linhas.append(f"  [FALHA] syntax error em {arq_py.name}: {exc}")
+            erros_comp += 1
+            falhas += 1
+            continue
+        except Exception as exc:
             linhas.append(f"  [FALHA] py_compile {arq_py.name}: {exc}")
             erros_comp += 1
             falhas += 1
             continue
-        try:
-            indefs = verificar_nomes_indefinidos_ast(arq_py)
-            if chave_cache_py is not None:
-                _CACHE_AST_POR_SHA256[chave_cache_py] = list(indefs)
-            if indefs:
-                amostra = ", ".join(f"L{ln}:{nm}" for ln, nm in indefs[:5])
-                linhas.append(f"  [FALHA] nome indefinido (AST) em {arq_py.name}: {amostra}")
-                erros_ast += len(indefs)
-                falhas += 1
-        except SyntaxError as exc:
-            linhas.append(f"  [FALHA] syntax error em {arq_py.name}: {exc}")
-            erros_comp += 1
+        indefs = verificar_nomes_indefinidos_ast(arq_py, tree=tree_py)
+        if chave_cache_py is not None:
+            _CACHE_AST_POR_SHA256[chave_cache_py] = list(indefs)
+        if indefs:
+            amostra = ", ".join(f"L{ln}:{nm}" for ln, nm in indefs[:5])
+            linhas.append(f"  [FALHA] nome indefinido (AST) em {arq_py.name}: {amostra}")
+            erros_ast += len(indefs)
             falhas += 1
     if erros_comp == 0 and erros_ast == 0:
         linhas.append("  [OK]    py_compile 0 erro(s) · AST nomes indefinidos 0")

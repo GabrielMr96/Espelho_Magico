@@ -1213,7 +1213,6 @@ def test_v31_bloqueia_enquetes_comentarios_leitores_e_preserva_pesquisas_reais()
 def test_v31_dispatch_en_trava_genero_vocal_fontes_lollipops_e_regras_roleta():
     from espelho_magico.prompt_renderer import (
         carregar_dinamicas,
-        listar_combinacoes_dinamicas,
         renderizar_prompt_programa,
         validar_todas_combinacoes_prompts,
     )
@@ -1240,11 +1239,33 @@ def test_v31_dispatch_en_trava_genero_vocal_fontes_lollipops_e_regras_roleta():
     for prog, stats in resumo.items():
         assert stats["max"] <= 4500, f"{prog} acima de 4500: {stats['max']}"
 
-    for _, textos_pt in listar_combinacoes_dinamicas("pt"):
+    # Cobertura ortogonal de 100% dos módulos individuais de todos os slots PT (o teto do produto cartesiano
+    # completo já é auditado acima por `validar_todas_combinacoes_prompts()`, evitando 38.400 logs redundantes).
+    listas_slots_pt = [
+        (slot, list(mapa.values()))
+        for slot, mapa in din["pt"].items()
+        if isinstance(mapa, dict) and mapa
+    ]
+    n_amostras_ortogonais = max(len(vals) for _, vals in listas_slots_pt)
+    mapa_slot_para_chave = {
+        "abertura": "DINAMICA_ABERTURA",
+        "atrito": "DINAMICA_ATRITO",
+        "conducao": "DINAMICA_CONDUCAO",
+        "quadro": "QUADRO_ASSINATURA",
+        "saideira": "DINAMICA_SAIDEIRA",
+        "fecho": "DINAMICA_FECHO",
+    }
+    for idx_o in range(n_amostras_ortogonais):
+        textos_pt = {
+            mapa_slot_para_chave[slot]: vals[idx_o % len(vals)]
+            for slot, vals in listas_slots_pt
+            if slot in mapa_slot_para_chave
+        }
         txt_boletim = renderizar_prompt_programa(
             "Boletim Fora de Ordem",
             dinamicas_forcadas=textos_pt,
             persistir_dinamicas=False,
+            emitir_log=False,
         )
         assert len(txt_boletim) <= 4500
         assert "PROIBIDO numerar ou usar ordinais" in txt_boletim

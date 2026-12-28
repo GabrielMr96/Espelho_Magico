@@ -148,6 +148,40 @@ _RE_GABARITO_QUIZ_MD = re.compile(
     re.I | re.M,
 )
 
+_GATILHOS_LUTO_PT_PADRAO = (
+    "óbito", "óbitos", "obito", "obitos", "morte", "mortes", "morreu", "morreram",
+    "faleceu", "faleceram", "homicídio", "homicídios", "homicidio", "homicidios",
+    "tragédia", "tragédias", "tragedia", "tragedias", "vítima fatal", "vítimas fatais",
+    "vitima fatal", "vitimas fatais", "acidente fatal", "chacina",
+)
+_GATILHOS_LUTO_EN_PADRAO = (
+    "death", "deaths", "died", "fatality", "fatalities", "homicide", "homicides",
+    "tragedy", "tragedies", "fatal crash", "fatal accident", "fatal victims",
+)
+
+
+def markdown_contem_luto(md_texto, idioma="pt", dados_dinamicas=None):
+    """Detecta sinais explícitos de óbito/morte real ou tragédia no `.md` para bloquear aberturas sarcásticas."""
+    if not md_texto or not str(md_texto).strip():
+        return False
+    try:
+        eh_en = str(idioma or "pt").strip().lower().startswith("en")
+        dados = dados_dinamicas if isinstance(dados_dinamicas, dict) else carregar_dinamicas()
+        chave_gat = "gatilhos_luto_abertura_en" if eh_en else "gatilhos_luto_abertura_pt"
+        padrao_gat = _GATILHOS_LUTO_EN_PADRAO if eh_en else _GATILHOS_LUTO_PT_PADRAO
+        lista_gat = [
+            str(g).strip()
+            for g in (dados.get(chave_gat) or padrao_gat)
+            if str(g).strip()
+        ]
+        if not lista_gat:
+            return False
+        alt = "|".join(re.escape(g) for g in sorted(set(lista_gat), key=len, reverse=True))
+        rx = re.compile(rf"(?<![A-Za-zÀ-ÿ0-9])(?:{alt})(?![A-Za-zÀ-ÿ0-9])", re.I)
+        return bool(rx.search(str(md_texto)))
+    except Exception:
+        return False
+
 
 def markdown_contem_quiz(md_texto):
     """Detecta quiz por título explícito OU estrutura (gabarito real precedido por pergunta/opções)."""
@@ -560,8 +594,9 @@ def sortear_dinamicas_programa(
     mega_edicao=False,
     rng=None,
     data_ref=None,
+    md_texto="",
 ):
-    """Sorteia módulos dos 5 pools globais respeitando `programas_permitidos`, janela de 3 episódios e anti-colisão PT-BR.
+    """Sorteia módulos dos 5 pools globais respeitando `programas_permitidos`, janela de 3 episódios, anti-colisão PT-BR e trava de luto.
 
     `The Out of Order Dispatch` (idioma == 'en') mantém histórico e sorteio 100% independentes dos programas PT-BR.
     """
@@ -573,6 +608,23 @@ def sortear_dinamicas_programa(
     gerador = rng or random.Random()
     chave_prog = _normalizar_chave_programa(nome_programa) or (nome_programa or "").strip().lower()
     conducao_prioritaria = str(dados.get("mega_edicao_conducao_prioritaria") or "metralhadora_de_fatos").strip()
+    em_luto = markdown_contem_luto(md_texto, idioma=idioma, dados_dinamicas=dados)
+    aberturas_bloq_luto = {
+        str(x).strip()
+        for x in (
+            dados.get("aberturas_bloqueadas_luto")
+            or ["velorio_ironico", "fofoca_de_firma", "gancho_choque", "choque_de_numeros"]
+        )
+        if str(x).strip()
+    }
+    aberturas_pref_luto = [
+        str(x).strip()
+        for x in (
+            dados.get("aberturas_preferidas_luto")
+            or ["manchete_seca", "vinheta_seca_na_lata", "gancho_na_capa"]
+        )
+        if str(x).strip()
+    ]
     try:
         peso_mega = max(1, int(dados.get("mega_edicao_peso") or 2))
     except Exception:
@@ -608,6 +660,16 @@ def sortear_dinamicas_programa(
             candidatos = _filtrar_candidatos_por_programa(dados, slot, candidatos_brutos, nome_programa=nome_programa)
             if not candidatos:
                 raise ErroRenderizacaoPrompt(f"Slot '{slot}' sem itens válidos para '{idioma}'.")
+
+            # Trava de luto: quando o .md contém óbito/morte real ou tragédia, bloqueia aberturas sarcásticas
+            # (ex.: Velório Irônico) e restringe às aberturas neutras/secas (ex.: Manchete Seca).
+            if slot == "abertura" and em_luto:
+                sem_sarcasmo = [c for c in candidatos if c not in aberturas_bloq_luto]
+                preferidas_disp = [c for c in aberturas_pref_luto if c in sem_sarcasmo]
+                if preferidas_disp:
+                    candidatos = preferidas_disp
+                elif sem_sarcasmo:
+                    candidatos = sem_sarcasmo
 
             # Reconstrói os últimos N IDs do mesmo programa (compatível com registros legados sem `historico_slots`).
             recentes_raw = hist_slots_ant.get(slot)
@@ -696,9 +758,49 @@ def _resolver_textos_dinamicas(
     mega_edicao=False,
     rng=None,
     chaves_necessarias=None,
+    md_texto="",
 ):
     """Resolve dinamicamente as chaves de roleta presentes no template por override ou sorteio anti-repetição."""
     alvo_chaves = tuple(chaves_necessarias) if chaves_necessarias is not None else CHAVES_DINAMICAS
+    dados_din = None
+    em_luto = False
+    if md_texto:
+        try:
+            dados_din = carregar_dinamicas(caminho_dinamicas=caminho_dinamicas)
+            em_luto = markdown_contem_luto(md_texto, idioma=idioma, dados_dinamicas=dados_din)
+        except Exception:
+            em_luto = False
+
+    def _aplicar_override_luto(ids_d, textos_d):
+        if not em_luto or "DINAMICA_ABERTURA" not in textos_d or not isinstance(dados_din, dict):
+            return ids_d, textos_d
+        mapa_ab = (dados_din.get(idioma) or {}).get("abertura") or {}
+        bloq = {
+            str(x).strip()
+            for x in (
+                dados_din.get("aberturas_bloqueadas_luto")
+                or ["velorio_ironico", "fofoca_de_firma", "gancho_choque", "choque_de_numeros"]
+            )
+        }
+        pref = [
+            str(x).strip()
+            for x in (dados_din.get("aberturas_preferidas_luto") or ["manchete_seca", "vinheta_seca_na_lata"])
+        ]
+        id_atual = str(ids_d.get("abertura") or "").strip()
+        txt_atual = str(textos_d.get("DINAMICA_ABERTURA") or "")
+        eh_bloq = (id_atual in bloq) or any(
+            cid in bloq and str(mapa_ab.get(cid) or "").strip() == txt_atual for cid in mapa_ab
+        )
+        if eh_bloq:
+            substituto = next((p for p in pref if p in mapa_ab), None)
+            if substituto:
+                ids_d["abertura"] = substituto
+                textos_d["DINAMICA_ABERTURA"] = str(mapa_ab[substituto]).strip()
+                log_detalhe.info(
+                    f"[cyan]🕊 Trava de luto [{escape(str(nome_programa))}]: abertura sarcástica bloqueada -> '{escape(substituto)}'[/cyan]"
+                )
+        return ids_d, textos_d
+
     if isinstance(dinamicas_forcadas, dict) and all(k in dinamicas_forcadas for k in alvo_chaves):
         ids_info = {
             slot: str(dinamicas_forcadas.get(f"id_{slot}") or "custom").strip()
@@ -706,7 +808,7 @@ def _resolver_textos_dinamicas(
             if chave_tpl in alvo_chaves
         }
         textos = {k: str(dinamicas_forcadas[k]).strip() for k in alvo_chaves}
-        return ids_info, textos
+        return _aplicar_override_luto(ids_info, textos)
 
     ids_sort, textos_sort = sortear_dinamicas_programa(
         nome_programa,
@@ -716,13 +818,35 @@ def _resolver_textos_dinamicas(
         persistir=persistir,
         mega_edicao=mega_edicao,
         rng=rng,
+        md_texto=md_texto,
     )
     if isinstance(dinamicas_forcadas, dict):
+        if dados_din is None:
+            try:
+                dados_din = carregar_dinamicas(caminho_dinamicas=caminho_dinamicas)
+            except Exception:
+                dados_din = {}
+        pools_idioma = (dados_din.get(idioma) or {}) if isinstance(dados_din, dict) else {}
         for slot, chave_tpl in _SLOTS_DINAMICAS:
             if chave_tpl in dinamicas_forcadas:
-                textos_sort[chave_tpl] = str(dinamicas_forcadas[chave_tpl]).strip()
-                ids_sort[slot] = str(dinamicas_forcadas.get(f"id_{slot}") or "custom").strip()
-    return ids_sort, textos_sort
+                val_f = str(dinamicas_forcadas[chave_tpl]).strip()
+                mapa_slot = pools_idioma.get(slot) or {}
+                if val_f in mapa_slot:
+                    textos_sort[chave_tpl] = str(mapa_slot[val_f]).strip()
+                    ids_sort[slot] = val_f
+                else:
+                    textos_sort[chave_tpl] = val_f
+                    ids_sort[slot] = str(dinamicas_forcadas.get(f"id_{slot}") or "custom").strip()
+            elif slot in dinamicas_forcadas:
+                val_s = str(dinamicas_forcadas[slot]).strip()
+                mapa_slot = pools_idioma.get(slot) or {}
+                if val_s in mapa_slot:
+                    textos_sort[chave_tpl] = str(mapa_slot[val_s]).strip()
+                    ids_sort[slot] = val_s
+                else:
+                    textos_sort[chave_tpl] = val_s
+                    ids_sort[slot] = "custom"
+    return _aplicar_override_luto(ids_sort, textos_sort)
 
 
 def _formatar_resumo_slots(ids_din):
@@ -822,16 +946,19 @@ def renderizar_prompt_programa(
                 mega_edicao=mega_edicao,
                 rng=rng,
                 chaves_necessarias=chaves_din_pendentes,
+                md_texto=md_texto,
             )
             for chave, texto_val in textos_din.items():
                 prompt_renderizado = prompt_renderizado.replace("{" + chave + "}", texto_val)
 
-        # Reaplica chaves do programa após as dinâmicas porque módulos de `fecho` podem conter `{ALVO_FECHO}`.
+        # Reaplica chaves do programa após as dinâmicas porque módulos podem conter `{ALVO_FECHO}` e `{DOMINIO_PRATICO}`.
         for chave_pos, val_pos in dados_prog.items():
             if isinstance(val_pos, str) and val_pos.strip():
                 tok_pos = "{" + chave_pos + "}"
                 if tok_pos in prompt_renderizado:
                     prompt_renderizado = prompt_renderizado.replace(tok_pos, val_pos.strip())
+        if "{DOMINIO_PRATICO}" in prompt_renderizado:
+            prompt_renderizado = prompt_renderizado.replace("{DOMINIO_PRATICO}", "dia a dia")
 
         prompt_renderizado = _injetar_bloco_quiz_condicional(
             prompt_renderizado, idioma="pt", md_texto=md_texto, incluir_quiz=incluir_quiz
@@ -881,6 +1008,7 @@ def renderizar_prompt_programa(
                 mega_edicao=mega_edicao,
                 rng=rng,
                 chaves_necessarias=chaves_din_ext,
+                md_texto=md_texto,
             )
             for chave, texto_val in textos_din.items():
                 prompt_ext = prompt_ext.replace("{" + chave + "}", texto_val)
@@ -1034,11 +1162,13 @@ def validar_todas_combinacoes_prompts(
         dados_din = carregar_dinamicas(caminho_dinamicas=caminho_dinamicas)
         bloco_din = dados_din.get(idioma_prog) or {}
         base_prog_exp = injetar_vinheta_real(base_prog, numero_edicao=999, data_ref=data_pior_caso, idioma=idioma_prog)
-        alvo_fecho_val = (
-            dados_pt.get("ALVO_FECHO", "").strip()
+        chaves_pos_prog = (
+            {k: v.strip() for k, v in dados_pt.items() if isinstance(v, str) and v.strip()}
             if (idioma_prog == "pt" and isinstance(dados_pt, dict))
-            else ""
+            else {}
         )
+        if idioma_prog == "pt":
+            chaves_pos_prog.setdefault("DOMINIO_PRATICO", "dia a dia")
 
         opcoes_lens_slot = []
         opcoes_pior_slot = {}
@@ -1056,8 +1186,10 @@ def validar_todas_combinacoes_prompts(
             vals_slot = []
             for cid in ids_filtrados:
                 val_txt = str(mapa_slot[cid]).strip()
-                if alvo_fecho_val and "{ALVO_FECHO}" in val_txt:
-                    val_txt = val_txt.replace("{ALVO_FECHO}", alvo_fecho_val)
+                for k_pos, v_pos in chaves_pos_prog.items():
+                    tok_pos = "{" + k_pos + "}"
+                    if tok_pos in val_txt:
+                        val_txt = val_txt.replace(tok_pos, v_pos)
                 if "{" in val_txt or "}" in val_txt:
                     raise ErroRenderizacaoPrompt(f"Módulo '{idioma_prog}.{slot_nome}.{cid}' em '{nome_real}' manteve chave sem substituição.")
                 vals_slot.append(val_txt)

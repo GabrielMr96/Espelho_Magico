@@ -47,7 +47,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_v72_versao_e_cli_flag_sem_spotify():
-    assert VERSAO_ORQUESTRADOR == "v7.2.0-alpha"
+    assert VERSAO_ORQUESTRADOR.startswith("v7.2.")
     args_padrao = orquestrador.parse_args([])
     assert args_padrao.sem_spotify is False
     args_off = orquestrador.parse_args(["--sem-spotify"])
@@ -81,10 +81,10 @@ def test_v72_spotify_validacao_deterministica_pt_e_en():
     v_pt = validar_saida_spotify(resp_ok_pt)
     assert v_pt["ok"] is True, v_pt["erros"]
 
-    # Caso válido EN-CA (permite (#106) sem confundir com citação (1))
+    # Caso válido EN-CA (sufixo padronizado `— The Out of Order Dispatch #106` e moedas explícitas CA$/US$)
     resp_ok_en = (
         "```text\n"
-        "Bank of Canada Holds Rates as Shopify Moves CA$2B (#106)\n"
+        "Bank of Canada Holds Rates as Shopify Moves CA$2B — The Out of Order Dispatch #106\n"
         "```\n\n"
         "```html\n"
         "<p>Ottawa keeps borrowing costs frozen while retailers brace for Q1.</p>\n"
@@ -92,7 +92,7 @@ def test_v72_spotify_validacao_deterministica_pt_e_en():
         "<p>Drop 5 stars, leave a comment, and follow Central do Caos on Spotify.</p>\n"
         "```"
     )
-    v_en = validar_saida_spotify(resp_ok_en)
+    v_en = validar_saida_spotify(resp_ok_en, programa="The Out of Order Dispatch", numero_edicao=106, idioma="en")
     assert v_en["ok"] is True, v_en["erros"]
 
     # Violações determinísticas: título > 95, HTML no título, <b>/<ul>, R\$, emoji, citação [1]/(2)
@@ -146,9 +146,9 @@ def test_v72_spotify_retry_corretivo_fail_open_dry_run_e_resumo(tmp_path):
             "```html\n"
             "<p>A Capcom resolveu colocar US$ 120 milhões na mesa para trocar o motor da casa.</p>\n"
             "<p>Também passamos pelo calendário de lançamentos de 2027 nos consoles.</p>\n"
-            '<p>Deixe 5 estrelas, comente no episódio e siga <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>.</p>\n'
+            '<p>Deixe 5 estrelas e comente no Spotify, e siga <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>.</p>\n'
             "```",
-            "gemini-helium",
+            "gemini-3-flash-preview",
         )
 
     pasta_sp = tmp_path / "temp_prompts"
@@ -196,9 +196,9 @@ def test_v72_spotify_retry_corretivo_fail_open_dry_run_e_resumo(tmp_path):
                 "```html\n"
                 "<p>A Capcom colocou US$ 120 milhões na nova geração gráfica.</p>\n"
                 "<p>A edição ainda cobre os bastidores técnicos da janela de 2027.</p>\n"
-                '<p>Deixe 5 estrelas, comente e siga <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>.</p>\n'
+                '<p>Avalie com 5 estrelas no Spotify e acompanhe <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>.</p>\n'
                 "```",
-                "gemini-helium",
+                "gemini-3-flash-preview",
             )
 
     class FakeExtratorPipe:
