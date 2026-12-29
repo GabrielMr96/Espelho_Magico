@@ -2,7 +2,7 @@
 
 Documento versionado de referência editorial e técnica construído a partir da mineração completa do histórico real armazenado em `resultados_markdown/`, das regras de extração/consolidação/validação e da telemetria de execução do pipeline.
 
-> **Nota sobre escopo:** Os itens marcados como `Pendente` na [Seção 5](#5-roadmap-priorizado-de-melhorias-sugeridas-impacto-vs-esforço) são recomendações documentadas para aprovação futura e ainda não foram implementados no código atual.
+> **Nota sobre escopo:** Os itens marcados como `Pendente` na [Seção 5](#5-roadmap-priorizado-de-melhorias-sugeridas-impacto-vs-esforço) são recomendações documentadas para aprovação futura e ainda não foram implementados no código atual. Para acompanhar a fila ativa de bugs de raiz, virada de temporada e dívidas técnicas (fonte única da verdade), consulte [BACKLOG.md](BACKLOG.md).
 
 ---
 
