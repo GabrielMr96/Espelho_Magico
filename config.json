@@ -303,8 +303,8 @@
       "arquivo_url": "https://www.techdrops.com.br/archive"
     },
     "tns better work": {
-      "tipo": "beehiiv",
-      "arquivo_url": "https://thejobs.com.br/archive",
+      "tipo": "thenews",
+      "arquivo_url": "https://thenews.com.br/newsletter/jobs",
       "turno_override": "ambos"
     },
     "aidrops": {

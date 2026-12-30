@@ -208,11 +208,24 @@ def test_v57_gol_contra_seg_sex_aguarda_tns_sports_sem_queimar_rss(tmp_path):
 
 
 def test_v57_ata_alucinacao_tarde_e_tns_better_work_independente(tmp_path):
+    from espelho_magico.web_sources import _inferir_prefixo_de_url
+
     terca = datetime.date(2026, 12, 15)
     assert config.GRADE_PROGRAMAS["Ata de Reunião"]["turno"] == "tarde"
     assert config.GRADE_PROGRAMAS["Alucinação Sintética"]["turno"] == "tarde"
     assert config.fonte_isenta_de_turno(["tns better work"]) is True
     assert config.fonte_isenta_de_turno(["tns business", "techdrops"]) is False
+    assert config.FONTES_WEB["tns better work"]["tipo"] == "thenews"
+    assert config.FONTES_WEB["tns better work"]["arquivo_url"] == "https://thenews.com.br/newsletter/jobs"
+    assert (
+        _inferir_prefixo_de_url(
+            "https://thenews.com.br/newsletter/jobs/280-o-que-realmente-e-fluencia-em-ia",
+            "<html></html>",
+            None,
+            config.MAPEAMENTO_PREFIXOS,
+        )
+        == "tns better work"
+    )
 
     # De manhã na terça: Ata/Alucinação NÃO elegíveis, mas tns better work passa no Pipeline e na busca web
     assert config.programa_elegivel_na_grade("Ata de Reunião", data=terca, turno="manha")[0] is False

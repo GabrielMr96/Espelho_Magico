@@ -42,6 +42,7 @@ _SLUG_URL_PARA_PREFIXO = {
     "/newsletter/money": "tns money",
     "/newsletter/health": "tns health",
     "/newsletter/business": "tns business",
+    "/newsletter/jobs": "tns better work",
     "/newsletter/better-work": "tns better work",
     "/newsletter/betterwork": "tns better work",
 }
