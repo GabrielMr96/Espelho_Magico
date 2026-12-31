@@ -335,9 +335,15 @@ def executar_check_budgets(root_dir: Path | str | None = None) -> tuple[int, lis
                 linhas.append(f"  [FALHA] Esperados 10 programas, encontrados {len(res)}")
                 falhas += 1
             for prog, info in res.items():
-                mx_exp = int(info.get("max_expandido_com_quiz") or info.get("max_expandido") or info.get("max") or 0)
+                mx_exp = int(
+                    info.get("max_expandido_com_quiz_e_contexto")
+                    or info.get("max_expandido_com_quiz")
+                    or info.get("max_expandido")
+                    or info.get("max")
+                    or 0
+                )
                 if mx_exp > teto_pod:
-                    linhas.append(f"  [FALHA] {prog}: {mx_exp:,}/{teto_pod:,} chars (pior caso c/ quiz)")
+                    linhas.append(f"  [FALHA] {prog}: {mx_exp:,}/{teto_pod:,} chars (pior caso c/ quiz + contexto)")
                     falhas += 1
                 else:
                     linhas.append(
@@ -351,21 +357,29 @@ def executar_check_budgets(root_dir: Path | str | None = None) -> tuple[int, lis
         linhas.append("  [FALHA] prompts/template_base.txt, programas.json ou dinamicas.json ausentes")
         falhas += 1
 
-    # 3. Paridade 1:1 entre config.json["prompts_dinamicas"] e prompts/dinamicas.json.
+    # 3. Paridade 1:1 entre config.json["prompts_dinamicas"] e prompts/dinamicas.json + referências dos pools.
     cfg_path = root / "config.json"
     linhas.append("[Paridade config.json x prompts/dinamicas.json]")
     if cfg_path.is_file() and din_path.is_file():
         try:
+            from espelho_magico.prompt_renderer import validar_referencias_dinamicas
+
             cfg_json = json.loads(cfg_path.read_text(encoding="utf-8"))
             din_json = json.loads(din_path.read_text(encoding="utf-8"))
             diffs = _diferencas_dict(cfg_json.get("prompts_dinamicas"), din_json)
+            erros_refs = validar_referencias_dinamicas(din_json)
             if diffs:
                 linhas.append(f"  [FALHA] {len(diffs)} divergência(s):")
                 for d in diffs[:10]:
                     linhas.append(f"    - {d}")
                 falhas += 1
+            elif erros_refs:
+                linhas.append(f"  [FALHA] {len(erros_refs)} referência(s) inválida(s) em dinamicas.json:")
+                for er in erros_refs[:10]:
+                    linhas.append(f"    - {er}")
+                falhas += 1
             else:
-                linhas.append("  [OK]    Paridade 1:1 confirmada")
+                linhas.append("  [OK]    Paridade 1:1 e referências dos pools confirmadas")
         except Exception as exc:
             linhas.append(f"  [FALHA] Erro ao comparar JSONs: {exc}")
             falhas += 1

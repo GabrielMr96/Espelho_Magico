@@ -241,6 +241,449 @@ def _injetar_bloco_quiz_condicional(prompt_texto, idioma="pt", md_texto="", incl
     if ancora_rx.search(prompt_texto):
         return ancora_rx.sub(r"\1\n" + linha_quiz, prompt_texto, count=1)
     return prompt_texto.rstrip() + "\n" + linha_quiz
+
+
+_RE_SECAO_ESTRUTURAL_SINAL = re.compile(
+    r"^(?:resultados(?:\s+recentes)?|agenda(?:\s+(?:do\s+dia|esportiva|econ[ôo]mica))?|"
+    r"fechamento\s+de\s+mercado|market\s+close|markets|giro\s+(?:r[áa]pido|de\s+not[íi]cias)|quick\s+picks)\b",
+    re.I,
+)
+_RE_SECAO_GIRO_SINAL = re.compile(r"^(?:giro\s+(?:r[áa]pido|de\s+not[íi]cias)|quick\s+picks)\b", re.I)
+_RE_SINAL_RETROSPECTIVA = re.compile(
+    r"\b(?:retrospectiva|balan[çc]o\s+de\s+20\d{2}|melhores\s+d[eo]\s+ano|resumo\s+do\s+ano|"
+    r"fim\s+de\s+ano|year\s+in\s+review|a\s+year\s+in|wrapped|best\s+of\s+20\d{2}|year-end)\b",
+    re.I,
+)
+_RE_SINAL_ESCANDALO = re.compile(
+    r"\b(?:multa|multad[oa]s?|processo|processad[oa]s?|fraude|investiga[çc][ãa]o|investigad[oa]s?|"
+    r"esc[âa]ndalo|vazamento|corrup[çc][ãa]o|indiciad[oa]s?|nota\s+oficial|desculpa|recuo|recuou|"
+    r"lawsuit|sued|fine|fined|probe|fraud|scandal|breach|leak|apolog\w*|backtrack\w*)\b",
+    re.I,
+)
+_RE_SINAL_LANCAMENTO = re.compile(
+    r"\b(?:lan[çc]amento|lan[çc]a|lan[çc]ou|estreia|estreou|trailer|anuncia|anunciou|revela|revelou|"
+    r"novo\s+modelo|nova\s+vers[ãa]o|pre[çc]o|launch(?:es|ed)?|premiere[sd]?|unveil(?:s|ed)?|"
+    r"announce[sd]?|release[sd]?|pricing)\b",
+    re.I,
+)
+_RE_SINAL_VALOR_NUMERICO = re.compile(
+    r"(?:(?:R|US|CA)\$|\d+[.,]?\d*\s*%|\b(?:bilh|trilh)(?:ão|ões)\b|\b(?:billion|trillion)s?\b)",
+    re.I,
+)
+_RE_SINAL_BOLSO = re.compile(
+    r"\b(?:recorde|dispara|desaba|tombo|alta|queda|juros|d[óo]lar|infla[çc][ãa]o|tarifa|imposto|"
+    r"d[ée]ficit|surges?|plunges?|record|tariffs?|inflation|rates|debt)\b",
+    re.I,
+)
+_RE_PREFIXO_ROTULO_CONTEXTO = re.compile(r"^-\s*(?:clima|vibe)\s*:", re.I)
+
+
+def _calcular_pascoa_gregoriana(ano):
+    """Algoritmo gregoriano anônimo para calcular o domingo de Páscoa sem dependências externas."""
+    a = ano % 19
+    b = ano // 100
+    c = ano % 100
+    d = b // 4
+    e = b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i = c // 4
+    k = c % 4
+    el = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * el) // 451
+    mes = (h + el - 7 * m + 114) // 31
+    dia = ((h + el - 7 * m + 114) % 31) + 1
+    return datetime.date(ano, mes, dia)
+
+
+def _nth_weekday_of_month(ano, mes, weekday, n):
+    """Retorna a n-ésima ocorrência (1-indexada) de `weekday` (0=seg..6=dom) em `ano`/`mes`."""
+    primeiro = datetime.date(ano, mes, 1)
+    desloc = (weekday - primeiro.weekday()) % 7
+    return primeiro + datetime.timedelta(days=desloc + 7 * (n - 1))
+
+
+def calcular_feriados_moveis(ano, perfil_idioma="pt_br"):
+    """Calcula feriados móveis do ano para `pt_br` ou `en_ca` (isolamento total entre idiomas)."""
+    try:
+        ano_i = int(ano)
+    except Exception:
+        return {}
+    if perfil_idioma == "en_ca":
+        may24 = datetime.date(ano_i, 5, 24)
+        victoria = may24 - datetime.timedelta(days=may24.weekday())
+        labour = _nth_weekday_of_month(ano_i, 9, 0, 1)
+        ca_thanks = _nth_weekday_of_month(ano_i, 10, 0, 2)
+        us_thanks = _nth_weekday_of_month(ano_i, 11, 3, 4)
+        black_fri = us_thanks + datetime.timedelta(days=1)
+        return {
+            victoria.isoformat(): "victoria_day",
+            labour.isoformat(): "labour_day",
+            ca_thanks.isoformat(): "canadian_thanksgiving",
+            us_thanks.isoformat(): "us_thanksgiving",
+            black_fri.isoformat(): "black_friday",
+        }
+    pascoa = _calcular_pascoa_gregoriana(ano_i)
+    sex_4 = _nth_weekday_of_month(ano_i, 11, 4, 4)
+    bf_us = _nth_weekday_of_month(ano_i, 11, 3, 4) + datetime.timedelta(days=1)
+    mapa = {
+        (pascoa - datetime.timedelta(days=48)).isoformat(): "carnaval",
+        (pascoa - datetime.timedelta(days=47)).isoformat(): "carnaval",
+        (pascoa - datetime.timedelta(days=2)).isoformat(): "sexta_santa",
+        pascoa.isoformat(): "pascoa",
+        sex_4.isoformat(): "black_friday",
+    }
+    # Cobre anos em que o mês de novembro inicia na sexta-feira e a Black Friday cai após a 4ª quinta.
+    mapa.setdefault(bf_us.isoformat(), "black_friday")
+    return mapa
+
+
+def _expandir_template_contexto_dia(template_str, *, temporada=None, ano=None, edicao=None):
+    """Expande tokens `[TEMP]`, `[ANO]` e `[ED]` na linha contextual e valida segurança/tamanho."""
+    if not template_str:
+        return ""
+    linha = str(template_str).strip()
+    if temporada is not None:
+        linha = linha.replace("[TEMP]", str(int(temporada)))
+    if ano is not None:
+        linha = linha.replace("[ANO]", str(int(ano)))
+    if edicao is not None:
+        linha = linha.replace("[ED]", str(int(edicao)))
+    return linha.strip()
+
+
+def _validar_linha_contexto(linha, max_chars_linha=94):
+    """Garante linha curta (`<= 94` chars, `<= 95` com `\\n`), sem rótulo vazável nem resíduos `[`/`{`."""
+    if not linha or not linha.startswith("- "):
+        return "deve iniciar com '- '"
+    if _RE_PREFIXO_ROTULO_CONTEXTO.search(linha):
+        return "contém rótulo vazável ('Clima:'/'Vibe:')"
+    if any(ch in linha for ch in ("[", "]", "{", "}")):
+        return "manteve placeholder/chave sem substituição"
+    if len(linha) > int(max_chars_linha) or len("\n" + linha) > 95:
+        return f"excedeu limite ({len(linha)} chars; máx. {int(max_chars_linha)} / 95 com \\n)"
+    return ""
+
+
+def resolver_contexto_dia_edicao(
+    nome_programa,
+    *,
+    idioma="pt",
+    data_ref=None,
+    numero_edicao=None,
+    temporada=None,
+    md_texto="",
+    dados_dinamicas=None,
+    historico_prog=None,
+):
+    """Resolve no máximo 1 linha curta contextual (estreia, feriado, edição redonda ou dia da semana).
+
+    Por quê: 0 tokens extras e zero risco de virar muleta em dias comuns; luto real veta 100% do contexto.
+    """
+    meta_vazio = {"tipo": None, "usou_clima_dia": False, "chave": ""}
+    try:
+        dados = dados_dinamicas if isinstance(dados_dinamicas, dict) else carregar_dinamicas()
+        if markdown_contem_luto(md_texto, idioma=idioma, dados_dinamicas=dados):
+            return "", {"tipo": "luto_suprimido", "usou_clima_dia": False, "chave": ""}
+        if data_ref is None and numero_edicao is None and temporada is None:
+            return "", meta_vazio
+
+        cfg_cal = dados.get("contexto_calendario")
+        if not isinstance(cfg_cal, dict):
+            return "", meta_vazio
+
+        eh_en = str(idioma or "pt").strip().lower().startswith("en")
+        perfil = "en_ca" if eh_en else "pt_br"
+        bloco_cal = cfg_cal.get(perfil)
+        if not isinstance(bloco_cal, dict) or not bloco_cal:
+            return "", meta_vazio
+
+        max_chars = int(cfg_cal.get("max_chars_linha") or 94)
+        prob_clima = float(cfg_cal.get("prob_clima_dia_semana", 0.30))
+        cooldown_ep = max(0, int(cfg_cal.get("cooldown_clima_dia_episodios", 2)))
+        multiplo_ed = max(10, int(cfg_cal.get("marcos_edicao_multiplo") or 50))
+
+        dt = _coagir_data_vinheta(data_ref)
+        ed_int = None
+        if numero_edicao is not None and str(numero_edicao).strip():
+            try:
+                ed_int = int(str(numero_edicao).strip().lstrip("#"))
+            except ValueError:
+                ed_int = None
+
+        temp_ef = None
+        if temporada is not None and str(temporada).strip():
+            try:
+                temp_ef = int(temporada)
+            except ValueError:
+                temp_ef = None
+        if temp_ef is None and dt is not None:
+            try:
+                regra_t = config.obter_regra_temporada_programa(nome_programa, dt)
+                if regra_t.get("virou"):
+                    temp_ef = int(regra_t["temporada_alvo"])
+            except Exception:
+                temp_ef = None
+
+        min_temp_estreia = 2 if eh_en else 3
+        eh_estreia = bool(ed_int == 1 and temp_ef is not None and temp_ef >= min_temp_estreia)
+        ano_ef = dt.year if dt is not None else datetime.date.today().year
+
+        tpl_escolhido = ""
+        tipo_ctx = None
+        chave_ctx = ""
+        usou_clima_dia = False
+
+        if eh_estreia:
+            if dt is not None and (dt.month, dt.day) == (1, 1) and bloco_cal.get("estreia_temporada_ano_novo"):
+                tpl_escolhido = str(bloco_cal["estreia_temporada_ano_novo"])
+                tipo_ctx = "estreia_temporada_ano_novo"
+                chave_ctx = f"t{temp_ef}_01-01"
+            elif bloco_cal.get("estreia_temporada"):
+                tpl_escolhido = str(bloco_cal["estreia_temporada"])
+                tipo_ctx = "estreia_temporada"
+                chave_ctx = f"t{temp_ef}_e1"
+
+        if not tpl_escolhido and dt is not None:
+            mm_dd = f"{dt.month:02d}-{dt.day:02d}"
+            fixos = bloco_cal.get("fixos") or {}
+            if mm_dd in fixos:
+                tpl_escolhido = str(fixos[mm_dd])
+                tipo_ctx = "feriado_fixo"
+                chave_ctx = mm_dd
+            else:
+                moveis_ano = calcular_feriados_moveis(dt.year, perfil)
+                nome_movel = moveis_ano.get(dt.isoformat())
+                moveis_cfg = bloco_cal.get("moveis") or {}
+                if nome_movel and nome_movel in moveis_cfg:
+                    tpl_escolhido = str(moveis_cfg[nome_movel])
+                    tipo_ctx = "feriado_movel"
+                    chave_ctx = nome_movel
+
+        if not tpl_escolhido and ed_int is not None and ed_int >= multiplo_ed and (ed_int % multiplo_ed == 0):
+            if bloco_cal.get("edicao_redonda"):
+                tpl_escolhido = str(bloco_cal["edicao_redonda"])
+                tipo_ctx = "edicao_redonda"
+                chave_ctx = str(ed_int)
+
+        if not tpl_escolhido and dt is not None and dt.weekday() in (0, 4, 5):
+            dia_key = {0: "seg", 4: "sex", 5: "sab"}[dt.weekday()]
+            dias_cfg = bloco_cal.get("dias_semana") or {}
+            if dia_key in dias_cfg:
+                hist_p = historico_prog if isinstance(historico_prog, dict) else {}
+                hist_clima = list(hist_p.get("historico_clima_dia") or [])
+                dia_ant = str(hist_p.get("data_dia") or str(hist_p.get("atualizado_em") or "")[:10]).strip()
+                # Re-renders no mesmo dia ignoram a própria marca de hoje para manter idempotência.
+                hist_checar = hist_clima[:-1] if (dia_ant == dt.isoformat() and hist_clima) else hist_clima
+                em_cooldown = cooldown_ep > 0 and any(bool(x) for x in hist_checar[-cooldown_ep:])
+                if not em_cooldown:
+                    chave_prog = _normalizar_chave_programa(nome_programa) or (nome_programa or "").strip().lower()
+                    digest = hashlib.sha256(f"{chave_prog}:{dt.isoformat()}:clima_dia".encode("utf-8")).hexdigest()
+                    u = int(digest[:8], 16) / 0xFFFFFFFF
+                    if u < prob_clima:
+                        tpl_escolhido = str(dias_cfg[dia_key])
+                        tipo_ctx = "clima_dia_semana"
+                        chave_ctx = dia_key
+                        usou_clima_dia = True
+
+        if not tpl_escolhido:
+            return "", meta_vazio
+
+        linha = _expandir_template_contexto_dia(
+            tpl_escolhido,
+            temporada=temp_ef if temp_ef is not None else min_temp_estreia,
+            ano=ano_ef,
+            edicao=ed_int if ed_int is not None else "",
+        )
+        erro_linha = _validar_linha_contexto(linha, max_chars_linha=max_chars)
+        if erro_linha:
+            logger.warning(
+                f"[yellow]⚠ Linha contextual ignorada em '{escape(str(nome_programa))}' ({escape(erro_linha)}).[/yellow]"
+            )
+            return "", meta_vazio
+        return linha, {"tipo": tipo_ctx, "usou_clima_dia": usou_clima_dia, "chave": chave_ctx}
+    except Exception as exc:
+        logger.debug(f"[Prompt] Contexto de dia ignorado (fail-open): {exc}")
+        return "", meta_vazio
+
+
+def _injetar_bloco_contexto_dia(prompt_texto, *, linha_contexto=""):
+    """Anexa a linha contextual opcional logo abaixo da vinheta em `ABERTURA` / `COLD OPEN`."""
+    if not linha_contexto or not prompt_texto or linha_contexto in prompt_texto:
+        return prompt_texto
+    ancora_ab = re.compile(r"^((?:ABERTURA|COLD OPEN)\b[^\n]*\r?\n-\s+[^\n]+)$", re.I | re.M)
+    if ancora_ab.search(prompt_texto):
+        return ancora_ab.sub(lambda m: f"{m.group(1)}\n{linha_contexto}", prompt_texto, count=1)
+    return prompt_texto.rstrip() + "\n" + linha_contexto
+
+
+def extrair_sinais_conteudo_md(md_texto, idioma="pt", mega_edicao=False):
+    """Extrai sinais editoriais determinísticos (0 tokens) usando só títulos `##` e 1ª frase de cada matéria.
+
+    Por quê: permite elevar suavemente o peso das dinâmicas mais coerentes com a pauta do dia
+    sem quebrar variedade e ignorando blocos estruturais (Agenda, Resultados, Mercado).
+    """
+    vazio = {"sinais_ativos": [], "n_h2_editoriais": 0, "n_bullets_giro": 0, "bytes_utf8": 0}
+    if not md_texto or not str(md_texto).strip():
+        return vazio
+    try:
+        bruto = str(md_texto)
+        bytes_utf8 = len(bruto.encode("utf-8"))
+        secoes = []
+        tit_atual = None
+        linhas_atual = []
+        for ln in bruto.splitlines():
+            if ln.startswith("## "):
+                if tit_atual is not None:
+                    secoes.append((tit_atual, linhas_atual))
+                tit_atual = ln[3:].strip()
+                linhas_atual = []
+            elif tit_atual is not None:
+                linhas_atual.append(ln)
+        if tit_atual is not None:
+            secoes.append((tit_atual, linhas_atual))
+
+        n_h2_ed = 0
+        n_bullets_giro = 0
+        amostras = []
+        for tit, lns in secoes:
+            if _RE_SECAO_GIRO_SINAL.search(tit):
+                n_bullets_giro += sum(1 for ln in lns if re.match(r"^\s*[-*•]\s+", ln))
+                continue
+            if _RE_SECAO_ESTRUTURAL_SINAL.search(tit):
+                continue
+            n_h2_ed += 1
+            lead = ""
+            for ln in lns:
+                st = ln.strip()
+                if not st or st.startswith(("#", ">", "```", "---")):
+                    continue
+                limpo_ln = re.sub(r"^\s*[-*•]\s+", "", st)
+                m_fr = re.match(r"^(.+?[.!?])(?:\s|$)", limpo_ln)
+                lead = (m_fr.group(1) if m_fr else limpo_ln[:240]).strip()
+                break
+            amostras.append(f"{tit} {lead}".strip())
+
+        texto_editorial = " \n ".join(amostras)
+        capa_editorial = amostras[0] if amostras else ""
+
+        hits_esc = len(_RE_SINAL_ESCANDALO.findall(texto_editorial))
+        hits_esc_capa = len(_RE_SINAL_ESCANDALO.findall(capa_editorial))
+        hits_lan = len(_RE_SINAL_LANCAMENTO.findall(texto_editorial))
+        hits_lan_capa = len(_RE_SINAL_LANCAMENTO.findall(capa_editorial))
+
+        flags = {
+            "edicao_densa": bool(mega_edicao or n_h2_ed >= 7 or n_bullets_giro >= 10 or bytes_utf8 > 22528),
+            "edicao_enxuta": bool(not mega_edicao and 0 < n_h2_ed <= 3 and n_bullets_giro <= 4 and bytes_utf8 < 8192),
+            "retrospectiva": bool(_RE_SINAL_RETROSPECTIVA.search(texto_editorial)),
+            "escandalo_ou_desculpa": bool(hits_esc >= 2 or hits_esc_capa >= 1),
+            "lancamento_ou_estreia": bool(hits_lan >= 2 or hits_lan_capa >= 1),
+            "choque_numerico_bolso": bool(
+                capa_editorial
+                and _RE_SINAL_VALOR_NUMERICO.search(capa_editorial)
+                and _RE_SINAL_BOLSO.search(capa_editorial)
+            ),
+        }
+        return {
+            "sinais_ativos": [k for k, v in flags.items() if v],
+            "n_h2_editoriais": n_h2_ed,
+            "n_bullets_giro": n_bullets_giro,
+            "bytes_utf8": bytes_utf8,
+        }
+    except Exception:
+        return vazio
+
+
+def validar_referencias_dinamicas(dados_din):
+    """Valida integridade referencial dos pools PT/EN, travas de luto, pesos de conteúdo e linhas contextuais."""
+    erros = []
+    if not isinstance(dados_din, dict):
+        return ["Estrutura raiz de dinâmicas deve ser um objeto JSON."]
+    pt = dados_din.get("pt") if isinstance(dados_din.get("pt"), dict) else {}
+    en = dados_din.get("en") if isinstance(dados_din.get("en"), dict) else {}
+
+    # 1) Travas de luto (saideiras bloqueadas e fecho forçado obrigatórios em ambos os idiomas).
+    for item_id in (dados_din.get("aberturas_bloqueadas_luto") or ()):
+        if item_id not in (pt.get("abertura") or {}) and item_id not in (en.get("abertura") or {}):
+            erros.append(f"aberturas_bloqueadas_luto: '{item_id}' inexistente em pt/en.abertura")
+    for item_id in (dados_din.get("aberturas_preferidas_luto") or ()):
+        if item_id not in (pt.get("abertura") or {}) and item_id not in (en.get("abertura") or {}):
+            erros.append(f"aberturas_preferidas_luto: '{item_id}' inexistente em pt/en.abertura")
+    for item_id in (dados_din.get("saideiras_bloqueadas_luto") or ()):
+        for idi, bloco in (("pt", pt), ("en", en)):
+            if bloco and item_id not in (bloco.get("saideira") or {}):
+                erros.append(f"saideiras_bloqueadas_luto: '{item_id}' inexistente em {idi}.saideira")
+    fecho_luto = str(dados_din.get("fecho_forcado_luto") or "").strip()
+    if fecho_luto:
+        for idi, bloco in (("pt", pt), ("en", en)):
+            if bloco and fecho_luto not in (bloco.get("fecho") or {}):
+                erros.append(f"fecho_forcado_luto: '{fecho_luto}' inexistente em {idi}.fecho")
+
+    # 2) `programas_permitidos` (chaves `slot.item_id`).
+    for chave_perm in (dados_din.get("programas_permitidos") or {}):
+        if "." not in str(chave_perm):
+            erros.append(f"programas_permitidos: chave inválida '{chave_perm}' (esperado 'slot.item_id')")
+            continue
+        slot_p, item_p = str(chave_perm).split(".", 1)
+        if item_p not in (pt.get(slot_p) or {}) and item_p not in (en.get(slot_p) or {}):
+            erros.append(f"programas_permitidos: '{chave_perm}' não existe em pt/en.{slot_p}")
+
+    # 3) `pesos_conteudo_md`.
+    cfg_pesos = dados_din.get("pesos_conteudo_md")
+    if isinstance(cfg_pesos, dict):
+        teto_peso = float(cfg_pesos.get("peso_maximo") or 2.5)
+        for sinal_nome, por_idi in (cfg_pesos.get("regras") or {}).items():
+            if not isinstance(por_idi, dict):
+                erros.append(f"pesos_conteudo_md.{sinal_nome}: esperado dict por idioma")
+                continue
+            for idi, por_slot in por_idi.items():
+                bloco_idi = pt if idi == "pt" else (en if idi == "en" else None)
+                if bloco_idi is None:
+                    erros.append(f"pesos_conteudo_md.{sinal_nome}.{idi}: idioma desconhecido")
+                    continue
+                for slot_w, itens_w in (por_slot or {}).items():
+                    pool_slot = bloco_idi.get(slot_w) or {}
+                    for item_w, val_w in (itens_w or {}).items():
+                        if item_w not in pool_slot:
+                            erros.append(
+                                f"pesos_conteudo_md.{sinal_nome}.{idi}.{slot_w}.{item_w}: ID inexistente no pool"
+                            )
+                        try:
+                            fv = float(val_w)
+                        except Exception:
+                            erros.append(
+                                f"pesos_conteudo_md.{sinal_nome}.{idi}.{slot_w}.{item_w}: peso não numérico ({val_w})"
+                            )
+                            continue
+                        if fv < 1.0 or fv > teto_peso:
+                            erros.append(
+                                f"pesos_conteudo_md.{sinal_nome}.{idi}.{slot_w}.{item_w}: peso {fv} fora de [1.0, {teto_peso}]"
+                            )
+
+    # 4) `contexto_calendario` (tamanho <= 94 chars / <= 95 com '\n', zero rótulo vazável e zero placeholder).
+    cfg_cal = dados_din.get("contexto_calendario")
+    if isinstance(cfg_cal, dict):
+        max_chars = int(cfg_cal.get("max_chars_linha") or 94)
+        for perfil in ("pt_br", "en_ca"):
+            bloco_c = cfg_cal.get(perfil)
+            if not isinstance(bloco_c, dict):
+                continue
+            itens_chk = []
+            for k_sim in ("estreia_temporada_ano_novo", "estreia_temporada", "edicao_redonda"):
+                if k_sim in bloco_c:
+                    itens_chk.append((f"{perfil}.{k_sim}", bloco_c[k_sim]))
+            for k_grp in ("fixos", "moveis", "dias_semana"):
+                grp = bloco_c.get(k_grp)
+                if isinstance(grp, dict):
+                    for k_it, v_it in grp.items():
+                        itens_chk.append((f"{perfil}.{k_grp}.{k_it}", v_it))
+            for rot, tpl_c in itens_chk:
+                exp = _expandir_template_contexto_dia(tpl_c, temporada=10, ano=2027, edicao=1000)
+                err_l = _validar_linha_contexto(exp, max_chars_linha=max_chars)
+                if err_l:
+                    erros.append(f"contexto_calendario.{rot}: {err_l}")
+    return erros
 _LOCK_HISTORICO_DINAMICAS = threading.Lock()
 _LOCK_CACHE_VALIDACAO_PROMPTS = threading.Lock()
 _CACHE_LEITURA_PROMPT = {}
@@ -339,9 +782,11 @@ class ErroRenderizacaoPrompt(ValueError):
 
 
 def _normalizar_chave_programa(nome):
-    """Normaliza nome ou arquivo de edição ('Gol Contra #214.md' -> 'gol contra') para casar sem depender de acentos."""
+    """Normaliza nome ou arquivo de edição ('Gol Contra T3 #1.md' -> 'gol contra') sem depender de acentos."""
     texto = Path(str(nome or "")).stem
+    texto = re.sub(r"\s+(?:[TSts]\d+\s*)?#\d+.*$", "", texto)
     texto = re.sub(r"\s*#\d+.*$", "", texto)
+    texto = re.sub(r"\s+[TSts]\d+$", "", texto)
     decomposed = unicodedata.normalize("NFKD", texto)
     sem_acento = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
     limpo = re.sub(r"[^a-zA-Z0-9]+", " ", sem_acento).strip().lower()
@@ -594,9 +1039,12 @@ def sortear_dinamicas_programa(
     mega_edicao=False,
     rng=None,
     data_ref=None,
+    numero_edicao=None,
+    temporada=None,
     md_texto="",
+    retornar_contexto=False,
 ):
-    """Sorteia módulos dos 5 pools globais respeitando `programas_permitidos`, janela de 3 episódios, anti-colisão PT-BR e trava de luto.
+    """Sorteia módulos dos 6 pools respeitando `programas_permitidos`, anti-colisão PT-BR, janela de 3 episódios, trava de luto completa e pesos do `.md`.
 
     `The Out of Order Dispatch` (idioma == 'en') mantém histórico e sorteio 100% independentes dos programas PT-BR.
     """
@@ -625,18 +1073,34 @@ def sortear_dinamicas_programa(
         )
         if str(x).strip()
     ]
+    saideiras_bloq_luto = {
+        str(x).strip()
+        for x in (dados.get("saideiras_bloqueadas_luto") or ["trofeu_cara_de_pau", "dilema_impossivel"])
+        if str(x).strip()
+    }
+    fecho_forcado_luto = str(dados.get("fecho_forcado_luto") or "fecho_seco_sem_vilao").strip()
     try:
-        peso_mega = max(1, int(dados.get("mega_edicao_peso") or 2))
+        peso_mega = max(1.0, float(dados.get("mega_edicao_peso") or 2))
     except Exception:
-        peso_mega = 2
+        peso_mega = 2.0
     try:
         janela_ep = max(1, int(dados.get("janela_anti_repeticao_episodios") or 3))
     except Exception:
         janela_ep = 3
 
+    cfg_pesos_md = dados.get("pesos_conteudo_md") if isinstance(dados.get("pesos_conteudo_md"), dict) else {}
+    teto_peso_md = float(cfg_pesos_md.get("peso_maximo") or 2.5)
+    regras_pesos_md = cfg_pesos_md.get("regras") if isinstance(cfg_pesos_md.get("regras"), dict) else {}
+    info_sinais = extrair_sinais_conteudo_md(md_texto, idioma=idioma, mega_edicao=mega_edicao)
+    sinais_ativos = list(info_sinais.get("sinais_ativos") or [])
+
+    cfg_cal = dados.get("contexto_calendario") if isinstance(dados.get("contexto_calendario"), dict) else {}
+    cooldown_clima = max(0, int(cfg_cal.get("cooldown_clima_dia_episodios", 2)))
+
     dt_hoje = _coagir_data_vinheta(data_ref) or datetime.date.today()
     hoje_iso = dt_hoje.isoformat()
     eh_en = str(idioma or "pt").strip().lower().startswith("en")
+    idi_chave = "en" if eh_en else "pt"
 
     with _LOCK_HISTORICO_DINAMICAS:
         try:
@@ -648,6 +1112,17 @@ def sortear_dinamicas_programa(
         if not isinstance(anterior, dict):
             anterior = {}
         hist_slots_ant = anterior.get("historico_slots") if isinstance(anterior.get("historico_slots"), dict) else {}
+
+        linha_ctx, meta_ctx = resolver_contexto_dia_edicao(
+            nome_programa,
+            idioma=idioma,
+            data_ref=data_ref,
+            numero_edicao=numero_edicao,
+            temporada=temporada,
+            md_texto=md_texto,
+            dados_dinamicas=dados,
+            historico_prog=anterior,
+        )
 
         ids_sorteados = {}
         textos_sorteados = {}
@@ -661,15 +1136,31 @@ def sortear_dinamicas_programa(
             if not candidatos:
                 raise ErroRenderizacaoPrompt(f"Slot '{slot}' sem itens válidos para '{idioma}'.")
 
-            # Trava de luto: quando o .md contém óbito/morte real ou tragédia, bloqueia aberturas sarcásticas
-            # (ex.: Velório Irônico) e restringe às aberturas neutras/secas (ex.: Manchete Seca).
-            if slot == "abertura" and em_luto:
+            # Trava de luto completa: fura anti-colisão diária e janela de 3 episódios no `fecho`
+            # para jamais encerrar edição de morte real com xingamento ou piada.
+            if em_luto and slot == "fecho" and fecho_forcado_luto in candidatos:
+                escolhido = fecho_forcado_luto
+                recentes_raw = hist_slots_ant.get(slot)
+                recentes = [str(x).strip() for x in (recentes_raw or []) if str(x).strip()]
+                if not recentes and anterior.get(slot):
+                    recentes = [str(anterior.get(slot)).strip()]
+                ids_sorteados[slot] = escolhido
+                textos_sorteados[chave_tpl] = str(mapa[escolhido]).strip()
+                novo_hist_slots[slot] = [*recentes, escolhido][-janela_ep:]
+                continue
+
+            if em_luto and slot == "abertura":
                 sem_sarcasmo = [c for c in candidatos if c not in aberturas_bloq_luto]
                 preferidas_disp = [c for c in aberturas_pref_luto if c in sem_sarcasmo]
                 if preferidas_disp:
                     candidatos = preferidas_disp
                 elif sem_sarcasmo:
                     candidatos = sem_sarcasmo
+
+            if em_luto and slot == "saideira":
+                seguros_saideira = [c for c in candidatos if c not in saideiras_bloq_luto]
+                if seguros_saideira:
+                    candidatos = seguros_saideira
 
             # Reconstrói os últimos N IDs do mesmo programa (compatível com registros legados sem `historico_slots`).
             recentes_raw = hist_slots_ant.get(slot)
@@ -720,9 +1211,26 @@ def sortear_dinamicas_programa(
                         elegiveis = rest
                         break
 
-            # Em edições volumosas priorizamos ritmo mais enxuto configurável sem engessar em peso excessivo.
-            if slot == "conducao" and mega_edicao and conducao_prioritaria in elegiveis and len(elegiveis) > 1:
-                pesos = [peso_mega if c == conducao_prioritaria else 1 for c in elegiveis]
+            # Pesos suaves (Camada 2 + mega_edicao): aplicados APENAS sobre `elegiveis` (teto <= 2.5x).
+            pesos = [1.0] * len(elegiveis)
+            if len(elegiveis) > 1:
+                if slot == "conducao" and mega_edicao and conducao_prioritaria in elegiveis:
+                    idx_m = elegiveis.index(conducao_prioritaria)
+                    pesos[idx_m] = min(teto_peso_md, pesos[idx_m] * peso_mega)
+                if md_texto and sinais_ativos:
+                    for sinal in sinais_ativos:
+                        mapa_sinal = ((regras_pesos_md.get(sinal) or {}).get(idi_chave) or {}).get(slot)
+                        if not isinstance(mapa_sinal, dict):
+                            continue
+                        for idx_e, cid_e in enumerate(elegiveis):
+                            if cid_e in mapa_sinal:
+                                try:
+                                    mult = max(1.0, float(mapa_sinal[cid_e]))
+                                except Exception:
+                                    mult = 1.0
+                                pesos[idx_e] = min(teto_peso_md, pesos[idx_e] * mult)
+
+            if len(elegiveis) > 1 and any(w != 1.0 for w in pesos):
                 escolhido = gerador.choices(elegiveis, weights=pesos, k=1)[0]
             else:
                 escolhido = gerador.choice(elegiveis)
@@ -732,12 +1240,21 @@ def sortear_dinamicas_programa(
             novo_hist_slots[slot] = [*recentes, escolhido][-janela_ep:]
 
         if persistir:
+            hist_clima_ant = list(anterior.get("historico_clima_dia") or [])
+            dia_ant = str(anterior.get("data_dia") or str(anterior.get("atualizado_em") or "")[:10]).strip()
+            hist_clima_base = hist_clima_ant[:-1] if (dia_ant == hoje_iso and hist_clima_ant) else hist_clima_ant
+            # Atualiza o histórico de clima de dia apenas quando houve avaliação de data (mantém cooldown idempotente).
+            if data_ref is not None or numero_edicao is not None or temporada is not None:
+                novo_hist_clima = [*hist_clima_base, bool(meta_ctx.get("usou_clima_dia"))][-max(2, cooldown_clima):]
+            else:
+                novo_hist_clima = hist_clima_ant[-max(2, cooldown_clima):]
             historico[chave_prog] = {
                 "programa": (nome_programa or "").strip(),
                 "idioma": idioma,
                 "data_dia": hoje_iso,
                 **ids_sorteados,
                 "historico_slots": novo_hist_slots,
+                "historico_clima_dia": novo_hist_clima,
                 "atualizado_em": datetime.datetime.now().isoformat(timespec="seconds"),
             }
             try:
@@ -745,6 +1262,8 @@ def sortear_dinamicas_programa(
             except Exception as exc_s:
                 logger.warning(f"[yellow]⚠ Falha ao gravar histórico de dinâmicas: {escape(str(exc_s))}[/yellow]")
 
+    if retornar_contexto:
+        return ids_sorteados, textos_sorteados, linha_ctx, {**meta_ctx, "sinais_md": sinais_ativos}
     return ids_sorteados, textos_sorteados
 
 
@@ -758,7 +1277,11 @@ def _resolver_textos_dinamicas(
     mega_edicao=False,
     rng=None,
     chaves_necessarias=None,
+    data_ref=None,
+    numero_edicao=None,
+    temporada=None,
     md_texto="",
+    retornar_contexto=False,
 ):
     """Resolve dinamicamente as chaves de roleta presentes no template por override ou sorteio anti-repetição."""
     alvo_chaves = tuple(chaves_necessarias) if chaves_necessarias is not None else CHAVES_DINAMICAS
@@ -772,32 +1295,59 @@ def _resolver_textos_dinamicas(
             em_luto = False
 
     def _aplicar_override_luto(ids_d, textos_d):
-        if not em_luto or "DINAMICA_ABERTURA" not in textos_d or not isinstance(dados_din, dict):
+        if not em_luto or not isinstance(dados_din, dict):
             return ids_d, textos_d
-        mapa_ab = (dados_din.get(idioma) or {}).get("abertura") or {}
-        bloq = {
-            str(x).strip()
-            for x in (
-                dados_din.get("aberturas_bloqueadas_luto")
-                or ["velorio_ironico", "fofoca_de_firma", "gancho_choque", "choque_de_numeros"]
+        bloco_idi = dados_din.get(idioma) or {}
+        if "DINAMICA_ABERTURA" in textos_d:
+            mapa_ab = bloco_idi.get("abertura") or {}
+            bloq = {
+                str(x).strip()
+                for x in (
+                    dados_din.get("aberturas_bloqueadas_luto")
+                    or ["velorio_ironico", "fofoca_de_firma", "gancho_choque", "choque_de_numeros"]
+                )
+            }
+            pref = [
+                str(x).strip()
+                for x in (dados_din.get("aberturas_preferidas_luto") or ["manchete_seca", "vinheta_seca_na_lata"])
+            ]
+            id_atual = str(ids_d.get("abertura") or "").strip()
+            txt_atual = str(textos_d.get("DINAMICA_ABERTURA") or "")
+            eh_bloq = (id_atual in bloq) or any(
+                cid in bloq and str(mapa_ab.get(cid) or "").strip() == txt_atual for cid in mapa_ab
             )
-        }
-        pref = [
-            str(x).strip()
-            for x in (dados_din.get("aberturas_preferidas_luto") or ["manchete_seca", "vinheta_seca_na_lata"])
-        ]
-        id_atual = str(ids_d.get("abertura") or "").strip()
-        txt_atual = str(textos_d.get("DINAMICA_ABERTURA") or "")
-        eh_bloq = (id_atual in bloq) or any(
-            cid in bloq and str(mapa_ab.get(cid) or "").strip() == txt_atual for cid in mapa_ab
-        )
-        if eh_bloq:
-            substituto = next((p for p in pref if p in mapa_ab), None)
-            if substituto:
-                ids_d["abertura"] = substituto
-                textos_d["DINAMICA_ABERTURA"] = str(mapa_ab[substituto]).strip()
+            if eh_bloq:
+                substituto = next((p for p in pref if p in mapa_ab), None)
+                if substituto:
+                    ids_d["abertura"] = substituto
+                    textos_d["DINAMICA_ABERTURA"] = str(mapa_ab[substituto]).strip()
+                    log_detalhe.info(
+                        f"[cyan]🕊 Trava de luto [{escape(str(nome_programa))}]: abertura sarcástica bloqueada -> '{escape(substituto)}'[/cyan]"
+                    )
+        if "DINAMICA_SAIDEIRA" in textos_d:
+            mapa_sd = bloco_idi.get("saideira") or {}
+            bloq_sd = {
+                str(x).strip()
+                for x in (dados_din.get("saideiras_bloqueadas_luto") or ["trofeu_cara_de_pau", "dilema_impossivel"])
+            }
+            id_sd = str(ids_d.get("saideira") or "").strip()
+            txt_sd = str(textos_d.get("DINAMICA_SAIDEIRA") or "")
+            sd_bloq = (id_sd in bloq_sd) or any(
+                cid in bloq_sd and str(mapa_sd.get(cid) or "").strip() == txt_sd for cid in mapa_sd
+            )
+            if sd_bloq:
+                sub_sd = next((k for k in mapa_sd if k not in bloq_sd), None)
+                if sub_sd:
+                    ids_d["saideira"] = sub_sd
+                    textos_d["DINAMICA_SAIDEIRA"] = str(mapa_sd[sub_sd]).strip()
+        if "DINAMICA_FECHO" in textos_d:
+            mapa_fc = bloco_idi.get("fecho") or {}
+            fecho_luto = str(dados_din.get("fecho_forcado_luto") or "fecho_seco_sem_vilao").strip()
+            if fecho_luto in mapa_fc and ids_d.get("fecho") != fecho_luto:
+                ids_d["fecho"] = fecho_luto
+                textos_d["DINAMICA_FECHO"] = str(mapa_fc[fecho_luto]).strip()
                 log_detalhe.info(
-                    f"[cyan]🕊 Trava de luto [{escape(str(nome_programa))}]: abertura sarcástica bloqueada -> '{escape(substituto)}'[/cyan]"
+                    f"[cyan]🕊 Trava de luto [{escape(str(nome_programa))}]: fecho forçado -> '{escape(fecho_luto)}'[/cyan]"
                 )
         return ids_d, textos_d
 
@@ -808,9 +1358,28 @@ def _resolver_textos_dinamicas(
             if chave_tpl in alvo_chaves
         }
         textos = {k: str(dinamicas_forcadas[k]).strip() for k in alvo_chaves}
-        return _aplicar_override_luto(ids_info, textos)
+        ids_info, textos = _aplicar_override_luto(ids_info, textos)
+        if retornar_contexto:
+            hist_p = {}
+            try:
+                ch_p = _normalizar_chave_programa(nome_programa) or (nome_programa or "").strip().lower()
+                hist_p = carregar_historico_dinamicas(caminho_historico).get(ch_p) or {}
+            except Exception:
+                hist_p = {}
+            linha_ctx, meta_ctx = resolver_contexto_dia_edicao(
+                nome_programa,
+                idioma=idioma,
+                data_ref=data_ref,
+                numero_edicao=numero_edicao,
+                temporada=temporada,
+                md_texto=md_texto,
+                dados_dinamicas=dados_din,
+                historico_prog=hist_p,
+            )
+            return ids_info, textos, linha_ctx, meta_ctx
+        return ids_info, textos
 
-    ids_sort, textos_sort = sortear_dinamicas_programa(
+    ids_sort, textos_sort, linha_ctx, meta_ctx = sortear_dinamicas_programa(
         nome_programa,
         idioma=idioma,
         caminho_dinamicas=caminho_dinamicas,
@@ -818,7 +1387,11 @@ def _resolver_textos_dinamicas(
         persistir=persistir,
         mega_edicao=mega_edicao,
         rng=rng,
+        data_ref=data_ref,
+        numero_edicao=numero_edicao,
+        temporada=temporada,
         md_texto=md_texto,
+        retornar_contexto=True,
     )
     if isinstance(dinamicas_forcadas, dict):
         if dados_din is None:
@@ -846,7 +1419,10 @@ def _resolver_textos_dinamicas(
                 else:
                     textos_sort[chave_tpl] = val_s
                     ids_sort[slot] = "custom"
-    return _aplicar_override_luto(ids_sort, textos_sort)
+    ids_sort, textos_sort = _aplicar_override_luto(ids_sort, textos_sort)
+    if retornar_contexto:
+        return ids_sort, textos_sort, linha_ctx, meta_ctx
+    return ids_sort, textos_sort
 
 
 def _formatar_resumo_slots(ids_din):
@@ -882,6 +1458,8 @@ def renderizar_prompt_programa(
     retornar_metadados=False,
     emitir_log=True,
     numero_edicao=None,
+    temporada=None,
+    nome_arquivo_md=None,
     data_ref=None,
     md_texto="",
     incluir_quiz=None,
@@ -889,6 +1467,17 @@ def renderizar_prompt_programa(
     """Renderiza e valida o prompt completo de um programa a partir de template, configuração e roletas globais."""
     cfg = carregar_config_programas(caminho_programas=caminho_programas)
     limite_chars = cfg.get("limite_caracteres_aviso")
+
+    # Extrai temporada/número do nome do arquivo quando não informados explicitamente (ex.: 'Boletim T3 #1.md').
+    if temporada is None or numero_edicao is None:
+        for fonte_nm in (nome_arquivo_md, nome_programa):
+            if not fonte_nm:
+                continue
+            _, temp_p, num_p = config.parsear_nome_edicao_arquivo(str(fonte_nm))
+            if temporada is None and temp_p is not None:
+                temporada = temp_p
+            if numero_edicao is None and num_p is not None:
+                numero_edicao = num_p
 
     nome_canonico, dados_prog = _localizar_modulo_programa(nome_programa, cfg.get("programas"))
     if dados_prog is not None:
@@ -934,9 +1523,9 @@ def renderizar_prompt_programa(
                 prompt_renderizado = prompt_renderizado.replace("{" + chave + "}", val_prog.strip())
 
         chaves_din_pendentes = [k for k in CHAVES_DINAMICAS if ("{" + k + "}") in prompt_renderizado]
-        ids_din, textos_din = {}, {}
+        ids_din, textos_din, linha_ctx, meta_ctx = {}, {}, "", {}
         if chaves_din_pendentes:
-            ids_din, textos_din = _resolver_textos_dinamicas(
+            ids_din, textos_din, linha_ctx, meta_ctx = _resolver_textos_dinamicas(
                 nome_canonico,
                 idioma="pt",
                 dinamicas_forcadas=dinamicas_forcadas,
@@ -946,7 +1535,11 @@ def renderizar_prompt_programa(
                 mega_edicao=mega_edicao,
                 rng=rng,
                 chaves_necessarias=chaves_din_pendentes,
+                data_ref=data_ref,
+                numero_edicao=numero_edicao,
+                temporada=temporada,
                 md_texto=md_texto,
+                retornar_contexto=True,
             )
             for chave, texto_val in textos_din.items():
                 prompt_renderizado = prompt_renderizado.replace("{" + chave + "}", texto_val)
@@ -972,6 +1565,9 @@ def renderizar_prompt_programa(
                 idioma="pt",
             )
 
+        if linha_ctx:
+            prompt_renderizado = _injetar_bloco_contexto_dia(prompt_renderizado, linha_contexto=linha_ctx)
+
         prompt_validado = validar_prompt_renderizado(
             prompt_renderizado,
             nome_canonico,
@@ -979,8 +1575,9 @@ def renderizar_prompt_programa(
         )
         if emitir_log:
             if ids_din:
+                tag_ctx = f" | ctx={escape(str(meta_ctx['tipo']))}" if meta_ctx.get("tipo") else ""
                 log_detalhe.info(
-                    f"[cyan]🎲 Dinâmicas [{escape(nome_canonico)}]: {_formatar_resumo_slots(ids_din)}[/cyan]"
+                    f"[cyan]🎲 Dinâmicas [{escape(nome_canonico)}]: {_formatar_resumo_slots(ids_din)}{tag_ctx}[/cyan]"
                 )
             log_detalhe.info(
                 f"[cyan]🎙 Prompt modular renderizado para '{escape(nome_canonico)}' "
@@ -996,9 +1593,9 @@ def renderizar_prompt_programa(
             raise ErroRenderizacaoPrompt(msg)
         prompt_ext = _carregar_prompt_externo(path_ext.strip(), base_dir=base_dir)
         chaves_din_ext = [k for k in CHAVES_DINAMICAS if ("{" + k + "}") in prompt_ext]
-        ids_din = {}
+        ids_din, linha_ctx, meta_ctx = {}, "", {}
         if chaves_din_ext:
-            ids_din, textos_din = _resolver_textos_dinamicas(
+            ids_din, textos_din, linha_ctx, meta_ctx = _resolver_textos_dinamicas(
                 nome_ext,
                 idioma="en",
                 dinamicas_forcadas=dinamicas_forcadas,
@@ -1008,7 +1605,11 @@ def renderizar_prompt_programa(
                 mega_edicao=mega_edicao,
                 rng=rng,
                 chaves_necessarias=chaves_din_ext,
+                data_ref=data_ref,
+                numero_edicao=numero_edicao,
+                temporada=temporada,
                 md_texto=md_texto,
+                retornar_contexto=True,
             )
             for chave, texto_val in textos_din.items():
                 prompt_ext = prompt_ext.replace("{" + chave + "}", texto_val)
@@ -1025,6 +1626,9 @@ def renderizar_prompt_programa(
                 idioma="en",
             )
 
+        if linha_ctx:
+            prompt_ext = _injetar_bloco_contexto_dia(prompt_ext, linha_contexto=linha_ctx)
+
         prompt_validado = validar_prompt_renderizado(
             prompt_ext,
             nome_ext,
@@ -1032,8 +1636,9 @@ def renderizar_prompt_programa(
         )
         if emitir_log:
             if ids_din:
+                tag_ctx = f" | ctx={escape(str(meta_ctx['tipo']))}" if meta_ctx.get("tipo") else ""
                 log_detalhe.info(
-                    f"[cyan]🎲 Dinâmicas [{escape(nome_ext)}]: {_formatar_resumo_slots(ids_din)}[/cyan]"
+                    f"[cyan]🎲 Dinâmicas [{escape(nome_ext)}]: {_formatar_resumo_slots(ids_din)}{tag_ctx}[/cyan]"
                 )
             log_detalhe.info(
                 f"[cyan]🎙 Prompt externo carregado para '{escape(nome_ext)}' "
@@ -1160,6 +1765,11 @@ def validar_todas_combinacoes_prompts(
 
         # Pré-calcula tamanho base e variações por slot evitando concatenar strings em 15k+ combos quando possível.
         dados_din = carregar_dinamicas(caminho_dinamicas=caminho_dinamicas)
+        erros_ref_din = validar_referencias_dinamicas(dados_din)
+        if erros_ref_din:
+            raise ErroRenderizacaoPrompt(
+                "Referências inválidas em dinâmicas: " + "; ".join(erros_ref_din[:5])
+            )
         bloco_din = dados_din.get(idioma_prog) or {}
         base_prog_exp = injetar_vinheta_real(base_prog, numero_edicao=999, data_ref=data_pior_caso, idioma=idioma_prog)
         chaves_pos_prog = (
@@ -1216,11 +1826,33 @@ def validar_todas_combinacoes_prompts(
         pior_prompt = pior_prompt.strip()
         pior_com_quiz = _injetar_bloco_quiz_condicional(pior_prompt, idioma=idioma_prog, incluir_quiz=True)
 
+        # Pior linha contextual (Camada 1) do perfil correspondente para travar o teto <= 4.500 chars.
+        perfil_cal = "en_ca" if idioma_prog == "en" else "pt_br"
+        bloco_cal = ((dados_din.get("contexto_calendario") or {}).get(perfil_cal)) or {}
+        cands_ctx = []
+        if isinstance(bloco_cal, dict):
+            for k_sim in ("estreia_temporada_ano_novo", "estreia_temporada", "edicao_redonda"):
+                if bloco_cal.get(k_sim):
+                    cands_ctx.append(
+                        _expandir_template_contexto_dia(bloco_cal[k_sim], temporada=10, ano=2027, edicao=1000)
+                    )
+            for k_grp in ("fixos", "moveis", "dias_semana"):
+                grp_c = bloco_cal.get(k_grp)
+                if isinstance(grp_c, dict):
+                    cands_ctx.extend(
+                        _expandir_template_contexto_dia(v, temporada=10, ano=2027, edicao=1000)
+                        for v in grp_c.values()
+                        if v
+                    )
+        pior_linha_ctx = max(cands_ctx, key=len) if cands_ctx else ""
+        pior_com_quiz_e_ctx = _injetar_bloco_contexto_dia(pior_com_quiz, linha_contexto=pior_linha_ctx)
+
         resumo[nome_real] = {
             "min": len_base + soma_min,
             "max": len_base + soma_max,
             "max_expandido": len(pior_prompt),
             "max_expandido_com_quiz": len(pior_com_quiz),
+            "max_expandido_com_quiz_e_contexto": len(pior_com_quiz_e_ctx),
             "combos": total_combos,
             "pior_prompt": pior_prompt,
         }
@@ -1246,11 +1878,18 @@ def salvar_prompt_edicao(
     dinamicas_forcadas=None,
     rng=None,
     numero_edicao=None,
+    temporada=None,
     data_ref=None,
     md_texto="",
     incluir_quiz=None,
 ):
     """Renderiza e grava o prompt junto ao arquivo da edição sem usar extensão `.md` para não interferir no histórico."""
+    if numero_edicao is None or temporada is None:
+        _, temp_arq, num_arq = config.parsear_nome_edicao_arquivo(str(nome_arquivo_md or ""))
+        if temporada is None and temp_arq is not None:
+            temporada = temp_arq
+        if numero_edicao is None and num_arq is not None:
+            numero_edicao = num_arq
     if numero_edicao is None:
         m_ed = re.search(r"#(\d+)", Path(str(nome_arquivo_md or "")).stem)
         if m_ed:
@@ -1272,6 +1911,8 @@ def salvar_prompt_edicao(
         rng=rng,
         retornar_metadados=True,
         numero_edicao=numero_edicao,
+        temporada=temporada,
+        nome_arquivo_md=nome_arquivo_md,
         data_ref=data_ref,
         md_texto=md_texto,
         incluir_quiz=incluir_quiz,

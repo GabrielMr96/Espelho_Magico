@@ -1849,6 +1849,95 @@
     "aberturas_preferidas_luto": [
       "manchete_seca", "vinheta_seca_na_lata", "gancho_na_capa"
     ],
+    "saideiras_bloqueadas_luto": [
+      "trofeu_cara_de_pau", "dilema_impossivel"
+    ],
+    "fecho_forcado_luto": "fecho_seco_sem_vilao",
+    "contexto_calendario": {
+      "max_chars_linha": 94,
+      "prob_clima_dia_semana": 0.3,
+      "cooldown_clima_dia_episodios": 2,
+      "marcos_edicao_multiplo": 50,
+      "pt_br": {
+        "estreia_temporada_ano_novo": "- Estreia da [TEMP]ª temporada e Ano-Novo: 1 menção rápida e ácida na abertura, sem repetir.",
+        "estreia_temporada": "- Estreia da [TEMP]ª temporada em [ANO]: 1 menção rápida e ácida na abertura, sem repetir.",
+        "edicao_redonda": "- Marca da edição #[ED]: soltem 1 registro rápido e seco na abertura, sem autoelogio.",
+        "fixos": {
+          "01-01": "- Ano-Novo: soltem 1 comentário curto e ácido de ressaca na abertura, sem repetir.",
+          "05-01": "- Feriado de 1º de Maio: 1 menção rápida na abertura sobre trabalho e folga, sem repetir.",
+          "12-24": "- Véspera de Natal: 1 comentário curto e ácido na abertura ou fecho, sem repetir.",
+          "12-25": "- Dia de Natal: 1 menção curta e ácida na abertura ou fecho, sem repetir no episódio.",
+          "12-31": "- Último dia do ano: 1 comentário rápido e ácido de virada na abertura ou no fecho."
+        },
+        "moveis": {
+          "carnaval": "- Feriado de Carnaval: 1 menção rápida e ácida à folia na abertura, sem repetir.",
+          "sexta_santa": "- Sexta-Feira Santa: mantenham registro discreto e sóbrio se citarem a data, sem piada.",
+          "pascoa": "- Domingo de Páscoa: 1 menção rápida e ácida na abertura ou fecho, sem repetir.",
+          "black_friday": "- Sexta de Black Friday: 1 cutucada rápida em promoção fajuta na abertura, sem repetir."
+        },
+        "dias_semana": {
+          "seg": "- Segunda-feira: cabe 1 resmungada rápida de começo de semana na abertura, sem repetir.",
+          "sex": "- Sexta-feira: cabe 1 toque rápido de fim de expediente na abertura ou fecho, sem forçar.",
+          "sab": "- Edição de sábado: ritmo solto de fim de semana com 1 toque rápido na abertura, sem forçar."
+        }
+      },
+      "en_ca": {
+        "estreia_temporada_ano_novo": "- Season [TEMP] premiere and New Year's Day: 1 quick dry nod after the cold open, don't repeat.",
+        "estreia_temporada": "- Season [TEMP] premiere for [ANO]: 1 quick dry nod after the cold open, don't repeat.",
+        "edicao_redonda": "- Milestone edition #[ED]: drop 1 quick dry nod after the cold open, zero self-praise.",
+        "fixos": {
+          "01-01": "- New Year's Day: drop 1 quick dry hangover nod after the cold open, don't repeat.",
+          "07-01": "- Canada Day: drop 1 quick dry nod after the cold open or in sign-off, don't repeat.",
+          "07-04": "- July 4th in the US: 1 quick dry cross-border nod if relevant, don't force or repeat.",
+          "11-11": "- Remembrance Day: keep any date nod strictly respectful and sober, zero snark on veterans.",
+          "12-24": "- Christmas Eve: drop 1 quick dry holiday nod in the open or sign-off, don't repeat.",
+          "12-25": "- Christmas Day: drop 1 quick dry holiday nod in the open or sign-off, don't repeat.",
+          "12-26": "- Boxing Day: drop 1 quick dry nod in the open or sign-off, don't repeat across stories.",
+          "12-31": "- New Year's Eve: drop 1 quick dry year-end nod in the open or sign-off, don't repeat."
+        },
+        "moveis": {
+          "victoria_day": "- Victoria Day long weekend: 1 quick dry nod after the cold open, don't repeat.",
+          "labour_day": "- Labour Day: drop 1 quick dry end-of-summer nod after the cold open, don't repeat.",
+          "canadian_thanksgiving": "- Canadian Thanksgiving: drop 1 quick dry nod in the open or sign-off, don't repeat.",
+          "us_thanksgiving": "- US Thanksgiving: 1 quick dry cross-border nod if relevant, don't force or repeat.",
+          "black_friday": "- Black Friday: drop 1 quick cynical jab at fake deals in the open, don't repeat."
+        },
+        "dias_semana": {
+          "seg": "- Monday morning: 1 quick dry start-of-week grumble after the cold open, don't repeat.",
+          "sex": "- Friday edition: 1 quick dry end-of-week nod in the open or sign-off, don't overdo it.",
+          "sab": "- Saturday edition: slightly looser weekend cadence with 1 quick dry nod, don't force it."
+        }
+      }
+    },
+    "pesos_conteudo_md": {
+      "peso_maximo": 2.5,
+      "regras": {
+        "edicao_densa": {
+          "pt": {"conducao": {"metralhadora_de_fatos": 2.5}},
+          "en": {"conducao": {"metralhadora_de_fatos": 2.5}}
+        },
+        "edicao_enxuta": {
+          "pt": {"conducao": {"ritmo_cadenciado": 2.2}, "abertura": {"gancho_na_capa": 2.0}},
+          "en": {"conducao": {"ritmo_cadenciado": 2.2}, "abertura": {"gancho_na_capa": 2.0}}
+        },
+        "retrospectiva": {
+          "pt": {"assinatura": {"aposta_de_boteco": 2.2}, "saideira": {"salva_ou_queima": 2.2, "resumo_frase_toxica": 2.0}},
+          "en": {"assinatura": {"aposta_de_boteco": 2.0, "quick_bet": 2.2}, "saideira": {"salva_ou_queima": 2.2, "resumo_frase_toxica": 2.0}}
+        },
+        "escandalo_ou_desculpa": {
+          "pt": {"assinatura": {"selo_detector_bullshit": 2.2, "tradutor_de_lorota": 2.0, "podio_da_vergonha": 2.2}, "saideira": {"trofeu_cara_de_pau": 2.2}},
+          "en": {"assinatura": {"selo_detector_bullshit": 2.2, "tradutor_de_lorota": 2.0, "podio_da_vergonha": 2.2}, "saideira": {"trofeu_cara_de_pau": 2.2}}
+        },
+        "lancamento_ou_estreia": {
+          "pt": {"assinatura": {"hype_ou_golpe": 2.2, "ingresso_ou_streaming": 2.2, "day_one_ou_promocao": 2.2, "solucao_ou_gambiarra": 2.2}},
+          "en": {"assinatura": {"hype_ou_golpe": 2.2, "quick_bet": 1.8}}
+        },
+        "choque_numerico_bolso": {
+          "pt": {"abertura": {"choque_de_numeros": 2.0}, "conducao": {"efeito_domino": 2.0}, "assinatura": {"conta_fecha_ou_fura": 2.2}},
+          "en": {"abertura": {"choque_de_numeros": 2.0}, "conducao": {"efeito_domino": 2.0}, "assinatura": {"reality_check": 2.2}}
+        }
+      }
+    },
     "programas_permitidos": {
       "abertura.fofoca_de_firma": ["Boletim Fora de Ordem", "Ata de Reunião", "Fechamento de Caixa"],
       "conducao.efeito_domino": ["Boletim Fora de Ordem", "Ata de Reunião", "Fechamento de Caixa"],

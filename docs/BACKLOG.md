@@ -31,6 +31,7 @@
 - [ ] **BL-016 (Tempo verbal em retrospectivas na `v7`)** — Na `Ata de Reunião #143` (`29/12`), o bloco da Apple preservou futuro de notícia antiga (*"Tim Cook deixará o cargo em setembro de 2026"*), induzindo os hosts a lerem no presente/futuro. Ancorar verbos de datas já passadas no pretérito em edições de retrospectiva.
 - [ ] **BL-018 (Bullet *evergreen* sem fato concreto no Giro RSS `v7`)** — No `Hackeando o Problema #244`, o bullet de `Data Centers` passou sem número nem evento específico (texto genérico sobre aumento de energia por IA). Endurecer filtro *evergreen* / fato concreto também nos itens do Giro.
 - [ ] **BL-022 (`lista_longa` em `Fechamento de Mercado`)** — No `Fechamento #204`, `## Fechamento de Mercado` gerou 18 bullets seguidos (aviso de QA). Subdividir deterministicamente em `### Índices`, `### Câmbio e Criptoativos` e `### Commodities e Agronegócio`.
+- [ ] **BL-026 (Camada 3 — Expansão assistida e segura de dinâmicas sob demanda)** — Criar CLI/script offline (`scripts/sugerir_dinamicas.py` / skill local) para sugerir novas variações em `dinamicas.json` respeitando `prompts_higiene` (`BANIDO`/`BANNED`), travas vocais obrigatórias, paridade 1:1 com `config.json` e validação `check_budgets.py` em memória antes de qualquer `--aplicar` (zero mutação automática por LLM durante a extração em produção).
 
 ---
 
