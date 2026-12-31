@@ -469,7 +469,8 @@ def test_area7_validar_roteiro_md_e_pipeline_dry_run_offline(tmp_path):
     md_final = (pipe.pasta_saida / "Hackeando o Problema #231.md").read_text(encoding="utf-8")
     assert "Lumalink" in md_final
     assert "quad curvas" in md_final
-    assert r"R\$ 1.200" in md_final
+    assert "R$ 1.200" in md_final
+    assert r"R\$" not in md_final
     assert "Crystal Dynamics" not in md_final
     assert "atualizações das 18h50" not in md_final
     assert "Patch corrige brecha grave em servidores Linux" in md_final

@@ -3135,8 +3135,46 @@ def _filtrar_linhas_autopromocao_bloco(texto_bloco):
     return "\n".join(mantidas).strip()
 
 
+_RE_SECAO_AUTOPROMOCAO_NEWSLETTER = re.compile(
+    r"^(?:the\s+peak'?s\s+hot\s+or\s+not\b|"
+    r"(?:the\s+peak'?s\s+)?year[-\s]end\s+news\s+quiz\b|"
+    r"the\s+paper\b|"
+    r"the\s+news\s+money\b)",
+    re.I,
+)
+_RE_ESTATISTICAS_CURIOSIDADES = re.compile(
+    r"^(?:estat[íi]sticas\s+e\s+curiosidades|statistics\s+and\s+curiosities|curiosidades)\b",
+    re.I,
+)
+_RE_REF_GRAFICO_AUSENTE = re.compile(
+    r"\b(?:gr[áa]fico|imagem|tabela\s+abaixo|confira\s+no\s+gr[áa]fico|veja\s+na\s+imagem|"
+    r"infogr[áa]fico|chart\s+below|see\s+(?:the\s+)?image|see\s+(?:the\s+)?chart)\b",
+    re.I,
+)
+
+
+def _secao_estatisticas_oca_so_grafico(titulo, corpo):
+    """Retorna True se `## Estatísticas e Curiosidades` não traz número concreto (só bullets vazios/ref. a gráfico)."""
+    if not _RE_ESTATISTICAS_CURIOSIDADES.match((titulo or "").strip()):
+        return False
+    linhas_uteis = [
+        ln.strip() for ln in str(corpo or "").splitlines()
+        if ln.strip() and ln.strip() != "---" and not ln.strip().startswith((">", "#"))
+    ]
+    if not linhas_uteis:
+        return True
+    tem_num_concreto = False
+    for ln in linhas_uteis:
+        sem_ref = _RE_REF_GRAFICO_AUSENTE.sub(" ", ln)
+        sem_ano = re.sub(r"\b(?:19|20)\d{2}\b", " ", sem_ref)
+        if re.search(r"\d", sem_ano) and not _RE_REF_GRAFICO_AUSENTE.search(ln):
+            tem_num_concreto = True
+            break
+    return not tem_num_concreto
+
+
 def remover_enquetes_e_feedback_newsletter(texto):
-    """Remove seções `##`/`###`, parágrafos de enquetes/leitores e linhas de autopromoção de alcance da newsletter."""
+    """Remove seções `##`/`###`, autopromoção de marca, estatísticas ocas (só gráfico) e enquetes/leitores."""
     if not texto or not texto.strip():
         return texto
 
@@ -3155,6 +3193,10 @@ def remover_enquetes_e_feedback_newsletter(texto):
         linhas_b = bloco_limpo.splitlines()
         tit_h2 = linhas_b[0][3:].strip()
         corpo_b = "\n".join(linhas_b[1:]).strip()
+        if _RE_SECAO_AUTOPROMOCAO_NEWSLETTER.match(tit_h2):
+            continue
+        if _secao_estatisticas_oca_so_grafico(tit_h2, corpo_b):
+            continue
         partes_h3 = re.split(r"(?m)^(?=###\s+)", corpo_b) if corpo_b else []
         intro_h2 = partes_h3[0].strip() if (partes_h3 and not partes_h3[0].strip().startswith("### ")) else ("" if partes_h3 else corpo_b)
         if _bloco_eh_audiencia_newsletter(tit_h2, intro_h2):
@@ -3169,7 +3211,11 @@ def remover_enquetes_e_feedback_newsletter(texto):
                 linhas_s = sub_str.splitlines()
                 tit_h3 = linhas_s[0][4:].strip()
                 corpo_s = "\n".join(linhas_s[1:]).strip()
-                if _bloco_eh_audiencia_newsletter(tit_h3, corpo_s):
+                if (
+                    _bloco_eh_audiencia_newsletter(tit_h3, corpo_s)
+                    or _RE_SECAO_AUTOPROMOCAO_NEWSLETTER.match(tit_h3)
+                    or _secao_estatisticas_oca_so_grafico(tit_h3, corpo_s)
+                ):
                     continue
                 corpo_s_limpo = _filtrar_linhas_autopromocao_bloco(filtrar_paragrafos_enquete_audiencia(corpo_s))
                 if not corpo_s_limpo:
@@ -8016,16 +8062,20 @@ def inserir_apos_h1(corpo, bloco_extra):
 
 
 def aplicar_cabecalho_edicao(texto, nome_final, idioma="pt"):
-    """Inclui nome do programa, número da edição e dia da semana válido no cabeçalho H1 do topo para o NotebookLM."""
+    """Inclui nome do programa, edição e dia da semana no H1 interno (sem tag interna `T3`/`S2` pro NotebookLM)."""
     if not texto or not nome_final:
         return texto
     identificador = Path(nome_final).stem.strip()
+    # Por quê: `T3 #1`/`S2 #1` servem apenas para evitar colisão em disco/Drive/SQLite; o ouvinte e o
+    # prompt do Spotify devem sempre ler `# Boletim Fora de Ordem #1` / `# The Out of Order Dispatch #1`.
+    identificador = re.sub(r"\s+[TS]\d+(?=\s+#\d+\b)", "", identificador, flags=re.I).strip()
     if not identificador:
         return texto
     texto_limpo = texto.strip()
     m = re.match(r"^#\s+([^\n]+)(.*)$", texto_limpo, flags=re.S)
     if m:
-        h1_atual = m.group(1).strip()
+        h1_bruto = m.group(1).strip()
+        h1_atual = re.sub(r"\s+[TS]\d+(?=\s+#\d+\b)", "", h1_bruto, flags=re.I).strip()
         resto = m.group(2)
         re_dia = _RE_DIA_SEMANA_EN if idioma == "en" else _RE_DIA_SEMANA_PT
         dt = extrair_data_de_texto(h1_atual)
@@ -8035,8 +8085,10 @@ def aplicar_cabecalho_edicao(texto, nome_final, idioma="pt"):
                 if not re_dia.search(h1_corr):
                     data_fmt = formatar_data_com_dia_semana(dt, idioma=idioma)
                     return f"# {identificador} — {data_fmt}{resto}"
-                if h1_corr != h1_atual:
+                if h1_corr != h1_bruto:
                     return f"# {h1_corr}{resto}"
+            elif h1_atual != h1_bruto:
+                return f"# {h1_atual}{resto}"
             return texto_limpo
         if dt:
             h1_atual = formatar_data_com_dia_semana(dt, idioma=idioma)
@@ -8307,7 +8359,9 @@ def agrupar_giro_extenso_deterministico(texto, programa="", idioma="pt", max_bul
         return texto, {"secoes_agrupadas": 0, "subtitulos_criados": 0}
 
 
-_RE_TRECHO_PROTEGIDO_BASTIDOR = re.compile(r"(`[^`\n]+`|\[[^\]]+\]\([^)]+\)|\"[^\"\n]+\"|“[^”\n]+”|\*[^*\n]+\*)")
+_RE_TRECHO_PROTEGIDO_BASTIDOR = re.compile(
+    r"(`[^`\n]+`|\[[^\]]+\]\([^)]+\)|\"[^\"\n]+\"|“[^”\n]+”|(?<!\*)\*(?!\*)[^*\n]+(?<!\*)\*(?!\*))"
+)
 
 _SUBSTITUICOES_BASTIDORES_CONTEXTUAIS_PADRAO = (
     (r"\binforma[çc][õo]es\s+de\s+bastidores\b", "apurações reservadas"),
@@ -8348,11 +8402,13 @@ def sanear_bastidores_prosa(texto):
                 em_codigo = not em_codigo
                 linhas_out.append(ln)
                 continue
-            if em_codigo or st.startswith("#") or "bastidor" not in ln.lower():
+            if em_codigo or "bastidor" not in ln.lower() or re.match(r"^#\s+", st):
                 linhas_out.append(ln)
                 continue
 
-            partes = _RE_TRECHO_PROTEGIDO_BASTIDOR.split(ln)
+            m_h = re.match(r"^(#{2,6}\s+)(.*)$", ln)
+            prefixo_h, corpo_ln = (m_h.group(1), m_h.group(2)) if m_h else ("", ln)
+            partes = _RE_TRECHO_PROTEGIDO_BASTIDOR.split(corpo_ln)
             for idx_p in range(0, len(partes), 2):
                 seg = partes[idx_p]
                 if "bastidor" not in seg.lower():
@@ -8373,7 +8429,7 @@ def sanear_bastidores_prosa(texto):
                     flags=re.I,
                 )
                 partes[idx_p] = seg
-            linhas_out.append("".join(partes))
+            linhas_out.append(prefixo_h + "".join(partes))
         if not trocas:
             return texto
         logger.info(f"Saneamento: substituída(s) {trocas} ocorrência(s) de 'bastidores' na prosa.")
@@ -8698,10 +8754,12 @@ def sanear_mecanismo_prosa(texto, idioma="pt"):
                 linhas_out.append(ln)
                 continue
             ln_low = ln.lower()
-            if em_codigo or st.startswith("#") or not any(orig_t.lower() in ln_low for orig_t, _ in pares):
+            if em_codigo or not any(orig_t.lower() in ln_low for orig_t, _ in pares) or re.match(r"^#\s+", st):
                 linhas_out.append(ln)
                 continue
-            partes = _RE_TRECHO_PROTEGIDO_BASTIDOR.split(ln)
+            m_h = re.match(r"^(#{2,6}\s+)(.*)$", ln)
+            prefixo_h, corpo_ln = (m_h.group(1), m_h.group(2)) if m_h else ("", ln)
+            partes = _RE_TRECHO_PROTEGIDO_BASTIDOR.split(corpo_ln)
             for idx_p in range(0, len(partes), 2):
                 seg = partes[idx_p]
                 for orig_t, dest_t in pares:
@@ -8711,7 +8769,7 @@ def sanear_mecanismo_prosa(texto, idioma="pt"):
                         return (d[0].upper() + d[1:]) if m.group(0)[0].isupper() else d
                     seg = re.sub(rf"\b{re.escape(orig_t)}\b", _rep, seg, flags=re.I)
                 partes[idx_p] = seg
-            linhas_out.append("".join(partes))
+            linhas_out.append(prefixo_h + "".join(partes))
         if not trocas:
             return texto
         logger.info(f"Saneamento: substituída(s) {trocas} ocorrência(s) de termo(s) banido(s) na prosa.")
@@ -9139,16 +9197,19 @@ _RE_H3_GIRO_GENERICO_NEUTRO = re.compile(
     r"mais\s+notas?(?:\s+(?:r[áa]pidas?|esportivas?|curtas?|tech|de\s+mercado|de\s+neg[óo]cios))?|"
     r"notas?\s+(?:adicionais?|r[áa]pidas?|curtas?|da\s+rodada)|"
     r"giro\s+(?:complementar|adicional|extra)|"
+    r"neg[óo]cios\s+e\s+mercado|mercado\s+e\s+(?:neg[óo]cios|finan[çc]as)|"
+    r"tecnologia\s+e\s+(?:seguran[çc]a|ia)|intelig[êe]ncia\s+artificial|"
+    r"cinema\s+e\s+(?:streaming|s[ée]ries)|s[ée]ries\s+e\s+streaming|games\s+e\s+ind[úu]stria|"
     r"(?:top|more|additional)\s+(?:quick\s+picks?|briefs?|highlights?)|around\s+the\s+world)(?:\s*\(\d+\))?$",
     re.I,
 )
 
 
-def remover_subtitulos_genericos_redundantes_giro(texto, programa="", idioma="pt", max_bullets_sem_h3=9):
-    """Remove subtítulos `###` genéricos redundantes em `## Giro Rápido` (ex.: `Destaques Esportivos` + `Outros Destaques Esportivos`).
+def remover_subtitulos_genericos_redundantes_giro(texto, programa="", idioma="pt", max_bullets_sem_h3=12):
+    """Remove subtítulos `###` genéricos redundantes em `## Giro Rápido` (ex.: `Destaques Esportivos`, `Mais Notas de Negócios`).
 
-    Por quê: quando o Giro tem <= 9 bullets e não possui ao menos 2 categorias temáticas reais distintas,
-    subtítulos neutros artificiais quebram a leitura contínua; já a partir de 10 bullets o fatiamento protege contra `lista_longa`.
+    Por quê: alinhado ao teto real de `lista_longa` (12 bullets), subtítulos amplos/genéricos sem eixos
+    temáticos realmente distintos quebram a leitura contínua no áudio.
     """
     if not texto or not str(texto).strip():
         return texto, 0
@@ -9553,8 +9614,8 @@ def remover_tag_entidade_redundante_na_frase(texto):
         for s in secoes:
             linhas = list(s.get("linhas") or [])
             tit_norm = _sem_acento_consolidacao((s.get("titulo") or "")).lower()
-            novas = [linhas[0]] if linhas else []
-            for ln in linhas[1:]:
+            novas = [linhas[0]] if (linhas and s.get("titulo")) else []
+            for ln in (linhas[1:] if s.get("titulo") else linhas):
                 st = ln.strip()
                 if not st or st.startswith(("#", ">", "```")) or "(" not in ln:
                     novas.append(ln)
@@ -9592,8 +9653,16 @@ def remover_tag_entidade_redundante_na_frase(texto):
                             and bool(toks_antes & {"ministro", "ministra", "presidente", "relator", "relatora", "procurador", "procuradora"})
                         )
                     )
+                    # Verifica tanto a tag literal quanto o núcleo distintivo de clubes compostos
+                    # (ex.: 'Red Bull Bragantino' já citado como 'Bragantino', 'Bayern de Munique' como 'Bayern').
+                    stop_clube_nuc = {"red", "bull", "real", "borussia", "athletico", "atletico", "club", "clube", "sport", "esporte", "futebol", "inter", "internazionale", "de", "da", "do", "dos", "das"}
+                    toks_nuc = [t for t in toks_tag if len(t) >= 5 and t not in stop_clube_nuc]
+                    nucleo_na_frase = bool(toks_nuc) and any(
+                        re.search(rf"\b{re.escape(tn)}\b", frase_ctx) for tn in toks_nuc
+                    )
                     if (
                         aposto_redundante
+                        or nucleo_na_frase
                         or (len(tag_n) >= 4 and re.search(rf"\b{re.escape(tag_n)}\b", frase_ctx))
                         or (len(tag_n) >= 4 and re.search(rf"\b{re.escape(tag_n)}\b", _tit_n))
                     ):
@@ -9957,6 +10026,9 @@ def sanitizar_markdown_final(texto, consolidar=True, idioma="pt", programa=""):
     limpo, _ = agrupar_giro_extenso_deterministico(limpo, programa=programa, idioma=idioma)
     limpo, _ = remover_subtitulos_genericos_redundantes_giro(limpo, programa=programa, idioma=idioma)
     limpo = remover_secoes_vazias(limpo)
+    limpo = remover_enquetes_e_feedback_newsletter(limpo)
+    if not bool(getattr(config, "CONSOLIDACAO_ESCAPAR_CIFROES_SAIDA", False)):
+        limpo = desescapar_cifroes_moeda_markdown(limpo)
     if not bool(getattr(config, "GROUNDING_INSERIR_ANCORA_TOPO", False)):
         try:
             from .grounding import remover_ancora_vinculos_topo
@@ -9971,6 +10043,20 @@ _RE_BLOCOS_CODIGO_MD = re.compile(r"(```[\s\S]*?```|`[^`\n]+`)")
 _RE_CIFRAO_MOEDA_PREFIXO = re.compile(r"(?<!\w)(US|R|CA|AU|NZ|HK|MX)\$(?!\$)(?=\s|\d|$|[^\w$])")
 _RE_CIFRAO_MOEDA_CURTO = re.compile(r"(?<!\w)(C|A|S)\$(?!\$)(?=\s*\d)")
 _RE_CIFRAO_MOEDA_SOLTO = re.compile(r"(?<!\\)(?<!\$)\$(?!\$)(?=\s*\d)")
+
+
+def desescapar_cifroes_moeda_markdown(texto):
+    """Remove escapes `\\$` antes de cifrões fora de blocos de código, mantendo `R$`/`US$`/`CA$` limpos."""
+    if not texto or "\\$" not in str(texto):
+        return texto
+    partes = _RE_BLOCOS_CODIGO_MD.split(str(texto))
+    for i in range(0, len(partes), 2):
+        seg = partes[i]
+        if "$" not in seg or "\\" not in seg:
+            continue
+        seg = re.sub(r"\\+\s*\$", "$", seg)
+        partes[i] = seg
+    return "".join(partes)
 
 
 def escapar_cifroes_moeda_markdown(texto):

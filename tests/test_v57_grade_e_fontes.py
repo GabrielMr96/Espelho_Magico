@@ -213,10 +213,11 @@ def test_v57_ata_alucinacao_tarde_e_tns_better_work_independente(tmp_path):
     terca = datetime.date(2026, 12, 15)
     assert config.GRADE_PROGRAMAS["Ata de Reunião"]["turno"] == "tarde"
     assert config.GRADE_PROGRAMAS["Alucinação Sintética"]["turno"] == "tarde"
-    assert config.fonte_isenta_de_turno(["tns better work"]) is True
+    # v7.3.1-alpha: polling web de tns better work desativado (mapeamento Gmail preservado).
+    assert config.MAPEAMENTO_PREFIXOS["tns better work"] == "Ata de Reunião"
+    assert "tns better work" not in config.FONTES_WEB
+    assert "tns better work" not in config.FONTES_SEM_RESTRICAO_TURNO
     assert config.fonte_isenta_de_turno(["tns business", "techdrops"]) is False
-    assert config.FONTES_WEB["tns better work"]["tipo"] == "thenews"
-    assert config.FONTES_WEB["tns better work"]["arquivo_url"] == "https://thenews.com.br/newsletter/jobs"
     assert (
         _inferir_prefixo_de_url(
             "https://thenews.com.br/newsletter/jobs/280-o-que-realmente-e-fluencia-em-ia",
@@ -270,7 +271,9 @@ def test_v57_ata_alucinacao_tarde_e_tns_better_work_independente(tmp_path):
     e_ai = _email_dummy("aidrops: agentes", remetente="aidrops", data_rfc="Tue, 15 Dec 2026 14:30:00 -0300")
 
     cfgs_manha = pipe_manha.preparar_grupos([dict(e_bw), dict(e_tech), dict(e_bus), dict(e_ai)])
-    assert [c.chave for c in cfgs_manha] == ["tns better work"]
+    # v7.3.1-alpha: polling web e isenção de turno de tns better work foram desativados;
+    # mapeamento Gmail segue ativo (Ata de Reunião roda à tarde).
+    assert cfgs_manha == []
 
     # Simula que tns better work rodou de manhã e gravou Ata #137 + controle_fontes["tns better work"]
     (pipe_manha.pasta_historico / "Ata de Reunião #137.md").write_text(
@@ -303,28 +306,8 @@ def test_v57_ata_alucinacao_tarde_e_tns_better_work_independente(tmp_path):
     pipe_tarde._hoje_ref = terca
 
     cfgs_tarde = pipe_tarde.preparar_grupos([dict(e_bw), dict(e_tech), dict(e_bus), dict(e_ai)])
-    assert {c.titulo_base for c in cfgs_tarde} == {"Ata de Reunião", "Alucinação Sintética"}
-    cfg_ata = next(c for c in cfgs_tarde if c.titulo_base == "Ata de Reunião")
-    assert set(cfg_ata.chaves_fontes) == {"techdrops", "tns business"}
-    assert cfg_ata.nome_final == "Ata de Reunião #138.md"
-    assert any(t == "Ata de Reunião" and "controle de fontes" in m for t, m in pipe_tarde.ignorados_grade)
-
-    # Caso inverso: par techdrops + tns business já saiu à tarde -> tns better work que chega depois NÃO é bloqueado
-    pipe_tarde.caminho_controle_fontes.write_text(
-        json.dumps({
-            "techdrops": {"ultima_data": "2026-12-15", "urls": []},
-            "tns business": {"ultima_data": "2026-12-15", "urls": []},
-        }),
-        encoding="utf-8",
-    )
-    assert programa_ja_gerado_hoje(
-        "Ata de Reunião",
-        ["tns better work"],
-        hoje=terca,
-        pasta_historico=pipe_tarde.pasta_historico,
-        caminho_controle_edicoes=pipe_tarde.caminho_controle_edicoes,
-        caminho_controle_fontes=pipe_tarde.caminho_controle_fontes,
-    )[0] is False
+    # v7.3.1-alpha: sem tns better work em fontes_sem_restricao_turno, Ata já gerada hoje é bloqueada.
+    assert {c.titulo_base for c in cfgs_tarde} == {"Alucinação Sintética"}
     assert programa_ja_gerado_hoje(
         "Ata de Reunião",
         ["techdrops", "tns business"],

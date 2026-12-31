@@ -142,11 +142,11 @@ def test_v70_renderizador_deterministico_subsecoes_giro_e_coerencia_categoria():
     assert "- **São Paulo:**" in md
     assert "**10 dias**" not in md and "10 dias" in md
     assert "**4**" not in md
-    # Garante que São Paulo (clube BR) NÃO ficou sob ### Futebol Internacional.
-    pos_int = md.index("### Futebol Internacional")
-    pos_br = md.index("### Futebol Brasileiro")
-    pos_sp = md.index("- **São Paulo:**")
-    assert pos_int < pos_br < pos_sp
+    # v7.3.1-alpha (BL-017): 4 itens no Giro (<= 12) saem em lista plana sem ### genéricos;
+    # a coerência temática do clube BR (São Paulo) é preservada sem subtítulo artificial.
+    assert "### Futebol Internacional" not in md
+    assert "### Futebol Brasileiro" not in md
+    assert "- **São Paulo:**" in md
 
 
 # --- 3. Fallback automático e silencioso para legado v6.x --------------------

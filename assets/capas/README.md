@@ -16,19 +16,21 @@ Quando `--pos-producao` processa um Reel (`.mp4`), ele corta a vinheta final do 
 
 Formatos aceitos automaticamente (nesta ordem de prioridade): **`.png`**, **`.jpg`**, **`.jpeg`** ou **`.webp`**.
 Resolução recomendada da capa original: **1080×1080 px** ou **1400×1400 px** (1:1).
+São aceitos tanto os slugs completos (ex.: `gol_contra.png`) quanto os nomes curtos (ex.: `gol.jpeg`, `dispatch.jpeg`), além do fallback institucional opcional `central_do_caos.png` / `central.jpeg`.
 
-| Programa | Arquivo esperado em `assets/capas/` |
-| :--- | :--- |
-| **Boletim Fora de Ordem** | `boletim_fora_de_ordem.png` (ou `.jpg`) |
-| **Fechamento de Caixa** | `fechamento_de_caixa.png` (ou `.jpg`) |
-| **Gol Contra** | `gol_contra.png` (ou `.jpg`) |
-| **The Out of Order Dispatch** | `the_out_of_order_dispatch.png` (ou `.jpg`) |
-| **Ata de Reunião** | `ata_de_reuniao.png` (ou `.jpg`) |
-| **Alucinação Sintética** | `alucinacao_sintetica.png` (ou `.jpg`) |
-| **Diagnóstico Sincero** | `diagnostico_sincero.png` (ou `.jpg`) |
-| **Hackeando o Problema** | `hackeando_o_problema.png` (ou `.jpg`) |
-| **Pipoca Vencida** | `pipoca_vencida.png` (ou `.jpg`) |
-| **Controle Quebrado** | `controle_quebrado.png` (ou `.jpg`) |
+| Programa | Arquivo esperado em `assets/capas/` | Alias curto aceito |
+| :--- | :--- | :--- |
+| **Boletim Fora de Ordem** | `boletim_fora_de_ordem.png` (ou `.jpg`/`.jpeg`) | `boletim.*` |
+| **Fechamento de Caixa** | `fechamento_de_caixa.png` (ou `.jpg`/`.jpeg`) | `fechamento.*` |
+| **Gol Contra** | `gol_contra.png` (ou `.jpg`/`.jpeg`) | `gol.*` |
+| **The Out of Order Dispatch** | `the_out_of_order_dispatch.png` (ou `.jpg`/`.jpeg`) | `dispatch.*` |
+| **Ata de Reunião** | `ata_de_reuniao.png` (ou `.jpg`/`.jpeg`) | `ata.*` |
+| **Alucinação Sintética** | `alucinacao_sintetica.png` (ou `.jpg`/`.jpeg`) | `alucinacao.*` |
+| **Diagnóstico Sincero** | `diagnostico_sincero.png` (ou `.jpg`/`.jpeg`) | `diagnostico.*` |
+| **Hackeando o Problema** | `hackeando_o_problema.png` (ou `.jpg`/`.jpeg`) | `hackeando.*` |
+| **Pipoca Vencida** | `pipoca_vencida.png` (ou `.jpg`/`.jpeg`) | `pipoca.*` |
+| **Controle Quebrado** | `controle_quebrado.png` (ou `.jpg`/`.jpeg`) | `controle.*` |
+| *(Fallback institucional)* | `central_do_caos.png` (ou `.jpg`/`.jpeg`) | `central.*` |
 
 ---
 

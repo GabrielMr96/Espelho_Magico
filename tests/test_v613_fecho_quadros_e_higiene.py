@@ -193,7 +193,9 @@ def test_higiene_bastidores_portais_ancora_escopo_e_dedup():
         "O clube viveu bastidores tensos e negociou nos bastidores, mas o livro *Bastidores do Futebol* vendeu bem.\n"
     )
     out_b = sanear_bastidores_prosa(md_b)
-    assert "## Bastidores da rodada" in out_b
+    # v7.3.1-alpha (BL-010): H1 preservado, headings ##/### saneados e obra em itálico protegida.
+    assert "# Gol Contra #228" in out_b
+    assert "## Articulações internas da rodada" in out_b
     assert "*Bastidores do Futebol*" in out_b
     assert "articulações internas tensos" in out_b
     assert "fora dos holofotes," in out_b
@@ -279,7 +281,8 @@ def test_higiene_bastidores_portais_ancora_escopo_e_dedup():
         "- **Liverpool:** Gakpo marcou dois gols contra o Tottenham.\n"
         "- **Al-Rayyan:** Goleou o Al-Wahda por 4 a 0.\n"
     )
-    out_misto, _ = agrupar_giro_extenso_deterministico(md_misto, programa="Gol Contra", idioma="pt")
+    # v7.3.1-alpha (BL-017): 7 itens (<= 12) permanecem planos; com max_bullets_bloco=6, testa rótulo neutro.
+    out_misto, _ = agrupar_giro_extenso_deterministico(md_misto, programa="Gol Contra", idioma="pt", max_bullets_bloco=6)
     primeiros_h3 = [ln for ln in out_misto.splitlines() if ln.startswith("### ")]
     assert primeiros_h3 and primeiros_h3[0] != "### Futebol Brasileiro"
 

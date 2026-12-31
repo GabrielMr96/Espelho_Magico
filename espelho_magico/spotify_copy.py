@@ -397,6 +397,24 @@ def _montar_instrucao_retry_spotify(
         if (programa and numero_edicao is not None)
         else " — <Programa> #<N>"
     )
+    bloco_excesso_p1 = ""
+    for err_item in (erros or ()):
+        m_p1 = re.match(r"^p1_acima_(\d+)_chars\((\d+)\)$", str(err_item))
+        if m_p1:
+            teto_e, atual_e = int(m_p1.group(1)), int(m_p1.group(2))
+            exc_e = max(1, atual_e - teto_e)
+            if eh_en:
+                bloco_excesso_p1 = (
+                    f"- CRITICAL P1 LENGTH: your previous `<p>` 1 had {atual_e} chars "
+                    f"(exceeded max {teto_e} by {exc_e} char(s)). Trim at least {exc_e + 5} chars cleanly.\n"
+                )
+            else:
+                bloco_excesso_p1 = (
+                    f"- ATENÇÃO CRÍTICA NO 1º `<p>`: seu 1º `<p>` teve {atual_e} caracteres "
+                    f"(excedeu o limite de {teto_e} em EXATOS {exc_e} caractere(s)). "
+                    f"Encurte a frase em pelo menos {exc_e + 5} caracteres sem cortar palavras no meio.\n"
+                )
+            break
     if eh_en:
         return (
             "\n\n<mandatory_correction>\n"
@@ -404,6 +422,7 @@ def _montar_instrucao_retry_spotify(
             "Fix EVERY issue below using ONLY real facts from the source:\n"
             f"- Output ONLY 2 fenced blocks: ```text (1 single-story line <= {int(max_chars_titulo)} chars ending EXACTLY with `{suf_txt}`, zero HTML) and ```html (3 `<p>...</p>` paragraphs).\n"
             f"- `<p>` 1 inner text MUST be <= {int(max_chars_p1)} chars.\n"
+            f"{bloco_excesso_p1}"
             "- Write ALL numbers/ordinals in digits in Title, P1, and P2 (`5 years`, `10th`, `1 death` — NEVER `five years`, `tenth`, `one death`).\n"
             "- ALWAYS prefix dollars explicitly (`CA$` or `US$` — NEVER bare `$`) and NEVER escape `$` (`\\$`).\n"
             f"Previous attempt:\n{amostra}\n"
@@ -423,6 +442,7 @@ def _montar_instrucao_retry_spotify(
         "Corrija TODOS os pontos abaixo mantendo 100% dos fatos reais da fonte:\n"
         f"- Devolva EXATAMENTE 2 blocos cercados: ```text (1 linha de 1 só pauta <= {int(max_chars_titulo)} chars terminando EXATAMENTE com `{suf_txt}`, sem HTML) e ```html (exatamente 3 `<p>...</p>`).\n"
         f"- O texto interno do 1º `<p>` DEVE ter no máximo {int(max_chars_p1)} caracteres e NÃO repetir literalmente a abertura do título.\n"
+        f"{bloco_excesso_p1}"
         "- Use SEMPRE algarismos no título, P1 e P2 (`1 morte`, `10º`, `3º`, `2 dígitos`, `5 anos` — PROIBIDO extenso/ordinais como `uma morte`, `décimo`, `terceiro`, `cinco anos`).\n"
         "- No 3º `<p>`, cite explicitamente `Spotify`, peça comentário (`comenta`/`comentários`), use verbo de ação claro antes do link (`siga`, `cola em`, `acompanhe`) seguido de `<a href=\"https://www.instagram.com/centraldocaos.pod/\">@centraldocaos.pod</a>`, termine com ponto final e NUNCA use abertura clonada `Deixe suas 5 estrelas` / `Deixe seu comentário`.\n"
         f"{bloco_exemplos_p3}"
@@ -596,38 +616,55 @@ def gerar_e_salvar_copy_spotify(
                     max_chars_p1=teto_p1,
                 )
 
-        # Fallback determinístico cirúrgico apenas para o P3 em PT-BR: se Título, P1 e P2 passaram 100%
-        # e somente regras `p3_*` falharam após o retry, substitui só o 3º `<p>` sem descartar o copy inteiro.
-        if (
-            not eh_en
-            and ultimos_erros
-            and all(str(e).startswith("p3_") for e in ultimos_erros)
-            and ultima_val.get("titulo")
-            and ultima_val.get("html")
-        ):
-            cta_fb = _selecionar_fallback_p3_pt(programa=programa, numero_edicao=ed_num)
-            html_corrigido = _substituir_p3_html(str(ultima_val["html"]), cta_fb)
-            if html_corrigido:
-                resp_fb = f"```text\n{ultima_val['titulo']}\n```\n\n```html\n{html_corrigido}\n```"
-                val_fb = validar_saida_spotify(
-                    resp_fb,
-                    programa=programa,
-                    numero_edicao=ed_num,
-                    idioma=idioma_ef,
-                    max_chars_titulo=teto_tit,
-                    max_chars_p1=teto_p1,
-                )
-                if val_fb["ok"]:
+        # Fallback cirúrgico pós-retry (BL-009 + P3):
+        # - Aceita tolerância dura até `SPOTIFY_COPY_MAX_CHARS_P1_TOLERANCIA` (default 135) no P1 com WARNING,
+        #   sem cortar frases por regex;
+        # - Em PT-BR, se somente `p3_*` (com ou sem `p1_acima_*` dentro da tolerância) falhou, troca apenas o `<p>` 3.
+        teto_p1_tol = int(
+            getattr(config, "SPOTIFY_COPY_MAX_CHARS_P1_TOLERANCIA", max(teto_p1, 135))
+        )
+        somente_p1_ou_p3 = bool(ultimos_erros) and all(
+            str(e).startswith("p1_acima_") or (not eh_en and str(e).startswith("p3_"))
+            for e in ultimos_erros
+        )
+        if somente_p1_ou_p3 and ultima_val.get("titulo") and ultima_val.get("html"):
+            html_candidato = str(ultima_val["html"])
+            teve_p3 = any(str(e).startswith("p3_") for e in ultimos_erros)
+            teve_p1 = any(str(e).startswith("p1_acima_") for e in ultimos_erros)
+            if not eh_en and teve_p3:
+                cta_fb = _selecionar_fallback_p3_pt(programa=programa, numero_edicao=ed_num)
+                html_trocado = _substituir_p3_html(html_candidato, cta_fb)
+                if html_trocado:
+                    html_candidato = html_trocado
+            teto_eval = teto_p1_tol if teve_p1 else teto_p1
+            resp_fb = f"```text\n{ultima_val['titulo']}\n```\n\n```html\n{html_candidato}\n```"
+            val_fb = validar_saida_spotify(
+                resp_fb,
+                programa=programa,
+                numero_edicao=ed_num,
+                idioma=idioma_ef,
+                max_chars_titulo=teto_tit,
+                max_chars_p1=teto_eval,
+            )
+            if val_fb["ok"]:
+                if teve_p1:
+                    m_p1_err = next((re.match(r"^p1_acima_\d+_chars\((\d+)\)$", str(e)) for e in ultimos_erros if str(e).startswith("p1_acima_")), None)
+                    tam_p1_txt = m_p1_err.group(1) if m_p1_err else "?"
+                    logger.warning(
+                        f"[yellow]⚠ Copy Spotify de '{escape(programa)}': P1 aceito por tolerância pós-retry "
+                        f"({tam_p1_txt}/{teto_p1} chars; teto tolerância={teto_p1_tol}).[/yellow]"
+                    )
+                if teve_p3:
                     logger.info(
                         f"[cyan]↻ Copy Spotify de '{escape(programa)}': fallback determinístico aplicado apenas no P3 "
                         f"(erros originais: {escape(', '.join(ultimos_erros))}).[/cyan]"
                     )
-                    return _gravar_copy_validado(
-                        val_fb["titulo"],
-                        val_fb["html"],
-                        resultado["modelo"],
-                        fallback_p3=True,
-                    )
+                return _gravar_copy_validado(
+                    val_fb["titulo"],
+                    val_fb["html"],
+                    resultado["modelo"],
+                    fallback_p3=teve_p3,
+                )
 
         resultado["erros"] = ultimos_erros
         logger.warning(

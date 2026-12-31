@@ -1,6 +1,6 @@
 # ADR / Roadmap — Extração Estruturada JSON → Markdown Determinístico (v7.0)
 
-> **Status:** Proposto (contrato definido na `v6.15` em [`schemas/edicao_extracao.schema.json`](../schemas/edicao_extracao.schema.json))
+> **Status:** Em produção (`v7.3.1-alpha`, **7/10** programas migrados — resta apenas a **Onda 3** em [`docs/BACKLOG.md`](BACKLOG.md) `BL-012`)
 > **Princípio:** Zero *big-bang*. Migração incremental atrás de flag, preservando o pipeline `v6.x` como fallback e o isolamento bidirecional 100% do `The Out of Order Dispatch` (EN).
 
 ---
@@ -17,7 +17,7 @@ Hoje o LLM emite Markdown livre diretamente (`espelho_magico.md`), o que gera cl
 Com o contrato [`schemas/edicao_extracao.schema.json`](../schemas/edicao_extracao.schema.json) (JSON Schema Draft 2020-12):
 1. O LLM preenche apenas **dados estruturados** (`secoes[]`, `quiz`, `giro[]`, `agenda[]`).
 2. Um **sanitizador de objetos** (em vez de regex sobre Markdown cru) valida hierarquia, entidades, duplicatas e isolamento PT↔EN.
-3. Um **renderizador Python determinístico** gera o `.md` final garantindo por construção: H1 único, zero `##`/`###` vazios, `Giro Rápido` sempre em bullets atômicos (subdividido em `###` de 4–5 itens se `> 6`), escape correto de cifrões/siglas (`M\*A\*S\*H`), decimais PT-BR e `Agenda Esportiva` com dia explícito.
+3. Um **renderizador Python determinístico** gera o `.md` final garantindo por construção: H1 único (sem tag `[TS]\d+` no H1 interno na virada de temporada), zero `##`/`###` vazios, `Giro Rápido` sempre em bullets atômicos (lista plana sem `###` genéricos até `12` bullets, subdividida apenas acima de `12`), cifrões sem escape (`$`/`R$`/`US$`, conforme `escapar_cifroes_moeda_markdown_saida: false`), siglas protegidas (`M\*A\*S\*H`), decimais PT-BR e `Agenda Esportiva` com dia explícito.
 
 ---
 
@@ -54,12 +54,11 @@ Auditoria QA (validacao.py) + Memória SQLite + Google Drive
 
 Ativação controlada por flag CLI (`--extracao-json`) e chave `config.json["extracao_estruturada_v7"]`:
 
-| Fase | Escopo | Critério de Saída |
+| Fase | Escopo | Status / Critério de Saída |
 | :--- | :--- | :--- |
-| **v7.0-alpha (Shadow)** | `Pipoca Vencida` e `Controle Quebrado` (mais enxutos, sem tabelas de mercado nem placares) | Executar side-by-side sobre `tests/fixtures_episodios/` e 5 rodadas reais em modo shadow com `0` regressões de fidelidade factual e `QA 0/0`. |
-| **v7.0-beta** | `Hackeando o Problema`, `Alucinação Sintética`, `Ata de Reunião`, `Diagnóstico Sincero` | Validar preservação de `Hoje eu aprendi`, `Curiosidade do Dia` (`quiz`) e identificadores técnicos (`CVE-`, `Storm-`). |
-| **v7.1** | `Fechamento de Caixa`, `Boletim Fora de Ordem` e `The Out of Order Dispatch` (EN isolado) | Validar `tipo: "mercado"`, separação `**Destaques internacionais**` e zero vazamento PT-BR no `Dispatch`. |
-| **v7.2** | `Gol Contra` (mais complexo: placares ESPN, transferências, agenda multi-dia) | Validar `placares[]` soberanos, `transferencias[]` sem autoconfronto/inversão e `agenda[]` com `dia_label` explícito. |
+| **Onda 1 (`v7.0-alpha`)** | `Pipoca Vencida`, `Controle Quebrado`, `Hackeando o Problema` | **Em produção** (`v7.3.1-alpha`, schema OpenAPI inline via `extrator_v7.py` + `renderizador_v7.py`). |
+| **Onda 2 (`v7.1-alpha`)** | `Gol Contra`, `Ata de Reunião`, `Alucinação Sintética`, `Diagnóstico Sincero` | **Em produção** (`v7.3.1-alpha`; `Ata de Reunião #143` validada `QA 0/0`; `Alucinação Sintética` aguarda retorno do feed `AiDrops`). |
+| **Onda 3 (`BL-012`, pós-virada)** | `Fechamento de Caixa`, `Boletim Fora de Ordem` e `The Out of Order Dispatch` (EN isolado) | **Pendente** — fatiamento `> 18k`, suporte estruturado a indicadores/bolsas e EN-CA, seguido da aposentadoria do legado `v6.x`. |
 
 ---
 

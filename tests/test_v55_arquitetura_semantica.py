@@ -417,7 +417,8 @@ def test_v55_pipeline_executa_auto_reparo_pre_drive(tmp_path, monkeypatch):
     nome_up, texto_up = uploads[0]
     assert nome_up == "Controle Quebrado #307.md"
     assert "- **GTA 4 no Steam:**" in texto_up
-    assert r"US\$ 70" in texto_up
+    assert "US$ 70" in texto_up
+    assert r"US\$" not in texto_up
     qa_up = validacao.auditar_markdown_qa(
         texto_up, nome="Controle Quebrado #307", idioma="pt", programa="Controle Quebrado"
     )

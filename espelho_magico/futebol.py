@@ -239,6 +239,9 @@ def formatar_resultados(dados, data, filtros=None):
 
     jogos_por_liga = {}
     for evento in eventos:
+        # Por quê: a API da ESPN indexa em UTC; jogos noturnos de D-2 BRT podem vazar no scoreboard de D-1.
+        if _data_brt_evento(evento, data) != data:
+            continue
         competicoes = evento.get("competitions") or []
         if not competicoes or not _jogo_concluido(evento, competicoes[0]):
             continue

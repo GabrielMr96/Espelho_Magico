@@ -76,7 +76,7 @@
     }
   },
 
-  "fontes_sem_restricao_turno": ["tns better work"],
+  "fontes_sem_restricao_turno": [],
 
   "pares_fontes": [
     {
@@ -301,11 +301,6 @@
     "techdrops": {
       "tipo": "beehiiv",
       "arquivo_url": "https://www.techdrops.com.br/archive"
-    },
-    "tns better work": {
-      "tipo": "thenews",
-      "arquivo_url": "https://thenews.com.br/newsletter/jobs",
-      "turno_override": "ambos"
     },
     "aidrops": {
       "tipo": "beehiiv",
@@ -664,7 +659,11 @@
       "\\badvertise\\s+with\\s+(?:the\\s+peak|us)\\b",
       "\\breach(?:ing)?\\s+(?:over\\s+|more\\s+than\\s+)?[\\d,.]+\\+?\\s*(?:k|m|million|thousand)?\\s*(?:smart|canadian|ambitious|readers?|subscribers?|professionals|leaders)\\b",
       "\\bnossas?\\s+newsletters?\\s+(?:di[áa]rias?\\s+)?(?:alcan[çc]am|somam|re[úu]nem)\\b",
-      "\\b\\+?[\\d,.]+\\s*(?:mil|k)?\\s*(?:leitores|assinantes|l[íi]deres)\\s+(?:que\\s+(?:acompanham|leem|abrem)|engajados\\s+com\\s+a\\s+newsletter)\\b"
+      "\\b\\+?[\\d,.]+\\s*(?:mil|k)?\\s*(?:leitores|assinantes|l[íi]deres)\\s+(?:que\\s+(?:acompanham|leem|abrem)|engajados\\s+com\\s+a\\s+newsletter)\\b",
+      "\\bthe\\s+paper\\b.*\\bthe\\s+news\\b|\\bthe\\s+news\\s+money\\b",
+      "\\bassine\\s+o\\s+the\\s+paper\\b|\\bedi[çc][ãa]o\\s+impressa\\s+do\\s+the\\s+news\\b",
+      "\\bthe\\s+peak'?s\\s+hot\\s+or\\s+not\\b",
+      "\\b(?:the\\s+peak'?s\\s+)?year[-\\s]end\\s+news\\s+quiz\\b"
     ],
     "giro_dedup_limiar_contencao": 0.45,
     "giro_dedup_min_tokens_comuns": 3,
@@ -883,8 +882,9 @@
       "giro_teaser_vazio": "aviso",
       "cobertura_baixa_extracao_v7": "aviso"
     },
-    "giro_max_bullets_sem_h3": 6,
+    "giro_max_bullets_sem_h3": 12,
     "giro_tamanho_bloco_agrupamento": 5,
+    "escapar_cifroes_markdown_saida": false,
     "substituir_bastidores_ativo": true,
     "substituicao_bastidores_padrao": "articulações internas",
     "substituicoes_bastidores_contextuais": [
@@ -1360,6 +1360,7 @@
     "max_chars_titulo_pt": 95,
     "max_chars_titulo_en": 95,
     "max_chars_p1": 120,
+    "max_chars_p1_tolerancia_pos_retry": 135,
     "max_retries_validacao": 1,
     "timeout_s": 25,
     "temperature": 0.3,
@@ -1610,7 +1611,9 @@
       "tour de manchetes", "headlines", "cotacoes", "hoje eu aprendi", "today i learned",
       "aspas do dia", "quote of the day", "enquete do dia", "daily poll",
       "voz dos ouvintes", "listener feedback", "ia por ai", "pensei no chuveiro",
-      "manchetes do dia", "recomendacoes culturais"
+      "manchetes do dia", "recomendacoes culturais",
+      "estatisticas e curiosidades", "curiosidades", "estatisticas",
+      "statistics and curiosities", "by the numbers", "a year in numbers"
     ],
     "limite_resumo_chars": 280,
     "score_minimo_mesmo_programa": 6.0,
@@ -1630,7 +1633,9 @@
     "secoes_bloqueadas_callback": [
       "fechamento de mercado", "markets", "market", "lift markets",
       "stock market", "resultados recentes", "agenda", "agenda do dia",
-      "giro", "giro rapido", "giro de noticias", "quick picks", "cotacoes"
+      "giro", "giro rapido", "giro de noticias", "quick picks", "cotacoes",
+      "estatisticas e curiosidades", "curiosidades", "estatisticas",
+      "statistics and curiosities", "by the numbers", "a year in numbers"
     ],
     "antirequentamento_ativo": true,
     "antirequentamento_dias": 3,
@@ -1940,7 +1945,7 @@
         "trofeu_cara_de_pau": "Shameless Award: MALE HOST and FEMALE HOST pick 1 culprit/company and carry that target into 'go to hell!'.",
         "resumo_frase_toxica": "1-Line Sharp Recap: FEMALE HOST and MALE HOST sum up today's chaos in 1 short sharp line each before sign-off.",
         "dilema_impossivel": "Impossible Dilemma: MALE HOST drops an absurd choice between two real stories and FEMALE HOST answers on the spot (no real deaths, severe accidents, victims, or invented details).",
-        "pergunta_bomba_spotify": "Spotify Bomb Question: FEMALE HOST and MALE HOST throw a quick yes/no question for comments (no real deaths, severe accidents, victims, or invented details)."
+        "pergunta_bomba_spotify": "Quick Yes/No for Comments: FEMALE HOST and MALE HOST throw a quick yes/no question for comments (no real deaths, severe accidents, victims, or invented details)."
       },
       "fecho": {
         "classico_da_casa": "Sign-off (VOCAL LOCK): [MALE HOST]: \"Drop 5 stars on fucking Spotify, leave a comment on the episode, and follow Central do Caos! [concrete culprit — never abstract], go to hell!\" -> [FEMALE HOST]: \"I'm out!\"",

@@ -55,6 +55,19 @@ PROGRAMAS_SLUGS_CAPAS: dict[str, str] = {
     "Controle Quebrado": "controle_quebrado",
 }
 
+_ALIASES_CURTOS_CAPAS: dict[str, tuple[str, ...]] = {
+    "boletim_fora_de_ordem": ("boletim",),
+    "fechamento_de_caixa": ("fechamento",),
+    "gol_contra": ("gol",),
+    "the_out_of_order_dispatch": ("dispatch",),
+    "ata_de_reuniao": ("ata",),
+    "alucinacao_sintetica": ("alucinacao",),
+    "diagnostico_sincero": ("diagnostico",),
+    "hackeando_o_problema": ("hackeando",),
+    "pipoca_vencida": ("pipoca",),
+    "controle_quebrado": ("controle",),
+}
+
 _ALIASES_DETECCAO_PROGRAMA_MIDIA: tuple[tuple[str, str], ...] = (
     ("boletim fora de ordem", "Boletim Fora de Ordem"),
     ("fechamento de caixa", "Fechamento de Caixa"),
@@ -413,10 +426,18 @@ def buscar_capa_programa(slug: str | None, assets_dir: Path | str | None = None)
     if not capas_dir.exists():
         return None
     exts = (".png", ".jpg", ".jpeg", ".webp")
-    for variante in dict.fromkeys((slug, slug.replace("_", "-"))):
+    slug_canon = slug.replace("-", "_")
+    candidatos = list(dict.fromkeys((slug, slug.replace("_", "-"), slug_canon)))
+    candidatos.extend(_ALIASES_CURTOS_CAPAS.get(slug_canon, ()))
+    for variante in dict.fromkeys(candidatos):
         arq = _primeiro_arquivo_existente(capas_dir, variante, exts)
         if arq is not None:
             return arq
+    # Fallback institucional opcional quando o usuário fornece a capa geral da rede (`central_do_caos.png` / `central.jpeg`).
+    for variante_inst in ("central_do_caos", "central-do-caos", "central"):
+        arq_inst = _primeiro_arquivo_existente(capas_dir, variante_inst, exts)
+        if arq_inst is not None:
+            return arq_inst
     return None
 
 

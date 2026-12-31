@@ -5699,6 +5699,17 @@ def validar_roteiro_md(
     return atual, qa_res
 
 
+def _eh_titulo_giro_bloco(titulo_h2):
+    return bool(
+        re.match(
+            r"^(?:tour\s+de\s+manchetes|giro\s+(?:de\s+not[íi]cias|r[áa]pido|esportivo|pelo\s+mundo)|"
+            r"notas\s+(?:curtas|r[áa]pidas)|rapidinhas|tiros\s+r[áa]pidos|quick\s+(?:picks|takes|hits)|highlights)\b",
+            (titulo_h2 or "").strip(),
+            re.I,
+        )
+    )
+
+
 def encontrar_blocos_lista_extensa(texto, min_bullets=10):
     """Localiza blocos contíguos com `>= min_bullets` itens, mantendo o título `##`/`###` de contexto."""
     if not texto or not texto.strip():
@@ -5712,10 +5723,14 @@ def encontrar_blocos_lista_extensa(texto, min_bullets=10):
 
     def _fechar_seq(fim_idx):
         if inicio_seq is not None and (fim_idx - inicio_seq) >= min_bullets:
+            qtd = fim_idx - inicio_seq
+            # Alinhado ao alerta `lista_longa` (> 12 bullets): Giros achatados de até 12 bullets não disparam reestruturação IA.
+            if _eh_titulo_giro_bloco(titulo_h2) and qtd <= 12:
+                return
             blocos.append({
                 "inicio": inicio_seq,
                 "fim": fim_idx,
-                "qtd_bullets": fim_idx - inicio_seq,
+                "qtd_bullets": qtd,
                 "titulo_h2": titulo_h2,
                 "titulo_h3": titulo_h3,
                 "bloco": "\n".join(linhas[inicio_seq:fim_idx]),
@@ -5963,6 +5978,7 @@ _PROMPT_AUDITOR_SEMANTICO = {
         "(ex.: 'Manchester City enfrenta o Facebook', 'segundo o Compartilhar').\n"
         "4. `redundancia_interna`: parágrafo inteiro na mesma seção repetindo exatamente os mesmos números/fatos já informados acima nela.\n\n"
         "REGRAS RÍGIDAS:\n"
+        "- Em pautas de mercado financeiro/bolsa (ex.: Fechamento de Caixa), referir-se ao fechamento do último pregão encerrado no dia útil anterior (D-1, ex.: citar na manhã de terça-feira que 'o Ibovespa encerrou a segunda-feira' ou na segunda que 'fechou na sexta-feira') é 100% CORRETO e NUNCA é `contradicao_temporal`.\n"
         "- NÃO invente erros nem aponte estilo editorial; se o texto estiver consistente, retorne lista vazia `{\"erros\": []}`.\n"
         "- Responda EXCLUSIVAMENTE JSON válido neste formato:\n"
         '{"erros": [{"codigo": "contradicao_temporal|contradicao_numerica|entidade_corrompida|redundancia_interna", "secao": "Título ##", "msg": "descrição objetiva curta"}]}'
@@ -5978,6 +5994,7 @@ _PROMPT_AUDITOR_SEMANTICO = {
         "3. `entidade_corrompida`: social/share button or HTML artifact leaked as a real team, company, or person (e.g., 'faces Facebook').\n"
         "4. `redundancia_interna`: a full paragraph inside the same section repeating the exact figures/facts already stated earlier in that section.\n\n"
         "STRICT RULES:\n"
+        "- In morning financial/market recaps, citing the prior business day's market close (D-1, e.g., Tuesday edition reporting how markets closed on Monday) is 100% valid and NEVER a `contradicao_temporal`.\n"
         "- Do NOT nitpick style; if consistent, return `{\"erros\": []}`.\n"
         "- Reply EXCLUSIVELY with valid JSON:\n"
         '{"erros": [{"codigo": "contradicao_temporal|contradicao_numerica|entidade_corrompida|redundancia_interna", "secao": "## Heading", "msg": "concise objective issue"}]}'
@@ -6219,9 +6236,12 @@ def auto_reparar_qa_cirurgico(
             break
 
         try:
-            from .consolidacao import normalizar_tts
+            from .consolidacao import normalizar_tts, sanear_bastidores_prosa, sanear_mecanismo_prosa
 
             cand = normalizar_tts(cand, idioma=idioma)
+            if lang_key != "en":
+                cand = sanear_mecanismo_prosa(cand, idioma=idioma)
+                cand = sanear_bastidores_prosa(cand)
         except Exception:
             pass
 
@@ -6269,6 +6289,18 @@ def auto_reparar_qa_cirurgico(
                 cand,
                 eh_reparo_idioma=eh_rep_idioma,
             )
+            # Por quê (BL-003): quando o próprio auditor acusa `contradicao_temporal` / `futuro_para_data_passada`
+            # (ex.: ano 2024 errado no lugar de 2026), os números citados no alerta precisam poder ser corrigidos
+            # sem disparar rejeição falsa da trava anti-omissão, mantendo intacta a proteção dos demais valores.
+            if faltantes_num and (codigos_cur & {"contradicao_temporal", "futuro_para_data_passada"}):
+                nums_apontados = set()
+                for al_t in reparaveis_cur:
+                    if al_t.get("codigo") in {"contradicao_temporal", "futuro_para_data_passada"}:
+                        nums_apontados.update(_numeros(str(al_t.get("msg") or "")))
+                faltantes_num = {
+                    fn for fn in faltantes_num
+                    if fn not in nums_apontados and not re.match(r"^(?:19|20)\d{2}$", str(fn))
+                }
             if faltantes_num:
                 logger.warning(
                     f"[yellow]⚠ Auto-reparo QA rejeitado (omitiu número(s): {', '.join(sorted(faltantes_num)[:4])}).[/yellow]"

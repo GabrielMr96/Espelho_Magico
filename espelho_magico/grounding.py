@@ -2415,8 +2415,30 @@ def _vinculo_redundante_na_frase(linha, inicio, fim, vinculo, titulo_h2=""):
         toks_j = set(re.findall(r"[a-z0-9]{2,}", janela))
         if toks_v and any(t in _TERMOS_CARGO_REDUNDANTE_FRASE for t in toks_v):
             return all(t in toks_j for t in toks_v)
-        # Se o próprio título `##` já fixa o vínculo de clube/empresa da seção e a frase também o cita,
-        # evita redundância como `O Palmeiras mantém Vitor Roque (Palmeiras)` preservando siglas curtas de desambiguação (`PSG`).
+        # Se o próprio vínculo (clube/empresa/órgão, ou núcleo distintivo de clube composto como 'Bragantino'
+        # em 'Red Bull Bragantino' / 'Bayern' em 'Bayern de Munique') já aparece na mesma frase fora do próprio
+        # nome, evita duplicações como 'Manuel Neuer (Bayern de Munique), do Bayern de Munique' ou
+        # 'Riquelme Felipe (Red Bull Bragantino) ao Bragantino', mesmo quando ausente do título `##`.
+        antes_sent = linha[:inicio]
+        depois_sent = linha[fim:]
+        ini_sent = max(antes_sent.rfind("."), antes_sent.rfind("!"), antes_sent.rfind("?")) + 1
+        fim_rel = min(
+            [p for p in (depois_sent.find("."), depois_sent.find("!"), depois_sent.find("?")) if p >= 0]
+            or [len(depois_sent)]
+        )
+        sent_sem_nome = _norm(f"{antes_sent[ini_sent:]} {depois_sent[:fim_rel]}")
+        if len(v_norm) >= 4:
+            if re.search(rf"\b{re.escape(v_norm)}\b", sent_sem_nome):
+                return True
+            stop_clube_nuc = {
+                "red", "bull", "real", "borussia", "athletico", "atletico", "club", "clube",
+                "sport", "esporte", "futebol", "inter", "internazionale", "de", "da", "do", "dos", "das",
+            }
+            toks_nuc = [t for t in toks_v if len(t) >= 5 and t not in stop_clube_nuc]
+            if toks_nuc and any(re.search(rf"\b{re.escape(tn)}\b", sent_sem_nome) for tn in toks_nuc):
+                # Só aplica núcleo se o vínculo não for cargo público composto ('presidente do stf' já tratado acima).
+                if not (cargos_vinculo & _SUBSTANTIVOS_CARGO_PREFIXO_IMEDIATO):
+                    return True
         if titulo_h2 and len(v_norm) >= 4:
             tit_n = _norm(titulo_h2)
             if re.search(rf"\b{re.escape(v_norm)}\b", tit_n) and re.search(rf"\b{re.escape(v_norm)}\b", janela):

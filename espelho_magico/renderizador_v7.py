@@ -16,6 +16,7 @@ import unicodedata
 from . import config
 from .consolidacao import (
     aplicar_aliases_titulos_ptbr,
+    desescapar_cifroes_moeda_markdown,
     escapar_cifroes_moeda_markdown,
     limpar_atribuicao_portais_vetados,
     normalizar_decimais_ptbr,
@@ -175,7 +176,10 @@ def _sanear_prosa_pura_v7(texto: str, idioma: str = "pt") -> str:
     """Aplica exclusivamente utilitários puros de string sobre o Markdown já estruturado."""
     out = str(texto or "")
     out = remover_negrito_numeros_isolados(out)
-    out = escapar_cifroes_moeda_markdown(out)
+    if bool(getattr(config, "CONSOLIDACAO_ESCAPAR_CIFROES_SAIDA", False)):
+        out = escapar_cifroes_moeda_markdown(out)
+    else:
+        out = desescapar_cifroes_moeda_markdown(out)
     out = proteger_asteriscos_internos_markdown(out)
     if not str(idioma or "pt").strip().lower().startswith("en"):
         out = normalizar_decimais_ptbr(out, idioma="pt")
@@ -281,12 +285,9 @@ def _renderizar_bloco_giro_v7(itens: list[ItemGiroV7], programa: str) -> list[st
             toks_cats_ativas.append((cat, toks_c))
     grupos_por_cat = grupos_sem_sobreposicao
 
-    neutros_norm_set = {_norm_ascii(n) for n in neutros_prog if str(n).strip()}
-    cats_com_multiplos = [c for c, lst in grupos_por_cat.items() if len(lst) >= 2]
-    cats_tematicas_reais = [c for c in cats_com_multiplos if _norm_ascii(c) not in neutros_norm_set]
-    # Por quê: quando não há >= 2 categorias temáticas distintas (ex.: 7 itens caindo em 'Destaques Esportivos' +
-    # 'Outros Destaques Esportivos') e o total é <= 9 bullets, consolida em lista direta sem ### artificiais.
-    precisa_subsecoes = len(limpos) > 9 or len(cats_tematicas_reais) >= 2
+    # Por quê: alinhado ao teto de `lista_longa` (12 bullets), na v7 renderizamos o Giro como lista plana
+    # direta sem `###` intermediários até 12 itens, evitando subtítulos genéricos (`Mais Notas de Negócios`, etc.).
+    precisa_subsecoes = len(limpos) > 12
     if not precisa_subsecoes:
         for it in limpos:
             linhas.append(f"- **{it.rotulo}:** {it.texto}")

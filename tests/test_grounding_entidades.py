@@ -45,12 +45,13 @@ def test_grounding_injecao_deterministica_com_mock_preserva_numeros_e_links(monk
     assert "Flaco López" in chamadas[0][0]
     assert "Weverton" in chamadas[0][0]
     assert "**convertido por Flaco López** (Palmeiras) no 2 a 0." in novo_md
-    assert "sobrevivia de **Weverton** (Grêmio), perdeu por 2 a 1." in novo_md
+    # v7.3.1-alpha (BL-020): 'Grêmio' já está explícito na mesma frase — não injeta tag redundante.
+    assert "sobrevivia de **Weverton**, perdeu por 2 a 1." in novo_md
     # Estrutura, links e agenda preservados 100%
     assert "[resumo oficial](https://exemplo.com/palmeiras-gremio)" in novo_md
     assert "## Agenda do Dia" in novo_md
     assert "Barcelona x Manchester City" in novo_md
-    assert len(info["injetados"]) == 2
+    assert len(info["injetados"]) == 1
 
 
 def test_grounding_skip_quando_vinculo_explicito_ou_programa_desabilitado(monkeypatch):
@@ -228,8 +229,9 @@ def test_grounding_extrai_e_injeta_meio_frase_fim_frase_e_camelcase(monkeypatch)
     out, info = enriquecer_vinculos_entidades_detalhado(md, programa="Gol Contra", consultor=mock_consultor, ativo=True)
     assert "zagueiro Wallace (Grêmio)" in out
     assert "Contudo, Vitor Roque (Palmeiras), que havia entrado" in out
-    assert "zagueiro Arthur Dias (Athletico), do Athletico" in out
-    assert len(info["injetados"]) == 3
+    # v7.3.1-alpha (BL-020): 'do Athletico' já consta na mesma frase — não duplica '(Athletico)'.
+    assert "zagueiro Arthur Dias, do Athletico." in out
+    assert len(info["injetados"]) == 2
 
 
 def test_grounding_zero_trust_sobrescreve_clube_errado_e_preserva_quando_igual_ou_baixa_confianca(monkeypatch, caplog):

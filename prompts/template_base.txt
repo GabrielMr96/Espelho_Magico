@@ -10,7 +10,7 @@ ABERTURA (ATÉ 15s):
 - {DINAMICA_ABERTURA} (zero piada c/ {LUTO_ABERTURA}). {VINHETA_ABERTURA} — direto na 1ª notícia sem resumo (sem "Roda vinheta","Solta a vinheta","Tá valendo","Gravando").
 
 CONDUÇÃO (EM ORDEM):
-- Prioridade: 100% das notícias/dados; opinião curta (1–2 trocas/pauta). {DINAMICA_CONDUCAO}. Edições curtas: direto. Sem "Falando em..."/"Por falar em...": corte seco.
+- Prioridade: 100% das notícias/dados; opinião curta (1–2 trocas/pauta). {DINAMICA_CONDUCAO}. Edições curtas: direto. Sem "Falando em..."/"Por falar em...": mude de assunto direto.
 - {FOCO_E_RITMO}
 - Notas/{TIPO_NOTAS_CURTAS}: PROIBIDO numerar ou usar ordinais — alternem quem puxa o dado e quem rebate.
 - Quadro curto (30–40s): {ASSINATURA} Zero nome de quadro no ar ("choque de lentes").

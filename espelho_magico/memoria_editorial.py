@@ -88,7 +88,9 @@ _RE_SECAO_ESTRUTURAL = re.compile(
     r"manchetes\s+do\s+dia|recomenda[çc][õo]es\s+culturais|"
     r"cota[çc][õo]es|agenda\s+econ[ôo]mica|hoje\s+eu\s+aprendi|today\s+i\s+learned|"
     r"aspas?\s+do\s+dia|quote\s+of\s+the\s+day|enquete\s+do\s+dia|daily\s+poll|"
-    r"voz\s+dos\s+ouvintes|listener\s+feedback|ia\s+por\s+a[íi]|pensei\s+no\s+chuveiro"
+    r"voz\s+dos\s+ouvintes|listener\s+feedback|ia\s+por\s+a[íi]|pensei\s+no\s+chuveiro|"
+    r"estat[íi]sticas\s+e\s+curiosidades|statistics\s+and\s+curiosities|curiosidades(?:\s+do\s+dia)?|"
+    r"n[úu]meros\s+do\s+dia|by\s+the\s+numbers|a\s+year\s+in\s+numbers"
     r")\b",
     re.I,
 )
@@ -108,6 +110,8 @@ _BLOCKLIST_TITULOS_PADRAO = {
     "aspas do dia", "quote of the day", "enquete do dia", "daily poll",
     "voz dos ouvintes", "listener feedback", "ia por ai", "pensei no chuveiro",
     "manchetes do dia", "recomendacoes culturais",
+    "estatisticas e curiosidades", "curiosidades", "estatisticas",
+    "statistics and curiosities", "by the numbers", "a year in numbers",
 }
 
 _STOPWORDS_ENTIDADE = {
@@ -3121,6 +3125,25 @@ def injetar_callbacks_memoria_detalhado(
             continue
         sec_cand = secoes[sec_idx]
         corpo_cand = "\n".join(sec_cand.get("linhas") or [])
+        # Por quê (BL-021): impede que um callback legítimo da edição ancore em outra matéria que nem sequer cita
+        # a entidade específica da memória (ex.: callback de 'Umber Finch' colado na 2ª matéria do Hackeando #245).
+        ents_hist = [
+            e.strip() for e in str(reg.get("entidades_chave") or "").split("|")
+            if e.strip() and _termo_especifico_valido(e.strip())
+        ]
+        if ents_hist:
+            corpo_cand_norm = _normalizar_ascii(f"{sec_cand.get('titulo') or ''} {corpo_cand}")
+            tem_ancora_ent = any(
+                re.search(rf"(?<![a-z0-9]){re.escape(_normalizar_ascii(e))}(?![a-z0-9])", corpo_cand_norm)
+                for e in ents_hist
+                if len(_normalizar_ascii(e)) >= 3
+            )
+            if not tem_ancora_ent:
+                logger.debug(
+                    f"[Memória] Callback ignorado sem entidade compartilhada na seção '{sec_cand.get('titulo', '')}' "
+                    f"(origem: {reg.get('programa', '')} #{reg.get('edicao', '')})."
+                )
+                continue
         motivo_contr = detectar_contradicao_memoria_secao(
             texto_secao=corpo_cand,
             texto_memoria=str(reg.get("resumo_1_linha") or ""),

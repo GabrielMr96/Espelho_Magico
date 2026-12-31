@@ -710,6 +710,8 @@ _RE_AUDIOVISUAL_EXCECAO = re.compile(
     r"broadway|box\s+office|hollywood|disney|marvel|warner|universal\s+pictures|"
     r"sony\s+pictures|columbia\s+pictures|illumination|a24|lionsgate|lucasfilm|pixar|"
     r"tv\s+show|television|streaming|biopic|sitcom|theatrical|nos\s+cinemas|telonas|"
+    r"tv\s+ratings?|ratings\b|nielsen|viewers\b|broadcast|kennedy\s+center|honors\b|academy\s+awards?\b|"
+    r"emmys?|oscars?|grammys?|tonys?|bafta|golden\s+globes?|"
     r"trailer\s+d[eo]\s+filme|teaser\s+d[eo]\s+filme|cartaz\s+d[eo]\s+filme|wes\s+ball)\b",
     re.I,
 )
@@ -828,7 +830,7 @@ def _eh_guia_detonado_games(titulo, url="", corpo=""):
     alvo_tit_url_corpo = f"{t_norm} {u_slug} {c_norm}".strip()
     casados = [
         termo for termo in termos
-        if termo and (termo in t_norm or termo in u_slug or termo in c_norm)
+        if termo and re.search(rf"(?<!\w){re.escape(termo)}(?!\w)", alvo_tit_url_corpo)
     ]
     if casados:
         # Evita falso positivo em notícias de design/narrativa (ex.: "The Witcher 4 não vai ignorar os finais de seu antecessor").
@@ -1032,6 +1034,20 @@ def eh_fora_de_escopo_programa(titulo, url="", corpo="", programa=""):
                 or _RE_GAMES_CONSOLES_BLOQUEADOS.search(tit_url)
                 or _eh_guia_detonado_games(titulo, url, corpo=corpo)
             )
+            # Por quê: títulos de audiência de TV/premiações (ex.: 'TV Ratings: Kennedy Center Honors') nunca devem
+            # cair como game puro por menção lateral no corpo quando não citam console/jogo no próprio título.
+            tit_av_inequivoco = bool(
+                re.search(
+                    r"\b(?:tv\s+ratings?|box\s+office|kennedy\s+center\s+honors|emmys?|oscars?|grammys?|golden\s+globes?)\b",
+                    t_norm,
+                )
+            )
+            tit_tem_game = bool(
+                _RE_GAMES_CONSOLES_BLOQUEADOS.search(t_norm)
+                or _RE_GAMES_PAUTA_PURO.search(t_norm)
+            )
+            if tit_av_inequivoco and not tit_tem_game:
+                eh_game_puro = False
             url_eh_audiovisual = any(seg in u_norm for seg in _URL_SUBSTRS_AUDIOVISUAL_PIPOCA)
             exc_av_cfg = tuple(
                 dict.fromkeys(
@@ -2170,14 +2186,17 @@ def _verificar_fonte_thenews(
 
 
 def _texto_edicoes_da_data(pasta, titulo_base, data_alvo):
-    """Lê o texto em minúsculas dos últimos `.md` de `titulo_base` referentes a `data_alvo`."""
+    """Lê o texto em minúsculas dos últimos `.md` (legados ou com `T<T>`/`S<T>`) de `titulo_base` referentes a `data_alvo`."""
     if not pasta:
         return ""
+    temp_base = config.obter_regra_temporada_programa(titulo_base, data_ref="2026-12-31")["temporada_base"]
+    alvo_low = (titulo_base or "").strip().lower()
     arquivos = []
-    for arq in Path(pasta).glob(f"{glob_escape(titulo_base)} #*.md"):
-        m = re.search(r"#(\d+)\.md$", arq.name)
-        if m:
-            arquivos.append((int(m.group(1)), arq))
+    for arq in Path(pasta).glob(f"{glob_escape(titulo_base)} *#*.md"):
+        prog_arq, temp_arq, num_arq = config.parsear_nome_edicao_arquivo(arq.name)
+        if num_arq and prog_arq.strip().lower() == alvo_low:
+            temp_ef = int(temp_arq) if temp_arq is not None else temp_base
+            arquivos.append(((temp_ef, int(num_arq)), arq))
     arquivos.sort(key=lambda par: par[0], reverse=True)
     textos = []
     for _, arq in arquivos[:4]:
@@ -2578,7 +2597,8 @@ def buscar_edicoes_faltantes_na_web(
                 continue
             forcado_filtro = True
         elif permitidos_norm is not None and config._norm_chave_grade(titulo_base) not in permitidos_norm:
-            if not config.fonte_isenta_de_turno([chave_low]):
+            isenta_cfg_web = str(cfg_web.get("turno_override") or "").strip().lower() == "ambos"
+            if not (config.fonte_isenta_de_turno([chave_low]) or isenta_cfg_web):
                 continue
 
         emails_grupo = grupos_map.get(chave, [])

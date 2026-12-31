@@ -540,7 +540,10 @@ CONSOLIDACAO_MARCAS_AMPLAS_PROMOCAO_H3 = list(
 QA_SEVERIDADES = dict(CONSOLIDACAO.get("qa_severidades") or {})
 CONSOLIDACAO_GIRO_PREFIXOS_GENERICOS = list(CONSOLIDACAO.get("giro_prefixos_categoria_genericos") or [])
 CONSOLIDACAO_GIRO_MAX_BULLETS_SEM_H3 = max(
-    2, int(CONSOLIDACAO.get("giro_max_bullets_sem_h3", 6))
+    2, int(CONSOLIDACAO.get("giro_max_bullets_sem_h3", 12))
+)
+CONSOLIDACAO_ESCAPAR_CIFROES_SAIDA = bool(
+    CONSOLIDACAO.get("escapar_cifroes_markdown_saida", False)
 )
 CONSOLIDACAO_GIRO_TAM_BLOCO = max(
     2, int(CONSOLIDACAO.get("giro_tamanho_bloco_agrupamento", 5))
@@ -999,6 +1002,10 @@ SPOTIFY_COPY_MAX_TITULO_EN = max(
 )
 SPOTIFY_COPY_MAX_CHARS_P1 = max(
     40, int(SPOTIFY_COPY_CFG.get("max_chars_p1", 120))
+)
+SPOTIFY_COPY_MAX_CHARS_P1_TOLERANCIA = max(
+    SPOTIFY_COPY_MAX_CHARS_P1,
+    int(SPOTIFY_COPY_CFG.get("max_chars_p1_tolerancia_pos_retry", 135)),
 )
 SPOTIFY_COPY_MAX_RETRIES = max(
     0, int(SPOTIFY_COPY_CFG.get("max_retries_validacao", 1))

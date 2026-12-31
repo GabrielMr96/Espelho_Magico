@@ -142,7 +142,10 @@ def test_agrupar_giro_extenso_gol_contra_preserva_ordem_e_dominio():
         "- **F1:** equipe apresentou novo carro para os testes de inverno.\n"
         "- **Surf:** etapa decisiva da WSL acontece neste domingo no Havaí.\n"
     )
-    out, stats = agrupar_giro_extenso_deterministico(md, programa="Gol Contra", idioma="pt")
+    # v7.3.1-alpha (BL-017): até 12 bullets o Giro permanece plano; acima de 12 (ou com max_bullets_sem_h3=6) agrupa.
+    out_flat, stats_flat = agrupar_giro_extenso_deterministico(md, programa="Gol Contra", idioma="pt")
+    assert stats_flat["secoes_agrupadas"] == 0
+    out, stats = agrupar_giro_extenso_deterministico(md, programa="Gol Contra", idioma="pt", max_bullets_bloco=6)
     assert stats["secoes_agrupadas"] == 1
     assert "### Futebol Brasileiro" in out
     assert "### Outras Modalidades" in out
@@ -186,7 +189,11 @@ def test_agrupar_giro_en_usa_subtitulos_em_ingles():
         for i in range(1, 9)
     )
     md = f"# The Out of Order Dispatch #101 — Saturday, December 19, 2026\n\n## Quick Picks\n\n{itens}\n"
-    out, stats = agrupar_giro_extenso_deterministico(md, programa="The Out of Order Dispatch", idioma="en")
+    out_flat, stats_flat = agrupar_giro_extenso_deterministico(md, programa="The Out of Order Dispatch", idioma="en")
+    assert stats_flat["secoes_agrupadas"] == 0
+    out, stats = agrupar_giro_extenso_deterministico(
+        md, programa="The Out of Order Dispatch", idioma="en", max_bullets_bloco=6
+    )
     assert stats["secoes_agrupadas"] == 1
     assert "### Markets & Business" in out
     assert "Outros Destaques" not in out

@@ -33,6 +33,7 @@ _BULLETS_DISTINTOS = [
     "- **Sport:** O clube confirmou Fábio Matias como novo comandante técnico para a temporada.",
     "- **Liverpool:** O atacante Gakpo marcou duas vezes na vitória sobre o Tottenham.",
     "- **Raphinha:** O jogador distribuiu 2.400 cestas básicas em comunidades gaúchas.",
+    "- **Inter Miami:** O clube renovou o patrocínio máster por mais três temporadas.",
 ]
 
 
@@ -51,7 +52,7 @@ def test_descolar_e_reorganizar_giro_agrupa_e_remove_duplicata_pos_descolamento(
         f"{itens} - **Grêmio:** O clube oficializou a chegada do atacante Bruno Rodrigues, ex-Palmeiras, com contrato até 2029.\n"
     )
     limpo = descolar_e_reorganizar_giro(md, programa="Gol Contra", idioma="pt", consolidar=True)
-    # Grêmio duplicado no Giro deve ser podado, preservando apenas a menção em Mercado da Bola.
+    # Grêmio duplicado no Giro deve ser podado; 13 bullets distintos (> 12) são agrupados em ###.
     assert limpo.count("Bruno Rodrigues") == 1
     assert "### " in limpo
     qa = auditar_markdown_qa(limpo, nome="Gol Contra #228", idioma="pt", programa="Gol Contra")
@@ -91,7 +92,8 @@ def test_auto_reparo_reorganiza_giro_quando_llm_achata_subsecoes():
         reparar_ia=_ia_achata_subsecoes,
     )
     assert info["aceito"] is True
-    assert "### " in out
+    # v7.3.1-alpha (BL-017): 10 bullets (<= 12) permanecem em lista plana sem ### e sem lista_longa.
+    assert "### " not in out
     qa_fim = auditar_markdown_qa(out, nome="Gol Contra #228", idioma="pt", programa="Gol Contra")
     assert all(a.get("codigo") != "lista_longa" for a in (qa_fim.get("alertas") or []))
 
@@ -198,7 +200,8 @@ def test_aplicar_limpeza_estrutural_pos_auditoria_integra_tags_e_giro():
     )
     limpo = aplicar_limpeza_estrutural_pos_auditoria(md, idioma="pt", programa="Gol Contra")
     assert "(Organization)" not in limpo
-    assert "### " in limpo
+    # v7.3.1-alpha (BL-017): 9 bullets (<= 12) permanecem em lista plana sem ### genéricos.
+    assert "### " not in limpo
     limpo2 = sanitizar_markdown_final(md, consolidar=True, idioma="pt", programa="Gol Contra")
     assert "(Organization)" not in limpo2
-    assert "### " in limpo2
+    assert "### " not in limpo2

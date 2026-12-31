@@ -31,6 +31,7 @@ from .consolidacao import (
     deduplicar_giros_contra_manchetes,
     deduplicar_paragrafos_intra_secao,
     deduplicar_secoes,
+    desescapar_cifroes_moeda_markdown,
     eh_extracao_vazia_ou_invalida,
     escapar_cifroes_moeda_markdown,
     extrair_data_de_texto,
@@ -2554,7 +2555,7 @@ class Pipeline:
                 tem_lista_qa = any(a.get("codigo") == "lista_longa" for a in (qa_pre.get("alertas") or []))
             except Exception:
                 tem_lista_qa = False
-            if tem_lista_qa or encontrar_blocos_lista_extensa(final, min_bullets=10):
+            if tem_lista_qa or encontrar_blocos_lista_extensa(final, min_bullets=13):
                 try:
                     def reestruturar_lista_aux(conteudo, prompt):
                         return self._extrair_auxiliar(
@@ -2565,7 +2566,7 @@ class Pipeline:
                         final,
                         idioma=idioma,
                         reestruturar=reestruturar_lista_aux,
-                        min_bullets=10,
+                        min_bullets=13,
                     )
                     if info_listas.get("blocos_corrigidos"):
                         log_detalhe.info(
@@ -2774,7 +2775,10 @@ class Pipeline:
             from .grounding import remover_ancora_vinculos_topo
 
             final = remover_ancora_vinculos_topo(final)
-        final = escapar_cifroes_moeda_markdown(final)
+        if bool(getattr(config, "CONSOLIDACAO_ESCAPAR_CIFROES_SAIDA", False)):
+            final = escapar_cifroes_moeda_markdown(final)
+        else:
+            final = desescapar_cifroes_moeda_markdown(final)
 
         qa_erros, qa_avisos = 0, 0
         qa_res = None
