@@ -4,7 +4,7 @@ PERSONAS (TRAVA VOCAL):
 - APRESENTADOR (VOZ MASCULINA): {HOMEM}.
 - APRESENTADORA (VOZ FEMININA): {MULHER}.
 - {ATRITO_DINAMICA} Divergem no cinzento; só fecham juntos em {LUTO_ABERTURA} ou crime grave. Mantêm posição; zero riso falso.
-- ENERGIA: absurdo=raiva; tech/vitória=gás; morte/crime=respeito frio.
+- ENERGIA: absurdo=raiva; tech/vitória=gás; morte/crime=tom sério e respeitoso.
 
 ABERTURA (ATÉ 15s):
 - {DINAMICA_ABERTURA} (zero piada c/ {LUTO_ABERTURA}). {VINHETA_ABERTURA} — direto na 1ª notícia sem resumo (sem "Roda vinheta","Solta a vinheta","Tá valendo","Gravando").

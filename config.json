@@ -663,7 +663,10 @@
       "\\bthe\\s+paper\\b.*\\bthe\\s+news\\b|\\bthe\\s+news\\s+money\\b",
       "\\bassine\\s+o\\s+the\\s+paper\\b|\\bedi[çc][ãa]o\\s+impressa\\s+do\\s+the\\s+news\\b",
       "\\bthe\\s+peak'?s\\s+hot\\s+or\\s+not\\b",
-      "\\b(?:the\\s+peak'?s\\s+)?year[-\\s]end\\s+news\\s+quiz\\b"
+      "\\b(?:the\\s+peak'?s\\s+)?year[-\\s]end\\s+news\\s+quiz\\b",
+      "\\brecomenda[çc][ãa]o\\s+t[ée]cnica\\s+para\\s+(?:a\\s+)?manuten[çc][ãa]o\\s+de\\s+d[óo]lares\\b",
+      "\\bguard(?:e|ar|ando)\\s+(?:os\\s+|seus\\s+)?d[óo]lares\\b",
+      "\\b(?:abra|abrir|sua)\\s+conta\\s+global\\b.*\\b(?:d[óo]lar(?:es)?|spread|iof|taxa)\\b"
     ],
     "giro_dedup_limiar_contencao": 0.45,
     "giro_dedup_min_tokens_comuns": 3,
@@ -1361,6 +1364,8 @@
     "max_chars_titulo_en": 95,
     "max_chars_p1": 120,
     "max_chars_p1_tolerancia_pos_retry": 135,
+    "max_chars_p2": 300,
+    "max_chars_p2_tolerancia_pos_retry": 330,
     "max_retries_validacao": 1,
     "timeout_s": 25,
     "temperature": 0.3,
@@ -1952,7 +1957,7 @@
       "abertura": {
         "gancho_choque": "Gancho-Choque: APRESENTADOR solta o fato mais absurdo em 1 frase seca e APRESENTADORA reage ácida pra vinheta",
         "choque_de_numeros": "Choque de Números: APRESENTADORA joga o número mais surreal da capa e APRESENTADOR reage incrédulo pra vinheta",
-        "velorio_ironico": "Velório Irônico: APRESENTADOR e APRESENTADORA abrem em tom fúnebre sarcástico pro fiasco do dia antes da vinheta",
+        "velorio_ironico": "APRESENTADOR e APRESENTADORA abrem em tom fúnebre sarcástico pro fiasco do dia antes da vinheta",
         "pergunta_seca_na_lata": "Pergunta Seca na Lata: APRESENTADORA faz pergunta direta da capa (máx. 12 palavras) e APRESENTADOR corta pra vinheta",
         "manchete_seca": "Manchete Seca: APRESENTADOR crava a capa sem rodeio em 1 linha e APRESENTADORA já devolve provocação pra vinheta",
         "fofoca_de_firma": "Fofoca de Firma: APRESENTADOR e APRESENTADORA tratam o nome da capa como colega sem noção da firma pra vinheta",
@@ -1967,7 +1972,7 @@
       },
       "conducao": {
         "ritmo_cadenciado": "Ritmo Cadenciado: APRESENTADOR e APRESENTADORA cobrem tudo com 2–3 trocas de respiro na capa e notas enxutas sem correria",
-        "metralhadora_de_fatos": "Metralhadora de Fatos: APRESENTADOR e APRESENTADORA cobrem todas as pautas/números com 1 comentário ácido curto por bloco",
+        "metralhadora_de_fatos": "APRESENTADOR e APRESENTADORA cobrem todas as pautas/números em ritmo ágil, com 1 comentário ácido curto por bloco",
         "efeito_domino": "Efeito Dominó: APRESENTADOR dá o fato e APRESENTADORA crava em 1 frase o impacto no bolso ou no trabalho",
         "foco_no_dominio": "Olhar Prático: APRESENTADOR dá o fato e APRESENTADORA cobra impacto real na prática ({DOMINIO_PRATICO})"
       },
@@ -2002,7 +2007,7 @@
       "abertura": {
         "gancho_choque": "Shock Hook: FEMALE HOST drops today's wildest fact in 1 dry line and MALE HOST fires a cynical reaction into the intro",
         "choque_de_numeros": "Number Shock: FEMALE HOST drops the lead's wildest figure and MALE HOST snaps back in disbelief into the intro",
-        "velorio_ironico": "Ironic Funeral: MALE HOST and FEMALE HOST open in sarcastic mourning for today's biggest flop into the intro",
+        "velorio_ironico": "MALE HOST and FEMALE HOST open in sarcastic mourning for today's biggest flop into the intro",
         "pergunta_seca_na_lata": "Blunt Question: MALE HOST fires 1 blunt question on the lead (max 12 words); FEMALE HOST snaps back into the intro",
         "manchete_seca": "Dry Headline: MALE HOST lands the lead straight in 1 line and FEMALE HOST fires a sharp jab into the intro",
         "vinheta_seca_na_lata": "Zero-Second Intro: MALE HOST opens straight on the show intro at 0:00 with no cold open and FEMALE HOST jumps right into Story 1",
@@ -2016,7 +2021,7 @@
       },
       "conducao": {
         "ritmo_cadenciado": "Measured Pace: FEMALE HOST and MALE HOST cover every story with 2–3 breathing turns on leads and crisp picks",
-        "metralhadora_de_fatos": "Fact Machine-Gun: FEMALE HOST and MALE HOST cover every story/number with 1 sharp comment per block (no dry list)",
+        "metralhadora_de_fatos": "FEMALE HOST and MALE HOST cover every story/number briskly with 1 sharp comment per block (no dry list)",
         "efeito_domino": "Domino Effect: FEMALE HOST gives the fact and MALE HOST nails the wallet or work fallout in 1 dry line",
         "foco_no_dominio": "Practical Angle: FEMALE HOST gives the fact and MALE HOST presses the real-world impact behind the headline"
       },

@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_v73_2_versao_referencias_limites_e_orcamento_global():
-    assert VERSAO_ORQUESTRADOR == "v7.3.2-alpha"
+    assert VERSAO_ORQUESTRADOR.startswith("v7.3.")
 
     dados = carregar_dinamicas()
     assert validar_referencias_dinamicas(dados) == []
@@ -359,7 +359,8 @@ def test_v73_2_camada2_sinais_ignora_blocos_estruturais_e_aplica_pesos_suaves(tm
         "## Fechamento de Mercado\n\n"
         "Ibovespa dispara com juros e dólar em queda recorde de 5%.\n\n"
         "## Palmeiras se reapresenta no CT\n\n"
-        "O elenco iniciou os trabalhos físicos na manhã de segunda-feira.\n"
+        + ("O elenco iniciou os trabalhos físicos na manhã de segunda-feira com foco no torneio. " * 45)
+        + "\n"
     )
     sinais_est = extrair_sinais_conteudo_md(md_estrutural, idioma="pt")
     assert sinais_est["n_h2_editoriais"] == 1

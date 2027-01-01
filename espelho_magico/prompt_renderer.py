@@ -575,7 +575,10 @@ def extrair_sinais_conteudo_md(md_texto, idioma="pt", mega_edicao=False):
 
         flags = {
             "edicao_densa": bool(mega_edicao or n_h2_ed >= 7 or n_bullets_giro >= 10 or bytes_utf8 > 22528),
-            "edicao_enxuta": bool(not mega_edicao and 0 < n_h2_ed <= 3 and n_bullets_giro <= 4 and bytes_utf8 < 8192),
+            # Edições minúsculas (< 3,5 KB) não devem receber boost de ritmo cadenciado para não esticar pauta curta.
+            "edicao_enxuta": bool(
+                not mega_edicao and 0 < n_h2_ed <= 3 and n_bullets_giro <= 4 and 3584 <= bytes_utf8 < 8192
+            ),
             "retrospectiva": bool(_RE_SINAL_RETROSPECTIVA.search(texto_editorial)),
             "escandalo_ou_desculpa": bool(hits_esc >= 2 or hits_esc_capa >= 1),
             "lancamento_ou_estreia": bool(hits_lan >= 2 or hits_lan_capa >= 1),

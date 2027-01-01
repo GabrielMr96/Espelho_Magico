@@ -1007,6 +1007,13 @@ SPOTIFY_COPY_MAX_CHARS_P1_TOLERANCIA = max(
     SPOTIFY_COPY_MAX_CHARS_P1,
     int(SPOTIFY_COPY_CFG.get("max_chars_p1_tolerancia_pos_retry", 135)),
 )
+SPOTIFY_COPY_MAX_CHARS_P2 = max(
+    120, int(SPOTIFY_COPY_CFG.get("max_chars_p2", 300))
+)
+SPOTIFY_COPY_MAX_CHARS_P2_TOLERANCIA = max(
+    SPOTIFY_COPY_MAX_CHARS_P2,
+    int(SPOTIFY_COPY_CFG.get("max_chars_p2_tolerancia_pos_retry", 330)),
+)
 SPOTIFY_COPY_MAX_RETRIES = max(
     0, int(SPOTIFY_COPY_CFG.get("max_retries_validacao", 1))
 )

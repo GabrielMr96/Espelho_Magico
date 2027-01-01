@@ -512,7 +512,7 @@ def test_v71_prompts_reels_e_spotify_2_blocos_html(tmp_path):
     assert "salto causal forçado" in vid
     assert "caixas de fundo branco ou bege" in vid and "fluxogramas" in vid
 
-    # Spotify PT-BR e EN-CA: 2 blocos separados (`text` para Título + `html` para Descrição `<p>`)
+    # Spotify PT-BR e EN-CA: 1 único bloco interno `text` com título + 3 `<p>...</p>` separados por linha em branco
     for nome, raw in (("sp_pt", sp_pt), ("sp_en", sp_en)):
         m_outer = re.search(r"````text\s*\n(.*?)\n````", raw, re.S)
         assert m_outer is not None, f"{nome} deve ter bloco externo ````text"
@@ -520,12 +520,13 @@ def test_v71_prompts_reels_e_spotify_2_blocos_html(tmp_path):
         assert len(corpo) <= 1950
         blocos_text = re.findall(r"```text\s*\n(.*?)\n```", corpo, re.S)
         blocos_html = re.findall(r"```html\s*\n(.*?)\n```", corpo, re.S)
-        assert len(blocos_text) >= 1, f"{nome} sem bloco interno ```text do Título"
-        assert len(blocos_html) >= 1, f"{nome} sem bloco interno ```html da Descrição"
-        modelo_html = blocos_html[-1]
-        assert modelo_html.count("<p>") == 3 and modelo_html.count("</p>") == 3
+        assert len(blocos_text) == 1, f"{nome} deve ter exatamente 1 bloco interno ```text"
+        assert len(blocos_html) == 0, f"{nome} não deve mais ter bloco interno ```html"
+        modelo_unico = blocos_text[-1]
+        assert modelo_unico.count("<p>") == 3 and modelo_unico.count("</p>") == 3
+        assert "\n\n<p>" in modelo_unico
         for tag_proibida in ("<b>", "<i>", "<ul>", "<li>"):
-            assert tag_proibida not in modelo_html
+            assert tag_proibida not in modelo_unico
 
     assert '<a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>' in sp_pt
     assert "milhões ≠ bilhões" in sp_pt and "multa" in sp_pt and "vínculo causal" in sp_pt

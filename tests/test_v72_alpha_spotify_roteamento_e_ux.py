@@ -55,11 +55,11 @@ def test_v72_versao_e_cli_flag_sem_spotify():
 
 
 def test_v72_spotify_validacao_deterministica_pt_e_en():
-    # Carregamento dos prompts oficiais preserva os exemplos internos ```text e ```html.
+    # Carregamento dos prompts oficiais preserva o exemplo interno único ```text com título + `<p>`.
     pr_pt = carregar_prompt_spotify("pt", base_dir=ROOT)
     pr_en = carregar_prompt_spotify("en", base_dir=ROOT)
-    assert "```text" in pr_pt and "```html" in pr_pt
-    assert "```text" in pr_en and "```html" in pr_en
+    assert "```text" in pr_pt and "```html" not in pr_pt and "\n\n<p>" in pr_pt
+    assert "```text" in pr_en and "```html" not in pr_en and "\n\n<p>" in pr_en
     assert not pr_pt.startswith("# ")
 
     # Desescape de cifrões no Markdown de entrada sem afetar texto normal.
@@ -144,7 +144,7 @@ def test_v72_spotify_retry_corretivo_fail_open_dry_run_e_resumo(tmp_path):
             "Capcom torra US$ 120 milhões em novo motor — Controle Quebrado #320\n"
             "```\n\n"
             "```html\n"
-            "<p>A Capcom resolveu colocar US$ 120 milhões na mesa para trocar o motor da casa.</p>\n"
+            "<p>A Capcom resolveu trocar o motor da casa para encerrar os gargalos de desempenho.</p>\n"
             "<p>Também passamos pelo calendário de lançamentos de 2027 nos consoles.</p>\n"
             '<p>Deixe 5 estrelas e comente no Spotify, e siga <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>.</p>\n'
             "```",
@@ -165,9 +165,10 @@ def test_v72_spotify_retry_corretivo_fail_open_dry_run_e_resumo(tmp_path):
     arq_gerado = Path(res_ok["caminho"])
     assert arq_gerado == pasta_sp / "Controle Quebrado #320.spotify.txt"
     conteudo_salvo = arq_gerado.read_text(encoding="utf-8")
-    assert "=== TÍTULO SPOTIFY ===" in conteudo_salvo
-    assert "=== DESCRIÇÃO HTML SPOTIFY ===" in conteudo_salvo
-    assert "Capcom torra US$ 120 milhões em novo motor — Controle Quebrado #320" in conteudo_salvo
+    assert "```" not in conteudo_salvo
+    assert "=== " not in conteudo_salvo
+    assert "\n\n<p>" in conteudo_salvo
+    assert conteudo_salvo.startswith("Capcom torra US$ 120 milhões em novo motor — Controle Quebrado #320\n\n<p>")
 
     # Fail-open total quando a saída continua inválida após o retry (jamais levanta exceção).
     res_falha = gerar_e_salvar_copy_spotify(
@@ -194,7 +195,7 @@ def test_v72_spotify_retry_corretivo_fail_open_dry_run_e_resumo(tmp_path):
                 "Capcom investe US$ 120 milhões em motor inédito — Controle Quebrado #320\n"
                 "```\n\n"
                 "```html\n"
-                "<p>A Capcom colocou US$ 120 milhões na nova geração gráfica.</p>\n"
+                "<p>A empresa aposta na nova geração gráfica para encerrar anos de reclamações técnicas.</p>\n"
                 "<p>A edição ainda cobre os bastidores técnicos da janela de 2027.</p>\n"
                 '<p>Avalie com 5 estrelas no Spotify e acompanhe <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>.</p>\n'
                 "```",

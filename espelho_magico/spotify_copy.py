@@ -20,6 +20,7 @@ from .log import escape, log_detalhe, logger
 _RE_CERCA_EXTERNA_4 = re.compile(r"````(?:text|markdown|md)?\s*\r?\n(.*?)\r?\n````\s*$", re.S | re.I)
 _RE_BLOCO_TEXT = re.compile(r"```text[ \t]*\r?\n(.*?)\r?\n```", re.S | re.I)
 _RE_BLOCO_HTML = re.compile(r"```html[ \t]*\r?\n(.*?)\r?\n```", re.S | re.I)
+_RE_BLOCO_UNICO_FENCE = re.compile(r"```(?:text|markdown|md)?[ \t]*\r?\n(.*?)\r?\n```", re.S | re.I)
 _RE_QUALQUER_TAG_HTML = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9]*)\b([^>]*)>")
 _RE_HREF_VALIDO = re.compile(r"""^\s+href=(?:"https?://[^"\s<>]+"|'https?://[^'\s<>]+')\s*$""", re.I)
 _RE_PARAGRAFOS_HTML = re.compile(r"<p>([\s\S]*?)</p>", re.I)
@@ -40,30 +41,43 @@ _RE_EMOJI = re.compile(
 _RE_LISTA_LINHA = re.compile(r"^\s*(?:[-*•]\s+|\d+[.)]\s+)", re.M)
 _RE_LISTA_DENTRO_P = re.compile(r"<p>\s*(?:[-*•]\s+|\d+[.)]\s+)", re.I)
 
-# Exceções lexicais não-numéricas mascaradas antes de detectar números/ordinais por extenso evitáveis.
-_RE_EXCECOES_EXTENSO_PT = re.compile(
-    r"\b(?:segunda|ter[çc]a|quarta|quinta|sexta)-feira\b|"
-    r"\bprimeir[oa]s?-ministr[oa]s?\b|"
-    r"\bmat[ée]rias?-primas?\b",
-    re.I,
-)
-_RE_EXCECOES_EXTENSO_EN = re.compile(
-    r"\b(?:first-hand|second-hand|third-party|prime\s+minister|first\s+nations?|first\s+lady|middle\s+powers?)\b",
+_RE_VALOR_MONETARIO_OU_PCT_SPOTIFY = re.compile(
+    r"(?:(?:R|US|CA|AU)\$\s*\d+(?:[.,]\d+)?(?:\s*(?:mil|milh(?:ão|ões)|bilh(?:ão|ões)|trilh(?:ão|ões)|bi|mi|tri|million|billion|trillion|[MBK]))?(?![A-Za-zÀ-ÿ])|\b\d+(?:[.,]\d+)?\s*%)",
     re.I,
 )
 
-# Cardinais >= 2, "um/uma" quantificando unidade/morte/dígito e ordinais evitáveis em PT-BR.
+# Exceções lexicais não-numéricas mascaradas antes de detectar números/ordinais por extenso evitáveis.
+_RE_EXCECOES_EXTENSO_PT = re.compile(
+    r"\b(?:segunda|ter[çc]a|quarta|quinta|sexta)-feira\b|"
+    r"\b(?:nesta|nessa|na|de|desde|at[ée]|pr[óo]xima|[úu]ltima|passada)\s+(?:segunda|ter[çc]a|quarta|quinta|sexta)\b|"
+    r"\bsegundo\s+(?:relatos?|apura[çc][ãa]o|fontes?|dados?|informa[çc][õo]es|levantamento|estudo|pesquisa|analistas?|autoridades|comunicado|nota|o|a|os|as)\b|"
+    r"\b(?:por|em|de|poucos|alguns|fra[çc][ãa]o\s+de)\s+segundos?\b|"
+    r"\b(?:do|no|ao|pelo|cada)\s+segundo\b|"
+    r"\bprimeir[oa]s?-ministr[oa]s?\b|"
+    r"\bmat[ée]rias?-primas?\b|"
+    r"\bsegunda\s+(?:ordem|m[ãa]o)\b|"
+    r"\bprimeira\s+m[ãa]o\b|"
+    r"\bterceiro\s+mundo\b|"
+    r"\b(?:de|para|com|por)\s+terceiros\b",
+    re.I,
+)
+_RE_EXCECOES_EXTENSO_EN = re.compile(
+    r"\b(?:split-second|per\s+second|every\s+second|a\s+second|one\s+second|seconds|second\s+to\s+none|"
+    r"first-hand|second-hand|third-party|third\s+parties|prime\s+minister|first\s+nations?|first\s+lady|middle\s+powers?)\b",
+    re.I,
+)
+
+# Cardinais >= 2, "um/uma" em unidades críticas e ordinais acompanhados de substantivo contável (evita falsos positivos).
 _RE_EXTENSO_PT = re.compile(
     r"\b(?:dois|duas|tr[êe]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|"
     r"quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|"
     r"quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|duzentos|duzentas|"
     r"trezentos|trezentas|quatrocentos|quatrocentas|quinhentos|quinhentas|"
     r"seiscentos|setecentos|oitocentos|novecentos)\b|"
-    r"\b(?:um|uma)\s+(?:morte|[óo]bito|v[íi]tima|ferido|caso|ano|m[êe]s|semana|dia|hora|minuto|"
-    r"d[ée]cada|s[ée]culo|mil|milh[ãa]o|bilh[ãa]o|trilh[ãa]o|d[íi]gito|ponto|gol|voto)\b|"
-    r"\b(?:primeir[oa]s?|segundas|segundos|segunda|terceir[oa]s?|quart[oa]s?|quint[oa]s?|"
-    r"sext[oa]s?|s[ée]tim[oa]s?|oitav[oa]s?|non[oa]s?|d[ée]cim[oa]s?|vig[ée]sim[oa]s?|cent[ée]sim[oa]s?)\b|"
-    r"\b(?:o|do|no|ao|pelo|seu|meu)\s+segundo\b",
+    r"\b(?:um|uma)\s+(?:morte|[óo]bito|v[íi]tima\s+fatal|milh[ãa]o|bilh[ãa]o|trilh[ãa]o|d[íi]gito)\b|"
+    r"\b(?:primeir[oa]|segund[oa]|terceir[oa]|quart[oa]|quint[oa]|sext[oa]|s[ée]tim[oa]|oitav[oa]|non[oa]|d[ée]cim[oa]|vig[ée]sim[oa]|cent[ée]sim[oa])\s+"
+    r"(?:temporada|lugar|turno|trimestre|semestre|ano|m[êe]s|semana|dia|rodada|edi[çc][ãa]o|epis[óo]dio|corte|lote|pacote|mandato|tempo|set|round|ato|cap[íi]tulo|fase|etapa|onda|vez|maior|menor|colocad[oa])\b|"
+    r"\b(?:d[ée]cim[oa]s?|vig[ée]sim[oa]s?|cent[ée]sim[oa]s?)\b",
     re.I,
 )
 
@@ -71,8 +85,7 @@ _RE_EXTENSO_EN = re.compile(
     r"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|"
     r"fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|"
     r"fifty|sixty|seventy|eighty|ninety|hundred)\b|"
-    r"\bone\s+(?:death|fatality|victim|case|year|month|week|day|hour|minute|decade|century|"
-    r"million|billion|trillion|digit|point|percent|vote)\b|"
+    r"\bone\s+(?:death|fatality|million|billion|trillion|digit)\b|"
     r"\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|twentieth)\b",
     re.I,
 )
@@ -155,7 +168,7 @@ def carregar_prompt_spotify(idioma: str = "pt", base_dir: Path | str | None = No
 
 
 def extrair_blocos_spotify(resposta_bruta: str) -> tuple[str | None, str | None]:
-    """Extrai estritamente os blocos cercados `text` (Título) e `html` (Descrição)."""
+    """Extrai Título e HTML de 1 bloco único `text` (padrão) ou de 2 blocos legados (`text` + `html`)."""
     txt = str(resposta_bruta or "").strip()
     if not txt:
         return None, None
@@ -164,6 +177,18 @@ def extrair_blocos_spotify(resposta_bruta: str) -> tuple[str | None, str | None]
         txt = m4.group(1).strip()
     m_txt = _RE_BLOCO_TEXT.search(txt)
     m_html = _RE_BLOCO_HTML.search(txt)
+    # Retrocompatibilidade com respostas legadas em 2 blocos separados (`text` + `html`).
+    if m_txt and m_html:
+        return m_txt.group(1).strip(), m_html.group(1).strip()
+    # Formato primário: 1 único bloco `text` (ou cerca genérica) separando título antes do primeiro `<p>`.
+    m_unico = m_txt or (None if m_html else _RE_BLOCO_UNICO_FENCE.search(txt))
+    if m_unico:
+        miolo = m_unico.group(1).strip()
+        m_p = re.search(r"<p>", miolo, flags=re.I)
+        if m_p:
+            tit_part = miolo[:m_p.start()].strip()
+            htm_part = miolo[m_p.start():].strip()
+            return tit_part or None, htm_part or None
     bloco_text = m_txt.group(1).strip() if m_txt else None
     bloco_html = m_html.group(1).strip() if m_html else None
     return bloco_text, bloco_html
@@ -184,6 +209,27 @@ def _detectar_extenso_evitavel(texto: str, eh_en: bool) -> str | None:
     limpo = _RE_EXCECOES_EXTENSO_PT.sub(" ", texto)
     m = _RE_EXTENSO_PT.search(limpo)
     return m.group(0).strip() if m else None
+
+
+def detectar_repeticao_valor_titulo_p1(titulo: str, p1_txt: str) -> str | None:
+    """Detecta se o 1º `<p>` repete literalmente valor monetário ou percentual já usado no título."""
+    if not titulo or not p1_txt:
+        return None
+    tit_corpo = re.sub(r"\s+—\s+[^—#\n]+\s+#\d+\s*$", "", str(titulo)).strip()
+    if not tit_corpo:
+        return None
+
+    def _norm_val(raw: str) -> str:
+        return re.sub(r"\s+", " ", str(raw or "").strip()).lower()
+
+    vals_tit = {_norm_val(m.group(0)): m.group(0).strip() for m in _RE_VALOR_MONETARIO_OU_PCT_SPOTIFY.finditer(tit_corpo)}
+    if not vals_tit:
+        return None
+    for m_p1 in _RE_VALOR_MONETARIO_OU_PCT_SPOTIFY.finditer(str(p1_txt)):
+        ch = _norm_val(m_p1.group(0))
+        if ch in vals_tit:
+            return vals_tit[ch]
+    return None
 
 
 def _validar_tags_html_permitidas(html_desc: str) -> list[str]:
@@ -260,8 +306,10 @@ def validar_saida_spotify(
     idioma: str = "pt",
     max_chars_titulo: int = 95,
     max_chars_p1: int = 120,
+    max_chars_p2: int = 300,
+    permitir_repeticao_valor_p1: bool = False,
 ) -> dict[str, Any]:
-    """Valida deterministicamente os 2 blocos (`text` + `html`) do copy do Spotify (v7.2.1-alpha)."""
+    """Valida deterministicamente os 2 blocos (`text` + `html`) do copy do Spotify (v7.3.3-alpha)."""
     erros: list[str] = []
     titulo_raw, html_raw = extrair_blocos_spotify(resposta_bruta)
 
@@ -314,6 +362,15 @@ def validar_saida_spotify(
     teto_p1 = max(40, int(max_chars_p1 or 120))
     if p1_txt and len(p1_txt) > teto_p1:
         erros.append(f"p1_acima_{teto_p1}_chars({len(p1_txt)})")
+
+    teto_p2 = max(120, int(max_chars_p2 or 300))
+    if p2_txt and len(p2_txt) > teto_p2:
+        erros.append(f"p2_acima_{teto_p2}_chars({len(p2_txt)})")
+
+    if not permitir_repeticao_valor_p1:
+        val_rep = detectar_repeticao_valor_titulo_p1(titulo, p1_txt)
+        if val_rep:
+            erros.append(f"p1_repete_valor_titulo({val_rep})")
 
     # Proíbe números/ordinais por extenso evitáveis no título, P1 e P2.
     # Remove o sufixo `— <Programa> #<N>` antes de varrer o título para não acusar nomes de programa.
@@ -371,13 +428,10 @@ def validar_saida_spotify(
 
 
 def formatar_arquivo_spotify(titulo: str, html_desc: str) -> str:
-    """Formata o arquivo `.spotify.txt` com Título puro e Descrição HTML separados e prontos para colar."""
-    return (
-        "=== TÍTULO SPOTIFY ===\n"
-        f"{titulo.strip()}\n\n"
-        "=== DESCRIÇÃO HTML SPOTIFY ===\n"
-        f"{html_desc.strip()}\n"
-    )
+    """Formata o `.spotify.txt` limpo (sem cercas nem cabeçalhos), com linha em branco entre título e cada `<p>`."""
+    paragrafos = [f"<p>{m.group(1).strip()}</p>" for m in _RE_PARAGRAFOS_HTML.finditer(html_desc or "")]
+    corpo_html = "\n\n".join(paragrafos) if paragrafos else html_desc.strip()
+    return f"{titulo.strip()}\n\n{corpo_html}\n"
 
 
 def _montar_instrucao_retry_spotify(
@@ -389,6 +443,7 @@ def _montar_instrucao_retry_spotify(
     eh_en: bool = False,
     max_chars_titulo: int = 95,
     max_chars_p1: int = 120,
+    max_chars_p2: int = 300,
 ) -> str:
     resumo_erros = ", ".join(erros)
     amostra = str(resposta_anterior or "").strip()[:1200]
@@ -398,9 +453,12 @@ def _montar_instrucao_retry_spotify(
         else " — <Programa> #<N>"
     )
     bloco_excesso_p1 = ""
+    bloco_excesso_p2 = ""
+    bloco_rep_valor = ""
     for err_item in (erros or ()):
-        m_p1 = re.match(r"^p1_acima_(\d+)_chars\((\d+)\)$", str(err_item))
-        if m_p1:
+        s_err = str(err_item)
+        m_p1 = re.match(r"^p1_acima_(\d+)_chars\((\d+)\)$", s_err)
+        if m_p1 and not bloco_excesso_p1:
             teto_e, atual_e = int(m_p1.group(1)), int(m_p1.group(2))
             exc_e = max(1, atual_e - teto_e)
             if eh_en:
@@ -414,15 +472,40 @@ def _montar_instrucao_retry_spotify(
                     f"(excedeu o limite de {teto_e} em EXATOS {exc_e} caractere(s)). "
                     f"Encurte a frase em pelo menos {exc_e + 5} caracteres sem cortar palavras no meio.\n"
                 )
-            break
+        m_p2 = re.match(r"^p2_acima_(\d+)_chars\((\d+)\)$", s_err)
+        if m_p2 and not bloco_excesso_p2:
+            teto_e2, atual_e2 = int(m_p2.group(1)), int(m_p2.group(2))
+            exc_e2 = max(1, atual_e2 - teto_e2)
+            if eh_en:
+                bloco_excesso_p2 = (
+                    f"- CRITICAL P2 LENGTH: your previous `<p>` 2 had {atual_e2} chars "
+                    f"(exceeded max {teto_e2} by {exc_e2} char(s)). Pick only 2–3 secondary stories in short direct sentences.\n"
+                )
+            else:
+                bloco_excesso_p2 = (
+                    f"- ATENÇÃO CRÍTICA NO 2º `<p>`: seu 2º `<p>` teve {atual_e2} caracteres "
+                    f"(excedeu o limite de {teto_e2} em EXATOS {exc_e2} caractere(s)). "
+                    "Use no máximo 2–3 pautas secundárias em frases curtas e diretas (sem 'enquanto... mas...').\n"
+                )
+        m_rep = re.match(r"^p1_repete_valor_titulo\((.+)\)$", s_err)
+        if m_rep and not bloco_rep_valor:
+            val_r = m_rep.group(1)
+            if eh_en:
+                bloco_rep_valor = (
+                    f"- DO NOT repeat `{val_r}` from the title inside `<p>` 1 — deliver a fresh angle or consequence instead.\n"
+                )
+            else:
+                bloco_rep_valor = (
+                    f"- NÃO repita o valor `{val_r}` do título no 1º `<p>` — entregue um ângulo ou consequência nova.\n"
+                )
     if eh_en:
         return (
             "\n\n<mandatory_correction>\n"
             f"Your previous draft FAILED deterministic validation for these exact reasons: {resumo_erros}.\n"
             "Fix EVERY issue below using ONLY real facts from the source:\n"
-            f"- Output ONLY 2 fenced blocks: ```text (1 single-story line <= {int(max_chars_titulo)} chars ending EXACTLY with `{suf_txt}`, zero HTML) and ```html (3 `<p>...</p>` paragraphs).\n"
-            f"- `<p>` 1 inner text MUST be <= {int(max_chars_p1)} chars.\n"
-            f"{bloco_excesso_p1}"
+            f"- Output ONLY 1 fenced ```text block: line 1 is a single-story title (<= {int(max_chars_titulo)} chars ending EXACTLY with `{suf_txt}`, zero HTML), followed by a blank line and 3 `<p>...</p>` paragraphs separated by blank lines.\n"
+            f"- `<p>` 1 inner text MUST be <= {int(max_chars_p1)} chars; `<p>` 2 MUST be <= {int(max_chars_p2)} chars (max 2–3 short stories).\n"
+            f"{bloco_excesso_p1}{bloco_excesso_p2}{bloco_rep_valor}"
             "- Write ALL numbers/ordinals in digits in Title, P1, and P2 (`5 years`, `10th`, `1 death` — NEVER `five years`, `tenth`, `one death`).\n"
             "- ALWAYS prefix dollars explicitly (`CA$` or `US$` — NEVER bare `$`) and NEVER escape `$` (`\\$`).\n"
             f"Previous attempt:\n{amostra}\n"
@@ -440,9 +523,9 @@ def _montar_instrucao_retry_spotify(
         "\n\n<correcao_obrigatoria>\n"
         f"Sua tentativa anterior REPROVOU na validação determinística pelos motivos exatos: {resumo_erros}.\n"
         "Corrija TODOS os pontos abaixo mantendo 100% dos fatos reais da fonte:\n"
-        f"- Devolva EXATAMENTE 2 blocos cercados: ```text (1 linha de 1 só pauta <= {int(max_chars_titulo)} chars terminando EXATAMENTE com `{suf_txt}`, sem HTML) e ```html (exatamente 3 `<p>...</p>`).\n"
-        f"- O texto interno do 1º `<p>` DEVE ter no máximo {int(max_chars_p1)} caracteres e NÃO repetir literalmente a abertura do título.\n"
-        f"{bloco_excesso_p1}"
+        f"- Devolva EXATAMENTE 1 único bloco cercado ```text: linha 1 com o título de 1 só pauta (<= {int(max_chars_titulo)} chars terminando EXATAMENTE com `{suf_txt}`, sem HTML), seguido de linha em branco e exatamente 3 `<p>...</p>` separados por linha em branco.\n"
+        f"- O texto interno do 1º `<p>` DEVE ter no máximo {int(max_chars_p1)} caracteres (ângulo novo, sem repetir cifra do título); o 2º `<p>` DEVE ter no máximo {int(max_chars_p2)} caracteres (máx. 2–3 pautas curtas).\n"
+        f"{bloco_excesso_p1}{bloco_excesso_p2}{bloco_rep_valor}"
         "- Use SEMPRE algarismos no título, P1 e P2 (`1 morte`, `10º`, `3º`, `2 dígitos`, `5 anos` — PROIBIDO extenso/ordinais como `uma morte`, `décimo`, `terceiro`, `cinco anos`).\n"
         "- No 3º `<p>`, cite explicitamente `Spotify`, peça comentário (`comenta`/`comentários`), use verbo de ação claro antes do link (`siga`, `cola em`, `acompanhe`) seguido de `<a href=\"https://www.instagram.com/centraldocaos.pod/\">@centraldocaos.pod</a>`, termine com ponto final e NUNCA use abertura clonada `Deixe suas 5 estrelas` / `Deixe seu comentário`.\n"
         f"{bloco_exemplos_p3}"
@@ -467,6 +550,7 @@ def gerar_e_salvar_copy_spotify(
     max_retries: int | None = None,
     max_chars_titulo: int | None = None,
     max_chars_p1: int | None = None,
+    max_chars_p2: int | None = None,
     modelos: list[str] | None = None,
     timeout_s: int | None = None,
 ) -> dict[str, Any]:
@@ -509,6 +593,11 @@ def gerar_e_salvar_copy_spotify(
             max_chars_p1
             if max_chars_p1 is not None
             else getattr(config, "SPOTIFY_COPY_MAX_CHARS_P1", 120)
+        )
+        teto_p2 = int(
+            max_chars_p2
+            if max_chars_p2 is not None
+            else getattr(config, "SPOTIFY_COPY_MAX_CHARS_P2", 300)
         )
         retries = int(
             getattr(config, "SPOTIFY_COPY_MAX_RETRIES", 1)
@@ -595,6 +684,7 @@ def gerar_e_salvar_copy_spotify(
                 idioma=idioma_ef,
                 max_chars_titulo=teto_tit,
                 max_chars_p1=teto_p1,
+                max_chars_p2=teto_p2,
             )
             ultima_val = val
             if val["ok"]:
@@ -614,37 +704,47 @@ def gerar_e_salvar_copy_spotify(
                     eh_en=eh_en,
                     max_chars_titulo=teto_tit,
                     max_chars_p1=teto_p1,
+                    max_chars_p2=teto_p2,
                 )
 
-        # Fallback cirúrgico pós-retry (BL-009 + P3):
-        # - Aceita tolerância dura até `SPOTIFY_COPY_MAX_CHARS_P1_TOLERANCIA` (default 135) no P1 com WARNING,
-        #   sem cortar frases por regex;
-        # - Em PT-BR, se somente `p3_*` (com ou sem `p1_acima_*` dentro da tolerância) falhou, troca apenas o `<p>` 3.
+        # Fallback cirúrgico pós-retry (BL-009 + P2 + P3):
+        # - Tolerância dura até `max_chars_p1_tolerancia_pos_retry` (135) no P1 e `max_chars_p2_tolerancia_pos_retry` (330) no P2;
+        # - Tolera repetição literal de valor do título no P1 pós-retry com WARNING em vez de perder copy válido;
+        # - Em PT-BR, se `p3_*` falhou isolado (ou junto às tolerâncias acima), troca apenas o `<p>` 3.
         teto_p1_tol = int(
             getattr(config, "SPOTIFY_COPY_MAX_CHARS_P1_TOLERANCIA", max(teto_p1, 135))
         )
-        somente_p1_ou_p3 = bool(ultimos_erros) and all(
-            str(e).startswith("p1_acima_") or (not eh_en and str(e).startswith("p3_"))
+        teto_p2_tol = int(
+            getattr(config, "SPOTIFY_COPY_MAX_CHARS_P2_TOLERANCIA", max(teto_p2, 330))
+        )
+        somente_toleraveis = bool(ultimos_erros) and all(
+            str(e).startswith(("p1_acima_", "p2_acima_", "p1_repete_valor_titulo("))
+            or (not eh_en and str(e).startswith("p3_"))
             for e in ultimos_erros
         )
-        if somente_p1_ou_p3 and ultima_val.get("titulo") and ultima_val.get("html"):
+        if somente_toleraveis and ultima_val.get("titulo") and ultima_val.get("html"):
             html_candidato = str(ultima_val["html"])
             teve_p3 = any(str(e).startswith("p3_") for e in ultimos_erros)
             teve_p1 = any(str(e).startswith("p1_acima_") for e in ultimos_erros)
+            teve_p2 = any(str(e).startswith("p2_acima_") for e in ultimos_erros)
+            teve_rep = any(str(e).startswith("p1_repete_valor_titulo(") for e in ultimos_erros)
             if not eh_en and teve_p3:
                 cta_fb = _selecionar_fallback_p3_pt(programa=programa, numero_edicao=ed_num)
                 html_trocado = _substituir_p3_html(html_candidato, cta_fb)
                 if html_trocado:
                     html_candidato = html_trocado
-            teto_eval = teto_p1_tol if teve_p1 else teto_p1
-            resp_fb = f"```text\n{ultima_val['titulo']}\n```\n\n```html\n{html_candidato}\n```"
+            teto_eval_p1 = teto_p1_tol if teve_p1 else teto_p1
+            teto_eval_p2 = teto_p2_tol if teve_p2 else teto_p2
+            resp_fb = f"```text\n{formatar_arquivo_spotify(ultima_val['titulo'], html_candidato).strip()}\n```"
             val_fb = validar_saida_spotify(
                 resp_fb,
                 programa=programa,
                 numero_edicao=ed_num,
                 idioma=idioma_ef,
                 max_chars_titulo=teto_tit,
-                max_chars_p1=teto_eval,
+                max_chars_p1=teto_eval_p1,
+                max_chars_p2=teto_eval_p2,
+                permitir_repeticao_valor_p1=teve_rep,
             )
             if val_fb["ok"]:
                 if teve_p1:
@@ -653,6 +753,17 @@ def gerar_e_salvar_copy_spotify(
                     logger.warning(
                         f"[yellow]⚠ Copy Spotify de '{escape(programa)}': P1 aceito por tolerância pós-retry "
                         f"({tam_p1_txt}/{teto_p1} chars; teto tolerância={teto_p1_tol}).[/yellow]"
+                    )
+                if teve_p2:
+                    m_p2_err = next((re.match(r"^p2_acima_\d+_chars\((\d+)\)$", str(e)) for e in ultimos_erros if str(e).startswith("p2_acima_")), None)
+                    tam_p2_txt = m_p2_err.group(1) if m_p2_err else "?"
+                    logger.warning(
+                        f"[yellow]⚠ Copy Spotify de '{escape(programa)}': P2 aceito por tolerância pós-retry "
+                        f"({tam_p2_txt}/{teto_p2} chars; teto tolerância={teto_p2_tol}).[/yellow]"
+                    )
+                if teve_rep:
+                    logger.warning(
+                        f"[yellow]⚠ Copy Spotify de '{escape(programa)}': P1 manteve valor do título pós-retry.[/yellow]"
                     )
                 if teve_p3:
                     logger.info(

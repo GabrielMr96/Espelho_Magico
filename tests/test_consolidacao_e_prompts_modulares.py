@@ -809,6 +809,10 @@ def test_numeracao_edicoes_persiste_com_resultados_markdown_vazio(tmp_path):
     pipe.pasta_historico = pasta_vazia
     pipe.pasta_saida = pasta_vazia
     pipe.caminho_controle_edicoes = ctrl_edicoes
+    # Fixa data pré-virada de 2027 para testar persistência sequencial independentemente do relógio real.
+    import datetime as _dt_fix
+
+    pipe._hoje_ref = _dt_fix.date(2026, 12, 31)
     assert pipe._proximo_nome_edicao("Pipoca Vencida", {}) == "Pipoca Vencida #299.md"
 
     # Persistência não regride se um número menor for informado depois.
@@ -1316,7 +1320,12 @@ def test_v32_prompts_divulgacao_spotify_e_reels_padrao_anti_ia():
     leg = (pasta / "legenda_instagram_pt_br_universal.md").read_text(encoding="utf-8")
 
     for nome_arq, raw in (("sp_pt", sp_pt), ("sp_en", sp_en), ("vid", vid), ("leg", leg)):
-        sem_trava = raw.replace("nunca R\\$ ou US\\$", "").replace("never \\$ or US\\$", "")
+        sem_trava = (
+            raw.replace("nunca R\\$ ou US\\$", "")
+            .replace("nunca R\\$/US\\$", "")
+            .replace("never \\$ or US\\$", "")
+            .replace("never CA\\$/US\\$", "")
+        )
         assert "\\$" not in sem_trava, f"{nome_arq} não deve conter escape literal \\$ fora da trava"
 
     # Prompts copiáveis (Spotify PT/EN em 2 blocos text+html e Legenda IG em texto puro) sem emojis dentro do bloco
@@ -1328,10 +1337,10 @@ def test_v32_prompts_divulgacao_spotify_e_reels_padrao_anti_ia():
         assert not rx_emoji.search(bloco), f"{nome_arq} contém emoji proibido no bloco"
         assert "centraldocaos" in bloco.lower().replace(" ", "")
 
-    assert "PROIBIDO citar enquete ou voto" in sp_pt
-    assert "barras `|` estilo spam" in sp_pt
-    assert "FORBIDDEN to mention polls or voting" in sp_en
-    assert "pipes at the end" in sp_en
+    assert "zero enquete/voto" in sp_pt
+    assert "`|`" in sp_pt
+    assert "zero polls/voting" in sp_en
+    assert "`|`" in sp_en
     assert "Central do Caos" in sp_en and "Canadian English" in sp_en
 
     assert "PROIBIDO usar emojis" in leg
@@ -1558,11 +1567,12 @@ def test_v331_trava_anti_cifrao_escapado_e_tema_do_corte_divulgacao():
     leg = (pasta / "legenda_instagram_pt_br_universal.md").read_text(encoding="utf-8")
 
     trava_pt = "PROIBIDO escapar cifrão com barra invertida (escreva R$ ou US$, nunca R\\$ ou US\\$)."
-    trava_en = "FORBIDDEN to escape currency signs with backslashes (write $ or US$, never \\$ or US\\$)."
+    trava_sp_pt = "Zero cifrão escapado (use R$/US$, nunca R\\$/US\\$)."
+    trava_sp_en = "Zero escaped currency signs (use CA$/US$, never CA\\$/US\\$)."
 
-    assert trava_pt in sp_pt
+    assert trava_sp_pt in sp_pt
     assert trava_pt in leg
-    assert trava_en in sp_en
+    assert trava_sp_en in sp_en
     assert 'Se o campo "TEMA DO CORTE:" ao final estiver preenchido, foque 100% nessa pauta' in leg
     assert "TEMA DO CORTE (opcional — se preenchido, foque 100% nesta pauta e nunca inclua este rótulo na saída):" in leg
 

@@ -517,6 +517,10 @@ def test_v70_1_pipeline_executar_grupo_v7_ponta_a_ponta_sem_unbound_local(tmp_pa
     pipe.caminho_controle_edicoes = tmp_path / "edicoes.json"
     pipe.caminho_memoria_editorial = tmp_path / "mem.db"
     pipe.salvar_prompt = False
+    # Fixa a data da edição do fixture (25/12/2026) para manter o teste determinístico após a virada T3 de 01/01/2027.
+    import datetime as _dt_fix
+
+    pipe._hoje_ref = _dt_fix.date(2026, 12, 25)
 
     def fake_upload(_svc, caminho, nome_arq, retornar_id=False):
         uploads.append((str(caminho), nome_arq))

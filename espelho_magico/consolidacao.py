@@ -3139,7 +3139,9 @@ _RE_SECAO_AUTOPROMOCAO_NEWSLETTER = re.compile(
     r"^(?:the\s+peak'?s\s+hot\s+or\s+not\b|"
     r"(?:the\s+peak'?s\s+)?year[-\s]end\s+news\s+quiz\b|"
     r"the\s+paper\b|"
-    r"the\s+news\s+money\b)",
+    r"the\s+news\s+money\b|"
+    r"recomenda[çc][ãa]o\s+t[ée]cnica\s+para\s+(?:a\s+)?manuten[çc][ãa]o\s+de\s+d[óo]lares\b|"
+    r"guard(?:e|ar)\s+(?:os\s+|seus\s+)?d[óo]lares\b)",
     re.I,
 )
 _RE_ESTATISTICAS_CURIOSIDADES = re.compile(
@@ -8767,7 +8769,12 @@ def sanear_mecanismo_prosa(texto, idioma="pt"):
                         nonlocal trocas
                         trocas += 1
                         return (d[0].upper() + d[1:]) if m.group(0)[0].isupper() else d
-                    seg = re.sub(rf"\b{re.escape(orig_t)}\b", _rep, seg, flags=re.I)
+                    if orig_t.lower() in {"tenant", "tenants"}:
+                        # Protege termos técnicos compostos (`cross-tenant`, `multi-tenant`, `single-tenant`).
+                        padrao_sub = rf"(?<![A-Za-zÀ-ÿ0-9-])(?<!\bcross\s)(?<!\bmulti\s)(?<!\bsingle\s){re.escape(orig_t)}(?![A-Za-zÀ-ÿ0-9-])"
+                    else:
+                        padrao_sub = rf"\b{re.escape(orig_t)}\b"
+                    seg = re.sub(padrao_sub, _rep, seg, flags=re.I)
                 partes[idx_p] = seg
             linhas_out.append(prefixo_h + "".join(partes))
         if not trocas:

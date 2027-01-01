@@ -113,7 +113,7 @@ def test_v72_1_spotify_validador_endurecido_pt_e_en(tmp_path):
         "STF trava emendas de R$ 4,2 bilhões na segunda-feira — Boletim Fora de Ordem #363\n"
         "```\n\n"
         "```html\n"
-        "<p>O Supremo bloqueou R$ 4,2 bilhões em emendas após 1 morte em operação no Rio.</p>\n"
+        "<p>O Supremo bloqueou a verba federal após 1 morte em operação no Rio.</p>\n"
         "<p>Também cobrimos a visita do primeiro-ministro ao Congresso e o 10º corte de juros.</p>\n"
         '<p>Avalie com 5 estrelas e comente aqui no Spotify, e siga <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>.</p>\n'
         "```"
@@ -131,7 +131,7 @@ def test_v72_1_spotify_validador_endurecido_pt_e_en(tmp_path):
         "Meta Pays US$17B Tax Bill as Ottawa Shifts Trade — The Out of Order Dispatch #107\n"
         "```\n\n"
         "```html\n"
-        "<p>Prime Minister Mark Carney pivots to Middle Powers while Meta settles a US$17B bill.</p>\n"
+        "<p>Prime Minister Mark Carney pivots to Middle Powers as Bay Street braces for impact.</p>\n"
         "<p>Plus CA$400M in rail upgrades and 3 Straighter tariff Flashpoints heading into 2027.</p>\n"
         "<p>Rate us 5 stars, drop a comment, and follow The Out of Order Dispatch on Spotify.</p>\n"
         "```"

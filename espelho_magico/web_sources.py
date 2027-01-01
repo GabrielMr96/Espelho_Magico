@@ -604,6 +604,7 @@ _BLACKLIST_SEO_TERMOS_NORM = (
     "desconto", "esquenta", "12.12", "menor preco", "por menos de",
     "abaixo de r$", "guia de", "guia:", "melhor ", "melhores ",
     "como escolher", "como criar", "passo a passo", "onde assistir",
+    "how to watch", "where to watch", "where to stream", "how to stream",
     "review:", "o que tem no seu celular",
 )
 _STOPWORDS_RSS_AGRUP = {
@@ -805,11 +806,22 @@ def _limpar_html_breve_escopo(texto):
     return re.sub(r"\s+", " ", bruto).strip()
 
 
+_RE_GUIA_ONDE_ASSISTIR_TV = re.compile(
+    r"\b(?:(?:how|where)\s+to\s+(?:watch|stream)|onde\s+assistir|como\s+assistir)\b",
+    re.I,
+)
+
+
 def _eh_guia_detonado_games(titulo, url="", corpo=""):
     """Detecta guias, detonados, escolhas de capítulo/missão ou walkthroughs de gameplay em games."""
     t_norm = _norm_sem_acento_rss(titulo)
     u_norm = _norm_sem_acento_rss(url)
     c_norm = _norm_sem_acento_rss(_limpar_html_breve_escopo(corpo)[:400])
+    # Guias de TV/streaming ('How to Watch' / 'Where to Stream') pertencem ao filtro SEO, não a detonado de game.
+    if _RE_GUIA_ONDE_ASSISTIR_TV.search(t_norm) and not (
+        _RE_GAMES_CONSOLES_BLOQUEADOS.search(t_norm) or _RE_GAMES_PAUTA_PURO.search(t_norm)
+    ):
+        return False
     if any(seg in u_norm for seg in _URL_SUBSTRS_GUIAS_GAMES):
         return True
     u_slug = u_norm.replace("-", " ").replace("_", " ")
@@ -1029,10 +1041,11 @@ def eh_fora_de_escopo_programa(titulo, url="", corpo="", programa=""):
                 return True, "fora_escopo_games_hackeando"
 
         elif "pipoca" in prog_norm or "entretenimento" in prog_norm or "cinema" in prog_norm:
+            guia_tv_watch = bool(_RE_GUIA_ONDE_ASSISTIR_TV.search(t_norm))
             eh_game_puro = bool(
                 _RE_GAMES_PAUTA_PURO.search(tit_url)
                 or _RE_GAMES_CONSOLES_BLOQUEADOS.search(tit_url)
-                or _eh_guia_detonado_games(titulo, url, corpo=corpo)
+                or (not guia_tv_watch and _eh_guia_detonado_games(titulo, url, corpo=corpo))
             )
             # Por quê: títulos de audiência de TV/premiações (ex.: 'TV Ratings: Kennedy Center Honors') nunca devem
             # cair como game puro por menção lateral no corpo quando não citam console/jogo no próprio título.
@@ -1046,7 +1059,7 @@ def eh_fora_de_escopo_programa(titulo, url="", corpo="", programa=""):
                 _RE_GAMES_CONSOLES_BLOQUEADOS.search(t_norm)
                 or _RE_GAMES_PAUTA_PURO.search(t_norm)
             )
-            if tit_av_inequivoco and not tit_tem_game:
+            if (tit_av_inequivoco or guia_tv_watch) and not tit_tem_game:
                 eh_game_puro = False
             url_eh_audiovisual = any(seg in u_norm for seg in _URL_SUBSTRS_AUDIOVISUAL_PIPOCA)
             exc_av_cfg = tuple(

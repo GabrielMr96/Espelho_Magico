@@ -272,7 +272,7 @@ def test_v73_spotify_titulo_limpo_sem_t3_e_fallback_deterministico_p3(tmp_path):
         "Petrobras acelera obras de R$ 12 bilhões — Boletim Fora de Ordem #1\n"
         "```\n\n"
         "```html\n"
-        "<p>O aporte de R$ 12 bilhões abre a temporada com obras imediatas no Nordeste.</p>\n"
+        "<p>A estatal abre a temporada com obras imediatas e prazo apertado no Nordeste.</p>\n"
         "<p>Também falamos do pacote fiscal em Brasília e dos novos juros do Banco Central.</p>\n"
         '<p>Manda 5 estrelas no Spotify e cola no <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a></p>\n'
         "```"
@@ -293,7 +293,7 @@ def test_v73_spotify_titulo_limpo_sem_t3_e_fallback_deterministico_p3(tmp_path):
         "Petrobras acelera obras de R$ 12 bilhões — Boletim Fora de Ordem T3 #1\n"
         "```\n\n"
         "```html\n"
-        "<p>O aporte de R$ 12 bilhões abre a temporada com obras imediatas no Nordeste.</p>\n"
+        "<p>A estatal abre a temporada com obras imediatas e prazo apertado no Nordeste.</p>\n"
         "<p>Também falamos do pacote fiscal em Brasília e dos novos juros do Banco Central.</p>\n"
         '<p>Manda 5 estrelas no Spotify, comenta o episódio e cola no <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>.</p>\n'
         "```"
@@ -315,7 +315,7 @@ def test_v73_spotify_titulo_limpo_sem_t3_e_fallback_deterministico_p3(tmp_path):
         "Petrobras acelera obras de R$ 12 bilhões — Boletim Fora de Ordem #1\n"
         "```\n\n"
         "```html\n"
-        "<p>O aporte de R$ 12 bilhões abre a temporada com obras imediatas no Nordeste.</p>\n"
+        "<p>A estatal abre a temporada com obras imediatas e prazo apertado no Nordeste.</p>\n"
         "<p>Também falamos do pacote fiscal em Brasília e dos novos juros do Banco Central.</p>\n"
         '<p>Deixe suas 5 estrelas no Spotify, deixe seu comentário e siga <a href="https://www.instagram.com/centraldocaos.pod/">@centraldocaos.pod</a>.</p>\n'
         "```"

@@ -72,6 +72,59 @@ def _limpar_texto_lead(raw: str, max_chars: int) -> str:
     return txt
 
 
+_RE_DESFECHO_EVENTO_TRIAGEM = re.compile(
+    r"\b(?:vence[mu]?|bate[mu]?|derrota[mu]?|goleia[mu]?|atropela[mu]?|elimina[mu]?|supera[mu]?|"
+    r"campe[ãa]o|conquista[mu]?|vira[mu]?|\d+\s*[x×]\s*\d+|\d+\s+a\s+\d+|"
+    r"beats?|defeats?|routs?|eliminates?|clinches?)\b",
+    re.I,
+)
+_RE_PREVIA_EVENTO_TRIAGEM = re.compile(
+    r"\b(?:previa|escalacao|escala|escalam|enfrenta|enfrentam|encara|encaram|recebe|visita|"
+    r"duelo|agenda|onde\s+assistir|expectativa|preview|lineup|matchup|faces?|vs\.?)\b",
+    re.I,
+)
+_STOPWORDS_ENT_TRIAGEM = frozenset({
+    "para", "pela", "pelo", "como", "mais", "sobre", "entre", "apos", "antes", "contra",
+    "com", "sem", "uma", "dos", "das", "jogo", "jogos", "time", "clube", "duelo",
+    "vence", "vencem", "bate", "batem", "derrota", "final", "rodada", "titulares", "decisivo",
+    "previa", "escala", "escalam", "enfrenta", "encara", "recebe", "visita", "with", "from",
+    "beats", "defeats", "over", "against", "preview", "game", "match",
+})
+
+
+def _eh_desfecho_novo_sobre_previa(
+    item: dict[str, Any],
+    historico_norm: list[dict[str, str]] | None,
+) -> bool:
+    """Resgata resultado/placar/desfecho quando `d-1..d-2` trouxe apenas prévia/escalação do mesmo confronto."""
+    if not historico_norm:
+        return False
+    tit = str(item.get("titulo") or item.get("assunto") or "")
+    lead = str(item.get("lead") or "")
+    alvo_atual = _norm_ascii(f"{tit} {lead[:200]}")
+    if not _RE_DESFECHO_EVENTO_TRIAGEM.search(alvo_atual):
+        return False
+    toks_atual = {
+        t for t in re.findall(r"[a-z0-9]{4,}", _norm_ascii(tit))
+        if t not in _STOPWORDS_ENT_TRIAGEM and not t.isdigit()
+    }
+    if not toks_atual:
+        return False
+    sobrepostos = []
+    for h in historico_norm:
+        h_txt = _norm_ascii(f"{h.get('titulo', '')} {h.get('entidades', '')} {h.get('resumo', '')}")
+        h_toks = set(re.findall(r"[a-z0-9]{4,}", h_txt))
+        comuns = toks_atual & h_toks
+        if len(comuns) >= 2 or (len(toks_atual) == 1 and comuns):
+            sobrepostos.append(h_txt)
+    if not sobrepostos:
+        return False
+    return all(
+        (not _RE_DESFECHO_EVENTO_TRIAGEM.search(ht)) or bool(_RE_PREVIA_EVENTO_TRIAGEM.search(ht))
+        for ht in sobrepostos
+    )
+
+
 def _eh_programa_en(programa: str, idioma: str) -> bool:
     if str(idioma or "pt").strip().lower().startswith("en"):
         return True
@@ -531,6 +584,10 @@ def aplicar_triagem_lote_itens(
         copia["id"] = str(it.get("id") or f"idx_{idx}")
         itens_com_id.append(copia)
 
+    historico_norm = _normalizar_historico_recente(
+        itens_recentes,
+        limite=max(10, int(cfg_ef.get("max_historico_recente_itens", 45))),
+    )
     res = classificar_lote_triagem(
         programa,
         itens_com_id,
@@ -579,6 +636,13 @@ def aplicar_triagem_lote_itens(
                 f"triagem_lote_descarte (evergreen) [{escape(programa)}]: '{escape(tit_log)}'"
             )
             continue
+        # Resgata resultado/placar/desfecho de evento cuja edição anterior trouxe apenas prévia/escalação.
+        if cls.duplicata_recente and not cls.continuacao_nova and _eh_desfecho_novo_sobre_previa(it_id, historico_norm):
+            cls.continuacao_nova = True
+            cls.duplicata_recente = False
+            logger.info(
+                f"triagem_lote_resgate_desfecho [{escape(programa)}]: '{escape(tit_log)}' (resultado sobre prévia d-1..d-2)"
+            )
         # Trava anti-excesso: só descarta duplicata d-1..d-2 quando NÃO for continuação nova real.
         if cls.duplicata_recente and not cls.continuacao_nova:
             stats["descartados_duplicata_recente"] += 1
