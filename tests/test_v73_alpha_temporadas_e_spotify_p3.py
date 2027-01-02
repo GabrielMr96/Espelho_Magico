@@ -46,7 +46,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_v73_versao_e_virada_temporada_calendario_e_zero_colisao(tmp_path):
-    assert VERSAO_ORQUESTRADOR.startswith("v7.3.")
+    assert VERSAO_ORQUESTRADOR.startswith("v7.")
 
     pasta_hist = tmp_path / "resultados_markdown"
     pasta_hist.mkdir()

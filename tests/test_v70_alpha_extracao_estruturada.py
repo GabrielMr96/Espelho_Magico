@@ -226,9 +226,9 @@ def test_v70_fallback_automatico_para_legado_em_erro_api_ou_json(tmp_path):
 # --- 4. Roteamento por flag & isolamento 100% do Dispatch (EN) ---------------
 
 
-def test_v70_roteamento_por_flag_e_isolamento_dispatch():
-    # Onda 1 + Onda 2 (7 programas PT-BR) entram na v7 por padrão.
-    for prog in (
+def test_v70_roteamento_por_flag_e_isolamento_dispatch(monkeypatch):
+    # v7.4.0: todos os 10 programas ativos na extração estruturada v7 por padrão.
+    todos_10 = (
         "Pipoca Vencida",
         "Controle Quebrado",
         "Hackeando o Problema",
@@ -236,24 +236,24 @@ def test_v70_roteamento_por_flag_e_isolamento_dispatch():
         "Ata de Reunião",
         "Alucinação Sintética",
         "Diagnóstico Sincero",
-    ):
-        assert config.programa_usa_extracao_v7(prog) is True
-
-    # Outros 3 (multi-newsletter complexas + EN isolado) ficam no legado por padrão.
-    for prog in (
         "Boletim Fora de Ordem",
         "Fechamento de Caixa",
         "The Out of Order Dispatch",
-    ):
-        assert config.programa_usa_extracao_v7(prog) is False
+    )
+    for prog in todos_10:
+        assert config.programa_usa_extracao_v7(prog) is True
 
-    # Flag --extracao-json força PT-BR, mas NUNCA quebra o isolamento do Dispatch (EN).
+    # Desligamento seletivo por lista configurada e por flag --sem-extracao-json.
+    monkeypatch.setattr(config, "EXTRACAO_V7_PROGRAMAS_HABILITADOS", ["Pipoca Vencida"])
+    assert config.programa_usa_extracao_v7("Boletim Fora de Ordem") is False
     assert config.programa_usa_extracao_v7("Boletim Fora de Ordem", forcar_v7=True) is True
-    assert config.programa_usa_extracao_v7("The Out of Order Dispatch", forcar_v7=True) is False
+    # Barreira de idioma cruzado: programa PT-BR nunca roda sob idioma="en".
     assert config.programa_usa_extracao_v7("Boletim Fora de Ordem", forcar_v7=True, idioma="en") is False
+    # Dispatch (EN) pode rodar sob idioma="en".
+    assert config.programa_usa_extracao_v7("The Out of Order Dispatch", forcar_v7=True, idioma="en") is True
 
-    # Flag --sem-extracao-json desliga até os 3 pilotos.
-    assert config.programa_usa_extracao_v7("Controle Quebrado", forcar_v7=False) is False
+    # Flag --sem-extracao-json desliga até os habilitados.
+    assert config.programa_usa_extracao_v7("Pipoca Vencida", forcar_v7=False) is False
 
     # CLI flags parseiam corretamente.
     assert parse_args(["--extracao-json"]).extracao_json is True

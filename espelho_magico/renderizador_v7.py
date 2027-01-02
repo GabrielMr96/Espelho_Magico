@@ -10,14 +10,18 @@ com o programa, e aplicação apenas de utilitários puros de string.
 
 from __future__ import annotations
 
+import datetime
 import re
 import unicodedata
 
 from . import config
 from .consolidacao import (
+    aplicar_aliases_empresas_b3,
     aplicar_aliases_titulos_ptbr,
     desescapar_cifroes_moeda_markdown,
+    eh_bullet_oco_sem_fato,
     escapar_cifroes_moeda_markdown,
+    extrair_data_de_texto,
     limpar_atribuicao_portais_vetados,
     normalizar_decimais_ptbr,
     proteger_asteriscos_internos_markdown,
@@ -25,7 +29,15 @@ from .consolidacao import (
     sanear_bastidores_prosa,
     sanear_mecanismo_prosa,
 )
-from .extrator_v7 import EdicaoEstruturadaV7, ItemGiroV7, MateriaV7, obter_categorias_giro_programa
+from .extrator_v7 import (
+    EdicaoEstruturadaV7,
+    FechamentoMercadoV7,
+    ItemCotacaoV7,
+    ItemGiroV7,
+    MateriaV7,
+    SubsecaoV7,
+    obter_categorias_giro_programa,
+)
 from .log import logger
 
 
@@ -172,7 +184,185 @@ def _fundir_materias_curtas_mesma_obra(materias: list[MateriaV7]) -> list[Materi
     return resultado
 
 
-def _sanear_prosa_pura_v7(texto: str, idioma: str = "pt") -> str:
+_RE_RUNNER_UP_V7 = re.compile(r"^\s*runner[-\s]?up\s*:", re.I)
+_RE_QUIZ_VISUAL_SEM_TEXTO_V7 = re.compile(
+    r"\b(?:qual\s+(?:é\s+)?a\s+imagem|which\s+image|imagem\s+gerada\s+por\s+ia|look\s+at\s+the\s+photo)\b",
+    re.I,
+)
+_RE_NUM_PREFIXO_OPCAO_V7 = re.compile(r"^\s*(?:\d+[.)]\s+|[-*•]\s+)")
+_RE_EVERGREEN_GENERICO_PT_V7 = re.compile(
+    r"\b(?:aumenta(?:m)?\s+(?:a\s+)?demanda\s+por\s+energia|consom(?:e|em)\s+(?:mais\s+|cada\s+vez\s+mais\s+)?energia|"
+    r"tend[êe]ncia\s+crescente|transforma(?:ndo)?\s+o\s+setor|ganha(?:m)?\s+espa[çc]o\s+no\s+mercado|"
+    r"desafios?\s+(?:de\s+sustentabilidade|crescentes)|import[âa]ncia\s+de\s+(?:investir|proteger|adotar))\b",
+    re.I,
+)
+_RE_EVERGREEN_GENERICO_EN_V7 = re.compile(
+    r"\b(?:(?:is|are)\s+increasing\s+energy\s+demand|growing\s+energy\s+demand|remains?\s+a\s+key\s+challenge|"
+    r"experts?\s+say\s+.{0,40}\s+matters?|why\s+.{0,35}\s+is\s+changing\s+the\s+industry|"
+    r"health\s+benefits\s+of\s+|the\s+importance\s+of\s+)\b",
+    re.I,
+)
+_RE_ACAO_CONCRETA_GIRO_V7 = re.compile(
+    r"\b(?:anunciou|lan[çc]ou|aprovou|assinou|demitiu|comprou|vendeu|fechou|corrigiu|publicou|"
+    r"processou|multou|abriu|encerrou|estreou|adiou|cancelou|contratou|liberou|bloqueou|revelou|"
+    r"announced|launched|approved|signed|fired|bought|sold|closed|patched|fixed|published|"
+    r"sued|fined|opened|ended|premiered|delayed|cancelled|canceled|hired|released|blocked|revealed|"
+    r"cut|raised|agreed|won|lost|banned|recalled|settled|filed|paused|halted|merged|acquired)\b",
+    re.I,
+)
+
+_MESES_PT_MAP_V7 = {
+    "janeiro": 1, "fevereiro": 2, "março": 3, "marco": 3, "abril": 4, "maio": 5, "junho": 6,
+    "julho": 7, "agosto": 8, "setembro": 9, "outubro": 10, "novembro": 11, "dezembro": 12,
+}
+_MESES_EN_MAP_V7 = {
+    "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
+    "july": 7, "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
+}
+_VERBOS_FUTURO_PASSADO_PT_V7 = (
+    ("deixará", "deixou"),
+    ("assumirá", "assumiu"),
+    ("ocorrerá", "ocorreu"),
+    ("acontecerá", "aconteceu"),
+    ("estreará", "estreou"),
+    ("anunciará", "anunciou"),
+    ("publicará", "publicou"),
+    ("encerrará", "encerrou"),
+    ("entrará em vigor", "entrou em vigor"),
+    ("será lançado", "foi lançado"),
+    ("será lançada", "foi lançada"),
+    ("será realizado", "foi realizado"),
+    ("será realizada", "foi realizada"),
+    ("será publicado", "foi publicado"),
+    ("será divulgado", "foi divulgado"),
+)
+_VERBOS_FUTURO_PASSADO_EN_V7 = (
+    ("will step down", "stepped down"),
+    ("will leave", "left"),
+    ("will take office", "took office"),
+    ("will launch", "launched"),
+    ("will take place", "took place"),
+    ("will take effect", "took effect"),
+    ("will end", "ended"),
+    ("will release", "released"),
+    ("will be released", "was released"),
+    ("will be held", "was held"),
+)
+
+
+def _eh_subtitulo_continuidade_v7(titulo: str) -> bool:
+    """Identifica subcabeçalhos genéricos de continuidade que nunca podem virar `##` isolado (BL-005)."""
+    norm = re.sub(r"[^a-z0-9]+", " ", _norm_ascii(titulo)).strip()
+    if not norm:
+        return False
+    pats = getattr(config, "CONSOLIDACAO_SUBTITULOS_CONTINUIDADE_NAO_PROMOVER", None) or ()
+    for pat in pats:
+        pn = re.sub(r"[^a-z0-9]+", " ", _norm_ascii(str(pat or ""))).strip()
+        if pn and (norm == pn or norm.startswith(pn + " ")):
+            return True
+    return False
+
+
+def _normalizar_subsecoes_e_runner_up_v7(materias: list[MateriaV7]) -> list[MateriaV7]:
+    """Promove `SubsecaoV7` iniciada por `Runner-up:` para `##` independente (BL-008)."""
+    saida: list[MateriaV7] = []
+    for mat in materias:
+        subs_mantidas: list[SubsecaoV7] = []
+        promovidas: list[MateriaV7] = []
+        for sub in mat.subsecoes:
+            if _RE_RUNNER_UP_V7.match(str(sub.titulo or "")):
+                if sub.paragrafos or sub.bullets:
+                    promovidas.append(
+                        MateriaV7(
+                            titulo=sub.titulo,
+                            paragrafos=list(sub.paragrafos),
+                            bullets=list(sub.bullets),
+                            subsecoes=[],
+                        )
+                    )
+                continue
+            subs_mantidas.append(sub)
+        saida.append(mat.model_copy(update={"subsecoes": subs_mantidas}))
+        saida.extend(promovidas)
+    return saida
+
+
+def ancorar_verbos_futuro_datas_passadas_v7(
+    texto: str,
+    *,
+    data_ref: datetime.date | str | None = None,
+    idioma: str = "pt",
+) -> str:
+    """Converte verbos no futuro de notícias/retrospectivas para o pretérito quando a data citada já passou (BL-016)."""
+    if not texto:
+        return texto
+    dt_ref: datetime.date | None = None
+    if isinstance(data_ref, datetime.datetime):
+        dt_ref = data_ref.date()
+    elif isinstance(data_ref, datetime.date):
+        dt_ref = data_ref
+    elif data_ref:
+        s_ref = str(data_ref).strip()
+        m_iso = re.match(r"^(20\d{2})-(\d{2})-(\d{2})", s_ref)
+        if m_iso:
+            try:
+                dt_ref = datetime.date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)))
+            except ValueError:
+                dt_ref = None
+        else:
+            dt_ref = extrair_data_de_texto(s_ref)
+    if dt_ref is None:
+        h1 = next((ln for ln in str(texto).splitlines() if ln.startswith("# ")), "")
+        dt_ref = extrair_data_de_texto(h1)
+    if dt_ref is None:
+        return texto
+
+    eh_en = str(idioma or "pt").strip().lower().startswith("en")
+    if eh_en:
+        meses_alt = "|".join(_MESES_EN_MAP_V7.keys())
+        verbos_alt = "|".join(re.escape(v) for v, _ in _VERBOS_FUTURO_PASSADO_EN_V7)
+        mapa_v = dict(_VERBOS_FUTURO_PASSADO_EN_V7)
+        rx = re.compile(
+            rf"\b({verbos_alt})\b([^.!?\n]{{0,55}}\bin\s+({meses_alt})\s+(20\d{{2}})\b)",
+            re.I,
+        )
+
+        def _repl_en(m):
+            mes_n = _MESES_EN_MAP_V7.get(m.group(3).lower(), 0)
+            ano_n = int(m.group(4))
+            if mes_n and (ano_n, mes_n) < (dt_ref.year, dt_ref.month):
+                orig_v = m.group(1)
+                sub_v = mapa_v.get(orig_v.lower(), orig_v)
+                if orig_v[:1].isupper():
+                    sub_v = sub_v[:1].upper() + sub_v[1:]
+                return f"{sub_v}{m.group(2)}"
+            return m.group(0)
+
+        return rx.sub(_repl_en, str(texto))
+
+    meses_alt = "|".join(_MESES_PT_MAP_V7.keys())
+    verbos_alt = "|".join(re.escape(v) for v, _ in _VERBOS_FUTURO_PASSADO_PT_V7)
+    mapa_v = dict(_VERBOS_FUTURO_PASSADO_PT_V7)
+    rx = re.compile(
+        rf"\b({verbos_alt})\b([^.!?\n]{{0,55}}\bem\s+({meses_alt})\s+de\s+(20\d{{2}})\b)",
+        re.I,
+    )
+
+    def _repl_pt(m):
+        mes_n = _MESES_PT_MAP_V7.get(m.group(3).lower(), 0)
+        ano_n = int(m.group(4))
+        if mes_n and (ano_n, mes_n) < (dt_ref.year, dt_ref.month):
+            orig_v = m.group(1)
+            sub_v = mapa_v.get(orig_v.lower(), orig_v)
+            if orig_v[:1].isupper():
+                sub_v = sub_v[:1].upper() + sub_v[1:]
+            return f"{sub_v}{m.group(2)}"
+        return m.group(0)
+
+    return rx.sub(_repl_pt, str(texto))
+
+
+def _sanear_prosa_pura_v7(texto: str, idioma: str = "pt", *, data_ref: datetime.date | str | None = None) -> str:
     """Aplica exclusivamente utilitários puros de string sobre o Markdown já estruturado."""
     out = str(texto or "")
     out = remover_negrito_numeros_isolados(out)
@@ -183,9 +373,11 @@ def _sanear_prosa_pura_v7(texto: str, idioma: str = "pt") -> str:
     out = proteger_asteriscos_internos_markdown(out)
     if not str(idioma or "pt").strip().lower().startswith("en"):
         out = normalizar_decimais_ptbr(out, idioma="pt")
+        out = aplicar_aliases_empresas_b3(out, idioma="pt")
         out = sanear_mecanismo_prosa(out, idioma="pt")
         out = sanear_bastidores_prosa(out)
         out = aplicar_aliases_titulos_ptbr(out, idioma="pt")
+    out = ancorar_verbos_futuro_datas_passadas_v7(out, data_ref=data_ref, idioma=idioma)
     out = limpar_atribuicao_portais_vetados(out)
     return re.sub(r"\n{3,}", "\n\n", out).strip()
 
@@ -224,18 +416,73 @@ def _resolver_categoria_item_giro(
     return cat_escolhida or fallback_neutro
 
 
-def _renderizar_bloco_giro_v7(itens: list[ItemGiroV7], programa: str) -> list[str]:
-    """Renderiza `## Giro Rápido` com bullets atômicos `- **Rótulo:** texto` sem subtítulos `###` genéricos redundantes."""
-    from .consolidacao import eh_bullet_oco_sem_fato
+def _eh_bullet_evergreen_ou_teaser_v7(rotulo: str, texto: str, idioma: str = "pt") -> bool:
+    """Filtra teasers ocos e notas evergreen genéricas sem número nem evento concreto (BL-007, BL-018)."""
+    linha_md = f"- **{rotulo}:** {texto}"
+    if eh_bullet_oco_sem_fato(linha_md):
+        return True
+    eh_en = str(idioma or "pt").strip().lower().startswith("en")
+    alvo = f"{rotulo} {texto}".strip()
+    rx_ev = _RE_EVERGREEN_GENERICO_EN_V7 if eh_en else _RE_EVERGREEN_GENERICO_PT_V7
+    if not rx_ev.search(alvo):
+        return False
+    # Só descarta como evergreen se não houver número concreto (ignorando anos) nem ação/evento noticioso explícito.
+    sem_anos = re.sub(r"\b(?:19|20)\d{2}\b", " ", texto)
+    if re.search(r"\d", sem_anos):
+        return False
+    if _RE_ACAO_CONCRETA_GIRO_V7.search(texto):
+        return False
+    return True
 
+
+def _giro_duplica_materia_v7(item: ItemGiroV7, materias: list[MateriaV7]) -> bool:
+    """Remove do Giro / Quick Picks qualquer nota já coberta nas matérias ou subseções acima (BL-007)."""
+    if not materias:
+        return False
+    toks_g = _tokens_conteudo_v7(f"{item.rotulo} {item.texto}")
+    nums_g = _numeros_v7(item.texto)
+    if not toks_g:
+        return False
+    rot_norm = _norm_ascii(item.rotulo)
+    for mat in materias:
+        blocos_m = [f"{mat.titulo} {' '.join(mat.paragrafos)} {' '.join(mat.bullets)}"]
+        tit_norm = _norm_ascii(mat.titulo)
+        for sub in mat.subsecoes:
+            blocos_m.append(f"{sub.titulo} {' '.join(sub.paragrafos)} {' '.join(sub.bullets)}")
+        for bloco_m in blocos_m:
+            toks_m = _tokens_conteudo_v7(bloco_m)
+            if not toks_m:
+                continue
+            comuns = toks_g & toks_m
+            ratio = len(comuns) / max(1, len(toks_g))
+            if len(comuns) >= 3 and ratio >= 0.50:
+                return True
+            if len(rot_norm) >= 4 and rot_norm in tit_norm and len(comuns) >= 2:
+                nums_m = _numeros_v7(bloco_m)
+                if not nums_g or (nums_g & nums_m):
+                    return True
+    return False
+
+
+def _renderizar_bloco_giro_v7(
+    itens: list[ItemGiroV7],
+    programa: str,
+    *,
+    idioma: str = "pt",
+    materias: list[MateriaV7] | None = None,
+) -> list[str]:
+    """Renderiza `## Giro Rápido` / `## Giro de Notícias` / `## Quick Picks` sem duplicatas nem teasers/evergreen."""
     limpos: list[ItemGiroV7] = []
     vistos: set[str] = set()
+    mats_ref = list(materias or [])
     for it in itens:
         rot = str(it.rotulo or "").strip()
         txt = _limpar_bullet_texto(it.texto)
         if not rot or not txt:
             continue
-        if eh_bullet_oco_sem_fato(f"- **{rot}:** {txt}"):
+        if _eh_bullet_evergreen_ou_teaser_v7(rot, txt, idioma=idioma):
+            continue
+        if _giro_duplica_materia_v7(ItemGiroV7(categoria=it.categoria, rotulo=rot, texto=txt), mats_ref):
             continue
         chave = _norm_ascii(f"{rot} {txt[:90]}")
         if chave in vistos:
@@ -248,12 +495,15 @@ def _renderizar_bloco_giro_v7(itens: list[ItemGiroV7], programa: str) -> list[st
 
     cats_perm = obter_categorias_giro_programa(programa)
     mapa_neutros = getattr(config, "CONSOLIDACAO_GIRO_SUBTITULOS_NEUTROS_POR_PROGRAMA", None) or {}
-    neutros_prog = list(mapa_neutros.get(programa) or mapa_neutros.get("padrao_pt") or ["Destaques do Giro", "Mais Notas Rápidas"])
+    eh_en = str(idioma or "pt").strip().lower().startswith("en")
+    neutros_padrao = ["More Quick Picks", "Additional Briefs"] if eh_en else ["Destaques do Giro", "Mais Notas Rápidas"]
+    neutros_prog = list(mapa_neutros.get(programa) or (neutros_padrao if eh_en else mapa_neutros.get("padrao_pt")) or neutros_padrao)
     fallback_neutro = str(neutros_prog[0]).strip()
     max_sem_h3 = max(3, int(getattr(config, "CONSOLIDACAO_GIRO_MAX_BULLETS_SEM_H3", 6)))
     tam_bloco = max(2, min(5, int(getattr(config, "CONSOLIDACAO_GIRO_TAM_BLOCO", 5))))
+    titulo_giro = config.titulo_giro_programa_v7(programa, idioma=idioma)
 
-    linhas: list[str] = ["## Giro Rápido", ""]
+    linhas: list[str] = [f"## {titulo_giro}", ""]
 
     grupos_por_cat: dict[str, list[ItemGiroV7]] = {}
     for it in limpos:
@@ -341,22 +591,134 @@ def _renderizar_bloco_giro_v7(itens: list[ItemGiroV7], programa: str) -> list[st
     return linhas
 
 
+def _renderizar_bloco_mercado_v7(
+    mercado: FechamentoMercadoV7 | None,
+    programa: str,
+    *,
+    idioma: str = "pt",
+) -> list[str]:
+    """Renderiza `## Fechamento de Mercado` (PT-BR, <= 6 bullets/subbloco) ou `## Markets` (EN-CA, BL-022)."""
+    if mercado is None or not mercado.tem_dados():
+        return []
+    eh_en = str(idioma or "pt").strip().lower().startswith("en")
+    tit_mercado = config.titulo_mercado_programa_v7(programa, idioma=idioma)
+    teto_bloco = 6
+
+    vistos_ativos: set[str] = set()
+
+    def _dedup_lista(itens_c: list[ItemCotacaoV7]) -> list[ItemCotacaoV7]:
+        out_l: list[ItemCotacaoV7] = []
+        for c in itens_c:
+            ativo = str(c.ativo or "").strip()
+            det = _limpar_bullet_texto(c.detalhe)
+            if not ativo or not det:
+                continue
+            ch = _norm_ascii(ativo)
+            if ch in vistos_ativos:
+                continue
+            vistos_ativos.add(ch)
+            out_l.append(ItemCotacaoV7(ativo=ativo, detalhe=det))
+        return out_l
+
+    indices = _dedup_lista(mercado.indices)
+    cambio_cripto = _dedup_lista(mercado.cambio_e_cripto)
+    commodities = _dedup_lista(mercado.commodities)
+    em_alta = _dedup_lista(mercado.em_alta)
+    em_baixa = _dedup_lista(mercado.em_baixa)
+    destaques_int = _dedup_lista(mercado.destaques_internacionais)
+
+    todos = indices + cambio_cripto + commodities + em_alta + em_baixa + destaques_int
+    if not todos:
+        return []
+
+    linhas: list[str] = [f"## {tit_mercado}", ""]
+    if eh_en:
+        # EN-CA (`The Out of Order Dispatch`): plano quando <= 6 bullets; subtítulos em inglês quando > 6.
+        if len(todos) <= teto_bloco:
+            for c in todos:
+                linhas.append(f"- **{c.ativo}:** {c.detalhe}")
+            return linhas
+        grupos_en = (
+            ("Indices", indices),
+            ("Currencies & Crypto", cambio_cripto),
+            ("Commodities", commodities),
+            ("Top Movers", em_alta + em_baixa),
+            ("Global Markets", destaques_int),
+        )
+        primeiro = True
+        for rot_g, lst_g in grupos_en:
+            if not lst_g:
+                continue
+            for ini in range(0, len(lst_g), teto_bloco):
+                fatia = lst_g[ini:ini + teto_bloco]
+                if not primeiro:
+                    linhas.append("")
+                primeiro = False
+                sub_t = rot_g if ini == 0 else f"More {rot_g}"
+                linhas.extend([f"### {sub_t}", ""])
+                for c in fatia:
+                    linhas.append(f"- **{c.ativo}:** {c.detalhe}")
+        return linhas
+
+    # PT-BR (`Fechamento de Caixa` e `Boletim Fora de Ordem`): subblocos <= 6 bullets (BL-022).
+    grupos_pt = (
+        ("Índices", indices),
+        ("Câmbio e Criptoativos", cambio_cripto),
+        ("Commodities e Agronegócio", commodities),
+        ("Em alta", em_alta),
+        ("Em baixa", em_baixa),
+        ("Destaques internacionais", destaques_int),
+    )
+    primeiro = True
+    for rot_g, lst_g in grupos_pt:
+        if not lst_g:
+            continue
+        for ini in range(0, len(lst_g), teto_bloco):
+            fatia = lst_g[ini:ini + teto_bloco]
+            if not primeiro:
+                linhas.append("")
+            primeiro = False
+            sub_t = rot_g if ini == 0 else f"Mais em {rot_g}"
+            linhas.extend([f"### {sub_t}", ""])
+            for c in fatia:
+                linhas.append(f"- **{c.ativo}:** {c.detalhe}")
+    return linhas
+
+
+def _quiz_tem_gabarito_valido_v7(edicao: EdicaoEstruturadaV7) -> bool:
+    """Valida se o quiz possui pergunta, >= 2 opções e resposta oficial sem depender de link/imagem."""
+    q = edicao.quiz
+    if not q or not q.pergunta or len(q.opcoes) < 2 or not q.resposta:
+        return False
+    pats_ausente = getattr(config, "CONSOLIDACAO_PADROES_GABARITO_AUSENTE_QUIZ", None) or ()
+    alvo_chk = f"{q.titulo or ''} {q.pergunta} {q.resposta}"
+    for p in pats_ausente:
+        if str(p).strip() and re.search(str(p), alvo_chk, re.I):
+            return False
+    if _RE_QUIZ_VISUAL_SEM_TEXTO_V7.search(alvo_chk):
+        return False
+    return True
+
+
 def renderizar_edicao_v7(
     edicao: EdicaoEstruturadaV7,
     *,
     programa: str,
     data_cabecalho_fallback: str = "",
     idioma: str = "pt",
+    data_ref: datetime.date | str | None = None,
 ) -> str:
-    """Renderiza `EdicaoEstruturadaV7` em Markdown limpo e pronto para o NotebookLM."""
+    """Renderiza `EdicaoEstruturadaV7` em Markdown limpo e pronto para o NotebookLM (v7.4.0)."""
     try:
+        eh_en = str(idioma or "pt").strip().lower().startswith("en")
         data_h1 = (edicao.data_cabecalho or data_cabecalho_fallback or "").strip().lstrip("# ").strip()
         blocos: list[str] = []
         if data_h1:
             blocos.append(f"# {data_h1}")
 
         teto_bullets = max(2, int(getattr(config, "EXTRACAO_V7_MAX_BULLETS_BLOCO", 6)))
-        materias_preparadas = _fundir_materias_curtas_mesma_obra(edicao.materias)
+        materias_runner = _normalizar_subsecoes_e_runner_up_v7(edicao.materias)
+        materias_preparadas = _fundir_materias_curtas_mesma_obra(materias_runner)
 
         # 1. Matérias principais (`##`) com `###` estritamente aninhadas ao pai e zero bullets redundantes.
         for mat in materias_preparadas:
@@ -367,13 +729,27 @@ def renderizar_edicao_v7(
                 if s.titulo and (s.paragrafos or b_sub):
                     subsecoes_validas.append((s, b_sub))
             tem_corpo_mat = bool(mat.paragrafos or bullets_mat)
-            # Evita casca `##` vazia por construção: se não tem prosa nem bullets nem subseções, pula.
             if not mat.titulo or (not tem_corpo_mat and not subsecoes_validas):
                 continue
 
-            # Se a matéria pai veio sem texto próprio e apenas subseções, promove cada subseção
-            # propagando o contexto curto do título pai para não perder o assunto da seção-casca.
+            # Se a matéria pai veio sem texto próprio e apenas subseções:
+            # - BL-005: subtítulos genéricos de continuidade (`Destaques nacionais e globais`, etc.)
+            #   permanecem subordinados sob `## <mat.titulo>` em vez de virarem `##` isolados.
             if not tem_corpo_mat and subsecoes_validas:
+                tem_continuidade = any(_eh_subtitulo_continuidade_v7(s.titulo) for s, _ in subsecoes_validas)
+                if tem_continuidade:
+                    linhas_mc: list[str] = [f"## {mat.titulo}", ""]
+                    for sub, b_sub in subsecoes_validas:
+                        linhas_mc.extend([f"### {sub.titulo}", ""])
+                        for p in sub.paragrafos:
+                            linhas_mc.extend([p, ""])
+                        if b_sub:
+                            for b in b_sub[:teto_bullets]:
+                                linhas_mc.append(f"- {_limpar_bullet_texto(b)}")
+                            linhas_mc.append("")
+                    blocos.append("\n".join(linhas_mc).strip())
+                    continue
+
                 ctx_pai = mat.titulo.strip()
                 for sub, b_sub in subsecoes_validas:
                     tit_prom = sub.titulo
@@ -391,7 +767,8 @@ def renderizar_edicao_v7(
 
             linhas_m: list[str] = [f"## {mat.titulo}", ""]
             if mat.contexto_anterior:
-                linhas_m.extend([f"> *Contexto anterior: {mat.contexto_anterior}*", ""])
+                lbl_ctx = "Previous context" if eh_en else "Contexto anterior"
+                linhas_m.extend([f"> *{lbl_ctx}: {mat.contexto_anterior}*", ""])
             for p in mat.paragrafos:
                 linhas_m.extend([p, ""])
             if bullets_mat:
@@ -410,30 +787,45 @@ def renderizar_edicao_v7(
 
             blocos.append("\n".join(linhas_m).strip())
 
-        # 2. Quiz factual opcional — somente quando habilitado para o programa e completo (pergunta + >=2 opções + resposta).
-        if (
-            config.programa_v7_usa_quiz(programa)
-            and edicao.quiz
-            and edicao.quiz.pergunta
-            and len(edicao.quiz.opcoes) >= 2
-            and edicao.quiz.resposta
-        ):
-            tit_q = (edicao.quiz.titulo or "Curiosidade do Dia").strip().rstrip("?.!:")
+        # 2. Fechamento de Mercado / Markets opcional (BL-012, BL-022).
+        if config.programa_v7_usa_mercado(programa):
+            linhas_merc = _renderizar_bloco_mercado_v7(edicao.mercado, programa, idioma=idioma)
+            if linhas_merc:
+                blocos.append("\n".join(linhas_merc).strip())
+
+        # 3. Quiz factual opcional / Fake Headline Detector (1..10) com gabarito obrigatório.
+        if config.programa_v7_usa_quiz(programa) and _quiz_tem_gabarito_valido_v7(edicao):
+            assert edicao.quiz is not None
+            tit_padrao_q = "Trivia" if eh_en else "Curiosidade do Dia"
+            tit_q = (edicao.quiz.titulo or tit_padrao_q).strip().rstrip("?.!:")
+            teto_quiz = max(4, int(getattr(config, "EXTRACAO_V7_MAX_OPCOES_QUIZ", 10)))
+            eh_numerado = bool(edicao.quiz.numerado) or bool(re.search(r"fake\s+headline", tit_q, re.I))
             linhas_q = [f"## {tit_q}", "", edicao.quiz.pergunta, ""]
-            for op in edicao.quiz.opcoes[:6]:
-                linhas_q.append(f"- {_limpar_bullet_texto(op)}")
-            resp_txt = edicao.quiz.resposta
+            for idx_op, op in enumerate(edicao.quiz.opcoes[:teto_quiz], 1):
+                op_limpa = _RE_NUM_PREFIXO_OPCAO_V7.sub("", str(op or "")).strip()
+                op_limpa = re.sub(r"\s+", " ", op_limpa)
+                if eh_numerado:
+                    linhas_q.append(f"{idx_op}. {op_limpa}")
+                else:
+                    linhas_q.append(f"- {op_limpa}")
+            resp_txt = edicao.quiz.resposta or ""
             if edicao.quiz.explicacao:
                 resp_txt = f"{resp_txt}. {edicao.quiz.explicacao}" if not resp_txt.endswith(".") else f"{resp_txt} {edicao.quiz.explicacao}"
-            linhas_q.extend(["", f"**Resposta:** {resp_txt}"])
+            lbl_resp = "Answer" if eh_en else "Resposta"
+            linhas_q.extend(["", f"**{lbl_resp}:** {resp_txt}"])
             blocos.append("\n".join(linhas_q).strip())
 
-        # 3. Giro Rápido atômico e coerente com as categorias do programa.
-        linhas_giro = _renderizar_bloco_giro_v7(edicao.giro_rapido, programa)
+        # 4. Giro Rápido / Giro de Notícias / Quick Picks deduplicado e podado (BL-007, BL-018).
+        linhas_giro = _renderizar_bloco_giro_v7(
+            edicao.giro_rapido,
+            programa,
+            idioma=idioma,
+            materias=materias_preparadas,
+        )
         if linhas_giro:
             blocos.append("\n".join(linhas_giro).strip())
 
-        # 4. Agenda opcional somente quando habilitada para o programa e sem hardcoding esportivo fora de Gol Contra.
+        # 5. Agenda opcional somente quando habilitada para o programa e sem hardcoding esportivo fora de Gol Contra.
         blocos_ag_validos = [a for a in edicao.agenda if a.dia_label and a.itens]
         if config.programa_v7_usa_agenda(programa) and blocos_ag_validos:
             tit_agenda = config.titulo_agenda_programa_v7(programa)
@@ -447,7 +839,7 @@ def renderizar_edicao_v7(
             blocos.append("\n".join(linhas_ag).strip())
 
         md_bruto = "\n\n".join(b for b in blocos if b.strip()).strip()
-        return _sanear_prosa_pura_v7(md_bruto, idioma=idioma)
+        return _sanear_prosa_pura_v7(md_bruto, idioma=idioma, data_ref=data_ref)
     except Exception as exc:
         logger.warning(f"[yellow]⚠ Erro no renderizador_v7 ({programa}): {exc}[/yellow]")
         raise

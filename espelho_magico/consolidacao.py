@@ -2583,6 +2583,11 @@ def _eh_subsecao_analitica(titulo_h3):
         return True
     try:
         norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(bruto).lower()).strip()
+        continuidade = getattr(config, "CONSOLIDACAO_SUBTITULOS_CONTINUIDADE_NAO_PROMOVER", None) or ()
+        for pat_c in continuidade:
+            c_norm = re.sub(r"[^a-z0-9]+", " ", _sem_acento_consolidacao(str(pat_c or "")).lower()).strip()
+            if c_norm and (norm == c_norm or norm.startswith(c_norm + " ")):
+                return True
         extras = getattr(config, "CONSOLIDACAO_SUBSECOES_ANALITICAS_EXTRAS", None) or (
             "os melhores desempenhos", "melhores desempenhos",
         )
@@ -9043,6 +9048,65 @@ def remover_negrito_numeros_isolados(texto):
 
 _RE_SIGLA_AST_ENVOLTA = re.compile(r"(?<!\\)\*([A-Z](?:\*[A-Z]){2,})\*")
 _RE_SIGLA_AST_SOLTA = re.compile(r"(?<![\\*A-Za-z])([A-Z](?:\*[A-Z]){2,})(?![\\*A-Za-z])")
+
+
+_RE_NAO_FINANCEIRO_BRAVO = re.compile(
+    r"\b(?:johnny|rio|estado|pr[êe]mio|grito|aplauso|muito|manda|um)\s+bravo\b|\bbravo!\b",
+    re.I,
+)
+_RE_CTX_EMPRESA_B3 = re.compile(
+    r"\b(?:a[çc][õo]es?|bolsa|b3|ibovespa|alta|baixa|dispar|recu|cai|sub|fech|valoriz|desvaloriz|"
+    r"lucro|preju[íi]zo|receita|dividendo|balan[çc]o|petr[óo]leo|fus[ãa]o|aquisi[çc][ãa]o|em\s+alta|em\s+baixa|"
+    r"papel|pap[ée]is|ativa|ativo|ticker|cota[çc][ãa]o)\b",
+    re.I,
+)
+
+
+def aplicar_aliases_empresas_b3(texto, idioma="pt"):
+    """Normaliza tickers B3 e aliases corporativos conhecidos (ex.: `Bravo` -> `Brava Energia`, BL-011)."""
+    if not texto or str(idioma or "pt").strip().lower().startswith("en"):
+        return texto
+    try:
+        out = _substituir_tickers_b3(str(texto))
+        aliases = getattr(config, "CONSOLIDACAO_ALIASES_EMPRESAS_B3", None) or {}
+        pares = sorted(
+            ((str(k).strip(), str(v).strip()) for k, v in aliases.items() if str(k).strip() and str(v).strip()),
+            key=lambda x: -len(x[0]),
+        )
+        if not pares:
+            return out
+        partes = _RE_BLOCOS_CODIGO_MD.split(out)
+        for idx in range(0, len(partes), 2):
+            seg = partes[idx]
+            for orig, dest in pares:
+                if orig.lower() == "bravo":
+                    # Só normaliza `Bravo` isolado em rótulo de bullet (`- **Bravo:**`) ou contexto financeiro claro,
+                    # preservando `Rio Bravo`, `Johnny Bravo` e interjeições.
+                    seg = re.sub(
+                        r"(\*\*)\s*Bravo(\s*:?\s*\*\*)",
+                        rf"\1{dest}\2",
+                        seg,
+                    )
+
+                    def _repl_bravo(m, s_ref=seg, d=dest):
+                        ini = max(0, m.start() - 30)
+                        fim = min(len(s_ref), m.end() + 55)
+                        janela = s_ref[ini:fim]
+                        if _RE_NAO_FINANCEIRO_BRAVO.search(janela):
+                            return m.group(0)
+                        if _RE_CTX_EMPRESA_B3.search(s_ref[max(0, m.start() - 90):min(len(s_ref), m.end() + 90)]):
+                            return d
+                        return m.group(0)
+
+                    seg = re.sub(r"\bBravo\b", _repl_bravo, seg)
+                else:
+                    rx = re.compile(rf"(?<![A-Za-zÀ-ÿ0-9]){re.escape(orig)}(?![A-Za-zÀ-ÿ0-9])", re.I)
+                    seg = rx.sub(dest, seg)
+            partes[idx] = seg
+        return "".join(partes)
+    except Exception as exc:
+        logger.warning(f"Erro ao aplicar aliases B3 (fail-open): {exc}")
+        return texto
 
 
 def aplicar_aliases_titulos_ptbr(texto, idioma="pt"):

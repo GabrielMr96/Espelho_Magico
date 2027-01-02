@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_v73_2_versao_referencias_limites_e_orcamento_global():
-    assert VERSAO_ORQUESTRADOR.startswith("v7.3.")
+    assert VERSAO_ORQUESTRADOR.startswith("v7.")
 
     dados = carregar_dinamicas()
     assert validar_referencias_dinamicas(dados) == []

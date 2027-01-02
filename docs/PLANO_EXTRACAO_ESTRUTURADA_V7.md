@@ -1,6 +1,6 @@
 # ADR / Roadmap — Extração Estruturada JSON → Markdown Determinístico (v7.0)
 
-> **Status:** Em produção (`v7.3.1-alpha`, **7/10** programas migrados — resta apenas a **Onda 3** em [`docs/BACKLOG.md`](BACKLOG.md) `BL-012`)
+> **Status:** Em produção (`v7.4.0`, **10/10** programas migrados — Onda 3 concluída em código; fallback `v6.x` preservado em observação antes de `BL-013`)
 > **Princípio:** Zero *big-bang*. Migração incremental atrás de flag, preservando o pipeline `v6.x` como fallback e o isolamento bidirecional 100% do `The Out of Order Dispatch` (EN).
 
 ---
@@ -58,7 +58,7 @@ Ativação controlada por flag CLI (`--extracao-json`) e chave `config.json["ext
 | :--- | :--- | :--- |
 | **Onda 1 (`v7.0-alpha`)** | `Pipoca Vencida`, `Controle Quebrado`, `Hackeando o Problema` | **Em produção** (`v7.3.1-alpha`, schema OpenAPI inline via `extrator_v7.py` + `renderizador_v7.py`). |
 | **Onda 2 (`v7.1-alpha`)** | `Gol Contra`, `Ata de Reunião`, `Alucinação Sintética`, `Diagnóstico Sincero` | **Em produção** (`v7.3.1-alpha`; `Ata de Reunião #143` validada `QA 0/0`; `Alucinação Sintética` aguarda retorno do feed `AiDrops`). |
-| **Onda 3 (`BL-012`, pós-virada)** | `Fechamento de Caixa`, `Boletim Fora de Ordem` e `The Out of Order Dispatch` (EN isolado) | **Pendente** — fatiamento `> 18k`, suporte estruturado a indicadores/bolsas e EN-CA, seguido da aposentadoria do legado `v6.x`. |
+| **Onda 3 (`v7.4.0`, `BL-012`)** | `Fechamento de Caixa`, `Boletim Fora de Ordem` e `The Out of Order Dispatch` (EN isolado) | **Concluída em código (`v7.4.0`)** — bloco tipado `mercado`, fatiamento `> 22k` com fusão segura `D-1 + D`, `Quiz`/`Fake Headline Detector` `1..10`, prompt EN-CA com trava `CA$`/`US$` e fallback `v6.x` preservado. |
 
 ---
 

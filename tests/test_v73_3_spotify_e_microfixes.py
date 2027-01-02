@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_v73_3_versao_e_spotify_saida_limpa_sem_cercas(tmp_path):
-    assert VERSAO_ORQUESTRADOR.startswith("v7.3.")
+    assert VERSAO_ORQUESTRADOR.startswith("v7.")
 
     titulo = "Petrobras fecha contrato de R$ 12 bilhões — Boletim Fora de Ordem #1"
     html_desc = (

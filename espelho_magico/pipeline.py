@@ -2042,12 +2042,33 @@ class Pipeline:
                     self._preparar(e, idioma=idioma, envolver_documento=False)
                     for e, _ in emails_para_extrair
                 ]
+                datas_v7 = [_extrair_data_item(e) for e, _ in emails_para_extrair]
+                datas_validas_v7 = [d for d in datas_v7 if d is not None]
+                dt_ancora_v7 = (
+                    max(datas_validas_v7)
+                    if datas_validas_v7
+                    else (self._hoje_ref or datetime.date.today())
+                )
+                partes_meta_v7 = []
                 if len(prep_v7) >= 2:
-                    corpo_in_v7 = "\n\n".join(
-                        f"--- INÍCIO DA EDIÇÃO {idx + 1} ---\n\n{p}" for idx, p in enumerate(prep_v7)
-                    )
+                    for idx_v7, ((e_v7, _), p_v7, dt_v7) in enumerate(zip(emails_para_extrair, prep_v7, datas_v7)):
+                        fk_lbl = (e_v7.get("fonte_chave") or cfg.chave or "").strip()
+                        dt_eff = dt_v7 or dt_ancora_v7
+                        eh_d_soberana = (dt_eff >= dt_ancora_v7) and (idx_v7 == len(prep_v7) - 1 or dt_v7 == dt_ancora_v7)
+                        papel_lbl = (
+                            "D — DATA ÂNCORA SOBERANA"
+                            if eh_d_soberana
+                            else "D-1 (converter 'hoje'/'ontem' para a perspectiva de D; estado de D prevalece)"
+                        )
+                        partes_meta_v7.append(
+                            f"--- INÍCIO DA EDIÇÃO {idx_v7 + 1} "
+                            f"(fonte={fk_lbl} | data_origem={dt_eff.isoformat()} | papel={papel_lbl}) ---\n\n{p_v7}"
+                        )
+                    corpo_in_v7 = "\n\n".join(partes_meta_v7)
                 else:
                     corpo_in_v7 = prep_v7[0] if prep_v7 else ""
+                    if corpo_in_v7:
+                        partes_meta_v7 = [corpo_in_v7]
                 doc_in_v7 = f"<documento_entrada>\n{corpo_in_v7}\n</documento_entrada>"
                 self._etapa(cfg, "extração estruturada v7", passo=2, etapa="Extração LLM")
                 ed_v7, meta_v7 = extrair_edicao_estruturada_v7(
@@ -2059,21 +2080,35 @@ class Pipeline:
                     if any(e.get("origem") == "rss" for e, _ in emails_para_extrair)
                     else None,
                     chave_fonte=cfg.chave,
+                    chaves_fontes=chaves_fontes,
                     idioma=idioma,
+                    data_ancora_iso=dt_ancora_v7.isoformat(),
+                    partes_preparadas=partes_meta_v7 if len(partes_meta_v7) >= 2 else None,
                 )
                 if ed_v7 is not None and meta_v7.get("sucesso"):
-                    hoje_v7 = datetime.date.today()
-                    meses_pt_v7 = (
-                        "janeiro", "fevereiro", "março", "abril", "maio", "junho",
-                        "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
-                    )
-                    data_fb = f"{hoje_v7.day} de {meses_pt_v7[hoje_v7.month - 1]} de {hoje_v7.year}"
+                    if idioma == "en":
+                        meses_en_v7 = (
+                            "January", "February", "March", "April", "May", "June",
+                            "July", "August", "September", "October", "November", "December",
+                        )
+                        data_fb = f"{meses_en_v7[dt_ancora_v7.month - 1]} {dt_ancora_v7.day}, {dt_ancora_v7.year}"
+                    else:
+                        meses_pt_v7 = (
+                            "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+                            "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+                        )
+                        data_fb = f"{dt_ancora_v7.day} de {meses_pt_v7[dt_ancora_v7.month - 1]} de {dt_ancora_v7.year}"
                     md_v7 = renderizar_edicao_v7(
                         ed_v7,
                         programa=cfg.titulo_base,
                         data_cabecalho_fallback=data_fb,
                         idioma=idioma,
+                        data_ref=dt_ancora_v7,
                     )
+                    if md_v7 and len(emails_para_extrair) >= 2 and idioma != "en":
+                        from .consolidacao import ancorar_referencias_temporais_dia_anterior
+
+                        md_v7 = ancorar_referencias_temporais_dia_anterior(md_v7)
                     if md_v7 and not eh_extracao_vazia_ou_invalida(md_v7):
                         usou_extracao_v7 = True
                         subsecoes_consol = sum(
@@ -2094,7 +2129,7 @@ class Pipeline:
                         if meta_v7.get("aviso_cobertura"):
                             relatorio.add("Cobertura v7", AVISO, encontrado=str(meta_v7["aviso_cobertura"]))
                         log_detalhe.info(
-                            f"[cyan]🧩 Extração v7.1-alpha ({escape(cfg.titulo_base)}, "
+                            f"[cyan]🧩 Extração v7.4.0 ({escape(cfg.titulo_base)}, "
                             f"{escape(meta_v7.get('modelo') or 'gemini')}): "
                             f"{meta_v7.get('materias', 0)} matéria(s), {meta_v7.get('giro', 0)} giro(s) "
                             "(bypass de regex estrutural ativo)[/cyan]"

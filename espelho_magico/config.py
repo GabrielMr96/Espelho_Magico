@@ -584,6 +584,12 @@ CONSOLIDACAO_SUBSTITUICOES_PROSA_NAO_CITADA = dict(
 CONSOLIDACAO_ALIASES_TITULOS_PTBR = dict(
     CONSOLIDACAO.get("aliases_titulos_ptbr") or {}
 )
+CONSOLIDACAO_ALIASES_EMPRESAS_B3 = dict(
+    CONSOLIDACAO.get("aliases_empresas_b3") or {}
+)
+CONSOLIDACAO_SUBTITULOS_CONTINUIDADE_NAO_PROMOVER = list(
+    CONSOLIDACAO.get("subtitulos_continuidade_nao_promover") or []
+)
 CONSOLIDACAO_GIRO_ROTULOS_RECAP_GENERICOS = list(
     CONSOLIDACAO.get("giro_rotulos_recap_genericos") or []
 )
@@ -1192,39 +1198,68 @@ AGENDA_MAX_RESULTADOS_COMPLEMENTARES = _env_int(
 AGENDA_TIMEOUT_SEGUNDOS = _env_int("AGENDA_TIMEOUT_SEGUNDOS", int(FUTEBOL.get("agenda_timeout_segundos", 25)))
 AGENDA_RSS_MAX_DIAS = _env_int("AGENDA_RSS_MAX_DIAS", int(FUTEBOL.get("agenda_rss_max_dias", 7)))
 
-# --- Extração Estruturada JSON v7.1-alpha (atrás de feature flag) -----------
+# --- Extração Estruturada JSON v7.4.0 (10/10 programas, com fallback v6.x) --
 EXTRACAO_ESTRUTURADA_V7_CFG = dict(_CONFIG.get("extracao_estruturada_v7") or {})
 EXTRACAO_V7_ATIVO = _env_bool(
     "EXTRACAO_V7_ATIVO",
     bool(EXTRACAO_ESTRUTURADA_V7_CFG.get("ativo", True)),
 )
-EXTRACAO_V7_PROGRAMAS_HABILITADOS = list(
-    EXTRACAO_ESTRUTURADA_V7_CFG.get("programas_habilitados")
-    or [
-        "Pipoca Vencida",
-        "Controle Quebrado",
-        "Hackeando o Problema",
-        "Gol Contra",
-        "Ata de Reunião",
-        "Alucinação Sintética",
-        "Diagnóstico Sincero",
-    ]
+_EXTRACAO_V7_LISTA_PADRAO = [
+    "Pipoca Vencida",
+    "Controle Quebrado",
+    "Hackeando o Problema",
+    "Gol Contra",
+    "Ata de Reunião",
+    "Alucinação Sintética",
+    "Diagnóstico Sincero",
+    "Boletim Fora de Ordem",
+    "Fechamento de Caixa",
+    "The Out of Order Dispatch",
+]
+EXTRACAO_V7_PROGRAMAS_ATIVOS = list(
+    EXTRACAO_ESTRUTURADA_V7_CFG.get("programas_ativos")
+    or EXTRACAO_ESTRUTURADA_V7_CFG.get("programas_habilitados")
+    or _EXTRACAO_V7_LISTA_PADRAO
 )
+EXTRACAO_V7_PROGRAMAS_HABILITADOS = EXTRACAO_V7_PROGRAMAS_ATIVOS
 EXTRACAO_V7_PROGRAMAS_COM_AGENDA = list(
     EXTRACAO_ESTRUTURADA_V7_CFG.get("programas_com_agenda") or ["Gol Contra"]
 )
 EXTRACAO_V7_PROGRAMAS_COM_QUIZ = list(
-    EXTRACAO_ESTRUTURADA_V7_CFG.get("programas_com_quiz") or ["Boletim Fora de Ordem"]
+    EXTRACAO_ESTRUTURADA_V7_CFG.get("programas_com_quiz")
+    or ["Boletim Fora de Ordem", "The Out of Order Dispatch"]
+)
+EXTRACAO_V7_PROGRAMAS_COM_MERCADO = list(
+    EXTRACAO_ESTRUTURADA_V7_CFG.get("programas_com_mercado")
+    or ["Boletim Fora de Ordem", "Fechamento de Caixa", "The Out of Order Dispatch"]
 )
 EXTRACAO_V7_TITULOS_AGENDA = dict(
     EXTRACAO_ESTRUTURADA_V7_CFG.get("titulos_agenda_por_programa")
     or {"Gol Contra": "Agenda Esportiva", "padrao": "Agenda"}
+)
+EXTRACAO_V7_TITULOS_MERCADO = dict(
+    EXTRACAO_ESTRUTURADA_V7_CFG.get("titulos_mercado_por_programa")
+    or {"The Out of Order Dispatch": "Markets", "padrao": "Fechamento de Mercado"}
+)
+EXTRACAO_V7_TITULOS_GIRO = dict(
+    EXTRACAO_ESTRUTURADA_V7_CFG.get("titulos_giro_por_programa")
+    or {
+        "Boletim Fora de Ordem": "Giro de Notícias",
+        "The Out of Order Dispatch": "Quick Picks",
+        "padrao": "Giro Rápido",
+    }
 )
 EXTRACAO_V7_FALLBACK_LEGADO = bool(
     EXTRACAO_ESTRUTURADA_V7_CFG.get("fallback_legado_em_erro", True)
 )
 EXTRACAO_V7_MAX_BULLETS_BLOCO = max(
     2, int(EXTRACAO_ESTRUTURADA_V7_CFG.get("max_bullets_por_bloco", 6))
+)
+EXTRACAO_V7_MAX_OPCOES_QUIZ = max(
+    4, int(EXTRACAO_ESTRUTURADA_V7_CFG.get("max_opcoes_quiz", 10))
+)
+EXTRACAO_V7_MAX_CHARS_ENTRADA_UNICA = max(
+    8000, int(EXTRACAO_ESTRUTURADA_V7_CFG.get("max_chars_entrada_unica_v7", 22000))
 )
 EXTRACAO_V7_TIMEOUT = _env_int(
     "EXTRACAO_V7_TIMEOUT",
@@ -1257,10 +1292,11 @@ EXTRACAO_V7_FALLBACK_COBERTURA_SEVERA_RATIO = float(
 
 
 def programa_usa_extracao_v7(programa: str, forcar_v7: bool | None = None, idioma: str = "pt") -> bool:
-    """Decide se o programa entra no motor JSON v7 mantendo o Dispatch (EN) 100% isolado no legado."""
+    """Decide se o programa entra no motor JSON v7 preservando isolamento de idioma PT-BR vs EN-CA."""
     prog_n = _norm_chave_grade(programa)
-    # Isolamento bidirecional absoluto: The Out of Order Dispatch (EN) segue 100% no fluxo legado.
-    if str(idioma or "pt").strip().lower().startswith("en") or "out of order dispatch" in prog_n:
+    eh_prog_en = _programa_eh_temporada_en(programa)
+    # Barreira de idioma: programa PT-BR não pode rodar sob idioma="en" no motor v7.
+    if str(idioma or "pt").strip().lower().startswith("en") and not eh_prog_en:
         return False
     if forcar_v7 is False:
         return False
@@ -1290,6 +1326,15 @@ def programa_v7_usa_quiz(programa: str) -> bool:
     return prog_n in habilitados
 
 
+def programa_v7_usa_mercado(programa: str) -> bool:
+    """Retorna True somente se o programa prevê bloco opcional de `Fechamento de Mercado` / `Markets`."""
+    prog_n = _norm_chave_grade(programa)
+    if not prog_n:
+        return False
+    habilitados = {_norm_chave_grade(p) for p in (EXTRACAO_V7_PROGRAMAS_COM_MERCADO or []) if str(p).strip()}
+    return prog_n in habilitados
+
+
 def titulo_agenda_programa_v7(programa: str) -> str:
     """Resolve o título da seção `##` de agenda sem hardcoding esportivo fora de `Gol Contra`."""
     prog_n = _norm_chave_grade(programa)
@@ -1298,6 +1343,30 @@ def titulo_agenda_programa_v7(programa: str) -> str:
         if _norm_chave_grade(nome_prog) == prog_n and str(tit or "").strip():
             return str(tit).strip()
     return str(mapa.get("padrao") or "Agenda").strip()
+
+
+def titulo_mercado_programa_v7(programa: str, idioma: str = "pt") -> str:
+    """Resolve o título da seção `##` de mercado (`Markets` em EN-CA ou `Fechamento de Mercado` em PT-BR)."""
+    prog_n = _norm_chave_grade(programa)
+    mapa = EXTRACAO_V7_TITULOS_MERCADO if isinstance(EXTRACAO_V7_TITULOS_MERCADO, dict) else {}
+    for nome_prog, tit in mapa.items():
+        if _norm_chave_grade(nome_prog) == prog_n and str(tit or "").strip():
+            return str(tit).strip()
+    if str(idioma or "pt").strip().lower().startswith("en"):
+        return "Markets"
+    return str(mapa.get("padrao") or "Fechamento de Mercado").strip()
+
+
+def titulo_giro_programa_v7(programa: str, idioma: str = "pt") -> str:
+    """Resolve o título da seção `##` de giro (`Giro de Notícias`, `Quick Picks` ou `Giro Rápido`)."""
+    prog_n = _norm_chave_grade(programa)
+    mapa = EXTRACAO_V7_TITULOS_GIRO if isinstance(EXTRACAO_V7_TITULOS_GIRO, dict) else {}
+    for nome_prog, tit in mapa.items():
+        if _norm_chave_grade(nome_prog) == prog_n and str(tit or "").strip():
+            return str(tit).strip()
+    if str(idioma or "pt").strip().lower().startswith("en"):
+        return "Quick Picks"
+    return str(mapa.get("padrao") or "Giro Rápido").strip()
 
 
 # --- Controle de temporadas e virada anual (v7.3.0-alpha) --------------------

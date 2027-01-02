@@ -46,7 +46,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_v73_1_versao_e_h1_interno_limpo_com_glob_temporada(tmp_path):
-    assert VERSAO_ORQUESTRADOR.startswith("v7.3.")
+    assert VERSAO_ORQUESTRADOR.startswith("v7.")
 
     # H1 interno não deve carregar tag T3/S2, preservando apenas o nome do programa + #N.
     md_pt = "# 1 de janeiro de 2027\n\n## Pauta A\n\nConteúdo factual.\n"

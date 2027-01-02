@@ -586,6 +586,35 @@
       "historico",
       "trajetoria"
     ],
+    "subtitulos_continuidade_nao_promover": [
+      "destaques nacionais e globais",
+      "destaques globais",
+      "destaques internacionais",
+      "destaques do setor",
+      "reacoes internacionais",
+      "reacoes do mercado",
+      "impacto no mercado",
+      "impactos economicos",
+      "outros fatos marcantes",
+      "outros fatos marcantes do periodo",
+      "contexto e historico",
+      "desdobramentos",
+      "o que muda",
+      "proximos passos",
+      "key takeaways",
+      "market reaction",
+      "global highlights"
+    ],
+    "aliases_empresas_b3": {
+      "Bravo Energia": "Brava Energia",
+      "Bravo": "Brava Energia",
+      "3R Petroleum": "Brava Energia",
+      "Enauta": "Brava Energia",
+      "Arezzo": "Azzas 2154",
+      "Grupo Soma": "Azzas 2154",
+      "Transmissão Paulista": "ISA Energia Brasil",
+      "CTEEP": "ISA Energia Brasil"
+    },
     "promocao_h3_limiar_intersecao": 0.15,
     "giro_poda_limiar_predicado": 0.25,
     "giro_poda_min_tokens_predicado": 2,
@@ -649,7 +678,10 @@
       "\\bexigindo\\s+medidas\\s+de\\s+prote[çc][ãa]o\\s+e\\s+aten[çc][ãa]o\\s+aos\\s+sinais\\s+de\\s+alerta\\b",
       "\\brecent\\s+inquiries\\s+into\\s+.+?\\s+have\\s+clarified\\s+its\\s+role\\b",
       "\\bnutritionists\\s+are\\s+highlighting\\s+.+?\\s+as\\s+the\\s+season'?s\\s+essential\\b",
-      "\\b(?:overview|roundup|summary|look)\\s+(?:exploring|examining|looking\\s+at)\\s+(?:how|why|what)\\b"
+      "\\b(?:overview|roundup|summary|look)\\s+(?:exploring|examining|looking\\s+at)\\s+(?:how|why|what)\\b",
+      "\\bone\\s+specific,\\s+seemingly\\s+outdated\\s+item\\b",
+      "^(?:watch|read|listen)\\s*:\\s*(?:an?\\s+(?:analysis|look|guide|breakdown|interview|video|overview)\\b|how\\b|why\\b)",
+      "\\bthe\\s+\\d+\\s+(?:best|top|most|greatest|essential)\\s+(?:songs|movies|books|albums|shows|gifts|places|apps)\\b"
     ],
     "padroes_autopromocao_newsletter": [
       "\\bmilestone\\s+reach\\s+of\\s+smart\\b",
@@ -1404,6 +1436,18 @@
 
   "extracao_estruturada_v7": {
     "ativo": true,
+    "programas_ativos": [
+      "Pipoca Vencida",
+      "Controle Quebrado",
+      "Hackeando o Problema",
+      "Gol Contra",
+      "Ata de Reunião",
+      "Alucinação Sintética",
+      "Diagnóstico Sincero",
+      "Boletim Fora de Ordem",
+      "Fechamento de Caixa",
+      "The Out of Order Dispatch"
+    ],
     "programas_habilitados": [
       "Pipoca Vencida",
       "Controle Quebrado",
@@ -1411,20 +1455,40 @@
       "Gol Contra",
       "Ata de Reunião",
       "Alucinação Sintética",
-      "Diagnóstico Sincero"
+      "Diagnóstico Sincero",
+      "Boletim Fora de Ordem",
+      "Fechamento de Caixa",
+      "The Out of Order Dispatch"
     ],
     "programas_com_agenda": [
       "Gol Contra"
     ],
     "programas_com_quiz": [
-      "Boletim Fora de Ordem"
+      "Boletim Fora de Ordem",
+      "The Out of Order Dispatch"
+    ],
+    "programas_com_mercado": [
+      "Boletim Fora de Ordem",
+      "Fechamento de Caixa",
+      "The Out of Order Dispatch"
     ],
     "titulos_agenda_por_programa": {
       "Gol Contra": "Agenda Esportiva",
       "padrao": "Agenda"
     },
+    "titulos_mercado_por_programa": {
+      "The Out of Order Dispatch": "Markets",
+      "padrao": "Fechamento de Mercado"
+    },
+    "titulos_giro_por_programa": {
+      "Boletim Fora de Ordem": "Giro de Notícias",
+      "The Out of Order Dispatch": "Quick Picks",
+      "padrao": "Giro Rápido"
+    },
     "fallback_legado_em_erro": true,
     "max_bullets_por_bloco": 6,
+    "max_opcoes_quiz": 10,
+    "max_chars_entrada_unica_v7": 22000,
     "timeout_s": 90,
     "max_retries_qualidade": 1,
     "min_paragrafos_truncados_rejeitar": 2,

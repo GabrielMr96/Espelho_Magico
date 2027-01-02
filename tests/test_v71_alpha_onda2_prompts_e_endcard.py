@@ -69,15 +69,17 @@ def test_v71_versao_e_2a_onda_programas_v7():
         "Ata de Reunião",
         "Alucinação Sintética",
         "Diagnóstico Sincero",
+        "Boletim Fora de Ordem",
+        "Fechamento de Caixa",
+        "The Out of Order Dispatch",
     }
     for prog in esperados_v7:
         assert config.programa_usa_extracao_v7(prog) is True
         assert config.programa_usa_extracao_v7(prog, forcar_v7=False) is False
 
-    for legado in ("Boletim Fora de Ordem", "Fechamento de Caixa", "The Out of Order Dispatch"):
-        assert config.programa_usa_extracao_v7(legado) is False
-    # Isolamento absoluto do Dispatch EN mesmo com --extracao-json
-    assert config.programa_usa_extracao_v7("The Out of Order Dispatch", forcar_v7=True) is False
+    # Isolamento de idioma cruzado permanece ativo para programas PT-BR.
+    assert config.programa_usa_extracao_v7("Boletim Fora de Ordem", forcar_v7=True, idioma="en") is False
+    assert config.programa_usa_extracao_v7("The Out of Order Dispatch", idioma="en") is True
 
 
 def test_v71_schema_condicional_omite_quiz_e_agenda_fora_do_escopo():

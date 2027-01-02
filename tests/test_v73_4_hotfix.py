@@ -39,7 +39,7 @@ _HTML_EN = (
 
 
 def test_v73_4_versao():
-    assert VERSAO_ORQUESTRADOR == "v7.3.4-alpha"
+    assert VERSAO_ORQUESTRADOR.startswith("v7.")
 
 
 def test_v73_4_spotify_parser_todos_os_formatos_e_retry(tmp_path):
