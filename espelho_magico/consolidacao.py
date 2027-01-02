@@ -7930,23 +7930,44 @@ _RE_HIFENS_ARTIFICIAIS_TTS = (
 )
 
 
+_SUFIXOS_TECNICOS_ARROBA_PRESERVAR = frozenset({
+    "home", "work", "edge", "cloud", "scale", "lab", "labs",
+    "meta", "google", "cern", "berkeley", "stanford", "localhost",
+    "github", "gitlab", "docker",
+})
+
+
 def _normalizar_padroes_pronuncia_tts(texto):
     """Corrige `@` em marcas (`Lum@link`), hifens artificiais (`quad-curvas`) e limpa `\\$` redundante antes de re-escape."""
     if not texto:
         return texto
+    sufixos_cfg = getattr(config, "CONSOLIDACAO_SUFIXOS_ARROBA_PRESERVAR", None)
+    sufixos_preservar = (
+        {str(s).strip().lower() for s in sufixos_cfg if str(s).strip()}
+        if sufixos_cfg
+        else _SUFIXOS_TECNICOS_ARROBA_PRESERVAR
+    )
     partes = _RE_BLOCOS_CODIGO_MD.split(texto)
     for i in range(0, len(partes), 2):
         seg = partes[i]
         # Limpa backslashes antes de cifrão fora de código antes da etapa final de escape
         seg = re.sub(r"\\+\s*\$", "$", seg)
-        # Normaliza '@' dentro de nomes/produtos (ex.: Lum@link -> Lumalink), preservando e-mails e URLs
+        # Normaliza '@' dentro de nomes/produtos (ex.: Lum@link -> Lumalink), preservando e-mails, URLs e nomes técnicos (`SETI@home`)
         urls_spans = [(m.start(), m.end()) for m in re.finditer(r"https?://\S+", seg)]
 
         def _repl_arroba(m):
             ini, fim = m.span()
             if any(u0 <= ini < u1 or u0 < fim <= u1 for u0, u1 in urls_spans):
                 return m.group(0)
-            return f"{m.group(1)}a{m.group(2)}"
+            g1, g2 = m.group(1), m.group(2)
+            # Preserva projetos distribuídos, pacotes com versão e siglas técnicas com '@'.
+            if (
+                g2.lower() in sufixos_preservar
+                or g2[0].isdigit()
+                or (len(g1) >= 2 and g1.isupper() and not g2.isupper())
+            ):
+                return m.group(0)
+            return f"{g1}a{g2}"
 
         seg = _RE_ARROBA_EM_PALAVRA.sub(_repl_arroba, seg)
         for rx_h, subst_h in _RE_HIFENS_ARTIFICIAIS_TTS:

@@ -52,7 +52,7 @@ except Exception:  # pragma: no cover
     _log_console = None
 
 
-VERSAO_ORQUESTRADOR = "v7.3.3-alpha"
+VERSAO_ORQUESTRADOR = "v7.3.4-alpha"
 
 ETAPAS_UI_NOMES = (
     "Coleta/Fontes",

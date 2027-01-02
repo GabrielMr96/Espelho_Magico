@@ -160,6 +160,61 @@ _GATILHOS_LUTO_EN_PADRAO = (
 )
 
 
+# Mascara apenas estatísticas populacionais/epidemiológicas e expressões fixas sem óbito concreto,
+# para não suprimir aberturas ou estreias de temporada em edições sem luto real.
+_RE_EXCECOES_LUTO_ESTATISTICA_PT = (
+    re.compile(
+        r"\b(?:\d+(?:[.,]\d+)?\s*(?:mil|milh[õo]es|bilh[õo]es)?\s+(?:de\s+)?)?"
+        r"(?:mortes?|óbitos?|obitos?)\s+"
+        r"(?:anuais|por\s+ano|ao\s+ano|mensais|por\s+m[êe]s|por\s+d[ée]cada|evit[áa]veis|prematuras?|estimad[oa]s?|projetad[oa]s?)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:taxas?|[íi]ndices?|riscos?|proje[çc][ãa]o|proje[çc][õo]es|estimativas?|m[ée]dias?|redu[çc][ãa]o|queda|preven[çc][ãa]o)"
+        r"\s+de\s+(?:mortalidade|mortes?|óbitos?|obitos?|homic[íi]dios?)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:evitar|evitando|prevenir|prevenindo|reduzir|reduzindo|diminuir|poupar)\s+"
+        r"(?:at[ée]\s+|cerca\s+de\s+|mais\s+de\s+)?"
+        r"(?:\d+(?:[.,]\d+)?\s*(?:mil|milh[õo]es|bilh[õo]es)?\s+(?:de\s+)?)?"
+        r"(?:mortes?|óbitos?|obitos?)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:pena\s+de\s+morte|corredor\s+da\s+morte|amea[çc]as?\s+de\s+morte|certid[ãa]o\s+de\s+[óo]bito|morte\s+s[úu]bita)\b",
+        re.I,
+    ),
+)
+_RE_EXCECOES_LUTO_ESTATISTICA_EN = (
+    re.compile(
+        r"\b(?:\d+(?:[.,]\d+)?\s*(?:thousand|million|billion)?\s+)?"
+        r"(?:annual|preventable|premature|projected|estimated)\s+(?:deaths?|fatalities)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:\d+(?:[.,]\d+)?\s*(?:thousand|million|billion)?\s+)?"
+        r"(?:deaths?|fatalities)\s+(?:annually|per\s+year|a\s+year|each\s+year|per\s+decade)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:death|mortality|fatality|homicide)\s+(?:rates?|projections?|estimates?|risks?)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:prevent|preventing|avoid|avoiding|reduce|reducing|curb|curbing)\s+"
+        r"(?:up\s+to\s+|around\s+|nearly\s+|more\s+than\s+)?"
+        r"(?:\d+(?:[.,]\d+)?\s*(?:thousand|million|billion)?\s+)?"
+        r"(?:deaths?|fatalities)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:death\s+penalty|death\s+row|death\s+threats?|sudden[- ]death)\b",
+        re.I,
+    ),
+)
+
+
 def markdown_contem_luto(md_texto, idioma="pt", dados_dinamicas=None):
     """Detecta sinais explícitos de óbito/morte real ou tragédia no `.md` para bloquear aberturas sarcásticas."""
     if not md_texto or not str(md_texto).strip():
@@ -176,9 +231,17 @@ def markdown_contem_luto(md_texto, idioma="pt", dados_dinamicas=None):
         ]
         if not lista_gat:
             return False
+        texto_eval = str(md_texto)
+        padroes_exc = _RE_EXCECOES_LUTO_ESTATISTICA_EN if eh_en else _RE_EXCECOES_LUTO_ESTATISTICA_PT
+        for rx_exc in padroes_exc:
+            texto_eval = rx_exc.sub(" ", texto_eval)
+        chave_exc_cfg = "padroes_excecao_luto_estatistica_en" if eh_en else "padroes_excecao_luto_estatistica_pt"
+        for pat_extra in (dados.get(chave_exc_cfg) or ()):
+            if str(pat_extra).strip():
+                texto_eval = re.sub(str(pat_extra), " ", texto_eval, flags=re.I)
         alt = "|".join(re.escape(g) for g in sorted(set(lista_gat), key=len, reverse=True))
         rx = re.compile(rf"(?<![A-Za-zÀ-ÿ0-9])(?:{alt})(?![A-Za-zÀ-ÿ0-9])", re.I)
-        return bool(rx.search(str(md_texto)))
+        return bool(rx.search(texto_eval))
     except Exception:
         return False
 

@@ -167,31 +167,70 @@ def carregar_prompt_spotify(idioma: str = "pt", base_dir: Path | str | None = No
     return bruto
 
 
+_RE_LINHA_CERCA_MD = re.compile(r"^[ \t]*```(?:text|html|markdown|md)?[ \t]*$", re.M | re.I)
+
+
+def _separar_titulo_e_html_de_texto(texto: str) -> tuple[str | None, str | None]:
+    """Separa linha(s) de título antes do 1º `<p>` e o trecho HTML a partir do 1º `<p>`."""
+    m_p = re.search(r"<p>", texto or "", flags=re.I)
+    if not m_p:
+        return None, None
+    tit_part = texto[:m_p.start()].strip()
+    htm_part = texto[m_p.start():].strip()
+    return tit_part or None, htm_part or None
+
+
 def extrair_blocos_spotify(resposta_bruta: str) -> tuple[str | None, str | None]:
-    """Extrai Título e HTML de 1 bloco único `text` (padrão) ou de 2 blocos legados (`text` + `html`)."""
+    """Extrai Título e HTML de 1 bloco único `text`, 2 blocos legados, formato híbrido ou texto sem cercas."""
     txt = str(resposta_bruta or "").strip()
     if not txt:
         return None, None
     m4 = _RE_CERCA_EXTERNA_4.match(txt)
     if m4:
         txt = m4.group(1).strip()
+
     m_txt = _RE_BLOCO_TEXT.search(txt)
     m_html = _RE_BLOCO_HTML.search(txt)
-    # Retrocompatibilidade com respostas legadas em 2 blocos separados (`text` + `html`).
+
+    # (a) Retrocompatibilidade com respostas legadas em 2 blocos separados (`text` + `html`).
     if m_txt and m_html:
         return m_txt.group(1).strip(), m_html.group(1).strip()
-    # Formato primário: 1 único bloco `text` (ou cerca genérica) separando título antes do primeiro `<p>`.
+
+    # (b) Formato primário: 1 único bloco cercado (`text` ou genérico) contendo título + `<p>...</p>`.
     m_unico = m_txt or (None if m_html else _RE_BLOCO_UNICO_FENCE.search(txt))
     if m_unico:
         miolo = m_unico.group(1).strip()
-        m_p = re.search(r"<p>", miolo, flags=re.I)
-        if m_p:
-            tit_part = miolo[:m_p.start()].strip()
-            htm_part = miolo[m_p.start():].strip()
-            return tit_part or None, htm_part or None
-    bloco_text = m_txt.group(1).strip() if m_txt else None
-    bloco_html = m_html.group(1).strip() if m_html else None
-    return bloco_text, bloco_html
+        if re.search(r"<p>", miolo, flags=re.I):
+            return _separar_titulo_e_html_de_texto(miolo)
+
+    # (c) Formato híbrido comum em modelos menores: título cercado em ```text sem `<p>`,
+    # com `<p>...</p>` em um 2º bloco cercado OU solto fora da cerca.
+    if m_txt:
+        tit_cercado = m_txt.group(1).strip() or None
+        for bloco_extra in _RE_BLOCO_UNICO_FENCE.findall(txt):
+            miolo_extra = bloco_extra.strip()
+            if re.search(r"<p>", miolo_extra, flags=re.I):
+                return tit_cercado, miolo_extra
+        restante = f"{txt[:m_txt.start()]}\n{txt[m_txt.end():]}"
+        restante_limpo = _RE_LINHA_CERCA_MD.sub("", restante).strip()
+        m_p_fora = re.search(r"<p>", restante_limpo, flags=re.I)
+        if m_p_fora:
+            return tit_cercado, restante_limpo[m_p_fora.start():].strip() or None
+        return tit_cercado, None
+
+    if m_html:
+        htm_cercado = m_html.group(1).strip() or None
+        restante = f"{txt[:m_html.start()]}\n{txt[m_html.end():]}"
+        tit_fora = _RE_LINHA_CERCA_MD.sub("", restante).strip()
+        return tit_fora or None, htm_cercado
+
+    # (d) Resposta sem cercas (ou com cerca aberta não fechada) contendo `<p>...</p>`.
+    sem_cercas = _RE_LINHA_CERCA_MD.sub("", txt).strip()
+    if re.search(r"<p>", sem_cercas, flags=re.I):
+        return _separar_titulo_e_html_de_texto(sem_cercas)
+
+    # (e) Sem cercas e sem `<p>`: mantém diagnóstico explícito de blocos ausentes.
+    return None, None
 
 
 def _texto_interno_html(trecho_html: str) -> str:
@@ -498,12 +537,19 @@ def _montar_instrucao_retry_spotify(
                 bloco_rep_valor = (
                     f"- NÃO repita o valor `{val_r}` do título no 1º `<p>` — entregue um ângulo ou consequência nova.\n"
                 )
+    tem_erro_bloco = any(str(e) in ("bloco_text_ausente", "bloco_html_ausente") for e in (erros or ()))
     if eh_en:
+        esqueleto_en = (
+            "```text\n<Title>\n\n<p>...</p>\n\n<p>...</p>\n\n<p>...</p>\n```\n"
+            if tem_erro_bloco
+            else ""
+        )
         return (
             "\n\n<mandatory_correction>\n"
             f"Your previous draft FAILED deterministic validation for these exact reasons: {resumo_erros}.\n"
             "Fix EVERY issue below using ONLY real facts from the source:\n"
-            f"- Output ONLY 1 fenced ```text block: line 1 is a single-story title (<= {int(max_chars_titulo)} chars ending EXACTLY with `{suf_txt}`, zero HTML), followed by a blank line and 3 `<p>...</p>` paragraphs separated by blank lines.\n"
+            f"- Put ALL content inside 1 SINGLE `text` fenced block: line 1 is a single-story title (<= {int(max_chars_titulo)} chars ending EXACTLY with `{suf_txt}`, zero HTML), followed by a blank line and 3 `<p>...</p>` paragraphs separated by blank lines.\n"
+            f"{esqueleto_en}"
             f"- `<p>` 1 inner text MUST be <= {int(max_chars_p1)} chars; `<p>` 2 MUST be <= {int(max_chars_p2)} chars (max 2–3 short stories).\n"
             f"{bloco_excesso_p1}{bloco_excesso_p2}{bloco_rep_valor}"
             "- Write ALL numbers/ordinals in digits in Title, P1, and P2 (`5 years`, `10th`, `1 death` — NEVER `five years`, `tenth`, `one death`).\n"
@@ -511,6 +557,11 @@ def _montar_instrucao_retry_spotify(
             f"Previous attempt:\n{amostra}\n"
             "</mandatory_correction>"
         )
+    esqueleto_pt = (
+        "```text\n<Título>\n\n<p>...</p>\n\n<p>...</p>\n\n<p>...</p>\n```\n"
+        if tem_erro_bloco
+        else ""
+    )
     bloco_exemplos_p3 = ""
     if any(str(e).startswith("p3_") for e in (erros or ())):
         bloco_exemplos_p3 = (
@@ -523,7 +574,8 @@ def _montar_instrucao_retry_spotify(
         "\n\n<correcao_obrigatoria>\n"
         f"Sua tentativa anterior REPROVOU na validação determinística pelos motivos exatos: {resumo_erros}.\n"
         "Corrija TODOS os pontos abaixo mantendo 100% dos fatos reais da fonte:\n"
-        f"- Devolva EXATAMENTE 1 único bloco cercado ```text: linha 1 com o título de 1 só pauta (<= {int(max_chars_titulo)} chars terminando EXATAMENTE com `{suf_txt}`, sem HTML), seguido de linha em branco e exatamente 3 `<p>...</p>` separados por linha em branco.\n"
+        f"- Coloque TUDO dentro de 1 ÚNICO bloco cercado `text`: linha 1 com o título de 1 só pauta (<= {int(max_chars_titulo)} chars terminando EXATAMENTE com `{suf_txt}`, sem HTML), seguido de linha em branco e exatamente 3 `<p>...</p>` separados por linha em branco.\n"
+        f"{esqueleto_pt}"
         f"- O texto interno do 1º `<p>` DEVE ter no máximo {int(max_chars_p1)} caracteres (ângulo novo, sem repetir cifra do título); o 2º `<p>` DEVE ter no máximo {int(max_chars_p2)} caracteres (máx. 2–3 pautas curtas).\n"
         f"{bloco_excesso_p1}{bloco_excesso_p2}{bloco_rep_valor}"
         "- Use SEMPRE algarismos no título, P1 e P2 (`1 morte`, `10º`, `3º`, `2 dígitos`, `5 anos` — PROIBIDO extenso/ordinais como `uma morte`, `décimo`, `terceiro`, `cinco anos`).\n"
